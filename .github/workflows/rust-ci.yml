@@ -1,0 +1,37 @@
+name: Rust CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustc --version
+          cargo --version
+          rustup component add rustfmt
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Default Rust gate
+        run: cargo test --locked
+      - name: Test optional fixture transport
+        # Actual product-WASM fixtures are intentionally ignored unless
+        # separately supplied with exact pinned artifacts and --ignored.
+        run: cargo test --locked --all-features
