@@ -1,0 +1,32 @@
+{
+  "diagnostic_sha256": "94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239",
+  "expected_area_m2": 268.0,
+  "expected_bounds_m": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      10.0,
+      8.0,
+      3.0
+    ]
+  ],
+  "expected_centroid_m": [
+    5.0,
+    4.0,
+    1.5
+  ],
+  "expected_volume_m3": 240.0,
+  "height_mm": 3000,
+  "height_origin": "explicit fixture hypothesis, not original DXF or actual user approval",
+  "native_cli_sha256": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+  "omitted_records": 67,
+  "scope": "explicit isolated concept box, not building reconstruction",
+  "selected_fragments": 4,
+  "source_handle": "A0",
+  "source_ordinal": 1,
+  "source_sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+  "unselected_fragments": 438
+}

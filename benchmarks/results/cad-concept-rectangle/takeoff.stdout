@@ -1,0 +1,84 @@
+{
+  "complete": true,
+  "groups": [
+    {
+      "body_count": 1,
+      "complete": true,
+      "curtain_area_analytic_m2": null,
+      "curtain_area_bounded_m2": {
+        "lower": null,
+        "method": "no_certified_subtotal",
+        "upper": null,
+        "value": null
+      },
+      "layer_id": null,
+      "layer_name": null,
+      "material_id": null,
+      "material_name": null,
+      "measured_solid_count": 1,
+      "solid_count": 1,
+      "surface_area_analytic_m2": 268.0,
+      "surface_area_bounded_m2": {
+        "lower": null,
+        "method": "no_certified_subtotal",
+        "upper": null,
+        "value": null
+      },
+      "volume_m3": 240.0
+    }
+  ],
+  "notes": [],
+  "rows": [
+    {
+      "bounds_m": {
+        "max_hi": [
+          10.0,
+          8.0,
+          3.0
+        ],
+        "max_lo": [
+          10.0,
+          8.0,
+          3.0
+        ],
+        "method": "analytic_numeric",
+        "min_hi": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "min_lo": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "centroid_m": [
+        5.0,
+        4.0,
+        1.5
+      ],
+      "curtain_area_m2": {
+        "lower": null,
+        "method": "not_requested",
+        "upper": null,
+        "value": null
+      },
+      "entity_id": "concept-public-fixture",
+      "is_solid": true,
+      "issues": [],
+      "layer_id": null,
+      "layer_name": null,
+      "material_id": null,
+      "material_name": null,
+      "surface_area_m2": {
+        "lower": null,
+        "method": "analytic_numeric",
+        "upper": null,
+        "value": 268.0
+      },
+      "volume_m3": 240.0
+    }
+  ],
+  "schema": "tomo.takeoff/1"
+}

@@ -13,10 +13,13 @@ pub mod semantics;
 pub mod site_evidence;
 pub mod types;
 
+pub mod architectural_reference_batch;
+pub mod architectural_reference_box;
 pub mod ask;
 pub mod cad_diagnostic;
 pub mod cad_reference;
 pub mod cad_reference_batch;
+pub mod cad_reference_request;
 pub mod delivery_request;
 pub mod delivery_status;
 pub mod edit_intent;

@@ -144,3 +144,14 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 实际 pinned native CLI 独立原始 DXF group code 检查：AB/AC/1DF 三条真 LINE、零 solids、三条独立历史、端点 binary64 逐位一致；439未选/67遗漏，重复输出拒绝且档案不变。另一个实际149明示片段隔离见证零端点偏差、零 solids（不是建筑墙识别）。[可复验成果](../benchmarks/results/cad-reference-lines/README.md)。
 - [与 TOMO3D 集成交接](TOMO3D-INTEGRATION-HANDOFF.md)只读审计主线 e0eba89e；产品 P0/P1/P2 分阶段接现有 owner、lease、renderer、store，仍缺实际产品包联调、多输出原生preview与持久request ledger，不修改 TOMO3D。
 - 本地实跑默认 **201/201**（5另列 opt-in）、全部 feature **203/203**（21另列 opt-in），真实 CLI/MCP 子进程13/13，独立原16题回归1/1，真实 native 三参考线 opt-in 1/1（2.59s）；本轮没有新的实际 WASM 端到端/产品 UI 运行，不把已知 M6 STEP 失败算绿。下一步 M10 明示用户概念高度与真实封闭矩形 CAD 来源绑定，实际建概念体量而非猜测真实建筑。
+
+**发布结果**：[PR #11](https://github.com/mikidaren/TOMOAI/pull/11) 已 squash-merge main `6551e33dbdd982976e428f3bd3c7426101026f86`；exact-head [CI 50897933828](https://github.com/mikidaren/TOMOAI/actions/runs/50897933828) Linux/Windows 全部步骤成功。
+
+## M10 · 明示假设下真实 CAD 来源矩形 → 原生概念闭体
+
+- 实际 CC0 原图 A0 HATCH、源序号1片段0–3（同一个外部单环、原始无bulge、原mm单位），独立解析 raw group code，精确10×8m、80m²。全档278来源/442片段/仍67遗漏、438未选。A-WALL A1与填充A2同样边界但表示米0.15不符合本轮精确整数mm证书，拒绝而非四舍五入；禁止混合来源或推测墙/高度。
+- 纯Rust `architectural_reference_box` 仅同源完整四边水平轴对齐矩形，明示概念正高度，整数面积/体积/表面积、中心；`architectural_reference_batch` 重新绑定原始两SHA和选择，候选不一致或实际原生米制不能精确表示拒绝。隔离 batch 不等于真实项目写授权。
+- 真实 Rust typed candidate→实际 pinned native CLI，显式**测试假设3m**，原生1闭体/0曲线/revision1；takeoff V240m³/A268m²、C(5,4,1.5)，真实 AP214/AP242 经 FreeCAD 1.0独立 2/2 有效闭合单solid，8V/12E/6F；250/250 材料探针无错。真实 opt-in Rust测试1/1（1.84s）。[成果与可复验脚本](../benchmarks/results/cad-concept-rectangle/README.md)。不宣称实际楼板厚度/整个CAD、实际建筑或 UI 联调。
+- `tomoai cad-reference` 专用2MiB raw stdin 支持原 source/report 完整字节和双SHA/明示选择，真实原文件86,949B/报告266,405B、完整请求约707KB，实际子进程成功返回完整清单；普通MCP64KiB帧装不下，未暴露大请求MCP、不绕过预算。小型入口待实际产品host场景验收。
+- [论文005](../论文/005-图纸证据与最小可逆建模.md) 核实主文献、产品工作流、真实公开数据许可与科学可证伪基线；没有完成学术对照实验。下一批应优先真实多视图证据、缺失高度澄清/确认而不是猜测墙语义。
+- 最终本地实跑 Rust **208/208** 默认（6另列opt-in）、全部feature **210/210**（22另列opt-in），实际大请求 CLI 1/1、真实 source→native STEP 1/1、FreeCAD独立2/2 + 250探针。未重跑产品包 WASM/桌面。
