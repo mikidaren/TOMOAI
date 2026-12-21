@@ -12,3 +12,7 @@ pub mod request;
 pub mod semantics;
 pub mod site_evidence;
 pub mod types;
+
+pub mod move_contract;
+pub mod move_planner;
+pub mod move_semantics;

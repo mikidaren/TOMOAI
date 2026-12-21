@@ -74,3 +74,53 @@ test("actual pinned fixture: unsupported/malformed operations cannot change real
   assert.equal(replies[0].value.revision,replies[5].value.revision);
   assert.equal(replies[0].value.undoDepth,replies[5].value.undoDepth);
 });
+
+test("actual pinned move fixture uses actual preview, binding, confirmation and atomic history",{
+  skip:pinned?false:"requires pinned product WASM",
+},()=>{
+  const doc="tomoai-kernel-stdio-1",binding={session:doc,document:doc,revision:1,selectionVersion:0,planeVersion:0,selectionCount:1,selectionEditable:true,selectionExact:true};
+  const intent={schema:"tomoai.intent/1",operation:"move",source:"single_selected_body",frame:"world",delta_mm:[600,0,0]};
+  const array={schema:"tomoai.intent/1",operation:"array_linear",source:"single_selected_body",frame:"world",step_mm:[8000,0,0],total_including_source:2};
+  const d={id:"draft-1",binding,intent,selectedBodyId:"C0"},wrong={...d,selectedBodyId:"D1"};
+  const confirm={requestId:"fixture-request-3",draftId:d.id};
+  const committed={requestId:confirm.requestId,session:doc,document:doc,baseRevision:1,revision:2,historyId:"fixture-revision-2",created:[],updated:["C0"],removed:[]};
+  const requests=[
+    ["capabilities",{}],["read",{}],["preview",{intent:array,binding}],
+    ["preview",{intent:{...intent,body:"C0"},binding}],
+    ["preview",{intent,binding}],
+    ["inspect",{target:{kind:"draft",draft:wrong}}],
+    ["cancel",{draft:wrong}],
+    ["authorize",{draft:wrong,event:{token:"fixture-local-event-2"}}],
+    ["commit",{draft:wrong,confirmation:confirm}],
+    ["inspect",{target:{kind:"draft",draft:d}}],
+    ["confirmation_event",{draft:d}],
+    ["authorize",{draft:d,event:{token:"fixture-local-event-2"}}],
+    ["commit",{draft:d,confirmation:confirm}],
+    ["read",{}],["inspect",{target:{kind:"committed",receipt:{...committed,updated:["D1"]}}}],
+    ["inspect",{target:{kind:"committed",receipt:committed}}],["undo",{}],["read",{}],["redo",{}],["read",{}],
+  ] as const;
+  const r=spawnSync(process.execPath,[script,"--scene-size","1","--operation","move"],{
+    env:{...process.env,TOMOAI_KERNEL_WASM_JS:pinned!},input:requests.map(([op,args],i)=>frame(i+1,op,args)).join("\n")+"\n",
+    encoding:"utf8",timeout:30000,maxBuffer:MAX_RESPONSE_BYTES});
+  assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,"");
+  const replies=r.stdout.trim().split("\n").map(s=>JSON.parse(s));assert.equal(replies.length,requests.length);
+  assert.deepEqual(replies[0].value.operations,["move"]);
+  const before=replies[1].value;
+  assert.equal(replies[2].error.code,"unsupported");assert.equal(replies[3].error.code,"invalid_intent");
+  assert.deepEqual(replies[4].value,d);
+  for(const i of [5,6,7])assert.equal(replies[i].error.code,"stale");
+  assert.equal(replies[8].value.kind,"rejected");
+  const preview=replies[9].value.facts;assert.equal(preview.committed.archive,before.archive);
+  assert.equal(preview.previewViews.length,1);assert.equal(preview.previewViews[0].entityId,"C0");
+  assert.equal(preview.previewViews[0].display.placement.origin.x,.6);
+  assert.equal(replies[10].value.token,"fixture-local-event-2");assert.deepEqual(replies[11].value,confirm);
+  const receipt=replies[12].value.receipt;assert.equal(replies[12].value.kind,"committed");
+  assert.deepEqual(receipt.updated,["C0"]);assert.deepEqual(receipt.created,[]);assert.deepEqual(receipt.removed,[]);
+  const after=replies[13].value,undone=replies[17].value,redone=replies[19].value;
+  assert.equal(replies[14].error.code,"stale");assert.equal(replies[15].value.facts.committed.archive,after.archive);
+  const body=(o:any)=>{const a=JSON.parse(o.archive);assert.equal(a.current.length,1);return JSON.parse(a.snapshots[a.current[0]].archive);};
+  const expected=body(before);expected.placement.origin.x=.6;
+  assert.deepEqual(body(after),expected);assert.deepEqual(body(undone),body(before));assert.deepEqual(body(redone),body(after));
+  assert.deepEqual([before.undoDepth,after.undoDepth,undone.undoDepth,redone.undoDepth],[1,2,1,2]);
+  assert.deepEqual([before.revision,after.revision,undone.revision,redone.revision],[1,2,3,4]);
+});

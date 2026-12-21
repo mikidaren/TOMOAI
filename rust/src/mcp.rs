@@ -1,5 +1,7 @@
 //! Read-only, bounded MCP stdio transport for the Rust planner. No CAD writes.
-use crate::request::{run_goal_request, run_request, strict_json, MAX_INPUT_BYTES};
+use crate::request::{
+    run_goal_request, run_move_request, run_request, strict_json, MAX_INPUT_BYTES,
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
@@ -7,6 +9,7 @@ const MAX_FRAMES: usize = 256;
 const VERSION: &str = "2025-11-25";
 const TOOL: &str = "tomoai_plan";
 const GOAL_TOOL: &str = "tomoai_goal_intake";
+const MOVE_TOOL: &str = "tomoai_move";
 fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
     v.as_object().is_some_and(|m| {
         required.iter().all(|k| m.contains_key(*k))
@@ -117,7 +120,7 @@ impl Server {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(
                         id,
-                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
                     )
                 } else {
                     error(id, -32602, "Invalid tool list params")
@@ -126,11 +129,14 @@ impl Server {
             "tools/call" => {
                 if let Some(v) = p.filter(|v| {
                     allowed(v, &["name", "arguments"], &["_meta"])
-                        && (v["name"] == TOOL || v["name"] == GOAL_TOOL)
+                        && (v["name"] == TOOL || v["name"] == GOAL_TOOL || v["name"] == MOVE_TOOL)
                         && v["arguments"].is_object()
                 }) {
                     let (encoded, code) = if v["name"] == GOAL_TOOL {
                         let (out, code) = run_goal_request(v["arguments"].clone());
+                        (serde_json::to_string(&out), code)
+                    } else if v["name"] == MOVE_TOOL {
+                        let (out, code) = run_move_request(v["arguments"].clone());
                         (serde_json::to_string(&out), code)
                     } else {
                         let (out, code) = run_request(v["arguments"].clone());

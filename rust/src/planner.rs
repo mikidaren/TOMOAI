@@ -119,7 +119,7 @@ fn chinese_number(word: &str) -> Option<String> {
 }
 /// Explicit fullwidth ASCII normalization plus ideographic space and minus
 /// signs. Other Unicode compatibility forms remain outside the grammar.
-fn normalize_width(input: &str) -> String {
+pub(crate) fn normalize_width(input: &str) -> String {
     input
         .chars()
         .flat_map(|c| {
@@ -137,7 +137,7 @@ fn normalize_width(input: &str) -> String {
         })
         .collect()
 }
-fn normalize(input: &str) -> String {
+pub(crate) fn normalize(input: &str) -> String {
     let replaced=re!(r"([零〇一二两三四五六七八九十百千]+(?:点[零〇一二两三四五六七八九]+)?)(\s*(?:毫米|公厘|米|根|个|件|份))")
         .replace_all(input,|c:&Captures<'_>|{
             chinese_number(&c[1]).map(|x|x+&c[2]).unwrap_or_else(||c[0].to_owned())
@@ -148,7 +148,7 @@ fn normalize(input: &str) -> String {
 /// Convert the authored decimal spelling to millimetres before f64 parsing.
 /// No silently overflowing, underflowing, or excessive-significant-digit
 /// parameter reaches a proposal.
-fn to_mm(number: &str, unit: &str) -> Option<f64> {
+pub(crate) fn to_mm(number: &str, unit: &str) -> Option<f64> {
     if number.starts_with('-') {
         return None;
     }

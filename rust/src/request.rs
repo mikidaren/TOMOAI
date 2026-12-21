@@ -116,7 +116,7 @@ fn exact_keys(value: &Value, keys: &[&str]) -> bool {
         .is_some_and(|map| map.len() == keys.len() && keys.iter().all(|key| map.contains_key(*key)))
 }
 
-pub fn run_request(value: Value) -> (Envelope, i32) {
+fn parse_plan_request(value: Value) -> Option<PlanRequest> {
     if !exact_keys(
         &value["capability"],
         &[
@@ -141,9 +141,13 @@ pub fn run_request(value: Value) -> (Envelope, i32) {
             "selectionExact",
         ],
     ) {
-        return (bad_request(), 2);
+        return None;
     }
-    let Ok(request) = serde_json::from_value::<PlanRequest>(value) else {
+    serde_json::from_value::<PlanRequest>(value).ok()
+}
+
+pub fn run_request(value: Value) -> (Envelope, i32) {
+    let Some(request) = parse_plan_request(value) else {
         return (bad_request(), 2);
     };
     let proposed = plan(&request.input);
@@ -213,5 +217,64 @@ pub fn bad_goal_request() -> crate::goal_planner::GoalPlan {
         message: "目标入口只接受严格 JSON {input: string}，不接受授权、工程、工具或直接写入字段。"
             .into(),
         model_calls: 0,
+    }
+}
+
+/// Separate C4 move proposal carrier, with the same caller-declared host context.
+/// Does not claim an actual updated object or measured renderer effect.
+#[derive(Debug, Serialize)]
+pub struct MoveEnvelope {
+    pub plan: crate::move_planner::MovePlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::move_semantics::MoveSummary>,
+}
+pub fn bad_move_request() -> MoveEnvelope {
+    MoveEnvelope {
+        plan: crate::move_planner::MovePlan::Refuse {
+            code: ErrorCode::InvalidIntent,
+            message: "移动入口须提供严格 input、capability、snapshot。".into(),
+            model_calls: 0,
+        },
+        preview: None,
+    }
+}
+pub fn run_move_request(value: Value) -> (MoveEnvelope, i32) {
+    let Some(request) = parse_plan_request(value) else {
+        return (bad_move_request(), 2);
+    };
+    let plan = crate::move_planner::plan_move(&request.input);
+    if let crate::move_planner::MovePlan::Proposal { ref intent, .. } = plan {
+        match crate::move_semantics::check_move_against_context(
+            intent,
+            &request.capability,
+            &request.snapshot,
+        ) {
+            Ok(preview) => (
+                MoveEnvelope {
+                    plan,
+                    preview: Some(preview),
+                },
+                0,
+            ),
+            Err(f) => (
+                MoveEnvelope {
+                    plan: crate::move_planner::MovePlan::Refuse {
+                        code: f.code,
+                        message: f.message,
+                        model_calls: 0,
+                    },
+                    preview: None,
+                },
+                0,
+            ),
+        }
+    } else {
+        (
+            MoveEnvelope {
+                plan,
+                preview: None,
+            },
+            0,
+        )
     }
 }

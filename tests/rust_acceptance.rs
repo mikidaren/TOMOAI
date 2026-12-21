@@ -338,6 +338,7 @@ impl HostPort for Fixture {
             id: "draft-1".into(),
             binding: s.clone(),
             intent: i.clone(),
+            selected_body_id: None,
         };
         let mut after = self.scene.clone();
         let src = &self.scene[&self.selected];

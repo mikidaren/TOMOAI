@@ -6,10 +6,12 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Draft {
+pub struct Draft<I = ArrayIntent> {
     pub id: String,
     pub binding: Snapshot,
-    pub intent: ArrayIntent,
+    pub intent: I,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_body_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,8 +53,8 @@ pub enum CommitStatus {
     Unknown,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub enum InspectionTarget {
-    Draft(Draft),
+pub enum InspectionTarget<I = ArrayIntent> {
+    Draft(Draft<I>),
     Committed(CommitReceipt),
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,23 +72,27 @@ pub struct Inspection {
 /// request/content before consuming the draft, and preserve its original
 /// status. Authorize never writes geometry. Transport errors at commit are
 /// ambiguous and never themselves establish rejection.
-pub trait HostPort {
+pub trait HostPort<I = ArrayIntent> {
     fn capabilities(&mut self) -> Result<Capability>;
     fn snapshot(&mut self) -> Result<Snapshot>;
-    fn preview(&mut self, intent: &ArrayIntent, binding: &Snapshot) -> Result<Draft>;
-    fn inspect(&mut self, target: &InspectionTarget) -> Result<Inspection>;
-    fn cancel(&mut self, draft: &Draft) -> Result<()>;
-    fn authorize(&mut self, draft: &Draft, event: &HostConfirmationEvent) -> Result<Confirmation>;
-    fn commit(&mut self, draft: &Draft, confirmation: &Confirmation) -> Result<CommitStatus>;
+    fn preview(&mut self, intent: &I, binding: &Snapshot) -> Result<Draft<I>>;
+    fn inspect(&mut self, target: &InspectionTarget<I>) -> Result<Inspection>;
+    fn cancel(&mut self, draft: &Draft<I>) -> Result<()>;
+    fn authorize(
+        &mut self,
+        draft: &Draft<I>,
+        event: &HostConfirmationEvent,
+    ) -> Result<Confirmation>;
+    fn commit(&mut self, draft: &Draft<I>, confirmation: &Confirmation) -> Result<CommitStatus>;
     fn status(&mut self, request: &RequestRef) -> Result<CommitStatus>;
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum HostState {
+pub enum HostState<I = ArrayIntent> {
     Idle,
     Previewing,
     AwaitingConfirmation {
-        draft: Draft,
+        draft: Draft<I>,
     },
     Submitting,
     Unknown {
@@ -104,12 +110,12 @@ pub enum HostState {
     },
     Cancelled,
 }
-struct Active {
-    draft: Draft,
+struct Active<I> {
+    draft: Draft<I>,
     capability: Capability,
 }
-struct Pending {
-    active: Active,
+struct Pending<I> {
+    active: Active<I>,
     request: RequestRef,
 }
 fn fail(code: ErrorCode, message: impl Into<String>) -> Fault {
@@ -118,7 +124,50 @@ fn fail(code: ErrorCode, message: impl Into<String>) -> Fault {
 fn text(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0')
 }
-fn valid_receipt(receipt: &CommitReceipt, p: &Pending) -> bool {
+// Sealed: only workspace-supported intents can enter lifecycle dispatch.
+mod sealed {
+    pub trait Sealed {}
+}
+pub trait LifecycleIntent: sealed::Sealed + Clone + PartialEq {
+    fn validate_context(&self, c: &Capability, s: &Snapshot) -> Result<()>;
+    fn valid_selected_body(&self, id: Option<&str>) -> bool;
+    fn matches_effect(&self, id: Option<&str>, r: &CommitReceipt) -> bool;
+}
+impl sealed::Sealed for ArrayIntent {}
+impl LifecycleIntent for ArrayIntent {
+    fn validate_context(&self, c: &Capability, s: &Snapshot) -> Result<()> {
+        check_intent_against_context(self, c, s).map(|_| ())
+    }
+    fn valid_selected_body(&self, id: Option<&str>) -> bool {
+        id.is_none()
+    }
+    fn matches_effect(&self, _: Option<&str>, r: &CommitReceipt) -> bool {
+        self.total_including_source.checked_sub(1) == Some(r.created.len() as u64)
+            && r.updated.is_empty()
+            && r.removed.is_empty()
+    }
+}
+impl sealed::Sealed for crate::move_contract::MoveIntent {}
+impl LifecycleIntent for crate::move_contract::MoveIntent {
+    fn validate_context(&self, c: &Capability, s: &Snapshot) -> Result<()> {
+        crate::move_semantics::check_move_against_context(self, c, s).map(|_| ())
+    }
+    fn valid_selected_body(&self, id: Option<&str>) -> bool {
+        id.is_some_and(text)
+    }
+    fn matches_effect(&self, id: Option<&str>, r: &CommitReceipt) -> bool {
+        r.created.is_empty()
+            && r.removed.is_empty()
+            && r.updated.len() == 1
+            && Some(r.updated[0].as_str()) == id
+    }
+}
+fn valid_receipt<I: LifecycleIntent>(receipt: &CommitReceipt, p: &Pending<I>) -> bool {
+    let ids = receipt
+        .created
+        .iter()
+        .chain(&receipt.updated)
+        .chain(&receipt.removed);
     receipt.request_id == p.request.request_id
         && receipt.session == p.request.session
         && receipt.document == p.request.document
@@ -126,33 +175,29 @@ fn valid_receipt(receipt: &CommitReceipt, p: &Pending) -> bool {
         && receipt.base_revision.checked_add(1) == Some(receipt.revision)
         && receipt.revision <= MAX_SAFE_INTEGER
         && text(&receipt.history_id)
-        && p.active.draft.intent.total_including_source.checked_sub(1)
-            == Some(receipt.created.len() as u64)
-        && receipt.created.iter().all(|s| text(s))
-        && receipt
-            .created
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            == receipt.created.len()
-        && receipt.updated.is_empty()
-        && receipt.removed.is_empty()
+        && ids.clone().all(|s| text(s))
+        && ids.clone().collect::<std::collections::BTreeSet<_>>().len() == ids.count()
+        && p.active
+            .draft
+            .intent
+            .matches_effect(p.active.draft.selected_body_id.as_deref(), receipt)
 }
 
 /// Owned synchronous state transitions. The caller cannot interleave a second
 /// call through the same mutable lifecycle while a host operation runs.
 /// Separate controllers still require authoritative host-side deduplication.
-pub struct HostLifecycle<H, V> {
+pub struct HostLifecycle<H, V, I = ArrayIntent> {
     host: H,
     verify: V,
-    state: HostState,
-    active: Option<Active>,
-    pending: Option<Pending>,
+    state: HostState<I>,
+    active: Option<Active<I>>,
+    pending: Option<Pending<I>>,
 }
 impl<
-        H: HostPort,
-        V: FnMut(&Inspection, &ArrayIntent, &Snapshot, &InspectionTarget) -> Result<()>,
-    > HostLifecycle<H, V>
+        I: LifecycleIntent,
+        H: HostPort<I>,
+        V: FnMut(&Inspection, &I, &Snapshot, &InspectionTarget<I>) -> Result<()>,
+    > HostLifecycle<H, V, I>
 {
     pub fn new(host: H, verify: V) -> Self {
         Self {
@@ -163,7 +208,7 @@ impl<
             pending: None,
         }
     }
-    pub fn state(&self) -> &HostState {
+    pub fn state(&self) -> &HostState<I> {
         &self.state
     }
     pub fn host(&self) -> &H {
@@ -174,30 +219,30 @@ impl<
     pub fn host_mut(&mut self) -> &mut H {
         &mut self.host
     }
-    fn set(&mut self, state: HostState) -> Result<HostState> {
+    fn set(&mut self, state: HostState<I>) -> Result<HostState<I>> {
         self.state = state;
         Ok(self.state.clone())
     }
-    fn reject(&mut self, fault: Fault) -> Result<HostState> {
+    fn reject(&mut self, fault: Fault) -> Result<HostState<I>> {
         self.state = HostState::Rejected {
             code: fault.code,
             message: fault.message.clone(),
         };
         Err(fault)
     }
-    fn release(&mut self, a: &Active) {
+    fn release(&mut self, a: &Active<I>) {
         let _result = self.host.cancel(&a.draft);
     }
-    fn check(&mut self, a: &Active) -> Result<()> {
+    fn check(&mut self, a: &Active<I>) -> Result<()> {
         let cap = self.host.capabilities()?;
         let snapshot = self.host.snapshot()?;
         if snapshot != a.draft.binding || cap.host_version != a.capability.host_version {
             return Err(fail(ErrorCode::Stale, "Preview context changed"));
         }
-        check_intent_against_context(&a.draft.intent, &cap, &snapshot)?;
+        a.draft.intent.validate_context(&cap, &snapshot)?;
         Ok(())
     }
-    fn inspected(&mut self, a: &Active, target: InspectionTarget) -> Result<()> {
+    fn inspected(&mut self, a: &Active<I>, target: InspectionTarget<I>) -> Result<()> {
         let read = self.host.inspect(&target)?;
         let rev = match &target {
             InspectionTarget::Draft(_) => a.draft.binding.revision,
@@ -219,7 +264,7 @@ impl<
         }
         (self.verify)(&read, &a.draft.intent, &a.draft.binding, &target)
     }
-    pub fn preview(&mut self, intent: &ArrayIntent) -> Result<HostState> {
+    pub fn preview(&mut self, intent: &I) -> Result<HostState<I>> {
         if matches!(
             self.state,
             HostState::Unknown { .. } | HostState::Submitting
@@ -246,7 +291,7 @@ impl<
             Ok(v) => v,
             Err(e) => return self.reject(e),
         };
-        if let Err(e) = check_intent_against_context(intent, &cap, &binding) {
+        if let Err(e) = intent.validate_context(&cap, &binding) {
             return self.reject(e);
         }
         let draft = match self.host.preview(intent, &binding) {
@@ -257,7 +302,11 @@ impl<
             draft,
             capability: cap,
         };
-        if !text(&a.draft.id) || a.draft.binding != binding || a.draft.intent != *intent {
+        if !text(&a.draft.id)
+            || a.draft.binding != binding
+            || a.draft.intent != *intent
+            || !intent.valid_selected_body(a.draft.selected_body_id.as_deref())
+        {
             self.release(&a);
             return self.reject(fail(ErrorCode::Stale, "Host draft mismatch"));
         }
@@ -274,7 +323,7 @@ impl<
         self.active = Some(a);
         self.set(state)
     }
-    pub fn cancel(&mut self) -> Result<HostState> {
+    pub fn cancel(&mut self) -> Result<HostState<I>> {
         if matches!(
             self.state,
             HostState::Unknown { .. } | HostState::Submitting
@@ -298,7 +347,7 @@ impl<
         }
         Ok(self.state.clone())
     }
-    pub fn confirm(&mut self, event: &HostConfirmationEvent) -> Result<HostState> {
+    pub fn confirm(&mut self, event: &HostConfirmationEvent) -> Result<HostState<I>> {
         match &self.state {
             HostState::Committed { .. } => return Ok(self.state.clone()),
             HostState::Unknown { .. } | HostState::Submitting => {
@@ -357,7 +406,7 @@ impl<
         };
         self.finish(status)
     }
-    fn finish(&mut self, status: CommitStatus) -> Result<HostState> {
+    fn finish(&mut self, status: CommitStatus) -> Result<HostState<I>> {
         let Some(p) = self.pending.take() else {
             return Err(fail(ErrorCode::Stale, "No unresolved commit"));
         };
@@ -390,7 +439,7 @@ impl<
     }
     /// Read-only status lookup, never a second commit. If the original
     /// request cannot be found (e.g. host restart), the state remains unknown.
-    pub fn recover(&mut self) -> Result<HostState> {
+    pub fn recover(&mut self) -> Result<HostState<I>> {
         if !matches!(self.state, HostState::Unknown { .. }) {
             return Err(fail(ErrorCode::Stale, "No unresolved commit"));
         }
@@ -476,6 +525,7 @@ mod tests {
                 id: format!("d{}", self.next),
                 binding: binding.clone(),
                 intent: intent.clone(),
+                selected_body_id: None,
             };
             self.draft = Some(d.clone());
             Ok(d)

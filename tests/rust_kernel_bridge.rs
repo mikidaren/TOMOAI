@@ -494,3 +494,255 @@ fn c5_actual_lost_reply() {
     actual("C5", false, false);
     actual("C5", false, true)
 }
+
+mod move_gate {
+    use super::*;
+    use tomoai_core::{
+        move_contract::MoveIntent,
+        move_planner::{plan_move, MovePlan},
+    };
+    fn move_bridge(large: bool) -> KernelBridge {
+        let wasm = std::env::var("TOMOAI_KERNEL_WASM_JS").expect("explicit pinned artifact");
+        let mut c = Command::new("node");
+        c.current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "benchmarks/runner/kernel-stdio.ts",
+                "--scene-size",
+                if large { "1000" } else { "1" },
+                "--operation",
+                "move",
+            ])
+            .env("TOMOAI_KERNEL_WASM_JS", wasm);
+        KernelBridge::spawn(c, Duration::from_secs(180)).expect("actual move fixture")
+    }
+    fn move_intent() -> MoveIntent {
+        let p = case("C4");
+        let MovePlan::Proposal {
+            intent,
+            model_calls: 0,
+        } = plan_move(string(&p["prompt"]))
+        else {
+            panic!("C4 must be deterministic typed move")
+        };
+        assert_eq!(intent.delta_mm, arr(&p["min_mm"]));
+        assert_eq!(p["new_count"], 0);
+        intent
+    }
+    fn translated(before: &Scene, after: &Scene, target: [f64; 3]) {
+        assert_eq!(before.len(), after.len());
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>()
+        );
+        for (id, b) in before {
+            let a = &after[id];
+            if id != "C0" {
+                assert_eq!(
+                    a, b,
+                    "protected {id} original raw archive or geometry changed"
+                );
+                continue;
+            }
+            assert!(near(a.min, target), "C0 target world minimum");
+            assert!(near(a.size, b.size), "C0 size");
+            let mut old: Value = serde_json::from_str(&b.raw).unwrap();
+            let new: Value = serde_json::from_str(&a.raw).unwrap();
+            assert_eq!(old["id"], "C0");
+            assert_eq!(new["id"], "C0");
+            let from = vec(&old["placement"]["origin"]);
+            let to = vec(&new["placement"]["origin"]);
+            assert_eq!(
+                to,
+                std::array::from_fn(|i| from[i] + (target[i] - b.min[i]) / 1000.)
+            );
+            old["placement"]["origin"] = new["placement"]["origin"].clone();
+            assert_eq!(
+                old, new,
+                "C0 raw local B-Rep, masters, topology, ID or nontranslation placement changed"
+            );
+        }
+    }
+    fn move_preview(views: &Value, initial: &Scene, target: [f64; 3]) {
+        let v = list(views);
+        assert_eq!(v.len(), 1, "exactly one updated source view");
+        assert_eq!(v[0]["entityId"], "C0");
+        let d = &v[0]["display"];
+        assert_eq!(d["kind"], "body");
+        assert_eq!(d["status"], "ready");
+        let p: Vec<_> = list(&d["positions"])
+            .iter()
+            .map(|p| posed(arr(p), &d["placement"]))
+            .collect();
+        let (min, size) = bounds(&p);
+        assert!(near(min, target));
+        assert!(near(size, initial["C0"].size));
+    }
+    fn checked(
+        i: &Inspection,
+        t: &InspectionTarget<MoveIntent>,
+        base: &KernelObservation,
+        original: &Scene,
+        target: [f64; 3],
+    ) -> Result<()> {
+        let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let o: KernelObservation =
+                serde_json::from_value(i.facts["committed"].clone()).expect("actual observation");
+            match t {
+                InspectionTarget::Draft(d) => {
+                    assert_eq!(d.selected_body_id.as_deref(), Some("C0"));
+                    assert_eq!(i.facts["scope"], "kernel-preview-display");
+                    no_write(base, &o);
+                    move_preview(&i.facts["previewViews"], original, target);
+                }
+                InspectionTarget::Committed(r) => {
+                    assert_eq!(i.facts["scope"], "kernel-committed");
+                    assert!(r.created.is_empty() && r.removed.is_empty());
+                    assert_eq!(r.updated, vec!["C0"]);
+                    assert_eq!(o.revision, base.revision + 1);
+                    assert_eq!(o.undo_depth, base.undo_depth + 1);
+                    assert_eq!(o.redo_depth, 0);
+                    translated(original, &read(&o), target);
+                }
+            }
+        }));
+        if v.is_ok() {
+            Ok(())
+        } else {
+            Err(Fault::new(
+                ErrorCode::InvalidIntent,
+                "independent C4 readback mismatch",
+            ))
+        }
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Run {
+        Commit,
+        Cancel,
+        UserMove,
+        UserSelect,
+        Lost,
+        Unknown,
+    }
+    fn actual_move(large: bool, run: Run) {
+        let mut adapter = move_bridge(large);
+        let base = adapter.read().unwrap();
+        let original = initial(&base, large);
+        let target = arr(&case("C4")["min_mm"]);
+        let b = base.clone();
+        let s = original.clone();
+        let mut h = HostLifecycle::new(
+            adapter,
+            move |i: &Inspection,
+                  _: &MoveIntent,
+                  _: &Snapshot,
+                  t: &InspectionTarget<MoveIntent>| checked(i, t, &b, &s, target),
+        );
+        let p = h.preview(&move_intent()).expect("verified actual preview");
+        let HostState::AwaitingConfirmation { draft } = p else {
+            panic!("no reviewed move")
+        };
+        assert_eq!(draft.selected_body_id.as_deref(), Some("C0"));
+        no_write(&base, &h.host_mut().read().unwrap());
+        let event = h.host_mut().confirmation_event(&draft).unwrap();
+        if run == Run::Cancel {
+            assert_eq!(h.cancel().unwrap(), HostState::Cancelled);
+            no_write(&base, &h.host_mut().read().unwrap());
+            return;
+        }
+        if matches!(run, Run::UserMove | Run::UserSelect) {
+            if run == Run::UserMove {
+                h.host_mut().human_move("C0", [0., 0., 100.]).unwrap();
+            } else {
+                h.host_mut().human_select("D1").unwrap();
+            }
+            let user = h.host_mut().read().unwrap();
+            if run == Run::UserMove {
+                translated(&original, &read(&user), [0., 0., 100.]);
+                assert_eq!(user.revision, base.revision + 1);
+                assert_eq!(user.undo_depth, base.undo_depth + 1);
+            } else {
+                no_write(&base, &user);
+            }
+            assert_eq!(h.confirm(&event).unwrap_err().code, ErrorCode::Stale);
+            no_write(&user, &h.host_mut().read().unwrap());
+            return;
+        }
+        if matches!(run, Run::Lost | Run::Unknown) {
+            h.host_mut().set_faults(true, run == Run::Unknown).unwrap();
+        }
+        let r = h.confirm(&event);
+        let committed = if run == Run::Unknown {
+            assert_eq!(r.unwrap_err().code, ErrorCode::Unknown);
+            assert!(matches!(h.state(), HostState::Unknown { .. }));
+            let loss = h.host_mut().read().unwrap();
+            translated(&original, &read(&loss), target);
+            assert_eq!(loss.revision, base.revision + 1);
+            assert_eq!(loss.undo_depth, base.undo_depth + 1);
+            assert_eq!(h.confirm(&event).unwrap_err().code, ErrorCode::Unknown);
+            no_write(&loss, &h.host_mut().read().unwrap());
+            h.host_mut().set_faults(false, false).unwrap();
+            h.recover().expect("original request status only")
+        } else {
+            r.expect("C4 committed")
+        };
+        let HostState::Committed {
+            receipt,
+            verified: true,
+            ..
+        } = &committed
+        else {
+            panic!("C4 actual verification failed: {committed:?}")
+        };
+        assert_eq!(receipt.updated, vec!["C0"]);
+        assert!(receipt.created.is_empty() && receipt.removed.is_empty());
+        let after = h.host_mut().read().unwrap();
+        let after_scene = read(&after);
+        translated(&original, &after_scene, target);
+        assert_eq!(after.revision, base.revision + 1);
+        assert_eq!(after.undo_depth, base.undo_depth + 1);
+        assert_eq!(after.redo_depth, 0);
+        if matches!(run, Run::Lost | Run::Unknown) {
+            assert_eq!(h.confirm(&event).unwrap(), committed);
+            no_write(&after, &h.host_mut().read().unwrap());
+        }
+        h.host_mut().undo().unwrap();
+        let undone = h.host_mut().read().unwrap();
+        assert_eq!(undone.revision, after.revision + 1);
+        assert_eq!(undone.undo_depth, base.undo_depth);
+        assert_eq!(undone.redo_depth, 1);
+        assert_eq!(read(&undone), original);
+        h.host_mut().redo().unwrap();
+        let redone = h.host_mut().read().unwrap();
+        assert_eq!(redone.revision, undone.revision + 1);
+        assert_eq!(redone.undo_depth, after.undo_depth);
+        assert_eq!(redone.redo_depth, 0);
+        assert_eq!(read(&redone), after_scene);
+    }
+    #[test]
+    #[ignore = "requires pinned actual product-WASM Node fixture"]
+    fn c4_actual_one() {
+        actual_move(false, Run::Commit)
+    }
+    #[test]
+    #[ignore = "requires pinned actual product-WASM Node fixture"]
+    fn c4_actual_1000() {
+        actual_move(true, Run::Commit)
+    }
+    #[test]
+    #[ignore = "requires pinned actual product-WASM Node fixture"]
+    fn c4_derived_cancel_stale_revision() {
+        actual_move(false, Run::Cancel);
+        actual_move(false, Run::UserMove)
+    }
+    #[test]
+    #[ignore = "requires pinned actual product-WASM Node fixture"]
+    fn c4_derived_stale_selection() {
+        actual_move(true, Run::UserSelect)
+    }
+    #[test]
+    #[ignore = "requires pinned actual product-WASM Node fixture"]
+    fn c4_derived_lost_reply() {
+        actual_move(false, Run::Lost);
+        actual_move(false, Run::Unknown)
+    }
+}

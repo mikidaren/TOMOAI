@@ -1,6 +1,6 @@
 //! Isolated pinned-WASM fixture transport only. Not a live CAD adapter.
 use crate::{host::*, types::*};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -175,7 +175,10 @@ impl KernelBridge {
         }
     }
     /// Fixture-local simulated trusted event, never a production authorization.
-    pub fn confirmation_event(&mut self, draft: &Draft) -> Result<HostConfirmationEvent> {
+    pub fn confirmation_event<I: Serialize>(
+        &mut self,
+        draft: &Draft<I>,
+    ) -> Result<HostConfirmationEvent> {
         self.call("confirmation_event", json!({"draft":draft}))
     }
     pub fn read(&mut self) -> Result<KernelObservation> {
@@ -217,30 +220,34 @@ pub struct KernelObservation {
     pub redo_depth: u64,
     pub views: Vec<Value>,
 }
-impl HostPort for KernelBridge {
+impl<I: LifecycleIntent + Serialize + DeserializeOwned> HostPort<I> for KernelBridge {
     fn capabilities(&mut self) -> Result<Capability> {
         self.call("capabilities", json!({}))
     }
     fn snapshot(&mut self) -> Result<Snapshot> {
         self.call("snapshot", json!({}))
     }
-    fn preview(&mut self, intent: &ArrayIntent, binding: &Snapshot) -> Result<Draft> {
+    fn preview(&mut self, intent: &I, binding: &Snapshot) -> Result<Draft<I>> {
         self.call("preview", json!({"intent":intent,"binding":binding}))
     }
-    fn inspect(&mut self, target: &InspectionTarget) -> Result<Inspection> {
+    fn inspect(&mut self, target: &InspectionTarget<I>) -> Result<Inspection> {
         let target = match target {
             InspectionTarget::Draft(draft) => json!({"kind":"draft","draft":draft}),
             InspectionTarget::Committed(receipt) => json!({"kind":"committed","receipt":receipt}),
         };
         self.call("inspect", json!({"target":target}))
     }
-    fn cancel(&mut self, draft: &Draft) -> Result<()> {
+    fn cancel(&mut self, draft: &Draft<I>) -> Result<()> {
         self.unit("cancel", json!({"draft":draft}))
     }
-    fn authorize(&mut self, draft: &Draft, event: &HostConfirmationEvent) -> Result<Confirmation> {
+    fn authorize(
+        &mut self,
+        draft: &Draft<I>,
+        event: &HostConfirmationEvent,
+    ) -> Result<Confirmation> {
         self.call("authorize", json!({"draft":draft,"event":event}))
     }
-    fn commit(&mut self, draft: &Draft, confirmation: &Confirmation) -> Result<CommitStatus> {
+    fn commit(&mut self, draft: &Draft<I>, confirmation: &Confirmation) -> Result<CommitStatus> {
         self.call("commit", json!({"draft":draft,"confirmation":confirmation}))
     }
     fn status(&mut self, request: &RequestRef) -> Result<CommitStatus> {
