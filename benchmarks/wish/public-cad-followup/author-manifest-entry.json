@@ -1,0 +1,21 @@
+{
+  "file": "house-plan.dxf",
+  "group": "cad",
+  "family": "dxf",
+  "title": "House, ground floor plan (DXF 2018)",
+  "features": "walls cut at openings with pattern hatches, door blocks with attributes, window and furniture blocks, axes with bubbles, room labels, linear, aligned, radius and angular dimensions, stair, north arrow, 17 layers, paper-space sheet with a viewport and a title block",
+  "path": "cad/house-plan.dxf",
+  "committed": true,
+  "author": "exav project",
+  "source": "https://github.com/sylvinus/exav/blob/main/crates/exav-viewer/demo/examples/generate/make-cad.py",
+  "evidence": "https://github.com/sylvinus/exav/blob/main/crates/exav-viewer/demo/examples/generate/make-cad.py",
+  "evidence_quote": "Output: CC0-1.0, a public domain dedication by the exav project.",
+  "licence": "CC0-1.0",
+  "attribution": "",
+  "generated": {
+    "script": "generate/make-cad.py",
+    "args": []
+  },
+  "bytes": 86949,
+  "sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815"
+}

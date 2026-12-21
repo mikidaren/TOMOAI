@@ -1,0 +1,35 @@
+{
+  "files": {
+    "actual-body.json": {
+      "bytes": 90570,
+      "sha256": "8208d6e127d58dd863ab71d29208f002eb8901f392e361c018c4f0db0a41581e"
+    },
+    "created.checkpoint.json": {
+      "bytes": 144029,
+      "sha256": "59ebed75f79ae003affc1237c046f7680dc0cab5d9b9f248b88a4197307fbcad"
+    },
+    "export-ap214.stderr": {
+      "bytes": 115,
+      "sha256": "66d00590e748da546b5d5d06bf4df76e0a3f28cfead740cc75085f24191e96e6"
+    },
+    "export-ap214.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "export-ap242.stderr": {
+      "bytes": 115,
+      "sha256": "66d00590e748da546b5d5d06bf4df76e0a3f28cfead740cc75085f24191e96e6"
+    },
+    "export-ap242.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "source.json": {
+      "bytes": 47541,
+      "sha256": "f7c0e5092b82d43b951e067185e39d2c4c0edc303a6ca74258c8f020b2045d07"
+    }
+  },
+  "native_cli_sha256": "f33816f2a1625ac6d5782d86b67d051787c249df7ab4d072969a8ab3ee089d55",
+  "scope": "reported-height local-zero conceptual flat OSM prism, not actual occupancy, ground or building reconstruction",
+  "status": "actual_step_export_refused_or_partial"
+}

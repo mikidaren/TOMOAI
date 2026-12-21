@@ -101,3 +101,15 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 真实 [OSM 场地数据](REAL-SITE-PILOT.md)：马赛周边小范围官方 API 原始响应 553246B、独立 ODbL 子集 32 建筑记录，仅1带高度、2带层数、29缺两者；关系有缺失洞口成员。35点源建筑轮廓独立 PROJ 复现和量化反例：125mm 格改变两转向拒绝；1/1024m 格原顺序和转向保持、最大0.618mm投影后量化偏差，面积3328.3274478912354m²。尚无实际概念挤出 CAD 证明，未知底部/地面/架空，不能报完整白模。
 - 实际 [公开原始 CAD 验收](../benchmarks/wish/public-cad/SOURCE.md)：原 CC0 DXF 8621B，不修源；35原始记录、传统 CLI 仅21条曲线，strict DXF 编码未认证而拒绝、无原生档，独立 ezdxf 1.4.5 拒绝块内缺失子类的 LWPOLYLINE。未声明三维建模完成。另[公开真实数据集](PUBLIC-WISH-DATASETS.md)记录实下载芬兰 IFC2X3 和 NYC 三个真实轮廓，许可与缺失边界。
 - 实际本地门禁 Rust 默认 **128/128**、全部 feature **130/130**，另实际 native nominal 1/1、FreeCAD AP214/AP242 2/2。默认测试明确忽略需要外部 pin/实际宿主的 opt-in；不计为默认通过。下一批保留保护数据、推进候选真实 OSM 轮廓概念挤出，不以125mm已拒收候选或外接矩形代替。
+
+**发布结果**：[PR #7](https://github.com/mikidaren/TOMOAI/pull/7) 已 squash-merge main `45e42e2fed943830788af909a55442ad7c73c858`；exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/50892044154) Linux/Windows 全绿。
+
+## M6 · 真实 OSM 原生概念体与公开 CAD 诊断（在途）
+
+- 源数据精确重算：Rust 补充 serde_json 已有 float_roundtrip feature（无新 crate），修复实际两个精度门禁失败，严格原始投影检查不降级；当前 site_profile 6/6。真正原生 CLI 35 点凹轮廓 extrude_profile_options 生成闭体成功，独立 native raw topology 70V/105E/37F 和全部 source boundary/rail 检查通过，topology-only 1/1，重复实际生成原档一致；独立 PROJ 源证据与[原生结果](../benchmarks/results/marseille-osm-prism/README.md)留存。
+- **实际 full STEP gate 失败**：AP214/AP242 均拒绝 `not a strict exact convex supporting-plane incidence`。无 STEP 文件、无 FreeCAD 回读，未删除或放宽 opt-in full test；概念原生 checkpoint 是部分成果。实际凹轮廓27侧面408个凸性反例，不可调容差/外接矩形代替。未改 TOMO3D。
+- [CAD 后续实际样本](CAD-FOLLOWUP.md)：源 CC0 exav 原档86,949B，ezdxf1.4.5 0错误0修复，native严格 inspect 通过（278记录，442曲线片段），严格 import 因67 omitted reachable source records明确拒收，无3D；真实芬兰 IFC 1,962,091B strict 导入因1MiB容量门禁拒绝，未抵达schema校验。
+- 实际默认 Rust 139 本地通过；feature 完整复核正在收口，另有真实失败的 STEP 门禁不计全绿。M6 不冒充 full native STEP 或源建筑完整重建。下一步基于源收据/真实能力确定可接受部分，并交接内核非凸STEP证书缺口。
+- 实际 M6 feature 初步 **141/141**、默认139/139 本地通过；实际独立 nominal STEP oracle 再运行 1/1，原收据字节一致；当前最终 delivery report 为 scope-only declared，不提供 caller 自报 verified/full。
+- 当前实际用户可验证原生 OSM 概念棱柱 checkpoint（同源节点、独立拓扑量化和真实负向导出收据），**STEP full opt-in 仍失败**，禁止把默认忽略测试冒充全门禁。最新 drop 不含跨仓内核修改。
+- [来源准入设计](SOURCE-ADMISSION.md) 区分纯引用事实、可复检原字节、派生物、真实模型及宿主授权；下一批落地源收据和真实公开 OSM/CAD 只读诊断。

@@ -1,3 +1,5 @@
 benchmarks/wish/public-cad/*.dxf -text -diff
 benchmarks/wish/real-site-marseille/*.osm -text
 benchmarks/results/marseille-nominal-envelope/*.step -text
+benchmarks/wish/public-cad-followup/*.dxf -text -diff
+benchmarks/results/marseille-osm-prism/*.step -text
