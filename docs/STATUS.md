@@ -72,3 +72,12 @@ tsc --noEmit -p tsconfig.json
 TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js cargo test --locked --features kernel-fixture --test rust_kernel_bridge -- --ignored --test-threads=1
 TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kernel/kernel-stdio.test.ts
 ```
+
+**发布结果**：[PR #3](https://github.com/mikidaren/TOMOAI/pull/3) 已 squash-merge `047153f14dec8eca61a73c422a2484dcf0363838`，Rust 愿望入口与真实隔离 WASM 门禁落库。[PR #4](https://github.com/mikidaren/TOMOAI/pull/4) 已 squash-merge `88bd40dd574df8b1b4adc3f40d212147b3348a53`，exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/50888166879) Linux/Windows 两路全部步骤通过，opt-in 产品 WASM 仍走单独本地门禁。
+
+## M2 · C4 局部移动（隔离真实验证）
+
+- Rust `move_contract` + `move_planner` + `move_semantics`，独立 typed Move，不误执行窗洞。CLI `tomoai move` 和 MCP `tomoai_move` 只生成只读提案和预期影响；原阵列入口 wire 保持。统一泛型 `HostLifecycle`，Move 必须绑定宿主真实 selectedBodyId，收据只接受该实体 unique updated、零 created/removed；未知状态冻结，错误收据绝不重放。
+- 实跑默认 Rust **88/88**，启用 feature **90/90**（11 实际 WASM opt-in 单列，默认忽略）；真实 pinned WASM **11/11组**全部通过，151.61s，包括原 M1 六组回归及 C4 单盒/千盒和取消、过期、丢回执恢复。真实 thousand C4：同一 C0 ID +600 mm X，999 个既有保护对象原始 B-Rep 档案逐字节不变，zero new / one updated，单次历史，Undo/Redo 独立读回一致。Node shim 实际 4/4；TS 5.9.3 检查通过。六组独立 simulated fault tests 包含错误/重复/新增/删除回执冻结，不计为 CAD。
+- 未测实际桌面 GPU/视口缓存重建及帧延迟；完整独立检查仍需读取原始全场。M2 原始产品验收还要求真实 UI 的增量行为，不能称全部达标。本仓只改 TOMOAI。
+- M3 审计实际最新 TOMO3D main `a62f062b86c08f6d07aa6ab57811076c1a6cf79c`：支持新开洞及底层支撑面编辑，不暴露持久已存在洞口的原子移动能力；不会重建墙/猜选集冒充 W1。后续先做可审查意图与独立范围证据，明确阻塞真实执行。

@@ -8,11 +8,11 @@ import {readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {KernelPilotHost} from "./kernel-host.ts";
+import {KernelPilotHost,parseFixtureIntent} from "./kernel-host.ts";
 import {pilotColumns} from "./pilot-verifier.ts";
-import {parseIntent} from "../../src/contracts/validate.ts";
-import type {ArrayIntent,Snapshot,Result,ErrorCode} from "../../src/contracts/types.ts";
-import type {Draft,Confirmation,RequestRef,CommitReceipt,CommitStatus,HostConfirmationEvent,InspectionTarget} from "../../src/host/index.ts";
+import type {FixtureIntent,FixtureDraft,FixtureInspectionTarget} from "./kernel-host.ts";
+import type {Snapshot,Result,ErrorCode} from "../../src/contracts/types.ts";
+import type {Confirmation,RequestRef,CommitReceipt,CommitStatus,HostConfirmationEvent} from "../../src/host/index.ts";
 
 const PIN=Object.freeze({
   js:"a7de47fbef95e2389e981973b949b7b8e71e0ec679f2c53810119e2f476f1f00",
@@ -59,14 +59,16 @@ function snapshot(x:unknown):Snapshot{
   return {session:ident(r.session),document:ident(r.document),revision:count(r.revision),selectionVersion:count(r.selectionVersion),
     planeVersion:count(r.planeVersion),selectionCount:count(r.selectionCount),selectionEditable:flag(r.selectionEditable),selectionExact:flag(r.selectionExact)};
 }
-function intent(x:unknown):ArrayIntent{
-  const parsed=parseIntent(x);
-  if(!parsed.ok)throw new Refusal(parsed.code,"fixture array intent rejected");
+function intent(x:unknown):FixtureIntent{
+  const parsed=parseFixtureIntent(x);
+  if(!parsed.ok)throw new Refusal(parsed.code,"fixture intent rejected");
   return parsed.value;
 }
-function draft(x:unknown):Draft{
-  const r=record(x,["id","binding","intent"]);
-  return {id:ident(r.id),binding:snapshot(r.binding),intent:intent(r.intent)};
+function draft(x:unknown):FixtureDraft<FixtureIntent>{
+  if(typeof x!=="object"||x===null||Array.isArray(x))throw invalid();
+  const i=intent(Object.getOwnPropertyDescriptor(x,"intent")?.value);
+  const r=record(x,i.operation==="move"?["id","binding","intent","selectedBodyId"]:["id","binding","intent"]);
+  return {id:ident(r.id),binding:snapshot(r.binding),intent:i,...(i.operation==="move"?{selectedBodyId:ident(r.selectedBodyId)}:{})};
 }
 function confirmation(x:unknown):Confirmation{
   const r=record(x,["requestId","draftId"]);
@@ -86,7 +88,7 @@ function receipt(x:unknown):CommitReceipt{
     baseRevision:count(r.baseRevision),revision:count(r.revision),historyId:ident(r.historyId),
     created:ids(r.created),updated:ids(r.updated),removed:ids(r.removed)};
 }
-function inspectionTarget(x:unknown):InspectionTarget{
+function inspectionTarget(x:unknown):FixtureInspectionTarget<FixtureIntent>{
   if(typeof x!=="object"||x===null||Array.isArray(x))throw invalid();
   const kind=Object.getOwnPropertyDescriptor(x,"kind")?.value;
   if(kind==="draft"){const r=record(x,["kind","draft"]);return {kind,draft:draft(r.draft)};}
@@ -163,11 +165,11 @@ function loadPinnedRpc(path:string):(text:string)=>string {
 }
 
 class FixtureSession{
-  readonly host:KernelPilotHost;
+  readonly host:KernelPilotHost<FixtureIntent>;
   private committedRequestIds=new Set<string>();
   private committedAdds=0;
   private unresolved?:RequestRef;
-  constructor(host:KernelPilotHost){this.host=host;}
+  constructor(host:KernelPilotHost<FixtureIntent>){this.host=host;}
   private allowMutation():void{
     if(this.unresolved)throw new Refusal("unknown","original fixture commit unresolved");
   }
@@ -195,7 +197,7 @@ class FixtureSession{
       case "preview":{
         const a=record(args,["intent","binding"]);this.allowMutation();
         const i=intent(a.intent),b=snapshot(a.binding);
-        if(this.committedAdds+i.total_including_source-1>MAX_CREATED)
+        if(i.operation==="array_linear"&&this.committedAdds+i.total_including_source-1>MAX_CREATED)
           throw new Refusal("limit_exceeded","fixture cumulative creation budget");
         return unwrap(await h.preview(i,b));
       }
@@ -283,11 +285,11 @@ async function serve(session:FixtureSession):Promise<void>{
 }
 async function main():Promise<void>{
   const args=process.argv.slice(2);
-  if(args.length!==2||args[0]!=="--scene-size"||!["1","1000"].includes(args[1]))throw Error("invalid fixture argv");
+  if(![2,4].includes(args.length)||args[0]!=="--scene-size"||!["1","1000"].includes(args[1])||(args.length===4&&(args[2]!=="--operation"||args[3]!=="move")))throw Error("invalid fixture argv");
   const path=process.env.TOMOAI_KERNEL_WASM_JS;
   if(!path)throw Error("pinned fixture module required");
   const boxes=pilotColumns(args[1]==="1000").map(({id,min,size})=>({id,min,size}));
-  const host=new KernelPilotHost(loadPinnedRpc(path),`tomoai-kernel-stdio-${args[1]}`,boxes);
+  const host=new KernelPilotHost<FixtureIntent>(loadPinnedRpc(path),`tomoai-kernel-stdio-${args[1]}`,boxes,args.length===4?"move":"array_linear");
   try{await serve(new FixtureSession(host));}finally{host.close();}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

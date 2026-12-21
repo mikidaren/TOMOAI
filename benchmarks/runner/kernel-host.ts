@@ -5,7 +5,7 @@ import {bindKernelArray} from "../../src/host/kernel-array-binding.ts";
 import {decodeKernelResponse} from "../../src/contracts/kernel-envelope.ts";
 import {parseIntent} from "../../src/contracts/validate.ts";
 import {sameSnapshot} from "../../src/host/index.ts";
-import type {HostPort,Draft,Confirmation,RequestRef,CommitReceipt,CommitStatus,HostConfirmationEvent,InspectionTarget,Inspection} from "../../src/host/index.ts";
+import type {Confirmation,RequestRef,CommitReceipt,CommitStatus,HostConfirmationEvent,Inspection} from "../../src/host/index.ts";
 import type {Capability,Snapshot,ArrayIntent,Result,Vec3,ErrorCode} from "../../src/contracts/types.ts";
 
 export type KernelRpc=(request:string)=>string;
@@ -13,8 +13,12 @@ export type KernelFixtureBox=Readonly<{id:string;min:Vec3;size:Vec3}>;
 export type KernelObservation=Readonly<{archive:string;revision:number;undoDepth:number;redoDepth:number;views:readonly unknown[]}>;
 type Row=Record<string,unknown>;
 type Lease=Readonly<{session:string;owner:string;generation:number;base_revision:number}>;
-type Active={draft:Draft;lease:Lease;source:string;created:string[];priorIds:Set<string>;token?:string;confirmation?:Confirmation};
-type Ledger={draft:Draft;status:CommitStatus};
+export type MoveFixtureIntent=Readonly<{schema:"tomoai.intent/1";operation:"move";source:"single_selected_body";frame:"world";delta_mm:Vec3}>;
+export type FixtureIntent=ArrayIntent|MoveFixtureIntent;
+export type FixtureDraft<I extends FixtureIntent=ArrayIntent>=Readonly<{id:string;binding:Snapshot;intent:I;selectedBodyId?:string}>;
+export type FixtureInspectionTarget<I extends FixtureIntent=ArrayIntent>={kind:"draft";draft:FixtureDraft<I>}|{kind:"committed";receipt:CommitReceipt};
+type Active<I extends FixtureIntent>={draft:FixtureDraft<I>;lease:Lease;source:string;created:string[];priorIds:Set<string>;token?:string;confirmation?:Confirmation};
+type Ledger<I extends FixtureIntent>={draft:FixtureDraft<I>;status:CommitStatus};
 const ok=<T>(value:T):Result<T>=>({ok:true,value});
 const bad=(code:ErrorCode,message:string):Result<never>=>({ok:false,code,message});
 function row(v:unknown):Row{if(!v||typeof v!=="object"||Array.isArray(v))throw Error("invalid kernel result record");return v as Row;}
@@ -22,10 +26,36 @@ function integer(v:unknown):number{if(typeof v!=="number"||!Number.isSafeInteger
 function string(v:unknown):string{if(typeof v!=="string"||!v.length)throw Error("invalid kernel identifier");return v;}
 function list(v:unknown):unknown[]{if(!Array.isArray(v))throw Error("invalid kernel list");return v;}
 const sameIds=(a:string[],b:readonly string[])=>a.length===b.length&&a.every((id,i)=>id===b[i]);
-function sameDraft(a:Draft,b:Draft):boolean{
-  const x=parseIntent(a.intent),y=parseIntent(b.intent);
-  return a.id===b.id&&sameSnapshot(a.binding,b.binding)&&x.ok&&y.ok&&
-    x.value.total_including_source===y.value.total_including_source&&x.value.step_mm.every((v,i)=>v===y.value.step_mm[i]);
+/** Strict fixture decoder only; actual intent planning is Rust-side. */
+export function parseFixtureIntent(v:unknown):Result<FixtureIntent>{
+  if(typeof v==="object"&&v!==null&&!Array.isArray(v)&&Object.getOwnPropertyDescriptor(v,"operation")?.value==="move"){
+    const r=v as Row,keys=["schema","operation","source","frame","delta_mm"];
+    if(Object.getPrototypeOf(r)!==Object.prototype||Reflect.ownKeys(r).length!==keys.length||
+       !keys.every(k=>{const d=Object.getOwnPropertyDescriptor(r,k);return d?.enumerable&&Object.hasOwn(d,"value");})||
+       r.schema!=="tomoai.intent/1"||r.source!=="single_selected_body"||r.frame!=="world"||
+       !Array.isArray(r.delta_mm)||r.delta_mm.length!==3||Reflect.ownKeys(r.delta_mm).length!==4||
+       ![0,1,2].every(i=>{const d=Object.getOwnPropertyDescriptor(r.delta_mm,i);return d?.enumerable&&Object.hasOwn(d,"value")&&typeof d.value==="number"&&Number.isFinite(d.value)&&Math.abs(d.value)<=1e9;})||
+       !r.delta_mm.some(x=>x!==0))return bad("invalid_intent","invalid move fixture intent");
+    const delta=Object.freeze([...r.delta_mm]) as unknown as Vec3;
+    if(delta.some(x=>x!==0&&x/1000===0))return bad("invalid_intent","move unit conversion underflow");
+    return ok(Object.freeze({schema:"tomoai.intent/1",operation:"move",source:"single_selected_body",frame:"world",delta_mm:delta}));
+  }
+  return parseIntent(v);
+}
+function sameDraft(a:FixtureDraft<FixtureIntent>,b:FixtureDraft<FixtureIntent>):boolean{
+  const x=parseFixtureIntent(a.intent),y=parseFixtureIntent(b.intent);
+  if(a.id!==b.id||a.selectedBodyId!==b.selectedBodyId||!sameSnapshot(a.binding,b.binding)||!x.ok||!y.ok)return false;
+  if(x.value.operation==="move"&&y.value.operation==="move"){
+    const yy=y.value;return typeof a.selectedBodyId==="string"&&x.value.delta_mm.every((v,i)=>v===yy.delta_mm[i]);
+  }
+  if(x.value.operation==="array_linear"&&y.value.operation==="array_linear"){
+    const yy=y.value;return a.selectedBodyId===undefined&&x.value.total_including_source===yy.total_including_source&&x.value.step_mm.every((v,i)=>v===yy.step_mm[i]);
+  }return false;
+}
+function sameReceipt(a:CommitReceipt,b:CommitReceipt):boolean{
+  return a.requestId===b.requestId&&a.session===b.session&&a.document===b.document&&
+    a.baseRevision===b.baseRevision&&a.revision===b.revision&&a.historyId===b.historyId&&
+    sameIds([...a.created],b.created)&&sameIds([...a.updated],b.updated)&&sameIds([...a.removed],b.removed);
 }
 function xyz(p:Vec3){return {x:p[0]/1000,y:p[1]/1000,z:p[2]/1000};}
 const cap:Capability=Object.freeze({protocolMajor:1,hostVersion:"tomo3d-product-wasm-debug/91cacf1",operations:Object.freeze(["array_linear"]),maxNew:256,preview:true,undo:true,writeAuthorized:true});
@@ -42,7 +72,8 @@ function leaseFrom(v:unknown):Lease{
   return Object.freeze({session:string(r.session),owner:string(r.owner),generation:integer(r.generation),base_revision:integer(r.base_revision)});
 }
 
-export class KernelPilotHost implements HostPort {
+export class KernelPilotHost<I extends FixtureIntent=ArrayIntent> {
+  private profile:"move"|"array_linear";
   private rpc:KernelRpc;
   private doc:string;
   private revision=0;
@@ -50,8 +81,8 @@ export class KernelPilotHost implements HostPort {
   private planeVersion=0;
   private selected:string;
   private serial=0;
-  private active?:Active;
-  private ledger=new Map<string,Ledger>();
+  private active?:Active<I>;
+  private ledger=new Map<string,Ledger<I>>();
   private ids=new Set<string>();
   private mutationFrozen=false;
   private closed=false;
@@ -61,8 +92,8 @@ export class KernelPilotHost implements HostPort {
   public statusCalls=0;
   public loseNextReply=false;
   public statusUnavailable=false;
-  constructor(rpc:KernelRpc,documentId:string,boxes:readonly KernelFixtureBox[]){
-    this.rpc=rpc;this.doc=documentId;
+  constructor(rpc:KernelRpc,documentId:string,boxes:readonly KernelFixtureBox[],profile:"move"|"array_linear"="array_linear"){
+    this.rpc=rpc;this.doc=documentId;this.profile=profile;
     if(!boxes.length||boxes.length>1000)throw Error("pilot fixture count outside bounded profile");
     this.selected=boxes[0].id;
     this.call("open",{},0);
@@ -104,7 +135,7 @@ export class KernelPilotHost implements HostPort {
     this.revision=r.revision;
     return row(r.output.change);
   }
-  async capabilities():Promise<Capability>{return cap;}
+  async capabilities():Promise<Capability>{return this.profile==="move"?Object.freeze({...cap,operations:Object.freeze(["move"])}):cap;}
   private currentSnapshot():Snapshot{
     return Object.freeze({session:this.doc,document:this.doc,revision:this.revision,selectionVersion:this.selectionVersion,planeVersion:this.planeVersion,
       selectionCount:this.ids.has(this.selected)?1:0,selectionEditable:this.ids.has(this.selected),selectionExact:this.ids.has(this.selected)});
@@ -120,51 +151,61 @@ export class KernelPilotHost implements HostPort {
     const views=list(r.views);if(views.length!==1||row(views[0]).entityId!==id)throw Error("kernel preview entity missing");
     return views[0];
   }
-  async preview(intent:ArrayIntent,binding:Snapshot):Promise<Result<Draft>>{
+  async preview(intent:I,binding:Snapshot):Promise<Result<FixtureDraft<I>>>{
     this.previews++;
     if(this.mutationFrozen)return bad("unknown","previous fixture write result unavailable");
     if(!sameSnapshot(binding,this.currentSnapshot()))return bad("stale","fixture context changed");
-    const parsed=parseIntent(intent);
+    const parsed=parseFixtureIntent(intent);
     if(!parsed.ok)return parsed;
-    intent=parsed.value;
+    if(parsed.value.operation!==this.profile)return bad("unsupported","fixture operation profile mismatch");
+    intent=parsed.value as I;
     if(this.active)return bad("stale","prior draft must be cancelled");
-    const serial=++this.serial, newIds=Array.from({length:intent.total_including_source-1},(_,i)=>"pilot-"+serial+"-"+(i+1));
-    // ID allocation belongs to this fixture host only; actual kernel proves
-    // freshness against all live and retired reservations.
-    const bound=bindKernelArray(intent,cap,binding,this.selected,newIds);
-    if(!bound.ok)return bound;
+    const serial=++this.serial;
+    let newIds:string[],edit:Row;
+    if(intent.operation==="array_linear"){
+      newIds=Array.from({length:intent.total_including_source-1},(_,i)=>"pilot-"+serial+"-"+(i+1));
+      const bound=bindKernelArray(intent,cap,binding,this.selected,newIds);
+      if(!bound.ok)return bound;
+      edit=bound.value;
+    }else{
+      if(binding.selectionCount!==1||!binding.selectionEditable||!binding.selectionExact||!this.ids.has(this.selected))
+        return bad("selection_required","fixture needs single exact editable source");
+      newIds=[];edit={type:"move",body:this.selected,world_displacement:xyz(intent.delta_mm)};
+    }
     let lease:Lease|undefined;
     try {
-      const r=this.execute({type:"preview",owner:"tomoai-pilot",base_revision:this.revision,edit:bound.value},this.revision);
+      const r=this.execute({type:"preview",owner:"tomoai-pilot",base_revision:this.revision,edit},this.revision);
       if(r.output.kind!=="preview")throw Error("kernel did not return preview");
       lease=leaseFrom(r.output.lease);
       if(lease.session!==this.doc||lease.owner!=="tomoai-pilot"||lease.base_revision!==this.revision)throw Error("kernel preview lease mismatch");
       const change=row(r.output.change),actual=list(change.upserted).map(string);
-      if(!sameIds(actual,newIds)||list(change.removed).length!==0)throw Error("kernel preview changes did not match explicit new IDs");
-      const draft=Object.freeze({id:"draft-"+serial,binding:Object.freeze({...binding}),intent});
-      this.active={draft,lease,source:this.selected,created:actual,priorIds:new Set(this.ids)};
+      if(!sameIds(actual,intent.operation==="move"?[this.selected]:newIds)||list(change.removed).length!==0)throw Error("kernel preview changes did not match explicit new IDs");
+      const draft=Object.freeze({id:"draft-"+serial,binding:Object.freeze({...binding}),intent,...(intent.operation==="move"?{selectedBodyId:this.selected}:{})});
+      this.active={draft,lease,source:this.selected,created:newIds,priorIds:new Set(this.ids)};
       return ok(draft);
     }catch(e){
       if(lease)try{this.execute({type:"cancel_preview",lease},this.revision);}catch{}
       return mapError(e);
     }
   }
-  async inspect(target:InspectionTarget):Promise<Result<Inspection>>{
+  async inspect(target:FixtureInspectionTarget<I>):Promise<Result<Inspection>>{
     this.inspections++;
     try{
       if(target.kind==="draft"){
         const a=this.active;
-        if(!a||a.draft.id!==target.draft.id||!sameSnapshot(a.draft.binding,this.currentSnapshot()))return bad("stale","fixture draft invalidated");
+        if(!a||!sameDraft(a.draft,target.draft)||!sameSnapshot(a.draft.binding,this.currentSnapshot()))return bad("stale","fixture draft invalidated");
         const committed=this.read(),previewViews=[this.previewView(a.source,a.lease),...a.created.map(id=>this.previewView(id,a.lease))];
         return ok({session:this.doc,document:this.doc,revision:this.revision,draftId:a.draft.id,
           facts:{scope:"kernel-preview-display",committed,previewViews}});
       }
-      if(target.receipt.document!==this.doc||target.receipt.revision!==this.revision)return bad("stale","committed revision unavailable");
+      const recorded=this.ledger.get(target.receipt.requestId)?.status;
+      if(target.receipt.document!==this.doc||target.receipt.revision!==this.revision||recorded?.kind!=="committed"||!sameReceipt(recorded.receipt,target.receipt))return bad("stale","committed receipt unavailable");
       return ok({session:this.doc,document:this.doc,revision:this.revision,facts:{scope:"kernel-committed",committed:this.read()}});
     }catch(e){return mapError(e);}
   }
-  async cancel(draft:Draft):Promise<Result<void>>{
+  async cancel(draft:FixtureDraft<I>):Promise<Result<void>>{
     const a=this.active;if(!a||a.draft.id!==draft.id)return ok(undefined);
+    if(!sameDraft(a.draft,draft))return bad("stale","fixture draft mismatch");
     try {
       const r=this.execute({type:"cancel_preview",lease:a.lease},this.revision);
       if(r.output.kind!=="preview_cancelled")throw Error("kernel cancel receipt mismatch");
@@ -175,19 +216,19 @@ export class KernelPilotHost implements HostPort {
     }
   }
   /** Simulated trusted UI event restricted to the fixture draft. */
-  confirmationEvent(draft:Draft):HostConfirmationEvent{
-    const a=this.active;if(!a||a.draft.id!==draft.id)throw Error("no active reviewed fixture draft");
+  confirmationEvent(draft:FixtureDraft<I>):HostConfirmationEvent{
+    const a=this.active;if(!a||!sameDraft(a.draft,draft)||!sameSnapshot(a.draft.binding,this.currentSnapshot()))throw Error("no active reviewed fixture draft");
     a.token="fixture-local-event-"+(++this.serial);
     return Object.freeze({token:a.token});
   }
-  async authorize(draft:Draft,event:HostConfirmationEvent):Promise<Result<Confirmation>>{
+  async authorize(draft:FixtureDraft<I>,event:HostConfirmationEvent):Promise<Result<Confirmation>>{
     const a=this.active;
     if(!a||!sameDraft(a.draft,draft)||!sameSnapshot(a.draft.binding,this.currentSnapshot()))return bad("stale","fixture draft invalidated");
     if(!a.token||event.token!==a.token)return bad("write_not_authorized","fixture confirmation event missing");
     if(!a.confirmation)a.confirmation=Object.freeze({requestId:"fixture-request-"+(++this.serial),draftId:draft.id});
     return ok(a.confirmation);
   }
-  async commit(draft:Draft,confirmation:Confirmation):Promise<CommitStatus>{
+  async commit(draft:FixtureDraft<I>,confirmation:Confirmation):Promise<CommitStatus>{
     this.commits++;
     const prior=this.ledger.get(confirmation.requestId);
     if(prior)return sameDraft(prior.draft,draft)&&confirmation.draftId===draft.id?prior.status:{kind:"rejected",code:"stale",message:"request content mismatch"};
@@ -203,6 +244,7 @@ export class KernelPilotHost implements HostPort {
       const change=this.edit({type:"commit_preview",lease:a.lease});
       const ups=list(change.upserted).map(string),removed=list(change.removed).map(string);
       const created=ups.filter(id=>!a.priorIds.has(id)),updated=ups.filter(id=>a.priorIds.has(id));
+      if(removed.length||!sameIds(created,a.created)||!sameIds(updated,a.draft.intent.operation==="move"?[a.source]:[]))throw Error("unexpected actual fixture commit receipt");
       for(const id of removed)this.ids.delete(id);
       for(const id of ups)this.ids.add(id);
       receipt={requestId:confirmation.requestId,session:this.doc,document:this.doc,baseRevision:base,revision:this.revision,

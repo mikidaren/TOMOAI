@@ -75,11 +75,13 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools[2]["name"], "tomoai_move");
+    assert_eq!(tools[2]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -124,4 +126,46 @@ fn real_goal_intake_cli_and_mcp_are_read_only() {
         serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["kind"], "intake");
     assert_eq!(result["goal"]["scope"]["destination"], "isolated_draft");
+}
+
+#[test]
+fn move_cli_original_and_no_host_write() {
+    let mut r = request();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../benchmarks/pilot/TOMO-AI-pilot.json")).unwrap();
+    let c4 = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "C4")
+        .unwrap();
+    r["input"] = c4["prompt"].clone();
+    r["capability"]["operations"] = json!(["move"]);
+    r["capability"]["maxNew"] = json!(0);
+    let (code, out) = invoke("move", r.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["plan"]["intent"]["operation"], "move");
+    assert_eq!(
+        out[0]["plan"]["intent"]["delta_mm"],
+        json!([600.0, 0.0, 0.0])
+    );
+    assert_eq!(out[0]["preview"]["newCount"], 0);
+    assert_eq!(out[0]["preview"]["updatedCount"], 1);
+    assert_eq!(out[0]["preview"]["displacementM"], json!([0.6, 0.0, 0.0]));
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_move","arguments":r.clone()}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    let result: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["preview"]["updatedCount"], 1);
+    r["capability"]["writeAuthorized"] = json!(false);
+    let (code, out) = invoke("move", r.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["plan"]["code"], "write_not_authorized");
+    assert!(out[0].get("preview").is_none());
 }

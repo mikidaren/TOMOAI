@@ -66,3 +66,5 @@ cargo run --locked -- mcp
 ```
 
 `tomoai_plan` 生成当前有明确参数的局部阵列提案；`tomoai_goal_intake` 识别更宽泛的建筑目标与待补证据。只有 TOMO3D 可执行真实工程写入。
+
+局部移动只读提案：`cargo run --locked -- move` 接受与 `plan` 相同的 JSON 请求形状（input、capability、snapshot）；要求宿主显式声明 move，输出预计零新增/一个更新，并非真实 CAD 回执。MCP 对应 `tomoai_move`。
