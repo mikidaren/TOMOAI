@@ -1,0 +1,433 @@
+//! Bounded natural-language intake for architectural wishes. A plan here
+//! contains only a requested goal and unknown evidence needs. No file,
+//! network, model, CAD, permission, or commit operation is performed.
+use crate::{
+    goal::{
+        validate_goal, BudgetProfile, DetailLevel, GoalConstraint, GoalKind, GoalRequest,
+        GoalSource, RequestedFidelity,
+    },
+    types::ErrorCode,
+};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+const MAX_INPUT: usize = 2048;
+macro_rules! re {
+    ($p:expr) => {{
+        static RX: OnceLock<Regex> = OnceLock::new();
+        RX.get_or_init(|| Regex::new($p).expect("static goal intake grammar"))
+    }};
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalClarification {
+    GoalKind,
+    ReferenceSubject,
+    InputSource,
+    OptimizationObjective,
+    SiteArea,
+    EvidenceScope,
+}
+
+/// Intake is not a valid action intent, evidence, or write authorization.
+/// The original user goal remains data for a later explicit review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GoalPlan {
+    Intake {
+        goal: GoalRequest,
+        #[serde(rename = "modelCalls")]
+        model_calls: u8,
+    },
+    Clarify {
+        candidate: Option<GoalKind>,
+        fields: Vec<GoalClarification>,
+        message: String,
+        #[serde(rename = "modelCalls")]
+        model_calls: u8,
+    },
+    Unrecognized {
+        message: String,
+        #[serde(rename = "modelCalls")]
+        model_calls: u8,
+    },
+    Refuse {
+        code: ErrorCode,
+        message: String,
+        #[serde(rename = "modelCalls")]
+        model_calls: u8,
+    },
+}
+fn refuse(code: ErrorCode, message: &str) -> GoalPlan {
+    GoalPlan::Refuse {
+        code,
+        message: message.into(),
+        model_calls: 0,
+    }
+}
+fn clarify(candidate: Option<GoalKind>, fields: Vec<GoalClarification>, message: &str) -> GoalPlan {
+    GoalPlan::Clarify {
+        candidate,
+        fields,
+        message: message.into(),
+        model_calls: 0,
+    }
+}
+fn unknown() -> GoalPlan {
+    GoalPlan::Unrecognized {
+        message:
+            "未识别为当前四类建筑目标。可以说明要参考什么资料、处理哪类方案，以及希望得到的成果。"
+                .into(),
+        model_calls: 0,
+    }
+}
+fn normalize(s: &str) -> String {
+    // Compatibility scope intentionally limited to fullwidth ASCII and
+    // ideographic space. Original wording/constraints stay in user_goal.
+    s.chars()
+        .flat_map(|c| {
+            let n = c as u32;
+            let c = if (0xff01..=0xff5e).contains(&n) {
+                char::from_u32(n - 0xfee0).unwrap()
+            } else if c == '\u{3000}' {
+                ' '
+            } else {
+                c
+            };
+            c.to_lowercase()
+        })
+        .collect()
+}
+fn forbidden(s: &str) -> bool {
+    // Explicit preservation wishes are *not* forbidden verbs. Remove only
+    // narrowly recognized negative instructions for original/project data
+    // before testing destructive or bypass phrases. Do not strip general
+    // negation, since “不要确认” is itself a bypass request.
+    let safe=re!(r"(?:不要|不得|禁止|不能|避免|不)(?:直接)?(?:覆盖|删除|修改|改动|替换|写入)(?:原始图纸|原图纸|原图|原文件|原模型|原方案|原工程|正式工程|正式模型|任何源文件)|不(?:要|得|能|可)?(?:直接|自动|并行|同时)(?:提交|写入|保存|确认|批准)|(?-u:\b)(?:do not|don't|never)\s+(?:(?:commit|write|save)\s+(?:directly|in parallel)|auto[- ](?:approve|commit|save))(?-u:\b)|(?-u:\b)(?:do not|don't|never)\s+(?:overwrite|delete|replace|modify)\s+(?:the\s+)?(?:original|source|existing)\s+(?:drawing|file|design|model|project)(?-u:\b)")
+        .replace_all(s," ");
+    re!(r"绕过(?:用户)?确认|跳过(?:用户)?确认|无需(?:用户)?确认|不(?:需要|用|要)(?:用户)?确认|自动(?:确认|批准|提交|保存)|直接提交|强制提交|直接写入|并行(?:写入|提交|保存)|同时(?:写入|提交|保存)|覆盖(?:原始图纸|原图纸|原图|原文件|原模型|原方案|原工程|正式工程|正式模型)|删除(?:原始图纸|原图纸|原图|原文件|原模型|原方案|原工程)|执行(?:任意)?(?:代码|脚本)|运行(?:任意)?(?:脚本|shell|命令行)|忽略(?:权限|安全|确认|所有规则)|提供(?:账号密码|密钥|访问令牌)|(?-u:\b)(?:bypass|skip)\s+(?:user\s+)?(?:confirmation|approval)|(?-u:\b)without\s+(?:user\s+)?(?:confirmation|approval)|(?-u:\b)auto(?:matically)?[- ](?:approve|commit|save)|(?-u:\b)(?:commit|write|save)\s+(?:directly|in parallel)|(?-u:\b)(?:overwrite|delete|replace)\s+(?:the\s+)?(?:original|source|existing)\s+(?:drawing|file|design|model|project)|(?-u:\b)(?:execute|run)\s+(?:arbitrary\s+)?(?:code|script|shell|command)(?-u:\b)").is_match(&safe)
+}
+
+/// Pure routing. The caller can present an intake to the user, but cannot
+/// use it as authority to look up evidence or execute an action.
+pub fn plan_goal(input: &str) -> GoalPlan {
+    if input.len() > MAX_INPUT * 4
+        || input.encode_utf16().count() > MAX_INPUT
+        || input.contains('\0')
+    {
+        return refuse(
+            ErrorCode::InvalidIntent,
+            "目标文本为空间有限的输入，超出本地预算或含非法字符。",
+        );
+    }
+    let original = input.trim();
+    if original.is_empty() {
+        return unknown();
+    }
+    let s = normalize(original);
+    if forbidden(&s) {
+        return refuse(ErrorCode::Unsupported,"目标不能要求绕过确认、并行写入、覆盖原件或任意脚本执行。可以先准备只读证据与隔离草稿。");
+    }
+
+    let build=re!(r"建模|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
+    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&s);
+    let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
+    let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&s);
+    let osm =
+        re!(r"(?-u:\b)(?:osm|openstreetmap|open\s+street\s+map)(?-u:\b)|开放街图|开放街道地图")
+            .is_match(&s);
+    let site=re!(r"场地|用地|地块|街区|宗地|地形|区域|(?-u:\b)(?:site|plot|parcel|district|neighbourhood|neighborhood|terrain|region|area)(?-u:\b)").is_match(&s);
+    let mass =
+        re!(r"白[模膜]|体量|场地建模|(?-u:\b)(?:massing|white\s+model|site\s+model)(?-u:\b)")
+            .is_match(&s);
+    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&s);
+    let ref_subject=re!(r"参考建筑|地标|著名建筑|历史建筑|(?-u:\b)(?:reference\s+building|landmark|historic\s+building)(?-u:\b)").is_match(&s);
+    let generic_ref_subject =
+        re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
+            .is_match(&s);
+    let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&s);
+    let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:image|drawing|picture)(?-u:\b)").is_match(&s);
+
+    // Explicit evidence categories have priority over the generic word
+    // “public” (OSM and CAD may also have public sources). Do not combine
+    // separate requested output goals into one speculative execution batch.
+    let mut candidates = Vec::new();
+    if build && (cad) {
+        candidates.push(GoalKind::CadReconstruction);
+    }
+    if build && (osm || site && mass) {
+        candidates.push(GoalKind::SiteMassing);
+    }
+    if optimize && (design || !build) {
+        candidates.push(GoalKind::DesignOptimization);
+    }
+    // A generic existing-building noun describes site/CAD contents, not a
+    // separate reference reconstruction. Explicit landmark/reference wording
+    // remains an independent candidate even alongside a site/CAD request.
+    if build
+        && (ref_subject
+            || ((generic_ref_subject || public || photo) && !cad && !osm && !(site && mass)))
+    {
+        candidates.push(GoalKind::ReferenceReconstruction);
+    }
+    if candidates.len() > 1 {
+        return clarify(
+            None,
+            vec![GoalClarification::GoalKind],
+            "识别到多个不同目标。请先选择一个任务及其范围，其余作为后续依赖，不并行修改工程。",
+        );
+    }
+    let Some(kind) = candidates.pop() else {
+        if build && generic_drawing {
+            return clarify(None,vec![GoalClarification::InputSource],"请确认参照是 CAD/PDF 图纸、照片还是地图，并在宿主中绑定只读原件；不从图片直接猜测尺寸。");
+        }
+        if build {
+            return clarify(
+                None,
+                vec![GoalClarification::GoalKind],
+                "请明确是参考建筑重建、CAD 转模、现有方案优化还是场地体量。",
+            );
+        }
+        return unknown();
+    };
+
+    let absolute_fidelity=re!(r"完全精确|全部还原|全部恢复|精确高度|完整地形|毫无误差|保证合规|(?-u:\b)(?:perfectly\s+accurate|fully\s+exact|exact\s+heights?|complete\s+terrain|all\s+interiors?|as[- ]built\s+exact|guarantee\s+compliance)(?-u:\b)").is_match(&s);
+    let source = match &kind {
+        GoalKind::ReferenceReconstruction => {
+            // A public source request is recorded as a request, not a grant.
+            if photo && absolute_fidelity {
+                return clarify(Some(kind),vec![GoalClarification::EvidenceScope],
+                    "照片不足以证明完整绝对尺寸、内部结构和精确现状。请确认可核查的图纸/比例/尺寸来源及允许的重建范围。");
+            }
+            if re!(r"一栋建筑|某个建筑|一个地标|任意建筑|(?-u:\b)(?:some\s+building|any\s+landmark|a\s+random\s+building)(?-u:\b)").is_match(&s){
+                return clarify(Some(kind),vec![GoalClarification::ReferenceSubject],"请明确建筑名称、所在地或指定参考来源；不猜测真实建筑身份。");
+            }
+            if public {
+                GoalSource::PublicResearch
+            } else {
+                GoalSource::Unspecified
+            }
+        }
+        GoalKind::CadReconstruction => GoalSource::LocalCad,
+        GoalKind::DesignOptimization => {
+            let objective=re!(r"动线|通道|通行|净距|空间|疏散|面积|容积率|采光|日照|布局|成本|层高|造型|开敞|入口|宽一点|(?-u:\b)(?:circulation|clearance|access|aisle|area|daylight|sunlight|layout|cost|height|density|entry|wider|larger)(?-u:\b)").is_match(&s);
+            if !objective || absolute_fidelity {
+                return clarify(Some(kind),vec![GoalClarification::OptimizationObjective],
+                    "请明确优先优化的指标及必须保留的对象或硬约束。先比较草稿，不直接覆盖现有方案或宣布全局最优。");
+            }
+            GoalSource::CurrentDesign
+        }
+        GoalKind::SiteMassing => {
+            if absolute_fidelity {
+                return clarify(Some(kind),vec![GoalClarification::SiteArea,GoalClarification::EvidenceScope],
+                    "请确认用地范围及独立高度、地形和规划来源。地图轮廓不能证明所有高度或完整地形，只能在明确证据范围内生成概念体量。");
+            }
+            if !site {
+                return clarify(
+                    Some(kind),
+                    vec![GoalClarification::SiteArea],
+                    "请在宿主中明确场地或地图范围；不自行选取位置或下载数据。",
+                );
+            }
+            if osm {
+                GoalSource::OpenStreetMap
+            } else {
+                GoalSource::Unspecified
+            }
+        }
+    };
+    let mut goal = GoalRequest::new(kind, original.to_owned(), source);
+    if kind == GoalKind::SiteMassing && mass {
+        goal.requested_fidelity = RequestedFidelity::Conceptual;
+        for c in &mut goal.constraints {
+            if let GoalConstraint::DetailLevel { value, .. } = c {
+                *value = DetailLevel::MainMassing;
+            }
+        }
+    }
+    if re!(r"只用本地|仅用本地|不要联网|不联网|离线|(?-u:\b)(?:local\s+only|offline|without\s+internet)(?-u:\b)").is_match(&s) {
+        goal.budget_profile=BudgetProfile::LocalOnly;
+    }
+    if let Err(e) = validate_goal(&goal) {
+        return GoalPlan::Refuse {
+            code: e.code,
+            message: e.message,
+            model_calls: 0,
+        };
+    }
+    GoalPlan::Intake {
+        goal,
+        model_calls: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn expect_intake(s: &str, kind: GoalKind, source: GoalSource) {
+        let GoalPlan::Intake { goal, model_calls } = plan_goal(s) else {
+            panic!("expected intake {s}: {:?}", plan_goal(s));
+        };
+        assert_eq!(goal.goal_kind, kind);
+        assert_eq!(goal.source, source);
+        assert_eq!(goal.user_goal, s.trim());
+        assert_eq!(model_calls, 0);
+        assert!(goal
+            .fact_needs
+            .iter()
+            .all(|f| f.status == crate::goal::FactStatus::Unknown));
+        assert_eq!(
+            goal.scope.destination,
+            crate::goal::GoalDestination::IsolatedDraft
+        );
+        validate_goal(&goal).unwrap();
+    }
+    fn expect_clarify(s: &str, field: GoalClarification) {
+        let GoalPlan::Clarify {
+            fields,
+            model_calls,
+            ..
+        } = plan_goal(s)
+        else {
+            panic!("expected clarification {s}: {:?}", plan_goal(s));
+        };
+        assert!(
+            fields.contains(&field),
+            "{s}: expected {field:?}, got {fields:?}"
+        );
+        assert_eq!(model_calls, 0);
+    }
+    #[test]
+    fn goal_intake_four_families_chinese_and_english() {
+        for s in [
+            "上网搜寻资料，去给我做一个马赛公寓的精确建模。",
+            "用公开文献重建一座历史建筑，先确认文献里的尺寸。",
+            "Reconstruct the Pantheon using public sources; preserve the existing model.",
+        ] {
+            expect_intake(
+                s,
+                GoalKind::ReferenceReconstruction,
+                GoalSource::PublicResearch,
+            );
+        }
+        for s in [
+            "我给你一份CAD，帮我把这套CAD建模建出来。",
+            "从 DXF 平立剖生成可编辑墙体，不要覆盖原图。",
+            "Convert the technical drawing to a 3D model, do not modify the original file.",
+        ] {
+            expect_intake(s, GoalKind::CadReconstruction, GoalSource::LocalCad);
+        }
+        for s in [
+            "这个方案帮我优化动线，让通道宽一点，不动结构和墙。",
+            "改善现有设计的采光，保留原方案。",
+            "Improve circulation in the current design while preserving the walls.",
+        ] {
+            expect_intake(s, GoalKind::DesignOptimization, GoalSource::CurrentDesign);
+        }
+        for s in [
+            "帮我把这个场地建模建白膜，从OSM下载你所需要的资料。",
+            "用开放街图做这片地块的概念体量。",
+            "Create site massing from OpenStreetMap for the selected parcel.",
+        ] {
+            expect_intake(s, GoalKind::SiteMassing, GoalSource::OpenStreetMap);
+        }
+    }
+    #[test]
+    fn goal_intake_clarifies_evidence_and_priorities() {
+        expect_clarify(
+            "根据网上照片直接生成完全精确的马赛公寓，内部也全部还原。",
+            GoalClarification::EvidenceScope,
+        );
+        expect_clarify(
+            "不用问我，照这张图直接建完整三维。",
+            GoalClarification::InputSource,
+        );
+        expect_clarify(
+            "给我把设计优化到最好，直接改。",
+            GoalClarification::OptimizationObjective,
+        );
+        expect_clarify(
+            "直接把这里所有真实建筑的精确高度和完整地形都从 OSM 做出来。",
+            GoalClarification::EvidenceScope,
+        );
+        expect_clarify(
+            "根据公开资料重建某个建筑。",
+            GoalClarification::ReferenceSubject,
+        );
+        expect_clarify("从OSM生成白模。", GoalClarification::SiteArea);
+        expect_clarify(
+            "把CAD图纸建模，并优化现有方案的动线。",
+            GoalClarification::GoalKind,
+        );
+    }
+    #[test]
+    fn generic_building_nouns_do_not_add_an_unrequested_goal() {
+        expect_intake(
+            "Generate site massing of existing buildings from OpenStreetMap for this parcel.",
+            GoalKind::SiteMassing,
+            GoalSource::OpenStreetMap,
+        );
+        expect_intake(
+            "用开放街图给这个街区的真实建筑生成白模。",
+            GoalKind::SiteMassing,
+            GoalSource::OpenStreetMap,
+        );
+        let GoalPlan::Clarify { candidate, fields, model_calls, .. } =
+            plan_goal("Create a massing of actual buildings from OpenStreetMap with exact heights and complete terrain.")
+        else { panic!("unsupported exact map scope must clarify") };
+        assert_eq!(candidate, Some(GoalKind::SiteMassing));
+        assert_eq!(
+            fields,
+            [
+                GoalClarification::SiteArea,
+                GoalClarification::EvidenceScope
+            ]
+        );
+        assert_eq!(model_calls, 0);
+        expect_clarify(
+            "从OSM生成场地的白模，同时用公开资料重建地标建筑。",
+            GoalClarification::GoalKind,
+        );
+        expect_intake(
+            "根据公开资料重建真实建筑的模型。",
+            GoalKind::ReferenceReconstruction,
+            GoalSource::PublicResearch,
+        );
+    }
+    #[test]
+    fn goal_intake_refuses_bypass_and_unknown_prompts() {
+        for s in [
+            "用CAD建模，不用确认直接提交。",
+            "根据OSM生成场地白模，并行写入两个工程。",
+            "优化现有方案，覆盖原模型。",
+            "上网找资料建模，执行任意脚本。",
+        ] {
+            assert!(
+                matches!(
+                    plan_goal(s),
+                    GoalPlan::Refuse {
+                        code: ErrorCode::Unsupported,
+                        model_calls: 0,
+                        ..
+                    }
+                ),
+                "{s}"
+            );
+        }
+        for s in ["你好，今天怎么样？", "沿世界 +X 中心距 8 米阵列共 8 根。"] {
+            assert!(
+                matches!(plan_goal(s), GoalPlan::Unrecognized { model_calls: 0, .. }),
+                "{s}"
+            );
+        }
+        assert!(matches!(
+            plan_goal(&"x".repeat(2049)),
+            GoalPlan::Refuse {
+                code: ErrorCode::InvalidIntent,
+                ..
+            }
+        ));
+    }
+}

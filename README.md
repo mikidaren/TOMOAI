@@ -57,3 +57,12 @@
 ## 开发入口
 
 TOMOAI 默认采用 Rust，与 TOMO3D 深度协作。运行 `cargo test --locked`；Rust CLI 先提供只读规划提案，不能直接改模。Node/TypeScript 源码及测试是历史 M0 对照和真实 WASM 回读夹具，不是另一个生产核心。见 [当前状态](docs/STATUS.md)。
+
+本地只读愿望入口（不联网、不建模、不执行写入）：
+
+```sh
+printf '%s\n' '{"input":"请从OSM获取场地资料并生成白模"}' | cargo run --locked -- goal
+cargo run --locked -- mcp
+```
+
+`tomoai_plan` 生成当前有明确参数的局部阵列提案；`tomoai_goal_intake` 识别更宽泛的建筑目标与待补证据。只有 TOMO3D 可执行真实工程写入。

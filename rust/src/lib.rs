@@ -1,9 +1,14 @@
 //! TOMOAI Rust core; TOMO3D remains the sole geometry authority.
 pub mod contracts;
 pub mod feedback;
+pub mod goal;
+pub mod goal_planner;
 pub mod host;
+#[cfg(feature = "kernel-fixture")]
+pub mod kernel_bridge;
 pub mod mcp;
 pub mod planner;
 pub mod request;
 pub mod semantics;
+pub mod site_evidence;
 pub mod types;

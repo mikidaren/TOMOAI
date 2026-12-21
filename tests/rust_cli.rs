@@ -75,9 +75,11 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
+    assert_eq!(tools.len(), 2);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools[1]["name"], "tomoai_goal_intake");
+    assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -97,4 +99,29 @@ fn mcp_bounded_framing() {
     );
     assert_eq!(code, 0);
     assert_eq!(out[0]["error"]["code"], -32700);
+}
+
+#[test]
+fn real_goal_intake_cli_and_mcp_are_read_only() {
+    let prompt = json!({"input":"请从OSM获取场地资料并生成白模"});
+    let (code, out) = invoke("goal", prompt.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["kind"], "intake");
+    assert_eq!(out[0]["modelCalls"], 0);
+    assert_eq!(out[0]["goal"]["scope"]["destination"], "isolated_draft");
+    let (code, out) = invoke("goal", br#"{"input":"x","writeAuthorized":true}"#);
+    assert_eq!(code, 2);
+    assert_eq!(out[0]["kind"], "refuse");
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_goal_intake","arguments":prompt}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    let result: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["kind"], "intake");
+    assert_eq!(result["goal"]["scope"]["destination"], "isolated_draft");
 }
