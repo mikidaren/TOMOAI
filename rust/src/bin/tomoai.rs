@@ -82,6 +82,10 @@ fn main() {
 
         // Raw source bytes only: no implicit file, path, URL or geometry access.
         Some("osm-inventory") => raw_mode(2 * 1024 * 1024, inventory_osm),
+        Some("cad-reference") => raw_mode(
+            tomoai_core::cad_reference_request::MAX_CAD_REFERENCE_REQUEST_BYTES,
+            tomoai_core::cad_reference_request::run_cad_reference_request,
+        ),
         Some("cad-diagnostic") => raw_mode(32 * 1024 * 1024, |b| assess_cad_diagnostic(b, None)),
         Some("source-receipt") => raw_mode(MAX_INPUT_BYTES, |b| {
             let s = std::str::from_utf8(b)
