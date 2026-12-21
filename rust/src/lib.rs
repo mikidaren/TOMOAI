@@ -13,6 +13,7 @@ pub mod semantics;
 pub mod site_evidence;
 pub mod types;
 
+pub mod delivery_status;
 pub mod goal_workflow;
 pub mod move_contract;
 pub mod move_planner;
@@ -23,3 +24,5 @@ pub mod opening_planner;
 pub mod recovery_journal;
 pub mod reference_batch;
 pub mod reference_evidence;
+pub mod site_profile;
+pub mod site_profile_batch;

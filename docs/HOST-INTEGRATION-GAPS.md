@@ -67,3 +67,16 @@ TOMOAI 本地 metadata journal 只提供预先记录、启动冻结、原请求�
 人工覆盖与参数关系须由真实宿主保存 source-to-derived IDs、被保护对象、人工改动
 关系和版本。冷重开旧草稿全部失效；重新计算需要重新绑定、独立验收和真人确认。
 未观察实际存储的参数关系或覆盖语义，不能称已经支持；只证明真实 geometry history。
+
+## 实际 35 点 OSM 概念棱柱 STEP 阻塞
+
+真实 Rust→native 已生成 70V/105E/37F 闭体、原35边及 rails 全部保留，
+AP214/AP242 两次实际导出明确拒绝凸支持面证书。独立原生档案精确有理
+拓扑检查发现27侧面、408个严格凸性反例；另原归一化侧面法向有70处
+微小非零 dyadic incidence 残差。不可简单放宽凸性或误差。
+建议宿主保留已验证凸证书，另增狭义非凸 translated line prism 证书：
+实际两平行 cap/所有 side rails 一一对应、共同精确位移、完整源环与
+线 master 所属 coedge/owner/pcurve 关系、非自交和方向、原 chart 可证误差；
+写读端判据一致、完整冷回读所有 topology bits；用已有
+[真实原生 checkpoint 与失败收据](../benchmarks/results/marseille-osm-prism/README.md)
+作为外部 35 点实体验收输入。未认证则仍拒绝，禁止简化、填洞或外接矩形代替。

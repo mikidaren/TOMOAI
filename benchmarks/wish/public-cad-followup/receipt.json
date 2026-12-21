@@ -1,0 +1,94 @@
+{
+  "schema": "tomoai.public-cad-followup/1",
+  "scope": "author-authored public demo DXF original-file diagnostic and genuine public building IFC original-file refusal; no CAD/IFC to 3D success",
+  "source": {
+    "publisher": "exav project",
+    "licence": "CC0-1.0",
+    "sourceUrl": "https://www.exav.org/viewer/examples/",
+    "downloadUrl": "https://raw.githubusercontent.com/sylvinus/exav/main/crates/exav-viewer/demo/examples/files/cad/house-plan.dxf",
+    "authorNotice": "https://github.com/sylvinus/exav/blob/main/crates/exav-viewer/demo/examples/NOTICE.md",
+    "authorBlobSha1": "6cdcec39da17e2765454094fd839ec4c78921a74",
+    "sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+    "bytes": 86949,
+    "retrievedUtcDate": "2026-12-21",
+    "unchanged": true
+  },
+  "cli": {
+    "sha256": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+    "commitBinding": null,
+    "beforeAfterSame": true
+  },
+  "independent": {
+    "ezdxfVersion": "1.4.5",
+    "auditErrors": 0,
+    "auditFixes": 0,
+    "modelspaceRecords": 168,
+    "matchedRootEntityHandleType": 168,
+    "matchedAttachedAttribHandles": 15,
+    "matchedSeqendHandles": 15,
+    "paperSpaceEntitiesNotInRootRecords": 10,
+    "uniqueCurveOrdinalSegmentPairs": 442,
+    "allSourceSegmentCountsReconciled": true
+  },
+  "strictInspect": {
+    "exit": 0,
+    "stdoutBytes": 266405,
+    "stdoutSha256": "94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239",
+    "stderrBytes": 0,
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "complete": false,
+    "sourceRecords": 278,
+    "rootRecords": 198,
+    "nestedRecords": 80,
+    "dispositions": {
+      "accepted": 195,
+      "omitted": 67,
+      "expanded": 16
+    },
+    "curveKinds": {
+      "line": 438,
+      "ellipse": 1,
+      "circle": 3
+    },
+    "omittedKinds": {
+      "INSERT": 15,
+      "ATTRIB": 15,
+      "SEQEND": 15,
+      "LEADER": 1,
+      "TEXT": 4,
+      "MTEXT": 6,
+      "DIMENSION": 10,
+      "SOLID": 1
+    },
+    "rootOmittedCount": 65,
+    "nestedOmittedCount": 2,
+    "resolvedUnits": "Millimeters",
+    "metresPerSourceUnit": 0.001
+  },
+  "strictImport": {
+    "exit": 1,
+    "stdoutBytes": 0,
+    "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderrBytes": 93,
+    "stderrSha256": "e7c908e9e179688a211d3f3158a4e81a0e1530c760b2c1b4d37f2cdd7164448d",
+    "error": "strict exact DXF profile omitted 67 reachable source records",
+    "nativeCheckpointExists": false
+  },
+  "finlandIfc": {
+    "source": "https://zenodo.org/records/6685810/files/BIM4EEB_DEMONSTRATION_BLDG_FIN.ifc?download=1",
+    "sourceSha256": "dc58869b12b33b322dbd14a22559aa6b54614baa516288a4c10e60f50bfbc6ab",
+    "sourceBytes": 1962091,
+    "sourceHeaderSchema": "IFC2X3",
+    "licence": "CC-BY-4.0",
+    "exit": 1,
+    "stdoutBytes": 0,
+    "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderrBytes": 66,
+    "stderrSha256": "f6f06c9e5194a35a31adcac8d2903b2536bc8edb121866c3e5bc4b5662108602",
+    "firstError": "exact input exceeds 1048576 bytes",
+    "schemaReached": false,
+    "nativeBundleExists": false,
+    "beforeAfterSame": true
+  },
+  "native3DModel": false
+}

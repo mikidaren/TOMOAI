@@ -1,0 +1,384 @@
+{
+  "scope": "independent original-file parse/audit; source not modified or saved",
+  "ezdxf_version": "1.4.5",
+  "source_sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+  "bytes": 86949,
+  "dxfversion": "AC1032",
+  "source_insunits": 4,
+  "audit_errors": 0,
+  "audit_fixes_in_memory": 0,
+  "modelspace_count": 168,
+  "entity_types": {
+    "HATCH": 29,
+    "LWPOLYLINE": 31,
+    "LINE": 57,
+    "INSERT": 31,
+    "LEADER": 1,
+    "TEXT": 3,
+    "MTEXT": 6,
+    "DIMENSION": 10
+  },
+  "layers": {
+    "A-SLAB": 1,
+    "A-WALL": 65,
+    "A-WALL-PAT": 28,
+    "A-DOOR": 7,
+    "A-WIND": 8,
+    "A-FURN": 4,
+    "A-FIXT": 3,
+    "A-STAIR": 16,
+    "A-GRID": 15,
+    "A-AREA": 6,
+    "A-DIMS": 10,
+    "A-ANNO": 5
+  },
+  "layer_states": [
+    {
+      "name": "0",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "Defpoints",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-WALL",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-WALL-PAT",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-DOOR",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-WIND",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-FURN",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-FIXT",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-GRID",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-ANNO",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-DIMS",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-AREA",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-FLOR",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-SLAB",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-STAIR",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-SHEET",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    },
+    {
+      "name": "A-VPORT",
+      "off": false,
+      "frozen": false,
+      "locked": false
+    }
+  ],
+  "invisible_modelspace_entities": [],
+  "paperspace": [
+    {
+      "name": "Layout1",
+      "count": 0,
+      "types": {}
+    },
+    {
+      "name": "A3 Plan",
+      "count": 10,
+      "types": {
+        "VIEWPORT": 2,
+        "LWPOLYLINE": 3,
+        "LINE": 2,
+        "TEXT": 3
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "name": "*Model_Space",
+      "count": 168,
+      "types": {
+        "HATCH": 29,
+        "LWPOLYLINE": 31,
+        "LINE": 57,
+        "INSERT": 31,
+        "LEADER": 1,
+        "TEXT": 3,
+        "MTEXT": 6,
+        "DIMENSION": 10
+      }
+    },
+    {
+      "name": "*Paper_Space",
+      "count": 0,
+      "types": {}
+    },
+    {
+      "name": "DOOR",
+      "count": 4,
+      "types": {
+        "LINE": 1,
+        "ARC": 1,
+        "LWPOLYLINE": 1,
+        "ATTDEF": 1
+      }
+    },
+    {
+      "name": "WINDOW",
+      "count": 6,
+      "types": {
+        "LINE": 6
+      }
+    },
+    {
+      "name": "BED",
+      "count": 4,
+      "types": {
+        "LWPOLYLINE": 3,
+        "LINE": 1
+      }
+    },
+    {
+      "name": "TABLE",
+      "count": 9,
+      "types": {
+        "LWPOLYLINE": 9
+      }
+    },
+    {
+      "name": "SOFA",
+      "count": 5,
+      "types": {
+        "LWPOLYLINE": 5
+      }
+    },
+    {
+      "name": "WC",
+      "count": 2,
+      "types": {
+        "LWPOLYLINE": 1,
+        "ELLIPSE": 1
+      }
+    },
+    {
+      "name": "SINK",
+      "count": 3,
+      "types": {
+        "LWPOLYLINE": 1,
+        "CIRCLE": 2
+      }
+    },
+    {
+      "name": "BATH",
+      "count": 2,
+      "types": {
+        "LWPOLYLINE": 2
+      }
+    },
+    {
+      "name": "AXIS",
+      "count": 2,
+      "types": {
+        "CIRCLE": 1,
+        "ATTDEF": 1
+      }
+    },
+    {
+      "name": "NORTH",
+      "count": 3,
+      "types": {
+        "CIRCLE": 1,
+        "SOLID": 1,
+        "TEXT": 1
+      }
+    },
+    {
+      "name": "LEVEL",
+      "count": 3,
+      "types": {
+        "LWPOLYLINE": 1,
+        "LINE": 1,
+        "ATTDEF": 1
+      }
+    },
+    {
+      "name": "*D1",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "_CLOSEDFILLED",
+      "count": 1,
+      "types": {
+        "SOLID": 1
+      }
+    },
+    {
+      "name": "*D2",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D3",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D4",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D5",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D6",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D7",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D8",
+      "count": 9,
+      "types": {
+        "LINE": 3,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "POINT": 3
+      }
+    },
+    {
+      "name": "*D9",
+      "count": 13,
+      "types": {
+        "LINE": 2,
+        "INSERT": 2,
+        "MTEXT": 1,
+        "ARC": 3,
+        "POINT": 5
+      }
+    },
+    {
+      "name": "*D10",
+      "count": 6,
+      "types": {
+        "INSERT": 1,
+        "LINE": 2,
+        "MTEXT": 1,
+        "POINT": 2
+      }
+    },
+    {
+      "name": "*Paper_Space0",
+      "count": 10,
+      "types": {
+        "VIEWPORT": 2,
+        "LWPOLYLINE": 3,
+        "LINE": 2,
+        "TEXT": 3
+      }
+    }
+  ]
+}
