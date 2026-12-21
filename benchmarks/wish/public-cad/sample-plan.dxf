@@ -1,0 +1,1526 @@
+  0
+SECTION
+  2
+HEADER
+  9
+$ACADVER
+  1
+AC1015
+  9
+$INSUNITS
+ 70
+4
+  9
+$MEASUREMENT
+ 70
+1
+  9
+$LTSCALE
+ 40
+20
+  9
+$DIMSCALE
+ 40
+50
+  9
+$DIMTXT
+ 40
+2.5
+  9
+$DIMASZ
+ 40
+2.5
+  9
+$DIMDEC
+ 70
+0
+  9
+$HANDSEED
+  5
+FFFF
+  0
+ENDSEC
+  0
+SECTION
+  2
+TABLES
+  0
+TABLE
+  2
+LTYPE
+ 70
+2
+  0
+LTYPE
+  2
+CONTINUOUS
+ 70
+0
+  3
+Solid line
+ 72
+65
+ 73
+0
+ 40
+0
+  0
+LTYPE
+  2
+CENTER
+ 70
+0
+  3
+Center ____ _ ____ _
+ 72
+65
+ 73
+4
+ 40
+50.8
+ 49
+31.75
+ 49
+-6.35
+ 49
+6.35
+ 49
+-6.35
+  0
+ENDTAB
+  0
+TABLE
+  2
+LAYER
+ 70
+9
+  0
+LAYER
+  2
+0
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+WALLS
+ 70
+0
+ 62
+7
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+DOORS
+ 70
+0
+ 62
+3
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+WINDOWS
+ 70
+0
+ 62
+4
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+FURNITURE
+ 70
+0
+ 62
+8
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+TEXT
+ 70
+0
+ 62
+2
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+DIMENSIONS
+ 70
+0
+ 62
+1
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+HATCH
+ 70
+0
+ 62
+9
+  6
+CONTINUOUS
+  0
+LAYER
+  2
+AXES
+ 70
+0
+ 62
+1
+  6
+CENTER
+  0
+ENDTAB
+  0
+ENDSEC
+  0
+SECTION
+  2
+BLOCKS
+  0
+BLOCK
+  8
+0
+  2
+TABLE4
+ 70
+0
+ 10
+0
+ 20
+0
+ 30
+0
+  3
+TABLE4
+  0
+LWPOLYLINE
+  8
+0
+ 90
+4
+ 70
+1
+ 10
+-600
+ 20
+-400
+ 10
+600
+ 20
+-400
+ 10
+600
+ 20
+400
+ 10
+-600
+ 20
+400
+  0
+CIRCLE
+  8
+0
+ 10
+-300
+ 20
+-650
+ 30
+0
+ 40
+200
+  0
+CIRCLE
+  8
+0
+ 10
+300
+ 20
+-650
+ 30
+0
+ 40
+200
+  0
+CIRCLE
+  8
+0
+ 10
+-300
+ 20
+650
+ 30
+0
+ 40
+200
+  0
+CIRCLE
+  8
+0
+ 10
+300
+ 20
+650
+ 30
+0
+ 40
+200
+  0
+ENDBLK
+  8
+0
+  0
+BLOCK
+  8
+0
+  2
+BED
+ 70
+0
+ 10
+0
+ 20
+0
+ 30
+0
+  3
+BED
+  0
+LWPOLYLINE
+  8
+0
+ 90
+4
+ 70
+1
+ 10
+0
+ 20
+0
+ 10
+1600
+ 20
+0
+ 10
+1600
+ 20
+2000
+ 10
+0
+ 20
+2000
+  0
+LWPOLYLINE
+  8
+0
+ 90
+4
+ 70
+1
+ 10
+100
+ 20
+1550
+ 10
+750
+ 20
+1550
+ 10
+750
+ 20
+1900
+ 10
+100
+ 20
+1900
+  0
+LWPOLYLINE
+  8
+0
+ 90
+4
+ 70
+1
+ 10
+850
+ 20
+1550
+ 10
+1500
+ 20
+1550
+ 10
+1500
+ 20
+1900
+ 10
+850
+ 20
+1900
+  0
+ENDBLK
+  8
+0
+  0
+ENDSEC
+  0
+SECTION
+  2
+ENTITIES
+  0
+LWPOLYLINE
+  5
+100
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+0
+ 20
+0
+ 10
+10000
+ 20
+0
+ 10
+10000
+ 20
+7000
+ 10
+0
+ 20
+7000
+  0
+LWPOLYLINE
+  5
+101
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+300
+ 20
+300
+ 10
+9700
+ 20
+300
+ 10
+9700
+ 20
+6700
+ 10
+300
+ 20
+6700
+  0
+LWPOLYLINE
+  5
+102
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+6000
+ 20
+300
+ 10
+6125
+ 20
+300
+ 10
+6125
+ 20
+2900
+ 10
+6000
+ 20
+2900
+  0
+LWPOLYLINE
+  5
+103
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+6000
+ 20
+3800
+ 10
+6125
+ 20
+3800
+ 10
+6125
+ 20
+6700
+ 10
+6000
+ 20
+6700
+  0
+LWPOLYLINE
+  5
+104
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+6125
+ 20
+3000
+ 10
+9700
+ 20
+3000
+ 10
+9700
+ 20
+3125
+ 10
+6125
+ 20
+3125
+  0
+LINE
+  5
+105
+330
+1F
+100
+AcDbEntity
+  8
+DOORS
+100
+AcDbLine
+ 10
+6062
+ 20
+2900
+ 30
+0
+ 11
+6062
+ 21
+3800
+ 31
+0
+  0
+ARC
+  5
+106
+330
+1F
+100
+AcDbEntity
+  8
+DOORS
+100
+AcDbCircle
+ 10
+6062
+ 20
+2900
+ 30
+0
+ 40
+900
+100
+AcDbArc
+ 50
+0
+ 51
+90
+  0
+LINE
+  5
+107
+330
+1F
+100
+AcDbEntity
+  8
+DOORS
+100
+AcDbLine
+ 10
+3000
+ 20
+0
+ 30
+0
+ 11
+3000
+ 21
+300
+ 31
+0
+  0
+ARC
+  5
+108
+330
+1F
+100
+AcDbEntity
+  8
+DOORS
+100
+AcDbCircle
+ 10
+3900
+ 20
+300
+ 30
+0
+ 40
+900
+100
+AcDbArc
+ 50
+90
+ 51
+180
+  0
+LINE
+  5
+109
+330
+1F
+100
+AcDbEntity
+  8
+DOORS
+100
+AcDbLine
+ 10
+3900
+ 20
+300
+ 30
+0
+ 11
+3900
+ 21
+1200
+ 31
+0
+  0
+LWPOLYLINE
+  5
+10A
+330
+1F
+100
+AcDbEntity
+  8
+WINDOWS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+1200
+ 20
+6700
+ 10
+2700
+ 20
+6700
+ 10
+2700
+ 20
+7000
+ 10
+1200
+ 20
+7000
+  0
+LINE
+  5
+10B
+330
+1F
+100
+AcDbEntity
+  8
+WINDOWS
+100
+AcDbLine
+ 10
+1200
+ 20
+6850
+ 30
+0
+ 11
+2700
+ 21
+6850
+ 31
+0
+  0
+LWPOLYLINE
+  5
+10C
+330
+1F
+100
+AcDbEntity
+  8
+WINDOWS
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+7000
+ 20
+6700
+ 10
+9000
+ 20
+6700
+ 10
+9000
+ 20
+7000
+ 10
+7000
+ 20
+7000
+  0
+LINE
+  5
+10D
+330
+1F
+100
+AcDbEntity
+  8
+WINDOWS
+100
+AcDbLine
+ 10
+7000
+ 20
+6850
+ 30
+0
+ 11
+9000
+ 21
+6850
+ 31
+0
+  0
+HATCH
+  5
+10E
+330
+1F
+100
+AcDbEntity
+  8
+HATCH
+100
+AcDbHatch
+ 10
+0
+ 20
+0
+ 30
+0
+210
+0
+220
+0
+230
+1
+  2
+ANSI31
+ 70
+0
+ 71
+0
+ 91
+1
+ 92
+3
+ 72
+0
+ 73
+1
+ 93
+4
+ 10
+6125
+ 20
+300
+ 10
+9700
+ 20
+300
+ 10
+9700
+ 20
+3000
+ 10
+6125
+ 20
+3000
+ 97
+0
+ 75
+0
+ 76
+1
+ 52
+0
+ 41
+30
+ 77
+0
+ 78
+1
+ 53
+45
+ 43
+0
+ 44
+0
+ 45
+-67.35
+ 46
+67.35
+ 79
+0
+ 98
+0
+  0
+HATCH
+  5
+10F
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbHatch
+ 10
+0
+ 20
+0
+ 30
+0
+210
+0
+220
+0
+230
+1
+  2
+SOLID
+ 70
+1
+ 71
+0
+ 91
+1
+ 92
+1
+ 93
+1
+ 72
+2
+ 10
+3000
+ 20
+3500
+ 40
+200
+ 50
+0
+ 51
+360
+ 73
+1
+ 97
+0
+ 75
+0
+ 76
+1
+ 98
+0
+  0
+CIRCLE
+  5
+110
+330
+1F
+100
+AcDbEntity
+  8
+WALLS
+100
+AcDbCircle
+ 10
+3000
+ 20
+3500
+ 30
+0
+ 40
+200
+  0
+INSERT
+  5
+111
+330
+1F
+100
+AcDbEntity
+  8
+FURNITURE
+100
+AcDbBlockReference
+  2
+TABLE4
+ 10
+2800
+ 20
+4800
+ 30
+0
+  0
+INSERT
+  5
+112
+330
+1F
+100
+AcDbEntity
+  8
+FURNITURE
+100
+AcDbBlockReference
+  2
+BED
+ 10
+7200
+ 20
+4300
+ 30
+0
+  0
+LWPOLYLINE
+  5
+113
+330
+1F
+100
+AcDbEntity
+  8
+FURNITURE
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+6500
+ 20
+600
+ 10
+7300
+ 20
+600
+ 10
+7300
+ 20
+2300
+ 10
+6500
+ 20
+2300
+  0
+ELLIPSE
+  5
+114
+330
+1F
+100
+AcDbEntity
+  8
+FURNITURE
+100
+AcDbEllipse
+ 10
+8900
+ 20
+1000
+ 30
+0
+ 11
+0
+ 21
+350
+ 31
+0
+ 40
+0.75
+ 41
+0
+ 42
+6.283185307179586
+  0
+LWPOLYLINE
+  5
+115
+330
+1F
+100
+AcDbEntity
+  8
+FURNITURE
+100
+AcDbPolyline
+ 90
+7
+ 70
+1
+ 10
+300
+ 20
+300
+ 10
+2400
+ 20
+300
+ 10
+2400
+ 20
+900
+ 42
+0.41421356
+ 10
+1800
+ 20
+900
+ 10
+900
+ 20
+900
+ 10
+900
+ 20
+2400
+ 10
+300
+ 20
+2400
+  0
+LINE
+  5
+116
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbLine
+ 10
+-1000
+ 20
+3500
+ 30
+0
+ 11
+11000
+ 21
+3500
+ 31
+0
+  0
+LINE
+  5
+117
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbLine
+ 10
+3000
+ 20
+-1000
+ 30
+0
+ 11
+3000
+ 21
+8000
+ 31
+0
+  0
+CIRCLE
+  5
+118
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbCircle
+ 10
+-1300
+ 20
+3500
+ 30
+0
+ 40
+300
+  0
+TEXT
+  5
+119
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbText
+ 10
+-1300
+ 20
+3500
+ 30
+0
+ 40
+250
+  1
+B
+ 72
+1
+ 11
+-1300
+ 21
+3500
+ 31
+0
+100
+AcDbText
+ 73
+2
+  0
+CIRCLE
+  5
+11A
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbCircle
+ 10
+3000
+ 20
+8300
+ 30
+0
+ 40
+300
+  0
+TEXT
+  5
+11B
+330
+1F
+100
+AcDbEntity
+  8
+AXES
+100
+AcDbText
+ 10
+3000
+ 20
+8300
+ 30
+0
+ 40
+250
+  1
+2
+ 72
+1
+ 11
+3000
+ 21
+8300
+ 31
+0
+100
+AcDbText
+ 73
+2
+  0
+MTEXT
+  5
+11C
+330
+1F
+100
+AcDbEntity
+  8
+TEXT
+100
+AcDbMText
+ 10
+3150
+ 20
+2000
+ 30
+0
+ 40
+250
+ 41
+0
+ 71
+5
+ 72
+1
+  1
+OBÝVACÍ POKOJ\PLiving room\P34,8 m²
+  0
+MTEXT
+  5
+11D
+330
+1F
+100
+AcDbEntity
+  8
+TEXT
+100
+AcDbMText
+ 10
+7900
+ 20
+1650
+ 30
+0
+ 40
+200
+ 41
+0
+ 71
+5
+ 72
+1
+  1
+KOUPELNA\PBathroom
+  0
+MTEXT
+  5
+11E
+330
+1F
+100
+AcDbEntity
+  8
+TEXT
+100
+AcDbMText
+ 10
+7900
+ 20
+5600
+ 30
+0
+ 40
+200
+ 41
+0
+ 71
+5
+ 72
+1
+  1
+LOŽNICE\PBedroom
+  0
+DIMENSION
+  5
+11F
+330
+1F
+100
+AcDbEntity
+  8
+DIMENSIONS
+100
+AcDbDimension
+  2
+
+ 10
+10000
+ 20
+-1200
+ 30
+0
+ 11
+0
+ 21
+0
+ 31
+0
+ 70
+32
+  1
+
+100
+AcDbAlignedDimension
+ 13
+0
+ 23
+0
+ 33
+0
+ 14
+10000
+ 24
+0
+ 34
+0
+100
+AcDbRotatedDimension
+ 50
+0
+  0
+DIMENSION
+  5
+120
+330
+1F
+100
+AcDbEntity
+  8
+DIMENSIONS
+100
+AcDbDimension
+  2
+
+ 10
+-800
+ 20
+7000
+ 30
+0
+ 11
+0
+ 21
+0
+ 31
+0
+ 70
+32
+  1
+
+100
+AcDbAlignedDimension
+ 13
+0
+ 23
+0
+ 33
+0
+ 14
+0
+ 24
+7000
+ 34
+0
+100
+AcDbRotatedDimension
+ 50
+90
+  0
+DIMENSION
+  5
+121
+330
+1F
+100
+AcDbEntity
+  8
+DIMENSIONS
+100
+AcDbDimension
+  2
+
+ 10
+6000
+ 20
+7700
+ 30
+0
+ 11
+0
+ 21
+0
+ 31
+0
+ 70
+32
+  1
+
+100
+AcDbAlignedDimension
+ 13
+300
+ 23
+6700
+ 33
+0
+ 14
+6000
+ 24
+6700
+ 34
+0
+100
+AcDbRotatedDimension
+ 50
+0
+  0
+DIMENSION
+  5
+122
+330
+1F
+100
+AcDbEntity
+  8
+DIMENSIONS
+100
+AcDbDimension
+  2
+
+ 10
+9700
+ 20
+7700
+ 30
+0
+ 11
+0
+ 21
+0
+ 31
+0
+ 70
+32
+  1
+
+100
+AcDbAlignedDimension
+ 13
+6125
+ 23
+6700
+ 33
+0
+ 14
+9700
+ 24
+6700
+ 34
+0
+100
+AcDbRotatedDimension
+ 50
+0
+  0
+ENDSEC
+  0
+EOF

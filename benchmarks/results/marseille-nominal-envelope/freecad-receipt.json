@@ -1,0 +1,59 @@
+{
+  "scope": "conceptual nominal rectangular envelope; not building occupancy or as-built survey",
+  "reader": "FreeCAD 1.0.0",
+  "native_receipt_sha256": "d0a475b46624eb84430cf20bf6e9338111bdacc0971f36dc8181d82c3403dc06",
+  "source_sha256": "582ecf62a445aba94af337f9a5af28567e5f3e6d04694f39873aae2c04510def",
+  "checkpoint_sha256": "a91877889bf706c92b3af8a36c05d41d3d59e4f3a543ede6e78753c5d57f9911",
+  "numeric_tolerance_mm": 1e-05,
+  "volume_area_relative_tol": 1e-10,
+  "results": [
+    {
+      "schema": "ap214",
+      "bytes": 6445,
+      "sha256": "c230cca727c8f3f5c60ac2ed23fbf9d0b7605b092c2806ffa2ccc2d03ec3f919",
+      "closed": true,
+      "solid_count": 1,
+      "bounds_mm": [
+        0.0,
+        0.0,
+        0.0,
+        135000.0,
+        24000.0,
+        56000.0
+      ],
+      "centroid_mm": [
+        67500.0,
+        12000.0,
+        28000.0
+      ],
+      "volume_m3": 181440.0,
+      "area_m2": 24288.0,
+      "analytic_planes": 6,
+      "material_probes": 7
+    },
+    {
+      "schema": "ap242",
+      "bytes": 6498,
+      "sha256": "e441e9b11cf9887d8aac54b609c21b4f10a50b6f1e0ac230d5bd1b8dff575fd6",
+      "closed": true,
+      "solid_count": 1,
+      "bounds_mm": [
+        0.0,
+        0.0,
+        0.0,
+        135000.0,
+        24000.0,
+        56000.0
+      ],
+      "centroid_mm": [
+        67500.0,
+        12000.0,
+        28000.0
+      ],
+      "volume_m3": 181440.0,
+      "area_m2": 24288.0,
+      "analytic_planes": 6,
+      "material_probes": 7
+    }
+  ]
+}

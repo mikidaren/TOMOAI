@@ -350,3 +350,65 @@ pub fn run_opening_request(value: Value) -> (OpeningEnvelope, i32) {
     };
     (opening_envelope(plan, check), 0)
 }
+
+/// Bounded goal workflow, with optional caller-supplied reference claims.
+/// This is not retrieval, CAD generation, permission, or a completed task.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowEnvelope {
+    pub intake: crate::goal_planner::GoalPlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<crate::goal_workflow::GoalWorkflow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fault: Option<Fault>,
+    pub actual_model_generated: bool,
+    pub executable: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkflowRequest {
+    input: String,
+    reference_evidence: Option<crate::reference_evidence::ReferenceEvidence>,
+}
+pub fn bad_workflow_request() -> WorkflowEnvelope {
+    WorkflowEnvelope {
+        intake: bad_goal_request(),
+        workflow: None,
+        fault: None,
+        actual_model_generated: false,
+        executable: false,
+    }
+}
+pub fn run_workflow_request(value: Value) -> (WorkflowEnvelope, i32) {
+    if !value.is_object() {
+        return (bad_workflow_request(), 2);
+    }
+    let Ok(request) = serde_json::from_value::<WorkflowRequest>(value) else {
+        return (bad_workflow_request(), 2);
+    };
+    let intake = crate::goal_planner::plan_goal(&request.input);
+    let result = match &intake {
+        crate::goal_planner::GoalPlan::Intake { goal, .. } => {
+            Some(match request.reference_evidence.as_ref() {
+                Some(e) => crate::goal_workflow::plan_reference_workflow(goal, e),
+                None => crate::goal_workflow::plan_goal_workflow(goal),
+            })
+        }
+        _ => None,
+    };
+    let (workflow, fault) = match result {
+        Some(Ok(w)) => (Some(w), None),
+        Some(Err(f)) => (None, Some(f)),
+        None => (None, None),
+    };
+    (
+        WorkflowEnvelope {
+            intake,
+            workflow,
+            fault,
+            actual_model_generated: false,
+            executable: false,
+        },
+        0,
+    )
+}

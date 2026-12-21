@@ -1,0 +1,200 @@
+{
+  "schema": "tomoai.public-cad-source-check/1",
+  "scope": "public unmodified authored sample; diagnostics only, no CAD-to-3D acceptance",
+  "source": {
+    "publisher": "FreeDXFViewer",
+    "title": "Apartment floor plan",
+    "sourceUrl": "https://freedxfviewer.com/sample-dxf-files/",
+    "downloadUrl": "https://freedxfviewer.com/samples/sample-plan.dxf",
+    "licence": "CC0-1.0",
+    "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "retrievedUtcDate": "2026-12-21",
+    "bytes": 8621,
+    "sha256": "f7fc066e7941d71fe3b1a6a74d5d113e3e7fc1efab911e29511de1777ceaac60",
+    "originalBytesUnchanged": true
+  },
+  "cli": {
+    "sha256": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+    "build": "existing debug CLI artifact, source commit binding unverified",
+    "sourceAndBinaryBeforeAfterShaEqual": true
+  },
+  "rawInventory": {
+    "sha256": "a4bda981f294bbb38907596bc33b8586c113b3b202d8e645c27ab4ac4782f67a",
+    "modelspaceRecords": 35,
+    "typeCounts": {
+      "LWPOLYLINE": 9,
+      "LINE": 7,
+      "ARC": 2,
+      "HATCH": 2,
+      "CIRCLE": 3,
+      "INSERT": 2,
+      "ELLIPSE": 1,
+      "TEXT": 2,
+      "MTEXT": 3,
+      "DIMENSION": 4
+    },
+    "layers": {
+      "WALLS": 7,
+      "DOORS": 5,
+      "WINDOWS": 4,
+      "HATCH": 1,
+      "FURNITURE": 5,
+      "AXES": 6,
+      "TEXT": 3,
+      "DIMENSIONS": 4
+    },
+    "encoding": "valid UTF-8; AC1015; 8 non-ASCII bytes across two lines; no DWGCODEPAGE declaration in raw header",
+    "blockRecords": 12,
+    "blockLwpolylineMissingSubclassAndHandle": 4,
+    "insunits": 4
+  },
+  "ezdxf": {
+    "version": "1.4.5",
+    "status": "refused",
+    "error_type": "DXFStructureError",
+    "message": "missing 'AcDbPolyline' subclass in LWPOLYLINE(#None)"
+  },
+  "routes": [
+    {
+      "name": "legacy-inspect",
+      "argv": [
+        "inspect",
+        "sample-plan.dxf",
+        "--json"
+      ],
+      "exit": 0,
+      "stdoutBytes": 12819,
+      "stdoutSha256": "a995ff76f34dfd2e413533f787cd0cc9588dedc6fd33af88437191fa21974d53",
+      "stderrBytes": 0,
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "summary": {
+        "bbox": {
+          "center": [
+            4.7,
+            3.8,
+            0.0
+          ],
+          "max": [
+            11.0,
+            8.6,
+            0.0
+          ],
+          "min": [
+            -1.6,
+            -1.0,
+            0.0
+          ],
+          "size": [
+            12.6,
+            9.6,
+            0.0
+          ]
+        },
+        "curve_count": 21,
+        "mesh_count": 0,
+        "nurbs_solid_count": 0,
+        "layer_count": 0,
+        "block_count": 0,
+        "block_instance_count": 0,
+        "object_count": 21,
+        "volume": -0.0,
+        "step_mode": "faceted_mesh",
+        "legacyCurveKinds": {
+          "Polyline": 9,
+          "Line": 7,
+          "Arc": 2,
+          "Circle": 3
+        }
+      }
+    },
+    {
+      "name": "strict-inspect",
+      "argv": [
+        "kernel",
+        "dxf-inspect-exact",
+        "sample-plan.dxf",
+        "--units",
+        "declared"
+      ],
+      "exit": 1,
+      "stdoutBytes": 0,
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrBytes": 62,
+      "stderrSha256": "61d8d901674b00a4fb8327be27e01e36a2e6328c1bbd09d849e6835d9360c03a",
+      "error": "DXF encoding is not certified"
+    },
+    {
+      "name": "strict-import",
+      "argv": [
+        "kernel",
+        "dxf-import-exact",
+        "sample-plan.dxf",
+        "--units",
+        "declared",
+        "--checkpoint-out",
+        "strict-native.json"
+      ],
+      "exit": 1,
+      "stdoutBytes": 0,
+      "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderrBytes": 62,
+      "stderrSha256": "61d8d901674b00a4fb8327be27e01e36a2e6328c1bbd09d849e6835d9360c03a",
+      "error": "DXF encoding is not certified"
+    },
+    {
+      "name": "legacy-convert",
+      "argv": [
+        "convert",
+        "sample-plan.dxf",
+        "legacy-diagnostic.svg",
+        "--json"
+      ],
+      "exit": 0,
+      "stdoutBytes": 1070,
+      "stdoutSha256": "85ce48194e74cc8c0c71f8bac4c62629b008eff5ab947c61814fac2a5c4ddd9a",
+      "stderrBytes": 0,
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "summary": {
+        "bbox": {
+          "center": [
+            4.7,
+            3.8,
+            0.0
+          ],
+          "max": [
+            11.0,
+            8.6,
+            0.0
+          ],
+          "min": [
+            -1.6,
+            -1.0,
+            0.0
+          ],
+          "size": [
+            12.6,
+            9.6,
+            0.0
+          ]
+        },
+        "curve_count": 21,
+        "mesh_count": 0,
+        "nurbs_solid_count": 0,
+        "layer_count": 0,
+        "block_count": 0,
+        "block_instance_count": 0,
+        "object_count": 21,
+        "volume": -0.0,
+        "step_mode": "faceted_mesh"
+      },
+      "diagnosticSvg": {
+        "bytes": 176637,
+        "sha256": "2c1dcd4e99ca6e72b3f99571bba6db35c4bef27c819d26a0770018996c0aa9a3",
+        "purpose": "legacy derived presentation only; not source or native checkpoint"
+      }
+    }
+  ],
+  "strictNativeCheckpointExists": false,
+  "threeDimensionalModel": false,
+  "perSourceExactDisposition": null
+}

@@ -1,0 +1,3 @@
+benchmarks/wish/public-cad/*.dxf -text -diff
+benchmarks/wish/real-site-marseille/*.osm -text
+benchmarks/results/marseille-nominal-envelope/*.step -text

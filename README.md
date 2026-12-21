@@ -70,3 +70,5 @@ cargo run --locked -- mcp
 局部移动只读提案：`cargo run --locked -- move` 接受与 `plan` 相同的 JSON 请求形状（input、capability、snapshot）；要求宿主显式声明 move，输出预计零新增/一个更新，并非真实 CAD 回执。MCP 对应 `tomoai_move`。
 
 `tomoai opening` / MCP `tomoai_opening_check` 可表达现有窗洞的相对平移，并检查调用方提供的矩形声明证据；当前内核没有真实绑定，输出明确不可执行、未验证实际几何。见 [实际宿主缺口](docs/HOST-INTEGRATION-GAPS.md)。
+
+`tomoai workflow` / MCP `tomoai_goal_workflow` 接受自然语言建筑目标和可选声明参考尺寸，生成有界步骤与缺证据清单；源材料读取、真实几何及确认必须另行验证。查看 [马赛公寓名义包络真实原生 CAD/FreeCAD 证据](benchmarks/results/marseille-nominal-envelope/README.md)、[真实 OSM 小场地](docs/REAL-SITE-PILOT.md)、[原始公开 DXF 真实诊断](benchmarks/wish/public-cad/SOURCE.md)。包络**不是完整建筑模型**。

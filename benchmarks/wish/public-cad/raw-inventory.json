@@ -1,0 +1,753 @@
+{
+  "source_sha256": "f7fc066e7941d71fe3b1a6a74d5d113e3e7fc1efab911e29511de1777ceaac60",
+  "bytes": 8621,
+  "scope": "read-only raw group code inventory; no reconstructed CAD",
+  "utf8_valid": true,
+  "non_ascii_byte_count": 8,
+  "non_ascii_lines": [
+    1274,
+    1330
+  ],
+  "header": {
+    "$ACADVER": {
+      "code": 1,
+      "value": "AC1015"
+    },
+    "$INSUNITS": {
+      "code": 70,
+      "value": "4"
+    },
+    "$MEASUREMENT": {
+      "code": 70,
+      "value": "1"
+    },
+    "$LTSCALE": {
+      "code": 40,
+      "value": "20"
+    },
+    "$DIMSCALE": {
+      "code": 40,
+      "value": "50"
+    },
+    "$DIMTXT": {
+      "code": 40,
+      "value": "2.5"
+    },
+    "$DIMASZ": {
+      "code": 40,
+      "value": "2.5"
+    },
+    "$DIMDEC": {
+      "code": 70,
+      "value": "0"
+    },
+    "$HANDSEED": {
+      "code": 5,
+      "value": "FFFF"
+    }
+  },
+  "sections": [
+    "HEADER",
+    "TABLES",
+    "BLOCKS",
+    "ENTITIES"
+  ],
+  "modelspace_record_count": 35,
+  "entity_types": {
+    "LWPOLYLINE": 9,
+    "LINE": 7,
+    "ARC": 2,
+    "HATCH": 2,
+    "CIRCLE": 3,
+    "INSERT": 2,
+    "ELLIPSE": 1,
+    "TEXT": 2,
+    "MTEXT": 3,
+    "DIMENSION": 4
+  },
+  "layers": {
+    "WALLS": 7,
+    "DOORS": 5,
+    "WINDOWS": 4,
+    "HATCH": 1,
+    "FURNITURE": 5,
+    "AXES": 6,
+    "TEXT": 3,
+    "DIMENSIONS": 4
+  },
+  "records": [
+    {
+      "type": "LWPOLYLINE",
+      "line": 385,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "100"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 417,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "101"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 449,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "102"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 481,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "103"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 513,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "104"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 545,
+      "layer": [
+        "DOORS"
+      ],
+      "handle": [
+        "105"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "ARC",
+      "line": 569,
+      "layer": [
+        "DOORS"
+      ],
+      "handle": [
+        "106"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbCircle",
+        "AcDbArc"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 595,
+      "layer": [
+        "DOORS"
+      ],
+      "handle": [
+        "107"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "ARC",
+      "line": 619,
+      "layer": [
+        "DOORS"
+      ],
+      "handle": [
+        "108"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbCircle",
+        "AcDbArc"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 645,
+      "layer": [
+        "DOORS"
+      ],
+      "handle": [
+        "109"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 669,
+      "layer": [
+        "WINDOWS"
+      ],
+      "handle": [
+        "10A"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 701,
+      "layer": [
+        "WINDOWS"
+      ],
+      "handle": [
+        "10B"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 725,
+      "layer": [
+        "WINDOWS"
+      ],
+      "handle": [
+        "10C"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 757,
+      "layer": [
+        "WINDOWS"
+      ],
+      "handle": [
+        "10D"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "HATCH",
+      "line": 781,
+      "layer": [
+        "HATCH"
+      ],
+      "handle": [
+        "10E"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbHatch"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "HATCH",
+      "line": 865,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "10F"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbHatch"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 923,
+      "layer": [
+        "WALLS"
+      ],
+      "handle": [
+        "110"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbCircle"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "INSERT",
+      "line": 943,
+      "layer": [
+        "FURNITURE"
+      ],
+      "handle": [
+        "111"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbBlockReference"
+      ],
+      "block_name": [
+        "TABLE4"
+      ]
+    },
+    {
+      "type": "INSERT",
+      "line": 963,
+      "layer": [
+        "FURNITURE"
+      ],
+      "handle": [
+        "112"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbBlockReference"
+      ],
+      "block_name": [
+        "BED"
+      ]
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 983,
+      "layer": [
+        "FURNITURE"
+      ],
+      "handle": [
+        "113"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "ELLIPSE",
+      "line": 1015,
+      "layer": [
+        "FURNITURE"
+      ],
+      "handle": [
+        "114"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbEllipse"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 1045,
+      "layer": [
+        "FURNITURE"
+      ],
+      "handle": [
+        "115"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbPolyline"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 1091,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "116"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "LINE",
+      "line": 1115,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "117"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbLine"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 1139,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "118"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbCircle"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "TEXT",
+      "line": 1159,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "119"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbText",
+        "AcDbText"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 1193,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "11A"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbCircle"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "TEXT",
+      "line": 1213,
+      "layer": [
+        "AXES"
+      ],
+      "handle": [
+        "11B"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbText",
+        "AcDbText"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "MTEXT",
+      "line": 1247,
+      "layer": [
+        "TEXT"
+      ],
+      "handle": [
+        "11C"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbMText"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "MTEXT",
+      "line": 1275,
+      "layer": [
+        "TEXT"
+      ],
+      "handle": [
+        "11D"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbMText"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "MTEXT",
+      "line": 1303,
+      "layer": [
+        "TEXT"
+      ],
+      "handle": [
+        "11E"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbMText"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "DIMENSION",
+      "line": 1331,
+      "layer": [
+        "DIMENSIONS"
+      ],
+      "handle": [
+        "11F"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbDimension",
+        "AcDbAlignedDimension",
+        "AcDbRotatedDimension"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "DIMENSION",
+      "line": 1379,
+      "layer": [
+        "DIMENSIONS"
+      ],
+      "handle": [
+        "120"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbDimension",
+        "AcDbAlignedDimension",
+        "AcDbRotatedDimension"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "DIMENSION",
+      "line": 1427,
+      "layer": [
+        "DIMENSIONS"
+      ],
+      "handle": [
+        "121"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbDimension",
+        "AcDbAlignedDimension",
+        "AcDbRotatedDimension"
+      ],
+      "block_name": null
+    },
+    {
+      "type": "DIMENSION",
+      "line": 1475,
+      "layer": [
+        "DIMENSIONS"
+      ],
+      "handle": [
+        "122"
+      ],
+      "subclasses": [
+        "AcDbEntity",
+        "AcDbDimension",
+        "AcDbAlignedDimension",
+        "AcDbRotatedDimension"
+      ],
+      "block_name": null
+    }
+  ],
+  "block_records": [
+    {
+      "type": "BLOCK",
+      "line": 195,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": [
+        "TABLE4"
+      ]
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 211,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 235,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 247,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 259,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "CIRCLE",
+      "line": 271,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "ENDBLK",
+      "line": 283,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "BLOCK",
+      "line": 287,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": [
+        "BED"
+      ]
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 303,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 327,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "LWPOLYLINE",
+      "line": 351,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    },
+    {
+      "type": "ENDBLK",
+      "line": 375,
+      "layer": [
+        "0"
+      ],
+      "handle": [],
+      "subclasses": [],
+      "block_name": null
+    }
+  ],
+  "ezdxf": {
+    "version": "1.4.5",
+    "status": "refused",
+    "error_type": "DXFStructureError",
+    "message": "missing 'AcDbPolyline' subclass in LWPOLYLINE(#None)"
+  }
+}

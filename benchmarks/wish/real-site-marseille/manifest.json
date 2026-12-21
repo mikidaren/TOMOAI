@@ -1,0 +1,31 @@
+{
+  "source": "https://api.openstreetmap.org/api/0.6/map?bbox=5.3945,43.2600,5.3980,43.2626",
+  "retrievedUtc": "2026-12-21T20:19:02Z",
+  "rawBytes": 553246,
+  "rawSha256": "283afdb8d281c5010fb3573187349de9ce24d370f056ace9756a5e0ecf7fc847",
+  "attribution": "© OpenStreetMap contributors",
+  "copyright": "https://www.openstreetmap.org/copyright",
+  "license": "ODbL-1.0",
+  "scope": "AOI raw API map response; derived subset is not full response. Retain complete node sequences for building/part ways or available member ways; building relations and dependency references retained. Omit personal contributor fields, unrelated nonbuilding data and unrelated tags. Missing relation member intentionally retained as unresolved reference. Retained way/relation tags: type, height, min_height, name, layer, location, ele, level, source, source:height, source:building, building*, roof:*; dependency nodes preserve only identity/version/timestamp/coordinates. The source layer tag is not elevation.",
+  "subset": {
+    "path": "buildings-subset.osm",
+    "bytes": 50722,
+    "sha256": "de92a3d663553a61c3eca8e5a2473f4b1fffc76ad674e3fe8a1c3d912c4131ba",
+    "nodeCount": 273,
+    "wayCount": 32,
+    "relationCount": 1
+  },
+  "rawCounts": {
+    "node": 1185,
+    "way": 173,
+    "relation": 57
+  },
+  "buildingTaggedWays": 31,
+  "buildingTaggedRelations": 1,
+  "buildingPartTaggedElements": 0,
+  "missingWayMembers": [
+    "1331659732"
+  ],
+  "missingNodeRefs": [],
+  "coverageCaveat": "Tag presence counts in this specific response; not actual city census nor complete physical built footprint coverage. No CAD output."
+}
