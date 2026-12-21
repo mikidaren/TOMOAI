@@ -1,0 +1,128 @@
+{
+  "scope": "fraction readback of stored binary64 frames; explains bounded STEP refusal, not false mathematical nonconvexity",
+  "owned_vertex_nonzero_count": 20,
+  "nonowned_halfplane_failure_count": 0,
+  "max_abs_stored_residual_m": 4.662069341687669e-17,
+  "failures": [
+    {
+      "face": "side:0:0",
+      "vertex": "0:1:0",
+      "signed_exact_dyadic_residual_m": "-3/73786976294838206464",
+      "signed_residual_m": -4.0657581468206416e-20
+    },
+    {
+      "face": "side:0:0",
+      "vertex": "0:1:1",
+      "signed_exact_dyadic_residual_m": "-3/73786976294838206464",
+      "signed_residual_m": -4.0657581468206416e-20
+    },
+    {
+      "face": "side:0:1",
+      "vertex": "0:2:0",
+      "signed_exact_dyadic_residual_m": "-215/4611686018427387904",
+      "signed_residual_m": -4.662069341687669e-17
+    },
+    {
+      "face": "side:0:1",
+      "vertex": "0:2:1",
+      "signed_exact_dyadic_residual_m": "-215/4611686018427387904",
+      "signed_residual_m": -4.662069341687669e-17
+    },
+    {
+      "face": "side:0:2",
+      "vertex": "0:3:0",
+      "signed_exact_dyadic_residual_m": "-1653/73786976294838206464",
+      "signed_residual_m": -2.2402327388981735e-17
+    },
+    {
+      "face": "side:0:2",
+      "vertex": "0:3:1",
+      "signed_exact_dyadic_residual_m": "-1653/73786976294838206464",
+      "signed_residual_m": -2.2402327388981735e-17
+    },
+    {
+      "face": "side:0:3",
+      "vertex": "0:4:0",
+      "signed_exact_dyadic_residual_m": "59/9223372036854775808",
+      "signed_residual_m": 6.396792817664476e-18
+    },
+    {
+      "face": "side:0:3",
+      "vertex": "0:4:1",
+      "signed_exact_dyadic_residual_m": "59/9223372036854775808",
+      "signed_residual_m": 6.396792817664476e-18
+    },
+    {
+      "face": "side:0:4",
+      "vertex": "0:5:0",
+      "signed_exact_dyadic_residual_m": "279/147573952589676412928",
+      "signed_residual_m": 1.8905775382715984e-18
+    },
+    {
+      "face": "side:0:4",
+      "vertex": "0:5:1",
+      "signed_exact_dyadic_residual_m": "279/147573952589676412928",
+      "signed_residual_m": 1.8905775382715984e-18
+    },
+    {
+      "face": "side:0:5",
+      "vertex": "0:6:0",
+      "signed_exact_dyadic_residual_m": "49/4611686018427387904",
+      "signed_residual_m": 1.0625181290357943e-17
+    },
+    {
+      "face": "side:0:5",
+      "vertex": "0:6:1",
+      "signed_exact_dyadic_residual_m": "49/4611686018427387904",
+      "signed_residual_m": 1.0625181290357943e-17
+    },
+    {
+      "face": "side:0:6",
+      "vertex": "0:7:0",
+      "signed_exact_dyadic_residual_m": "4719/147573952589676412928",
+      "signed_residual_m": 3.1977187824744346e-17
+    },
+    {
+      "face": "side:0:6",
+      "vertex": "0:7:1",
+      "signed_exact_dyadic_residual_m": "4719/147573952589676412928",
+      "signed_residual_m": 3.1977187824744346e-17
+    },
+    {
+      "face": "side:0:7",
+      "vertex": "0:8:0",
+      "signed_exact_dyadic_residual_m": "-1/2305843009213693952",
+      "signed_residual_m": -4.336808689942018e-19
+    },
+    {
+      "face": "side:0:7",
+      "vertex": "0:8:1",
+      "signed_exact_dyadic_residual_m": "-1/2305843009213693952",
+      "signed_residual_m": -4.336808689942018e-19
+    },
+    {
+      "face": "side:0:8",
+      "vertex": "0:9:0",
+      "signed_exact_dyadic_residual_m": "1083/295147905179352825856",
+      "signed_residual_m": 3.669346727505629e-18
+    },
+    {
+      "face": "side:0:8",
+      "vertex": "0:9:1",
+      "signed_exact_dyadic_residual_m": "1083/295147905179352825856",
+      "signed_residual_m": 3.669346727505629e-18
+    },
+    {
+      "face": "side:0:9",
+      "vertex": "0:0:0",
+      "signed_exact_dyadic_residual_m": "121/9223372036854775808",
+      "signed_residual_m": 1.3118846287074604e-17
+    },
+    {
+      "face": "side:0:9",
+      "vertex": "0:0:1",
+      "signed_exact_dyadic_residual_m": "121/9223372036854775808",
+      "signed_residual_m": 1.3118846287074604e-17
+    }
+  ]
+}

@@ -175,3 +175,14 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - IfcOpenShell0.8.3 对实际导出及重导两份 IFC4 **schema/EXPRESS 0错误**，各88引用 resolve、SI identity placement、真实闭合8V/12E/6F有向精确几何；V240m³/A268m²，冷回读 native 8顶点/12 line master/6平面回路/24 reciprocal coedges同形，**BodyId 重建、文件不逐字节同**。底层bundle保留可支持语义，提取checkpoint仅几何。并非实际建筑/全IFC/MVD/IDS。[实际产物](../benchmarks/results/cad-concept-ifc/)。
 - [交付状态与技术路径](IFC-EXCHANGE-REVIEW.md) 和 [OpenBIM概念范围](OPENBIM-CONCEPT-SCOPE.md) 核对 buildingSMART 与产品官方来源；记录下一步目标profile协商、证据侧车、IDS与几何各验收。未安装/实测竞品或真实产品 UI。
 - 本地实跑默认Rust **221/221**，全部feature **223/223**，8/24另列opt-in；真实Rust→native IFC循环1/1（1.57s）、IfcOpenShell独立2/2。其余项目未重跑真实WASM/桌面。下一轮 M13 回到用户 OSM 场地愿望：只按真实已选来源清点标签、缺高度、缺关系成员及实际可构造轮廓，不猜测地形或层高。
+
+**发布结果**：[PR #14](https://github.com/mikidaren/TOMOAI/pull/14) 已 squash-merge main `78d939ea30e5856f6443a318e00ee7c6f4d7aefa`；exact-head [CI 50900329557](https://github.com/mikidaren/TOMOAI/actions/runs/50900329557) Linux/Windows 每步通过。
+
+## M13 · 真实 OSM 地块审阅与轮廓、闭体/交换分列
+
+- 独立原始553,246B和冻结子集50,722B实际核验；306保留节点/way/关系的坐标、版本和顺序匹配原始，关系18259739的 inner way1331659732 原始响应也缺，不是裁剪引入。32建筑记录 1条原始height、2条仅levels、29均缺；5051212 v26 原始56标签不是地面或实测；其它已知 associatedStreet 关系不能被误当孔或部件。
+- 纯Rust版本化 `osm-site-review` / `tomoai_osm_site_review`：原始UTF-8、双证据中的实际来源字节SHA和明示ID/版本，保留完整快照及关系遗漏，仅一条下一步问题。观察tag与实高分开，拒绝旧版本、混入关系/仅外环替代、重复、伪造来源；实跑真实CLI和MCP结果相等，原64KiB不变，无在线查询、地面推定或执行。
+- [真实2D原生轮廓](../benchmarks/results/osm-closed-outline/) way154572519 v2 全4原序且位于AOI，独立PROJ+1/1024m格 max 0.460mm；实际闭合 degree-1 参考曲线1、0 solids，全部控制点与闭合原生档逐位保持，面积8.9100723m²、工作面0非地面、不猜高度。独立隔离夹具，不宣称Rust联网或当前产品按键已接。
+- [真实凸轮廓交换拒绝](../benchmarks/results/osm-convex-step-refusal/) way154572329 v1 全10原序，原投影/量化各80严格半空间通过、max0.470mm；显式3m测试假设实际原生20V/30E/12F闭体，V161.675354m³/A203.812232m²。AP214/AP242真拒绝、无STEP/FreeCAD。20项所拥有顶点的 binary64 法向精确点积非零（max4.6621e−17m），0非拥有点违反半空间；明确是STEP证书边界不是非凸。不改内核、不替换形状。
+- [OSM实际产品UX](OSM-SITE-UX.md) 与[接入卡](OSM-WISH-REVIEW.md)区分HTML瓦片、数据、地形/单位、用户高度假设、授权和署名。默认保留概念轮廓；不宣传完整城市或实时OSM下载。
+- 本地实跑默认 **225/225**、全部feature **227/227**（8/24另列opt-in），真实OSM selection4/4、实际小型 CLI/MCP件包含其内；独立native 2D与10节点3D真实另行验证，STEP未绿故不当全链通过。下一轮M14打包层Rust嵌入、真实消费者和选择版本失效测试，不换当前TOMO3D工作。

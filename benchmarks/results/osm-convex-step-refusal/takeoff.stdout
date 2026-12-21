@@ -1,0 +1,84 @@
+{
+  "complete": true,
+  "groups": [
+    {
+      "body_count": 1,
+      "complete": true,
+      "curtain_area_analytic_m2": null,
+      "curtain_area_bounded_m2": {
+        "lower": null,
+        "method": "no_certified_subtotal",
+        "upper": null,
+        "value": null
+      },
+      "layer_id": null,
+      "layer_name": null,
+      "material_id": null,
+      "material_name": null,
+      "measured_solid_count": 1,
+      "solid_count": 1,
+      "surface_area_analytic_m2": 203.81223151494817,
+      "surface_area_bounded_m2": {
+        "lower": null,
+        "method": "no_certified_subtotal",
+        "upper": null,
+        "value": null
+      },
+      "volume_m3": 161.67535400390622
+    }
+  ],
+  "notes": [],
+  "rows": [
+    {
+      "bounds_m": {
+        "max_hi": [
+          -0.3681640625,
+          135.689453125,
+          3.0
+        ],
+        "max_lo": [
+          -0.3681640625,
+          135.689453125,
+          3.0
+        ],
+        "method": "analytic_numeric",
+        "min_hi": [
+          -5.177734375,
+          123.6923828125,
+          0.0
+        ],
+        "min_lo": [
+          -5.177734375,
+          123.6923828125,
+          0.0
+        ]
+      },
+      "centroid_m": [
+        -2.735801489706496,
+        129.7448543490117,
+        1.4999999999999998
+      ],
+      "curtain_area_m2": {
+        "lower": null,
+        "method": "not_requested",
+        "upper": null,
+        "value": null
+      },
+      "entity_id": "osm-convex-concept",
+      "is_solid": true,
+      "issues": [],
+      "layer_id": null,
+      "layer_name": null,
+      "material_id": null,
+      "material_name": null,
+      "surface_area_m2": {
+        "lower": null,
+        "method": "analytic_numeric",
+        "upper": null,
+        "value": 203.81223151494817
+      },
+      "volume_m3": 161.67535400390622
+    }
+  ],
+  "schema": "tomo.takeoff/1"
+}
