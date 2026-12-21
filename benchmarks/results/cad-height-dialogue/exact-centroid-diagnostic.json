@@ -1,0 +1,78 @@
+[
+  {
+    "path": "evidence/2.5m/concept-ap214.step",
+    "observed": [
+      4.999999999999999,
+      4.0,
+      1.2499999999999998
+    ],
+    "expected": [
+      5,
+      4,
+      1.25
+    ],
+    "bitwise_comparison_equal": false,
+    "absolute_error_m": [
+      8.881784197001252e-16,
+      0.0,
+      2.220446049250313e-16
+    ]
+  },
+  {
+    "path": "evidence/2.5m/concept-ap242.step",
+    "observed": [
+      4.999999999999999,
+      4.0,
+      1.2499999999999998
+    ],
+    "expected": [
+      5,
+      4,
+      1.25
+    ],
+    "bitwise_comparison_equal": false,
+    "absolute_error_m": [
+      8.881784197001252e-16,
+      0.0,
+      2.220446049250313e-16
+    ]
+  },
+  {
+    "path": "evidence/3m/concept-ap214.step",
+    "observed": [
+      5.0,
+      4.0,
+      1.5
+    ],
+    "expected": [
+      5,
+      4,
+      1.5
+    ],
+    "bitwise_comparison_equal": true,
+    "absolute_error_m": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "path": "evidence/3m/concept-ap242.step",
+    "observed": [
+      5.0,
+      4.0,
+      1.5
+    ],
+    "expected": [
+      5,
+      4,
+      1.5
+    ],
+    "bitwise_comparison_equal": true,
+    "absolute_error_m": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+]

@@ -278,3 +278,61 @@ fn stale_context_cannot_substitute_and_nonmatching_ask_stays_unchanged() {
         assert!(r.review.is_none());
     }
 }
+
+#[test]
+fn pending_reply_checks_new_report_bytes_even_if_json_meaning_is_unchanged() {
+    use sha2::{Digest, Sha256};
+    use tomoai_core::cad_height_conversation::{
+        CadHeightAnswer, CadHeightConversation, CadHeightStart,
+    };
+    let s = snapshot();
+    let original = prompt(WISH, "W-CAD-P");
+    let e = cad_evidence();
+    let k = keys();
+    let unknown = CadHeightInput::Unknown;
+    let src = ReviewSource::Cad {
+        report: REPORT,
+        evidence: &e,
+        selections: &k,
+        height: &unknown,
+    };
+    let stamp = capture_review_stamp(&s, &src).unwrap();
+    let mut state = CadHeightConversation::default();
+    assert!(matches!(
+        state.begin(1, &original, &s, Some(&stamp), Some(&src)),
+        CadHeightStart::AwaitingReply { .. }
+    ));
+    let mut changed = REPORT.to_vec();
+    changed.push(b' ');
+    let sha: String = Sha256::digest(&changed)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let current_evidence = CadDiagnosticEvidence {
+        report_sha256: Some(&sha),
+        ..e
+    };
+    let current = ReviewSource::Cad {
+        report: &changed,
+        evidence: &current_evidence,
+        selections: &k,
+        height: &unknown,
+    };
+    assert!(matches!(
+        state.answer(1, "3米", &s, Some(&current)),
+        CadHeightAnswer::Stale { .. }
+    ));
+    assert!(matches!(
+        state.answer(1, "3米", &s, Some(&src)),
+        CadHeightAnswer::NotPending { .. }
+    ));
+    let fresh = capture_review_stamp(&s, &current).unwrap();
+    assert!(matches!(
+        state.begin(2, &original, &s, Some(&fresh), Some(&current)),
+        CadHeightStart::AwaitingReply { .. }
+    ));
+    assert!(matches!(
+        state.answer(2, "3米", &s, Some(&current)),
+        CadHeightAnswer::ConceptHeightRecorded { .. }
+    ));
+}
