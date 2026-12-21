@@ -1,0 +1,205 @@
+{
+  "source_way": "154572329",
+  "source_way_version": "1",
+  "source_attribution": "\u00a9 OpenStreetMap contributors; ODbL-1.0",
+  "source_sha256": {
+    "original_public_api_snapshot": "283afdb8d281c5010fb3573187349de9ce24d370f056ace9756a5e0ecf7fc847",
+    "derived_subset": "de92a3d663553a61c3eca8e5a2473f4b1fffc76ad674e3fe8a1c3d912c4131ba",
+    "pinned_tomo3d_cli": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a"
+  },
+  "crs": "EPSG:4326 lon,lat to EPSG:32631 metre",
+  "origin_lonlat_deg": [
+    5.396261,
+    43.261319
+  ],
+  "origin_en_m": [
+    694489.0661994286,
+    4792622.575011469
+  ],
+  "pyproj": "3.7.1",
+  "proj": "9.6.0",
+  "projected": {
+    "strict_halfplane_tests": 80,
+    "minimum_cross_m2": "83209339788909963/9223372036854775808",
+    "area_fraction_m2": "7767048196780203269/144115188075855872"
+  },
+  "lattice": {
+    "strict_halfplane_tests": 80,
+    "minimum_cross_m2": "3447/524288",
+    "area_fraction_m2": "882963/16384"
+  },
+  "lattice_spacing_m": "1/1024",
+  "max_projection_to_lattice_error_m": 0.0004700457313788799,
+  "height_m": 3,
+  "height_status": "explicit test assumption; no source height, ground, or approval",
+  "analytic_volume_m3": "2648889/16384",
+  "analytic_area_m2": 203.81223151494822,
+  "source_rings": [
+    {
+      "node_id": "1671098790",
+      "lonlat_deg": [
+        "5.3963020",
+        "43.2625360"
+      ],
+      "local_projected_m": [
+        -0.5485184213612229,
+        135.25477094110101
+      ],
+      "local_lattice_m": [
+        -0.548828125,
+        135.2548828125
+      ]
+    },
+    {
+      "node_id": "1671098807",
+      "lonlat_deg": [
+        "5.3963020",
+        "43.2625370"
+      ],
+      "local_projected_m": [
+        -0.5517036216333508,
+        135.36583038419485
+      ],
+      "local_lattice_m": [
+        -0.5517578125,
+        135.3662109375
+      ]
+    },
+    {
+      "node_id": "1671098810",
+      "lonlat_deg": [
+        "5.3962980",
+        "43.2625400"
+      ],
+      "local_projected_m": [
+        -0.8859186951303855,
+        135.68969744630158
+      ],
+      "local_lattice_m": [
+        -0.8857421875,
+        135.689453125
+      ]
+    },
+    {
+      "node_id": "1671098808",
+      "lonlat_deg": [
+        "5.3962500",
+        "43.2625400"
+      ],
+      "local_projected_m": [
+        -4.781832355773076,
+        135.57796339970082
+      ],
+      "local_lattice_m": [
+        -4.7822265625,
+        135.578125
+      ]
+    },
+    {
+      "node_id": "1671098792",
+      "lonlat_deg": [
+        "5.3962450",
+        "43.2625370"
+      ],
+      "local_projected_m": [
+        -5.178101321333088,
+        135.23314623441547
+      ],
+      "local_lattice_m": [
+        -5.177734375,
+        135.2333984375
+      ]
+    },
+    {
+      "node_id": "1671098774",
+      "lonlat_deg": [
+        "5.3962450",
+        "43.2624360"
+      ],
+      "local_projected_m": [
+        -4.856404054444283,
+        124.0161425024271
+      ],
+      "local_lattice_m": [
+        -4.8564453125,
+        124.0166015625
+      ]
+    },
+    {
+      "node_id": "1671098756",
+      "lonlat_deg": [
+        "5.3962490",
+        "43.2624330"
+      ],
+      "local_projected_m": [
+        -4.522188658476807,
+        123.69227524101734
+      ],
+      "local_lattice_m": [
+        -4.5224609375,
+        123.6923828125
+      ]
+    },
+    {
+      "node_id": "1671098761",
+      "lonlat_deg": [
+        "5.3962960",
+        "43.2624340"
+      ],
+      "local_projected_m": [
+        -0.710618358803913,
+        123.91274084057659
+      ],
+      "local_lattice_m": [
+        -0.7109375,
+        123.9130859375
+      ]
+    },
+    {
+      "node_id": "1671098775",
+      "lonlat_deg": [
+        "5.3963000",
+        "43.2624360"
+      ],
+      "local_projected_m": [
+        -0.3923287056386471,
+        124.14417098648846
+      ],
+      "local_lattice_m": [
+        -0.392578125,
+        124.14453125
+      ]
+    },
+    {
+      "node_id": "1671098782",
+      "lonlat_deg": [
+        "5.3963010",
+        "43.2624540"
+      ],
+      "local_projected_m": [
+        -0.368497182498686,
+        126.1455687712878
+      ],
+      "local_lattice_m": [
+        -0.3681640625,
+        126.1455078125
+      ]
+    }
+  ],
+  "closure_node": "1671098790",
+  "source_node_sequence_preserved": true,
+  "commands": {
+    "create": 0,
+    "takeoff": 0,
+    "ap214": 1,
+    "ap242": 1
+  },
+  "native_topology": {
+    "shell": 1,
+    "vertices": 20,
+    "edges": 30,
+    "faces": 12,
+    "all_source_grid_edges_and_vertices_preserved": true,
+    "checkpoint_sha256": "f5b5386d9f929e9064a2820d3daaea338d3c370bf8bcccfa386d55cd3b48ac5b"
+  }
+}

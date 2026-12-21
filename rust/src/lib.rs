@@ -37,6 +37,8 @@ pub mod opening_planner;
 pub mod optimization;
 pub mod optimization_evidence;
 pub mod osm_inventory;
+pub mod osm_site_request;
+pub mod osm_site_review;
 pub mod provider_contract;
 pub mod recovery_journal;
 pub mod reference_batch;

@@ -1,0 +1,68 @@
+{
+  "scope": "source-tied isolated editable 2D outline only",
+  "source": "de92a3d663553a61c3eca8e5a2473f4b1fffc76ad674e3fe8a1c3d912c4131ba",
+  "native_cli": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+  "way": "154572519",
+  "version": 2,
+  "node_ids": [
+    "1671098288",
+    "1671098309",
+    "1671098312",
+    "1671098293"
+  ],
+  "source_coordinates_deg": [
+    [
+      "5.3953020",
+      "43.2606930"
+    ],
+    [
+      "5.3953640",
+      "43.2607130"
+    ],
+    [
+      "5.3953550",
+      "43.2607270"
+    ],
+    [
+      "5.3952950",
+      "43.2607060"
+    ]
+  ],
+  "attribution": "\u00a9 OpenStreetMap contributors; ODbL-1.0",
+  "projection": "EPSG:4326 lon/lat to EPSG:32631 metres",
+  "origin_lonlat_deg": [
+    5.396261,
+    43.261319
+  ],
+  "origin_en_m": [
+    694489.0661994286,
+    4792622.575011469
+  ],
+  "grid_m": "1/1024",
+  "grid_xy": [
+    [
+      -77666,
+      -73477
+    ],
+    [
+      -72578,
+      -71055
+    ],
+    [
+      -73372,
+      -69484
+    ],
+    [
+      -78290,
+      -72015
+    ]
+  ],
+  "residual_m": 0.0004597205774613878,
+  "area_m2_fraction": "1167861/131072",
+  "z0_is_work_plane_not_ground": true,
+  "source_height_known": false,
+  "actual_native_curves": 1,
+  "actual_native_bodies": 0,
+  "exact_controls_and_closure": true,
+  "checkpoint_sha256": "06959b5e5ca2c691390701c2f1022f8793b999d30a284097889a87a939274195"
+}

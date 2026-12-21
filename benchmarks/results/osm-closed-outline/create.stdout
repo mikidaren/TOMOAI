@@ -1,0 +1,11 @@
+{
+  "base_revision": 0,
+  "body_count": 0,
+  "changed_count": 1,
+  "checkpoint_out": "outline.checkpoint.json",
+  "command": "kernel apply",
+  "command_count": 1,
+  "curve_count": 1,
+  "ok": true,
+  "revision": 1
+}
