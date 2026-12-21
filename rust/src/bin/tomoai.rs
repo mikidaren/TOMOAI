@@ -82,6 +82,10 @@ fn main() {
 
         // Raw source bytes only: no implicit file, path, URL or geometry access.
         Some("osm-inventory") => raw_mode(2 * 1024 * 1024, inventory_osm),
+        Some("cad-review") => raw_mode(
+            tomoai_core::cad_reference_request::MAX_CAD_REFERENCE_REQUEST_BYTES,
+            tomoai_core::cad_reference_request::run_cad_user_review_request,
+        ),
         Some("cad-reference") => raw_mode(
             tomoai_core::cad_reference_request::MAX_CAD_REFERENCE_REQUEST_BYTES,
             tomoai_core::cad_reference_request::run_cad_reference_request,

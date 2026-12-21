@@ -155,3 +155,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `tomoai cad-reference` 专用2MiB raw stdin 支持原 source/report 完整字节和双SHA/明示选择，真实原文件86,949B/报告266,405B、完整请求约707KB，实际子进程成功返回完整清单；普通MCP64KiB帧装不下，未暴露大请求MCP、不绕过预算。小型入口待实际产品host场景验收。
 - [论文005](../论文/005-图纸证据与最小可逆建模.md) 核实主文献、产品工作流、真实公开数据许可与科学可证伪基线；没有完成学术对照实验。下一批应优先真实多视图证据、缺失高度澄清/确认而不是猜测墙语义。
 - 最终本地实跑 Rust **208/208** 默认（6另列opt-in）、全部feature **210/210**（22另列opt-in），实际大请求 CLI 1/1、真实 source→native STEP 1/1、FreeCAD独立2/2 + 250探针。未重跑产品包 WASM/桌面。
+
+**发布结果**：[PR #12](https://github.com/mikidaren/TOMOAI/pull/12) 已 squash-merge main `4c7652b5cd33a2dcea8dd89919e39827345b1ca5`；exact-head [CI 50898675428](https://github.com/mikidaren/TOMOAI/actions/runs/50898675428) Linux/Windows 均全绿。
+
+## M11 · 高度不可识别反例、最少澄清与愿望交互
+
+- 独立原始组码及 ezdxf 核查真实 A0 DXF：地面层平面、mm、1:50、平面尺寸10000/8000，唯一高程 ±0.00 为 datum；缺绑定的三维高度证据，不把层名/默认零/房间面积/楼梯UP推成真实高度。[具体源定位](CAD-HEIGHT-SOURCE.md)。
+- Rust `cad_height_decision` Unknown 只有一个“希望概念体量多高”问题，无默认数字/候选/批次；明确的概念高度重新核验来源，仅概念。来源高度未证或冲突拒绝，不平均；`cad_user_review` 保留完整原 AskResponse，呈现实际10×8、80㎡、67遗漏，不要求用户手写JSON。专用有界 `tomoai cad-review` 真实约707KB source+report 子进程门禁，通过 Unknown、明确测试高度、冲突、伪造字段拒收。无宿主权限/真实编辑。
+- 同一原始 A0、显式测试高度2.5/3.5m，实际 Rust决策→原生Batch→实际闭体/STEP，原始XY边集合与native 2/2、STEP 4/4精确一致；V200/280m³、A250/286m²，FreeCAD 4/4 valid closed（体积误差≤5.7e-14），500网格 + 4判别点正确，(5,4,3)矮体外/高体内。独立证明平面不足以确定Z，不是实际楼层高度。[实际成果](../benchmarks/results/cad-height-ambiguity/README.md)。
+- [愿望式UX官方资料调研](WISH-UX-RESEARCH.md) Reer已有3D→drawing，RhinoAI使用对象引用/图像及多步交互，Forma DXF底图描绘；未实测竞品。建议真实原图/选择可点引用、最少澄清、草案变化并列及宿主单次确认，不宣传任意CAD还原。
+- 本地实跑默认Rust **218/218**、全部feature **220/220**，7/23另列opt-in；实际双高度 native gate1/1（1.70s），FreeCAD4/4及504 probes，新增实际大请求审查子进程1/1。无新真实桌面/WASM/lost-reply 产品回归；下一阶段仅实际原生OpenBIM能力和证据侧车，禁止虚构分类及项目楼层。

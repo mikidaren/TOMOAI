@@ -1,0 +1,79 @@
+{
+  "tool": [
+    "1",
+    "0",
+    "0",
+    "",
+    "https://code.launchpad.net/~vcs-imports/freecad/trunk",
+    "2026/08/25 11:49:11"
+  ],
+  "unit": "STEP geometry imported mm; converted to SI",
+  "scope": "real isolated native STEP outputs; not whole CAD/architectural BIM",
+  "passed": true,
+  "rows": [
+    {
+      "schema": "ap214",
+      "sha256": "358a4141d2fe8bdc9302fad7cdd3e80b581f69aca2cfa1bcf55578df30eeacf0",
+      "valid": true,
+      "closed": true,
+      "shells": 1,
+      "v": 200.0,
+      "a": 250.0,
+      "centroid": [
+        4.999999999999999,
+        4.0,
+        1.2499999999999998
+      ],
+      "lo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hi": [
+        10.0,
+        8.0,
+        2.5
+      ],
+      "vertices": 8,
+      "edges": 12,
+      "faces": 6,
+      "material_probes": 125,
+      "inside_probes": 27,
+      "outside_probes": 98,
+      "mismatch_count": 0,
+      "mismatches": []
+    },
+    {
+      "schema": "ap242",
+      "sha256": "b341a0845ae703d721ca18ffe123009b26db75bd9b1236e5c21fe48e2069698c",
+      "valid": true,
+      "closed": true,
+      "shells": 1,
+      "v": 200.0,
+      "a": 250.0,
+      "centroid": [
+        4.999999999999999,
+        4.0,
+        1.2499999999999998
+      ],
+      "lo": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hi": [
+        10.0,
+        8.0,
+        2.5
+      ],
+      "vertices": 8,
+      "edges": 12,
+      "faces": 6,
+      "material_probes": 125,
+      "inside_probes": 27,
+      "outside_probes": 98,
+      "mismatch_count": 0,
+      "mismatches": []
+    }
+  ]
+}

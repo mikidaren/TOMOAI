@@ -88,19 +88,14 @@ fn decode(s: &str, max: usize) -> Result<Vec<u8>> {
 fn canonical_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| nibble(b).is_some())
 }
-fn select_from_bytes(raw: &[u8]) -> Result<CadReferenceProposal> {
-    if raw.len() > MAX_CAD_REFERENCE_REQUEST_BYTES {
-        return Err(limit("CAD引用请求超过专用CLI输入预算。"));
-    }
-    let Named(req) = serde_json::from_slice::<Named<Request>>(raw)
-        .map_err(|_| invalid("需要严格具名CAD引用请求，禁止未知、重复字段和位置数组。"))?;
+fn decode_request(req: &Request) -> Result<(Vec<u8>, Vec<u8>, Vec<CadReferenceSelection>)> {
     if !canonical_digest(&req.source_sha256) || !canonical_digest(&req.report_sha256) {
         return Err(invalid("必须显式提供两条规范小写SHA-256。"));
     }
     if !(1..=MAX_SELECTIONS).contains(&req.selections.len()) {
         return Err(limit("参考线明示选择须为1至256个片段。"));
     }
-    let keys: Vec<_> = req.selections.into_iter().map(|k| k.0).collect();
+    let keys: Vec<_> = req.selections.iter().map(|k| k.0).collect();
     if keys.iter().any(|k| {
         k.source_ordinal == 0
             || k.source_ordinal as u128 > MAX_SAFE_INTEGER as u128
@@ -110,6 +105,15 @@ fn select_from_bytes(raw: &[u8]) -> Result<CadReferenceProposal> {
     }
     let source = decode(&req.source_hex, MAX_SOURCE_BYTES)?;
     let report = decode(&req.report_hex, MAX_REPORT_BYTES)?;
+    Ok((source, report, keys))
+}
+fn select_from_bytes(raw: &[u8]) -> Result<CadReferenceProposal> {
+    if raw.len() > MAX_CAD_REFERENCE_REQUEST_BYTES {
+        return Err(limit("CAD引用请求超过专用CLI输入预算。"));
+    }
+    let Named(req) = serde_json::from_slice::<Named<Request>>(raw)
+        .map_err(|_| invalid("需要严格具名CAD引用请求，禁止未知、重复字段和位置数组。"))?;
+    let (source, report, keys) = decode_request(&req)?;
     let evidence = CadDiagnosticEvidence {
         source_sha256: Some(&req.source_sha256),
         report_sha256: Some(&req.report_sha256),
@@ -129,6 +133,63 @@ pub fn run_cad_reference_request(raw: &[u8]) -> Result<CadReferenceProposal> {
         return Err(limit("完整CAD引用清单超过输出预算；不会截断来源覆盖。"));
     }
     Ok(p)
+}
+/// Dedicated local read-only review transport. The original user text is
+/// still routed by ask. A supplied concept height is a declaration only.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UserReviewRequest {
+    input: String,
+    source: Named<Request>,
+    height: Named<HeightRequest>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HeightState {
+    Unknown,
+    UserConceptual,
+    DeclaredSourceHeight,
+    ConflictingDimensions,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HeightRequest {
+    state: HeightState,
+    height_mm: Option<u64>,
+}
+pub fn run_cad_user_review_request(raw: &[u8]) -> Result<crate::cad_user_review::CadUserReview> {
+    use crate::{
+        architectural_reference_box::{AssumedHeight, HeightBasis},
+        cad_height_decision::CadHeightInput,
+    };
+    if raw.len() > MAX_CAD_REFERENCE_REQUEST_BYTES {
+        return Err(limit("CAD审阅请求超过专用CLI输入预算"));
+    }
+    let Named(req) = serde_json::from_slice::<Named<UserReviewRequest>>(raw)
+        .map_err(|_| invalid("CAD审阅请求须为严格具名记录"))?;
+    if req.input.len() > MAX_INPUT_BYTES {
+        return Err(limit("自然语言输入超过预算"));
+    }
+    let input = match (req.height.0.state, req.height.0.height_mm) {
+        (HeightState::Unknown, None) => CadHeightInput::Unknown,
+        (HeightState::UserConceptual, Some(h)) => CadHeightInput::UserConceptual(AssumedHeight {
+            height_mm: h,
+            basis: HeightBasis::UserExplicitConceptual,
+        }),
+        (HeightState::DeclaredSourceHeight, None) => CadHeightInput::DeclaredSourceHeight,
+        (HeightState::ConflictingDimensions, None) => CadHeightInput::ConflictingDimensions,
+        _ => return Err(invalid("高度状态与明示概念值不一致")),
+    };
+    let req_source = req.source.0;
+    let (source, report, keys) = decode_request(&req_source)?;
+    let evidence = CadDiagnosticEvidence {
+        source_sha256: Some(&req_source.source_sha256),
+        report_sha256: Some(&req_source.report_sha256),
+        source_bytes: Some(&source),
+    };
+    Ok(crate::cad_user_review::review_cad_for_user(
+        &req.input, &report, &evidence, &keys, &input,
+    ))
 }
 /// Optional *small* MCP profile. The caller must still use the original
 /// strict_json frame decoder before passing Value. No multi-frame

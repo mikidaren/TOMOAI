@@ -1,0 +1,11 @@
+{
+  "base_revision": 0,
+  "body_count": 1,
+  "changed_count": 1,
+  "checkpoint_out": "concept.checkpoint.json",
+  "command": "kernel apply",
+  "command_count": 1,
+  "curve_count": 0,
+  "ok": true,
+  "revision": 1
+}
