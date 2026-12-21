@@ -53,3 +53,5 @@ The `move` command and `tomoai_move` MCP tool generate a read-only selected-body
 `tomoai opening` and MCP `tomoai_opening_check` describe an existing-opening relocation and optionally check declared integer-mm evidence. They never perform CAD execution; real opening binding is currently unsupported. See [host integration gaps](docs/HOST-INTEGRATION-GAPS.md).
 
 The read-only `workflow` command and `tomoai_goal_workflow` produce bounded stages and missing evidence from a wish and optional caller-supplied reference dimensions. See the [actual native conceptual nominal-envelope witness and FreeCAD readback](benchmarks/results/marseille-nominal-envelope/README.md), [real OSM source sample](docs/REAL-SITE-PILOT.md), and [original public CAD diagnostic](benchmarks/wish/public-cad/SOURCE.md). The nominal envelope is not a full building reconstruction.
+
+Read-only source tools: pipe OSM XML to `tomoai osm-inventory`, an actual native inspection JSON to `tomoai cad-diagnostic`, or a declared source receipt to `tomoai source-receipt`. `tomoai report` / MCP `tomoai_delivery_report` derive limited declared status, not verified geometry or authorization.

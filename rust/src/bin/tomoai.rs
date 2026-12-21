@@ -1,107 +1,82 @@
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::io::{self, Read, Write};
-use tomoai_core::request::{
-    bad_goal_request, bad_move_request, bad_opening_request, bad_request, bad_workflow_request,
-    run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
-    strict_json, MAX_INPUT_BYTES,
+use tomoai_core::{
+    cad_diagnostic::assess_cad_diagnostic,
+    delivery_request::{bad_delivery_request, run_delivery_request},
+    osm_inventory::inventory_osm,
+    request::{
+        bad_goal_request, bad_move_request, bad_opening_request, bad_request, bad_workflow_request,
+        run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
+        strict_json, MAX_INPUT_BYTES,
+    },
+    source_receipt::{parse_source_receipt, verify_supplied_bytes},
+    types::{ErrorCode, Fault},
 };
-
-fn main() {
-    let mut args = std::env::args_os().skip(1);
-    let arg = args.next();
-    if arg.as_ref().is_some_and(|s| s == "mcp") && args.len() == 0 {
-        let code = tomoai_core::mcp::serve(io::stdin().lock(), io::stdout().lock()).unwrap_or(1);
-        std::process::exit(code);
+fn read_input(limit: usize) -> std::result::Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    io::stdin()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "无法读取stdin"))?;
+    if bytes.len() > limit {
+        return Err(Fault::new(ErrorCode::LimitExceeded, "stdin超过字节预算"));
     }
-    if arg.as_ref().is_some_and(|s| s == "goal") && args.len() == 0 {
-        let mut bytes = Vec::new();
-        let (result, code) = match io::stdin()
-            .take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => match strict_json(&bytes) {
-                Ok(v) => run_goal_request(v),
-                Err(_) => (bad_goal_request(), 2),
-            },
-            Err(_) => (bad_goal_request(), 2),
-        };
-        let mut out = io::stdout().lock();
-        if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
-            std::process::exit(1);
-        }
-        std::process::exit(code);
-    }
-    if arg.as_ref().is_some_and(|s| s == "move") && args.len() == 0 {
-        let mut bytes = Vec::new();
-        let (result, code) = match io::stdin()
-            .take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => match strict_json(&bytes) {
-                Ok(v) => run_move_request(v),
-                Err(_) => (bad_move_request(), 2),
-            },
-            Err(_) => (bad_move_request(), 2),
-        };
-        let mut out = io::stdout().lock();
-        if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
-            std::process::exit(1);
-        }
-        std::process::exit(code);
-    }
-    if arg.as_ref().is_some_and(|s| s == "opening") && args.len() == 0 {
-        let mut bytes = Vec::new();
-        let (result, code) = match io::stdin()
-            .take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => match strict_json(&bytes) {
-                Ok(v) => run_opening_request(v),
-                Err(_) => (bad_opening_request(), 2),
-            },
-            Err(_) => (bad_opening_request(), 2),
-        };
-        let mut out = io::stdout().lock();
-        if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
-            std::process::exit(1);
-        }
-        std::process::exit(code);
-    }
-    if arg.as_ref().is_some_and(|s| s == "workflow") && args.len() == 0 {
-        let mut bytes = Vec::new();
-        let (result, code) = match io::stdin()
-            .take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => match strict_json(&bytes) {
-                Ok(v) => run_workflow_request(v),
-                Err(_) => (bad_workflow_request(), 2),
-            },
-            Err(_) => (bad_workflow_request(), 2),
-        };
-        let mut out = io::stdout().lock();
-        if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
-            std::process::exit(1);
-        }
-        std::process::exit(code);
-    }
-    let (result, code) = if args.next().is_some() || arg.as_ref().is_some_and(|s| s != "plan") {
-        (bad_request(), 2)
-    } else {
-        let mut bytes = Vec::new();
-        match io::stdin()
-            .take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => match strict_json(&bytes) {
-                Ok(value) => run_request(value),
-                Err(_) => (bad_request(), 2),
-            },
-            Err(_) => (bad_request(), 2),
-        }
-    };
+    Ok(bytes)
+}
+fn emit<T: Serialize>(value: &T, code: i32) -> i32 {
     let mut out = io::stdout().lock();
-    if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
-        std::process::exit(1);
+    if serde_json::to_writer(&mut out, value).is_err() || writeln!(out).is_err() {
+        1
+    } else {
+        code
     }
-    std::process::exit(code);
+}
+fn json_mode<T: Serialize>(run: impl FnOnce(Value) -> (T, i32), bad: impl FnOnce() -> T) -> i32 {
+    let parsed = read_input(MAX_INPUT_BYTES)
+        .ok()
+        .and_then(|v| strict_json(&v).ok());
+    let (value, code) = match parsed {
+        Some(v) => run(v),
+        None => (bad(), 2),
+    };
+    emit(&value, code)
+}
+fn raw_mode<T: Serialize>(
+    limit: usize,
+    run: impl FnOnce(&[u8]) -> tomoai_core::types::Result<T>,
+) -> i32 {
+    match read_input(limit).and_then(|v| run(&v)) {
+        Ok(v) => emit(&v, 0),
+        Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+    }
+}
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() > 1 {
+        std::process::exit(emit(&bad_request(), 2));
+    }
+    let code = match args.first().map(|s| s.to_str().unwrap_or("<invalid>")) {
+        Some("mcp") => {
+            tomoai_core::mcp::serve(io::stdin().lock(), io::stdout().lock()).unwrap_or(1)
+        }
+        Some("goal") => json_mode(run_goal_request, bad_goal_request),
+        Some("move") => json_mode(run_move_request, bad_move_request),
+        Some("opening") => json_mode(run_opening_request, bad_opening_request),
+        Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
+        Some("report") => json_mode(run_delivery_request, bad_delivery_request),
+        // Raw source bytes only: no implicit file, path, URL or geometry access.
+        Some("osm-inventory") => raw_mode(2 * 1024 * 1024, inventory_osm),
+        Some("cad-diagnostic") => raw_mode(32 * 1024 * 1024, |b| assess_cad_diagnostic(b, None)),
+        Some("source-receipt") => raw_mode(MAX_INPUT_BYTES, |b| {
+            let s = std::str::from_utf8(b)
+                .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "source receipt is not UTF-8"))?;
+            let receipt = parse_source_receipt(s)?;
+            let status = verify_supplied_bytes(&receipt, None)?;
+            Ok(json!({"receipt":receipt,"byteCheck":status,"authority":false}))
+        }),
+        None | Some("plan") => json_mode(run_request, bad_request),
+        _ => emit(&bad_request(), 2),
+    };
+    std::process::exit(code)
 }

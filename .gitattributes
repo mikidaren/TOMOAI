@@ -3,3 +3,7 @@ benchmarks/wish/real-site-marseille/*.osm -text
 benchmarks/results/marseille-nominal-envelope/*.step -text
 benchmarks/wish/public-cad-followup/*.dxf -text -diff
 benchmarks/results/marseille-osm-prism/*.step -text
+# Every frozen research/measurement artifact is byte-addressed. Prevent
+# platform checkout newline conversion from invalidating source/receipt SHA.
+benchmarks/wish/** -text
+benchmarks/results/** -text
