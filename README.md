@@ -74,3 +74,12 @@ cargo run --locked -- mcp
 `tomoai workflow` / MCP `tomoai_goal_workflow` 接受自然语言建筑目标和可选声明参考尺寸，生成有界步骤与缺证据清单；源材料读取、真实几何及确认必须另行验证。查看 [马赛公寓名义包络真实原生 CAD/FreeCAD 证据](benchmarks/results/marseille-nominal-envelope/README.md)、[真实 OSM 小场地](docs/REAL-SITE-PILOT.md)、[原始公开 DXF 真实诊断](benchmarks/wish/public-cad/SOURCE.md)。包络**不是完整建筑模型**。
 
 来源核验有独立只读 stdin 入口：`tomoai osm-inventory` 可读实际 OSM XML，`tomoai cad-diagnostic` 可读真实 native inspect 报告；`tomoai source-receipt` 检查声明记录，字节核验由 Rust 专用接口处理。 `tomoai report` / MCP `tomoai_delivery_report` 生成真实范围受限的声明交付报告，不允许自报完整或已验证，不执行工程写入。
+
+不懂 CAD 命令也可先试统一入口：
+```sh
+printf '%s\n' '上网搜寻资料，去给我做一个马赛公寓的精确建模' | cargo run --locked -- ask
+```
+只生成目标工作流、局部提案或澄清。显式柱数/柱宽/最小净距/最大跨度条件可用
+`tomoai optimize` 或 MCP `tomoai_optimize_column_grid` 比较有限概念列阵，
+[已实跑两个真实内核隔离场景](benchmarks/results/optimization-column-grid/README.md)，
+不得作为现有建筑工程优化或结构规范结论。

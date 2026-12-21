@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 8);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -85,6 +85,8 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[3]["name"], "tomoai_opening_check");
     assert_eq!(tools[4]["name"], "tomoai_goal_workflow");
     assert_eq!(tools[5]["name"], "tomoai_delivery_report");
+    assert_eq!(tools[6]["name"], "tomoai_ask");
+    assert_eq!(tools[7]["name"], "tomoai_optimize_column_grid");
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -305,4 +307,36 @@ fn source_receipt_cli_citation_never_attests_authority() {
     forged["acquisition"]["sha256"] = json!("0".repeat(64));
     let (code, _) = invoke("source-receipt", forged.to_string().as_bytes());
     assert_eq!(code, 2);
+}
+
+#[test]
+fn unified_novice_ask_and_concept_optimizer_transports() {
+    let text = "上网搜寻资料，去给我做一个马赛公寓的精确建模";
+    let (code, out) = invoke("ask", text.as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["outcome"]["kind"], "goal_intake");
+    assert_eq!(out[0]["writeAttempted"], false);
+    let (code, out) = invoke("ask", "将选中的柱沿世界 +X 方向移动 600 毫米。".as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["outcome"]["kind"], "local_proposal");
+    assert_eq!(out[0]["outcome"]["intent"]["operation"], "move");
+    let req = json!({"schema":"tomoai.optimization-evidence/1","objective":"compress_span","baseline":{"source":"single_selected_column","evidence":"caller_declared","countIncludingSource":8,"axis":"positive_x","spacingMm":8000,"columnWidthMm":500},"constraints":{"minClearGapMm":5500,"maxSpanMm":null,"preserveSource":true,"preserveCount":true,"preserveColumnWidth":true,"protectUnselected":true}});
+    let (code, out) = invoke("optimize", req.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["comparison"]["spanReductionMm"], 14000);
+    assert_eq!(out[0]["executionAuthorized"], false);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_ask","arguments":{"input":text}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_optimize_column_grid","arguments":req}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    let v = |i: usize| -> Value {
+        serde_json::from_str(out[i]["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(v(1)["outcome"]["kind"], "goal_intake");
+    assert_eq!(v(2)["comparison"]["candidate"]["spanMm"], 42500);
 }

@@ -1,0 +1,3 @@
+optimization_gate::actual_optimization_two_isolated_1000_scenes
+actual separate fixture PIDs 101/110; baseline span/gap/centerSpan (56500.0, 7500.0, 56000.0)mm; candidate (42500.0, 5500.0, 42000.0)mm; only conceptual single-axis row
+1 passed; 0 failed; 0 ignored; 15 filtered out; finished in 80.58s

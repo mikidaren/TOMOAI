@@ -65,6 +65,19 @@ fn main() {
         Some("opening") => json_mode(run_opening_request, bad_opening_request),
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
+        Some("ask") => raw_mode(MAX_INPUT_BYTES, |b| {
+            let input = std::str::from_utf8(b).map_err(|_| {
+                Fault::new(ErrorCode::InvalidIntent, "请输入UTF-8建筑愿望或明确操作")
+            })?;
+            Ok(tomoai_core::ask::ask(input))
+        }),
+        Some("optimize") => raw_mode(MAX_INPUT_BYTES, |b| {
+            let s = std::str::from_utf8(b)
+                .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "优化条件必须为UTF-8 JSON"))?;
+            let r = tomoai_core::optimization_evidence::parse_optimization(s)?;
+            tomoai_core::optimization::optimize_column_grid(&r)
+        }),
+
         // Raw source bytes only: no implicit file, path, URL or geometry access.
         Some("osm-inventory") => raw_mode(2 * 1024 * 1024, inventory_osm),
         Some("cad-diagnostic") => raw_mode(32 * 1024 * 1024, |b| assess_cad_diagnostic(b, None)),

@@ -124,3 +124,12 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `tomoai report`、MCP `tomoai_delivery_report` 统一输出 Partial/Blocked/NeedsEvidence 等，输入严禁设置 Full/Verified/权限。raw stdin CLI `osm-inventory`、`cad-diagnostic`、`source-receipt` 仅处理调用方提供的文件内容，不访问指定路径网络或真实工程。Rust依赖新增纯Rust XML解析及SHA256（非CAD几何库）。
 - 闭合 Array/Move 共用 `EditIntent`、同一个 HostLifecycle 冻结跨操作 Unknown；旧 wire保持，任何另一操作不能预览/重放，原确认不可跨操作使用。单实例模拟3组独立反例验证，无真实多控制器/桌面 claim。
 - 实际 Rust 默认 **169/169**、全部 feature **171/171**（另列 opt-in 暂不重跑）；真实源证据独立测试5/5、CLI/MCP子进程11/11、跨操作模拟3/3，全通过。下一批 M8 有界单轴柱网概念优化与统一自然语言入口，不代替真实项目/全局设计。
+
+**发布结果**：[PR #9](https://github.com/mikidaren/TOMOAI/pull/9) 已 squash-merge main `4f302e32fb4eb5040b912b945553c0aef14dd2ab`。初始 Windows CI 真实失败：hash-bound strict-inspect JSON 被 Windows Git 换行转换，摘要不匹配（Linux通过）。保持原始 byte SHA 而非放宽校验，增加 Git attributes 冻结 benchmarks/wish/results 文件原字节，实际仿 core.autocrlf=true 摘要恢复；同一 PR follow-up exact-head [CI 50895826274](https://github.com/mikidaren/TOMOAI/actions/runs/50895826274) Linux/Windows 两作业每步均成功。
+
+## M8 · 一个自然语言入口和可证的限定优化
+
+- `tomoai ask` 接受单条 UTF-8 自然语言；MCP `tomoai_ask` 同一 Rust 本地路由，复用严格 array/move/opening/goal planners，原四愿望、C1/C4/W1/W2/N1/N2 覆盖。明确单任务返回只读提案；歧义/复合/否定/不受支持均澄清或拒绝，不拆句执行。不声称联网、AI模型调用或工程提交。原API保留。
+- `tomoai optimize` / `tomoai_optimize_column_grid` 仅支持明确目标、固定柱数/宽度、最小净距和明确 nullable 最大跨度的单轴概念优化，独立整数区间穷举与失败边界；超限/违反保护拒绝，若需扩跨度纠正不冒称压缩。不是通用设计、工程合规、现有真实阵列修改。
+- 真正求解器两候选→独立真实 pinned WASM **两个1000实体隔离场景**，原 C1/C2 独立oracle + 实际 B-Rep readback：outer span 56.5→42.5m、净距7.5→5.5m、减少14m；每场景原柱和999保护对象原档逐字节一致，真实 Undo/Redo，一项实际 1/1 成功 80.58s。[真实验收](../benchmarks/results/optimization-column-grid/README.md)。
+- 实测默认 Rust **185/185**、feature **187/187**；CLI/MCP子进程 **12/12**，新增实际优选对照另行运行。新增[论文研究假设](../论文/004-带硬约束的愿望优化.md)核对已有硬约束/依赖/保护研究，不声称创新或全局CAD成果。
