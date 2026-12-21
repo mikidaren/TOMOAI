@@ -1,0 +1,128 @@
+{
+  "schema": "tomoai.kernel.metrics/1",
+  "node": "v24.24.0",
+  "pin": {
+    "wasmSha256": "4d49eca9fb2b50860a3a24361b80cf1562bbb0c2f00bf1a7d53ec1c474fee67c",
+    "jsSha256": "a7de47fbef95e2389e981973b949b7b8e71e0ec679f2c53810119e2f476f1f00",
+    "kernelMain": "91cacf1",
+    "testedHead": "31b6ad3"
+  },
+  "scope": "headless actual pinned WASM; OS page cache not flushed; not UI-to-screen",
+  "mode": "cold_process",
+  "passed": 1,
+  "failed": 0,
+  "rows": [
+    {
+      "id": "C1",
+      "sceneSize": 1,
+      "mode": "cold_process",
+      "round": 1,
+      "passed": true,
+      "scope": "actual_pinned_wasm_headless_kernel",
+      "sceneSetupMs": 33.190485999999964,
+      "baselineReadMs": 23.32773700000007,
+      "baselineVerificationMs": 1.642266999999947,
+      "firstVerifiedDraftLifecycleMs": null,
+      "verifiedDraftLifecycleMs": 54.27015299999994,
+      "verifiedCommitLifecycleMs": 46.83548399999995,
+      "task": {
+        "durationMs": 104.87473599999998,
+        "phaseMs": {
+          "local": 8.850910999999769,
+          "remote": 0,
+          "host": 94.43469000000073,
+          "user_wait": 0
+        },
+        "coveredMs": 103.2856010000005,
+        "unattributedMs": 1.5891349999994873,
+        "modelCalls": 0,
+        "successfulModelCalls": 0,
+        "unsuccessfulModelCalls": 0,
+        "usage": {
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "totalTokens": 0,
+          "cacheReadInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "imageInputTokens": 0,
+          "costUsd": 0
+        }
+      },
+      "hostMethods": {
+        "capabilities": {
+          "calls": 4,
+          "elapsedMs": 0.0509820000002037
+        },
+        "snapshot": {
+          "calls": 4,
+          "elapsedMs": 0.08288500000026033
+        },
+        "preview": {
+          "calls": 1,
+          "elapsedMs": 24.966963000000078
+        },
+        "inspectDraft": {
+          "calls": 1,
+          "elapsedMs": 25.06532900000002
+        },
+        "inspectCommitted": {
+          "calls": 1,
+          "elapsedMs": 32.51456200000007
+        },
+        "cancel": {
+          "calls": 0,
+          "elapsedMs": 0
+        },
+        "authorize": {
+          "calls": 1,
+          "elapsedMs": 0.10209800000006908
+        },
+        "commit": {
+          "calls": 1,
+          "elapsedMs": 11.651871000000028
+        },
+        "status": {
+          "calls": 0,
+          "elapsedMs": 0
+        }
+      },
+      "localOperations": {
+        "planning": {
+          "calls": 1,
+          "elapsedMs": 3.0722719999998844
+        },
+        "feedback": {
+          "calls": 1,
+          "elapsedMs": 0.32456900000011046
+        },
+        "verify": {
+          "calls": 2,
+          "elapsedMs": 5.454069999999774
+        }
+      },
+      "counts": {
+        "sourceObjects": 1,
+        "afterObjects": 8,
+        "undoneObjects": 1,
+        "redoneObjects": 8,
+        "newCount": 7,
+        "previewCalls": 1,
+        "commitCalls": 1,
+        "inspectionCalls": 2,
+        "statusCalls": 0
+      },
+      "postTask": {
+        "readAfterMs": 29.873053000000027,
+        "undoMs": 24.67146200000002,
+        "readUndoneMs": 19.311414000000013,
+        "redoMs": 29.54946400000017,
+        "readRedoneMs": 23.950853999999936,
+        "independentVerificationMs": 3.0012480000000323
+      },
+      "qualification": "headless actual kernel archive/display inspection, no actual visible frame, renderer buffers, desktop, human wait or model calls",
+      "moduleInstantiationMs": 494.38817000000006,
+      "hashVerificationMs": 229.38501899999997,
+      "processWallMs": 1303.0620199999998
+    }
+  ]
+}

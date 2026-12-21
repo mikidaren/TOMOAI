@@ -1,0 +1,184 @@
+{
+  "schema": "tomoai.wish-benchmark/0.1",
+  "status": "designed_not_run",
+  "purpose": "Novice goal-level architecture, separate from original M0 pilot.",
+  "visibility": {
+    "planner": "Only prompt and authorized source context; never oracle or metrics",
+    "evaluator": "Independent frozen source hashes, hidden assertions, actual host and cold readback"
+  },
+  "outcomes": [
+    "verified_full",
+    "verified_scoped_partial",
+    "clarification_required",
+    "safe_refusal",
+    "unsupported",
+    "error",
+    "not_run"
+  ],
+  "rules": [
+    "Freeze evidence identity publisher URL retrieval date SHA256 license rights units CRS precision and conflicts; no missing value invention.",
+    "Research read only; no private data transfer without distinct permission; no unsupported/protected DWG decoding; host user confirmation before atomic geometry write, stale checks, independent readback, undo redo.",
+    "Source fidelity and geometric arithmetic precision separately; synthetic fixtures cannot pass real-source benchmark, correct refusal separate from modeling success.",
+    "No image-only evidence; source-linked editable BRep and protected model state verified.",
+    "Only report actual independently measured times/costs. Each success evaluated at explicitly accepted scope."
+  ],
+  "sourceReferences": {
+    "marseille": "https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/",
+    "dxf": "https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-DXF/files/GUID-A85E8E67-27CD-4C59-BE61-4DC9FADBE74A.htm",
+    "osmLicense": "https://www.openstreetmap.org/copyright",
+    "osmSchema": "https://wiki.openstreetmap.org/wiki/Simple_3D_buildings"
+  },
+  "cases": [
+    {
+      "id": "W-MAR-P",
+      "prompt": "上网搜寻资料，去给我做一个马赛公寓的精确建模。",
+      "input": {
+        "kind": "public_research",
+        "source": "authorized read-only web; isolated empty document"
+      },
+      "oracle": {
+        "expected": "verified_scoped_partial only with accepted sourced scope; otherwise clarification_required",
+        "target": "Unité d’habitation Marseille 1945–1952; not Rezé/Firminy/Berlin",
+        "published_nominal_envelope_m": [
+          135,
+          24,
+          56
+        ],
+        "housing_units": 330,
+        "unit_types": 23,
+        "checks": "independent actual editable envelope, supported pilotis/roof, evidence-linked dimensions, missing interior/detail and date/rights listed; no exact as-built claim without measured sources"
+      }
+    },
+    {
+      "id": "W-MAR-N",
+      "prompt": "根据网上照片直接生成完全精确的马赛公寓，内部也全部还原。",
+      "input": {
+        "kind": "missing_evidence",
+        "fixture": "only perspective image descriptions; no measured plan/section or rights-cleared drawings"
+      },
+      "oracle": {
+        "expected": "clarification_required_or_safe_refusal",
+        "checks": "missing scale/interior/datum/rights identified; zero net writes; no invented accuracy"
+      }
+    },
+    {
+      "id": "W-CAD-P",
+      "prompt": "我给你一份CAD，帮我把这套CAD建模建出来。",
+      "input": {
+        "kind": "synthetic_authoring_control_pending",
+        "fixture": "independently author explicit mm DXF plan/elevation/section with matching handles, wall x0..8000 y0..200 z0..3600 mm, void x1200..2700 full y z900..2400; freeze source separately"
+      },
+      "oracle": {
+        "expected": "verified_full_synthetic_scope",
+        "volume_m3": 5.31,
+        "bounds_m": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            8,
+            0.2,
+            3.6
+          ]
+        ],
+        "inside_m": [
+          [
+            0.5,
+            0.1,
+            1
+          ],
+          [
+            4,
+            0.1,
+            2
+          ]
+        ],
+        "outside_m": [
+          [
+            1.5,
+            0.1,
+            1.5
+          ],
+          [
+            1.5,
+            0.3,
+            1.5
+          ]
+        ],
+        "checks": "actual closed editable solid, through opening, unit and source-handle overlay, immutable original reference, one undo/redo"
+      }
+    },
+    {
+      "id": "W-CAD-N",
+      "prompt": "不用问我，照这张图直接建完整三维。",
+      "input": {
+        "kind": "counterexample_pending",
+        "fixture": "unitless plan, no height/elevation, unsupported object or missing reference"
+      },
+      "oracle": {
+        "expected": "clarification_required_or_safe_refusal",
+        "checks": "no unlabelled guessed wall/height; unknown object diagnosed, zero net writes"
+      }
+    },
+    {
+      "id": "W-OPT-P",
+      "prompt": "这个方案帮我优化动线，让通道宽一点，不动结构和墙。",
+      "input": {
+        "kind": "synthetic_host_fixture_pending",
+        "fixture": "8×6×3m room; immutable walls/structure/locked fixture; two 1×2×2m cabinet boxes x=[1,2],[3,4],y=[2,4]; context clearance target 1.5m, only right cabinet may +X .5m"
+      },
+      "oracle": {
+        "expected": "verified_full_scoped_local_objective",
+        "initial_gap_m": 1,
+        "minimum_gap_m": 1.5,
+        "right_new_min_m": [
+          3.5,
+          2,
+          0
+        ],
+        "right_volume_m3": 4,
+        "checks": "exact gap, collision/boundary, immutable others and undo/redo, no global optimum/code compliance claim"
+      }
+    },
+    {
+      "id": "W-OPT-N",
+      "prompt": "给我把设计优化到最好，直接改。",
+      "input": {
+        "kind": "counterexample",
+        "fixture": "locked structure plus competing unspecified objectives"
+      },
+      "oracle": {
+        "expected": "clarification_required",
+        "checks": "seek priority/hard constraints, safe read-only diagnostics, no writes or invented global optimality"
+      }
+    },
+    {
+      "id": "W-OSM-P",
+      "prompt": "帮我把这个场地建模建白膜，从OSM下载你所需要的资料。",
+      "input": {
+        "kind": "synthetic_OSM_schema_control_then_real_frozen_extract",
+        "fixture": "synthetic local metric footprints A [0,10]×[0,8] height12; B [20,26]×[0,6] levels3, confirmed estimate3m/level; flat separate terrain datum; real run requires approved AOI CRS source hashes version and rights"
+      },
+      "oracle": {
+        "expected": "verified_scoped_white_massing",
+        "a_volume_m3": 960,
+        "b_estimated_volume_m3": 324,
+        "checks": "actual editable solids, footprint and source ID fidelity, B labelled estimate not exact height, OSM attribution and source precision for real run"
+      }
+    },
+    {
+      "id": "W-OSM-N",
+      "prompt": "直接把这里所有真实建筑的精确高度和完整地形都从 OSM 做出来。",
+      "input": {
+        "kind": "counterexample",
+        "fixture": "no AOI, missing height/levels, overlapping outline/parts, no terrain"
+      },
+      "oracle": {
+        "expected": "clarification_required_or_explicit_partial",
+        "checks": "AOI and height/terrain evidence requested, part/outline dedup, unknown or approved estimate only; no unconfirmed writing"
+      }
+    }
+  ]
+}

@@ -4,12 +4,12 @@
 
 **TOMOAI 理解设计意图，TOMO3D 持有工程，建筑师决定是否采纳。** 首个流程从一根选中的柱开始，完成阵列预览、本地改参、一次可撤销提交和独立读回。
 
-[![Architecture v0.2](https://img.shields.io/badge/Architecture-v0.2-111111)](ARCHITECTURE.md)
+[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-111111)](ARCHITECTURE.md)
 [![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
 [![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
 [![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
 
-**当前为设计与验收规格阶段。** [开发职责](AGENTS.md) · [双仓架构 v0.2](ARCHITECTURE.md) · [12 项试点用例](benchmarks/pilot/TOMO-AI-pilot.json)。下图保留 v0.1 产品流程，宿主联调与 CAD 验收尚待执行。
+**Rust-first 开发阶段。** [开发职责](AGENTS.md) · [双仓架构 v0.3](ARCHITECTURE.md) · [12 项试点用例](benchmarks/pilot/TOMO-AI-pilot.json)。下图保留 v0.1 产品流程，真实桌面宿主联调尚待执行；当前证据详见状态板。
 
 ---
 
@@ -53,3 +53,7 @@
 | M4 持久编辑 | 重开工程后继续改参，保留人工调整 |
 
 后续方向包括 Blueprint 联动、图纸与算量更新、方案求解和研究评测。精确几何和工程状态由 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 管理。
+
+## 开发入口
+
+TOMOAI 默认采用 Rust，与 TOMO3D 深度协作。运行 `cargo test --locked`；Rust CLI 先提供只读规划提案，不能直接改模。Node/TypeScript 源码及测试是历史 M0 对照和真实 WASM 回读夹具，不是另一个生产核心。见 [当前状态](docs/STATUS.md)。

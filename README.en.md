@@ -4,12 +4,12 @@
 
 **TOMOAI plans architectural edits. TOMO3D owns the document. The architect decides what to apply.** The first workflow takes one selected column through array preview, local parameter changes, a single undoable commit and independent verification.
 
-[![Architecture v0.2](https://img.shields.io/badge/Architecture-v0.2-111111)](ARCHITECTURE.md)
+[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-111111)](ARCHITECTURE.md)
 [![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
 [![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
 [![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
 
-**Design stage.** [Agent responsibilities](AGENTS.md) · [Architecture v0.2](ARCHITECTURE.md) · [12 pilot cases](benchmarks/pilot/TOMO-AI-pilot.json). The v0.1 diagram illustrates the workflow. Host integration and CAD acceptance remain unverified.
+**Rust-first development.** [Agent responsibilities](AGENTS.md) · [Architecture v0.3](ARCHITECTURE.md) · [12 pilot cases](benchmarks/pilot/TOMO-AI-pilot.json). The v0.1 diagram illustrates the workflow. Live desktop host integration remains unverified; see the status board for actual isolated kernel evidence.
 
 ---
 
@@ -41,3 +41,7 @@
 | [`docs/assets/architecture-en.svg`](docs/assets/architecture-en.svg) | OpenRhino-style monochrome SVG architecture diagrams ([ZH](docs/assets/architecture-zh.svg) · [generator](tools/generate_architecture_svg.mjs)) |
 
 > This repository hosts TOMO AI's standalone top-level architecture, engineering specs, and benchmark definitions. The pure-Rust exact geometry kernel lives upstream in [`OpenRhino-RS`](https://github.com/mikidaren/OpenRhino-RS).
+
+## Development
+
+Rust is the default TOMOAI implementation language, aligned with TOMO3D. Run `cargo test --locked`. The historical Node/TypeScript code is a reference and real WASM host-test carrier, not a second production planner. See [status](docs/STATUS.md) for actual acceptance boundaries.

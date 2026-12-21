@@ -1,5 +1,5 @@
 {
-  "name": "@tomoai/core",
+  "name": "@tomoai/historical-ts-reference",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,5 +10,5 @@
     "test": "node --test 'tests/**/*.test.ts'",
     "pilot": "node benchmarks/runner/run-pilot.ts"
   },
-  "exports": "./src/index.ts"
+  "description": "Historical M0 reference and actual TOMO3D WASM host test carrier; not the production planner"
 }

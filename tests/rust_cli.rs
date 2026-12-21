@@ -1,0 +1,100 @@
+//! Child-process transport acceptance, independent of the planner internals.
+use serde_json::{json, Value};
+use std::io::Write;
+use std::process::{Command, Stdio};
+fn invoke(mode: &str, input: &[u8]) -> (i32, Vec<Value>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .arg(mode)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let rows = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    (output.status.code().unwrap(), rows)
+}
+fn request() -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../benchmarks/pilot/TOMO-AI-pilot.json")).unwrap();
+    let prompt = fixture["cases"][0]["prompt"].clone();
+    json!({"input":prompt,"capability":{"protocolMajor":1,"hostVersion":"fixture","operations":["array_linear"],"maxNew":256,"preview":true,"undo":true,"writeAuthorized":true},"snapshot":{"session":"S","document":"D","revision":1,"selectionVersion":0,"planeVersion":0,"selectionCount":1,"selectionEditable":true,"selectionExact":true}})
+}
+#[test]
+fn real_cli_proposal_and_dynamic_cap() {
+    let mut r = request();
+    let (code, out) = invoke("plan", r.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(
+        out[0]["plan"]["intent"]["step_mm"],
+        json!([8000.0, 0.0, 0.0])
+    );
+    assert_eq!(out[0]["preview"]["newCount"], 7);
+    assert_eq!(out[0]["preview"]["lastOffsetM"], json!([56.0, 0.0, 0.0]));
+    assert_eq!(out[0]["plan"]["modelCalls"], 0);
+    r["capability"]["maxNew"] = json!(3);
+    let (code, out) = invoke("plan", r.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["plan"]["code"], "limit_exceeded");
+    assert!(out[0].get("preview").is_none());
+}
+#[test]
+fn real_cli_bad_transport() {
+    let mut r = request();
+    r["snapshot"]["forged"] = json!(true);
+    for input in [
+        r.to_string().into_bytes(),
+        br#"{"input":"x","input":"y"}"#.to_vec(),
+        vec![0xff],
+        vec![b' '; 65537],
+    ] {
+        let (code, out) = invoke("plan", &input);
+        assert_eq!(code, 2);
+        assert_eq!(out[0]["plan"]["code"], "invalid_intent");
+    }
+}
+#[test]
+fn real_mcp_handshake_and_tool_are_read_only() {
+    let frames = [
+        json!({"jsonrpc":"2.0","id":0,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_plan","arguments":request()}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"commit","arguments":{}}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out.len(), 5);
+    assert_eq!(out[0]["error"]["code"], -32002);
+    assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
+    let tools = out[2]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "tomoai_plan");
+    assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
+    let result: Value =
+        serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["preview"]["newCount"], 7);
+    assert_eq!(out[4]["error"]["code"], -32602);
+}
+#[test]
+fn mcp_bounded_framing() {
+    let (code, out) = invoke("mcp", b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}");
+    assert_eq!(code, 2);
+    assert_eq!(out[0]["error"]["code"], -32700);
+    let (code, out) = invoke("mcp", &vec![b' '; 65537]);
+    assert_eq!(code, 2);
+    assert_eq!(out[0]["error"]["code"], -32600);
+    let (code, out) = invoke(
+        "mcp",
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"ping\"}\n",
+    );
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["error"]["code"], -32700);
+}

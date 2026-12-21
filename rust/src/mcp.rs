@@ -1,0 +1,204 @@
+//! Read-only, bounded MCP stdio transport for the Rust planner. No CAD writes.
+use crate::request::{run_request, strict_json, MAX_INPUT_BYTES};
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+
+const MAX_FRAMES: usize = 256;
+const VERSION: &str = "2025-11-25";
+const TOOL: &str = "tomoai_plan";
+fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
+    v.as_object().is_some_and(|m| {
+        required.iter().all(|k| m.contains_key(*k))
+            && m.keys()
+                .all(|k| required.contains(&k.as_str()) || optional.contains(&k.as_str()))
+    })
+}
+fn valid_id(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| s.len() <= 128)
+        || v.as_i64()
+            .is_some_and(|n| n.unsigned_abs() <= crate::types::MAX_SAFE_INTEGER)
+}
+fn error(id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+fn response(id: Value, result: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":result})
+}
+fn closed(properties: Value) -> Value {
+    let required: Vec<_> = properties.as_object().unwrap().keys().cloned().collect();
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+pub fn tool_schema() -> Value {
+    let s = json!({"type":"string","minLength":1});
+    let n = json!({"type":"integer","minimum":0,"maximum":crate::types::MAX_SAFE_INTEGER});
+    let b = json!({"type":"boolean"});
+    closed(json!({
+        "input":{"type":"string"},
+        "capability": closed(json!({"protocolMajor":n,"hostVersion":s,"operations":{"type":"array","items":s,"maxItems":4096,"uniqueItems":true},"maxNew":n,"preview":b,"undo":b,"writeAuthorized":b})),
+        "snapshot":closed(json!({"session":s,"document":s,"revision":n,"selectionVersion":n,"planeVersion":n,"selectionCount":n,"selectionEditable":b,"selectionExact":b}))
+    }))
+}
+#[derive(Default, PartialEq)]
+enum State {
+    #[default]
+    New,
+    Negotiated,
+    Ready,
+}
+#[derive(Default)]
+struct Server {
+    state: State,
+}
+impl Server {
+    fn dispatch(&mut self, raw: Value) -> Option<Value> {
+        let id = if valid_id(&raw["id"]) {
+            raw["id"].clone()
+        } else {
+            Value::Null
+        };
+        if !allowed(&raw, &["jsonrpc", "method"], &["id", "params"])
+            || raw["jsonrpc"] != "2.0"
+            || raw["method"].as_str().is_none()
+            || (raw.get("id").is_some() && id.is_null())
+        {
+            return Some(error(id, -32600, "Invalid Request"));
+        }
+        let method = raw["method"].as_str().unwrap();
+        let p = raw.get("params");
+        if id.is_null() {
+            if method == "notifications/initialized"
+                && self.state == State::Negotiated
+                && p.is_none_or(|v| allowed(v, &[], &["_meta"]))
+            {
+                self.state = State::Ready;
+            }
+            return None;
+        }
+        let result = match method {
+            "ping" => {
+                if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
+                    response(id, json!({}))
+                } else {
+                    error(id, -32602, "Invalid params")
+                }
+            }
+            "initialize" => {
+                if self.state != State::New {
+                    error(id, -32600, "Already initialized")
+                } else if let Some(v) = p.filter(|v| {
+                    allowed(
+                        v,
+                        &["protocolVersion", "capabilities", "clientInfo"],
+                        &["_meta"],
+                    ) && v["protocolVersion"].is_string()
+                        && v["capabilities"].is_object()
+                        && v["clientInfo"]["name"].is_string()
+                        && v["clientInfo"]["version"].is_string()
+                }) {
+                    let asked = v["protocolVersion"].as_str().unwrap();
+                    let chosen =
+                        if ["2024-11-05", "2025-03-26", "2025-06-18", VERSION].contains(&asked) {
+                            asked
+                        } else {
+                            VERSION
+                        };
+                    self.state = State::Negotiated;
+                    response(
+                        id,
+                        json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"tomoai-offline-plan","version":env!("CARGO_PKG_VERSION")}}),
+                    )
+                } else {
+                    error(id, -32602, "Invalid initialize params")
+                }
+            }
+            _ if self.state != State::Ready => error(id, -32002, "Initialize first"),
+            "tools/list" => {
+                if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
+                    response(
+                        id,
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                    )
+                } else {
+                    error(id, -32602, "Invalid tool list params")
+                }
+            }
+            "tools/call" => {
+                if let Some(v) = p.filter(|v| {
+                    allowed(v, &["name", "arguments"], &["_meta"])
+                        && v["name"] == TOOL
+                        && v["arguments"].is_object()
+                }) {
+                    let (out, code) = run_request(v["arguments"].clone());
+                    match code {
+                        0 => match serde_json::to_string(&out) {
+                            Ok(text) => response(
+                                id,
+                                json!({"content":[{"type":"text","text":text}],"isError":false}),
+                            ),
+                            Err(_) => error(id, -32603, "Serialization failed"),
+                        },
+                        2 => error(id, -32602, "Invalid strict planning request"),
+                        _ => error(id, -32603, "Local planner failed"),
+                    }
+                } else {
+                    error(id, -32602, "Unknown tool or invalid arguments")
+                }
+            }
+            _ => error(id, -32601, "Method not found"),
+        };
+        Some(result)
+    }
+}
+fn write_frame(out: &mut impl Write, value: &Value) -> std::io::Result<()> {
+    serde_json::to_writer(&mut *out, value)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+/// Run on the caller's stdio only; bound frame length before accumulation.
+pub fn serve(mut input: impl BufRead, mut out: impl Write) -> std::io::Result<i32> {
+    let mut server = Server::default();
+    let mut frame = Vec::new();
+    let mut seen = 0;
+    loop {
+        let buf = input.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        let consumed = if let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+            pos + 1
+        } else {
+            buf.len()
+        };
+        let ended = buf[consumed - 1] == b'\n';
+        let data = &buf[..consumed - usize::from(ended)];
+        if frame.len() + data.len() > MAX_INPUT_BYTES {
+            write_frame(&mut out, &error(Value::Null, -32600, "Frame too large"))?;
+            return Ok(2);
+        }
+        frame.extend_from_slice(data);
+        input.consume(consumed);
+        if ended {
+            seen += 1;
+            if seen > MAX_FRAMES {
+                write_frame(
+                    &mut out,
+                    &error(Value::Null, -32600, "Frame budget exceeded"),
+                )?;
+                return Ok(2);
+            }
+            let response = match strict_json(&frame) {
+                Ok(v) => server.dispatch(v),
+                Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+            };
+            if let Some(v) = response {
+                write_frame(&mut out, &v)?;
+            }
+            frame.clear();
+        }
+    }
+    if !frame.is_empty() {
+        write_frame(&mut out, &error(Value::Null, -32700, "Unterminated frame"))?;
+        return Ok(2);
+    }
+    Ok(0)
+}
