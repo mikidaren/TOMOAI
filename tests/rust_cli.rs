@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -83,6 +83,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[2]["name"], "tomoai_move");
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[3]["name"], "tomoai_opening_check");
+    assert_eq!(tools[4]["name"], "tomoai_goal_workflow");
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -206,4 +207,41 @@ fn opening_cli_and_mcp_cannot_execute() {
     let (code, out) = invoke("opening", br#"{"input":"x","writeAuthorized":true}"#);
     assert_eq!(code, 2);
     assert_eq!(out[0]["executable"], false);
+}
+
+#[test]
+fn real_workflow_cli_mcp_stays_partial_without_execution() {
+    let evidence: Value =
+        serde_json::from_str(include_str!("../benchmarks/wish/marseille-reference.json")).unwrap();
+    let req = json!({"input":"上网搜寻资料，去给我做一个马赛公寓的精确建模","referenceEvidence":evidence});
+    let (code, out) = invoke("workflow", req.to_string().as_bytes());
+    assert_eq!(code, 0);
+    let w = &out[0]["workflow"];
+    assert_eq!(out[0]["intake"]["kind"], "intake");
+    assert_eq!(w["referenceAssessment"]["kind"], "nominal_candidate");
+    assert_eq!(
+        w["referenceAssessment"]["proposal"]["dimensionsMm"],
+        json!([135000, 24000, 56000])
+    );
+    assert_eq!(w["stages"].as_array().unwrap().len(), 5);
+    assert_eq!(w["hostCalls"], 0);
+    assert_eq!(w["networkCalls"], 0);
+    assert_eq!(w["modelCalls"], 0);
+    assert_eq!(w["writeAttempted"], false);
+    assert_eq!(out[0]["actualModelGenerated"], false);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_goal_workflow","arguments":req}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    let result: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        result["workflow"]["referenceAssessment"]["kind"],
+        "nominal_candidate"
+    );
+    assert_eq!(result["actualModelGenerated"], false);
 }

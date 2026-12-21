@@ -1,0 +1,42 @@
+{
+  "schema": "tomoai.reference-evidence/1",
+  "subject": "Unité d’habitation, Marseille",
+  "claims": [
+    {
+      "claimId": "flc-length",
+      "axis": "length",
+      "valueMm": 135000,
+      "precision": "reported_nominal",
+      "status": "reported",
+      "source": {
+        "url": "https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/",
+        "title": "Le Corbusier, Unité d’habitation, Marseille, France, 1945-1952",
+        "retrievedDate": "2026-12-21"
+      }
+    },
+    {
+      "claimId": "flc-width",
+      "axis": "width",
+      "valueMm": 24000,
+      "precision": "reported_nominal",
+      "status": "reported",
+      "source": {
+        "url": "https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/",
+        "title": "Le Corbusier, Unité d’habitation, Marseille, France, 1945-1952",
+        "retrievedDate": "2026-12-21"
+      }
+    },
+    {
+      "claimId": "flc-height",
+      "axis": "height",
+      "valueMm": 56000,
+      "precision": "reported_nominal",
+      "status": "reported",
+      "source": {
+        "url": "https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/",
+        "title": "Le Corbusier, Unité d’habitation, Marseille, France, 1945-1952",
+        "retrievedDate": "2026-12-21"
+      }
+    }
+  ]
+}

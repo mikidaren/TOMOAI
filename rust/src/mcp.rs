@@ -1,7 +1,7 @@
 //! Read-only, bounded MCP stdio transport for the Rust planner. No CAD writes.
 use crate::request::{
-    run_goal_request, run_move_request, run_opening_request, run_request, strict_json,
-    MAX_INPUT_BYTES,
+    run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
+    strict_json, MAX_INPUT_BYTES,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -12,6 +12,7 @@ const TOOL: &str = "tomoai_plan";
 const GOAL_TOOL: &str = "tomoai_goal_intake";
 const MOVE_TOOL: &str = "tomoai_move";
 const OPENING_TOOL: &str = "tomoai_opening_check";
+const WORKFLOW_TOOL: &str = "tomoai_goal_workflow";
 fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
     v.as_object().is_some_and(|m| {
         required.iter().all(|k| m.contains_key(*k))
@@ -57,6 +58,18 @@ pub fn opening_schema() -> Value {
         json!({"grade":{"enum":["unverified","synthetic_fixture","caller_supplied_owner_evidence"]},"owner":optional(owner),"frame":{"enum":["world_xz_thickness_y","other_or_unknown"]},"wall":optional(closed(json!({"min":vector(3),"max":vector(3)}))),"opening":optional(closed(json!({"x":vector(2),"y":vector(2),"z":vector(2)}))),"declared_rectangular_wall":{"type":"boolean"},"declared_through_opening":{"type":"boolean"},"opening_count":optional(json!({"type":"integer","minimum":0}))}),
     );
     json!({"type":"object","properties":{"input":{"type":"string"},"evidence":optional(evidence)},"required":["input"],"additionalProperties":false})
+}
+pub fn workflow_schema() -> Value {
+    let string = json!({"type":"string","minLength":1});
+    let positive = json!({"type":"integer","minimum":1,"maximum":1000000000});
+    let source = closed(json!({"url":string,"title":string,"retrievedDate":string}));
+    let claim = closed(
+        json!({"claimId":string,"axis":{"enum":["length","width","height"]},"valueMm":positive,"precision":{"anyOf":[{"enum":["reported_nominal","unknown"]},closed(json!({"measured_with_resolution_mm":positive}))]},"status":{"enum":["reported","observed","derived","assumed"]},"source":source}),
+    );
+    let evidence = closed(
+        json!({"schema":{"const":"tomoai.reference-evidence/1"},"subject":string,"claims":{"type":"array","items":claim,"maxItems":64}}),
+    );
+    json!({"type":"object","properties":{"input":{"type":"string"},"referenceEvidence":{"anyOf":[evidence,{"type":"null"}]}},"required":["input"],"additionalProperties":false})
 }
 #[derive(Default, PartialEq)]
 enum State {
@@ -136,7 +149,7 @@ impl Server {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(
                         id,
-                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":WORKFLOW_TOOL,"description":"Bounded evidence workflow and nominal envelope candidate from caller data. Does not retrieve sources, generate CAD, execute, or authorize writes.","inputSchema":workflow_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
                     )
                 } else {
                     error(id, -32602, "Invalid tool list params")
@@ -148,7 +161,8 @@ impl Server {
                         && (v["name"] == TOOL
                             || v["name"] == GOAL_TOOL
                             || v["name"] == MOVE_TOOL
-                            || v["name"] == OPENING_TOOL)
+                            || v["name"] == OPENING_TOOL
+                            || v["name"] == WORKFLOW_TOOL)
                         && v["arguments"].is_object()
                 }) {
                     let (encoded, code) = if v["name"] == GOAL_TOOL {
@@ -159,6 +173,9 @@ impl Server {
                         (serde_json::to_string(&out), code)
                     } else if v["name"] == OPENING_TOOL {
                         let (out, code) = run_opening_request(v["arguments"].clone());
+                        (serde_json::to_string(&out), code)
+                    } else if v["name"] == WORKFLOW_TOOL {
+                        let (out, code) = run_workflow_request(v["arguments"].clone());
                         (serde_json::to_string(&out), code)
                     } else {
                         let (out, code) = run_request(v["arguments"].clone());

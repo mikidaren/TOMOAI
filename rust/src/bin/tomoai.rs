@@ -1,7 +1,8 @@
 use std::io::{self, Read, Write};
 use tomoai_core::request::{
-    bad_goal_request, bad_move_request, bad_opening_request, bad_request, run_goal_request,
-    run_move_request, run_opening_request, run_request, strict_json, MAX_INPUT_BYTES,
+    bad_goal_request, bad_move_request, bad_opening_request, bad_request, bad_workflow_request,
+    run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
+    strict_json, MAX_INPUT_BYTES,
 };
 
 fn main() {
@@ -58,6 +59,24 @@ fn main() {
                 Err(_) => (bad_opening_request(), 2),
             },
             Err(_) => (bad_opening_request(), 2),
+        };
+        let mut out = io::stdout().lock();
+        if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {
+            std::process::exit(1);
+        }
+        std::process::exit(code);
+    }
+    if arg.as_ref().is_some_and(|s| s == "workflow") && args.len() == 0 {
+        let mut bytes = Vec::new();
+        let (result, code) = match io::stdin()
+            .take((MAX_INPUT_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+        {
+            Ok(_) => match strict_json(&bytes) {
+                Ok(v) => run_workflow_request(v),
+                Err(_) => (bad_workflow_request(), 2),
+            },
+            Err(_) => (bad_workflow_request(), 2),
         };
         let mut out = io::stdout().lock();
         if serde_json::to_writer(&mut out, &result).is_err() || writeln!(out).is_err() {

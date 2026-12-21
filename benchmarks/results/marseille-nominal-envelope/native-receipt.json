@@ -1,0 +1,60 @@
+{
+  "actual_native_cli_sha256": "f33816f2a1625ac6d5782d86b67d051787c249df7ab4d072969a8ab3ee089d55",
+  "external_step_readback": "pending independent reader",
+  "files": {
+    "actual-body.json": {
+      "bytes": 8562,
+      "sha256": "55cc96011e313cfbe9719991716df09e1d40d4cde11f742366cbf1244372e3c0"
+    },
+    "create.json": {
+      "bytes": 315,
+      "sha256": "425804c8d5e43516b8c98b5f32744d5d913448ae1bdb1a088040aabef32397e7"
+    },
+    "created.checkpoint.json": {
+      "bytes": 15096,
+      "sha256": "a91877889bf706c92b3af8a36c05d41d3d59e4f3a543ede6e78753c5d57f9911"
+    },
+    "nominal-ap214.step": {
+      "bytes": 6445,
+      "sha256": "c230cca727c8f3f5c60ac2ed23fbf9d0b7605b092c2806ffa2ccc2d03ec3f919"
+    },
+    "nominal-ap242.step": {
+      "bytes": 6498,
+      "sha256": "e441e9b11cf9887d8aac54b609c21b4f10a50b6f1e0ac230d5bd1b8dff575fd6"
+    },
+    "proposal.json": {
+      "bytes": 418,
+      "sha256": "0e0c865153e5a866d36fc95394f810b38e65cc6a1873ac09190280cb2f513975"
+    },
+    "redo.json": {
+      "bytes": 87,
+      "sha256": "b6e086452107ac6fadd3fbf41491ec7c41452cb38cb8f0f64f06d2c86cb908dc"
+    },
+    "redone-ap214.step": {
+      "bytes": 6445,
+      "sha256": "c230cca727c8f3f5c60ac2ed23fbf9d0b7605b092c2806ffa2ccc2d03ec3f919"
+    },
+    "redone-ap242.step": {
+      "bytes": 6498,
+      "sha256": "e441e9b11cf9887d8aac54b609c21b4f10a50b6f1e0ac230d5bd1b8dff575fd6"
+    },
+    "redone.checkpoint.json": {
+      "bytes": 15096,
+      "sha256": "c6a4a780267be9fb19bdc962b34b0306d175435cb9e946c3e0860ce049a46318"
+    },
+    "source-evidence.json": {
+      "bytes": 1441,
+      "sha256": "582ecf62a445aba94af337f9a5af28567e5f3e6d04694f39873aae2c04510def"
+    },
+    "undo.json": {
+      "bytes": 87,
+      "sha256": "c38d4e19dfe0b234e5ddc8e8e0a410bd423a6e1e329f8a2b305fbfafcbe37cdb"
+    },
+    "undone.checkpoint.json": {
+      "bytes": 15095,
+      "sha256": "9d630b8a494d1af7c16cc8bbfdff919010dead8af40c7bd89651620b1955b7e0"
+    }
+  },
+  "scope": "nominal_rectangular_envelope_only",
+  "source_scope": "published nominal dimensions, not measured building"
+}

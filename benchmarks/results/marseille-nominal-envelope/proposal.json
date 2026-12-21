@@ -1,0 +1,24 @@
+{
+  "subject": "Unité d’habitation, Marseille",
+  "dimensionsMm": [
+    135000,
+    24000,
+    56000
+  ],
+  "claimIds": [
+    "flc-length",
+    "flc-width",
+    "flc-height"
+  ],
+  "scope": "conceptual_rectangular_envelope",
+  "missingDetails": [
+    "actual_form",
+    "measurement_datum",
+    "building_levels",
+    "interior_dimensions",
+    "facade",
+    "column_grid",
+    "openings",
+    "source_rights"
+  ]
+}

@@ -91,3 +91,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - M4 真实隔离 Rust 主生命周期产生的原始 checkpoint → source child 已退出 → fresh 独立 Node/WASM `stage_open`，**4/4** 实际测试（C1/C4 各 1 和 1000，119.17s）全部字节一致、历史/Undo/Redo 通过；旧文档拒绝，原 lease 已由 Rust bridge encapsulate，未测试旧 lease。本轮不以 Node 直建源冒称 Rust 来源；另有 direct Node 4 个真实 1/1000 C1/C4 独立冷开用例 + 1 拒收用例，真实旧 lease 失效，2 个千体原始读回收据见[证据](../benchmarks/results/m4-cold-reopen/README.md)。
 - 实际默认 Rust **112/112**、feature 版 **114/114**，另行实际 4/4 冷开；上一批真实隔离 11/11。TS 5.9.3 检查通过。四项独立 M3 安全诊断用例及五项文件恢复测试为本地条件/测试宿主，不算 CAD 成功。
 - [真实宿主缺口](HOST-INTEGRATION-GAPS.md)：M1桌面、M2真实屏幕性能、M3真正移洞、M4持久请求台账和参数/人工覆盖关系目前均未全验收。TOMO3D 只读，下一批推进实际公开资料 nominal envelope/OSM 样本而不假称全模。
+
+**发布结果**：[PR #6](https://github.com/mikidaren/TOMOAI/pull/6) 已 squash-merge main `8d189e97e7102f8b05925b82cf03002bd0ba49bc`；exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/50890785465) Linux/Windows 全绿。M3/M4 真实宿主缺口仍保留，不冒称全量产品验收。
+
+## M5 · 许愿式公开资料真实端到端证据
+
+- `tomoai workflow` / `tomoai_goal_workflow`：GoalRequest 到五段有界来源/证据/草稿/独立核验/确认工作流；真实处理供给的来源尺寸并生成名义概念包络候选，明确未验证身份、使用范围、实际形态和宿主。不会自动联网、建模、写入。
+- **马赛公寓名义包络实跑**：独立核查 [Fondation Le Corbusier 官方描述](https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/) 长135m、宽24m、高56m。真实 Rust typed source→原生 TOMO3D CLI 单一 Box→checkpoint→AP214/AP242；实际 opt-in native 1/1，FreeCAD 1.0.0 **2/2 有效闭体**，7个独立内外材料探针/文件全部通过，概念包络 V181440m³、A24288m²、重心(67.5,12,28)m。冷 Undo/Redo 原档一致、两个 STEP re-export 字节相同，过期与 no-clobber 拒绝实跑。**概念包络不是完整建筑、实际材料体积或实测**；架空、楼层、柱网、立面、户型、细部仍未知。真实 [数据/STEP/独立收据](../benchmarks/results/marseille-nominal-envelope/README.md)。
+- 真实 [OSM 场地数据](REAL-SITE-PILOT.md)：马赛周边小范围官方 API 原始响应 553246B、独立 ODbL 子集 32 建筑记录，仅1带高度、2带层数、29缺两者；关系有缺失洞口成员。35点源建筑轮廓独立 PROJ 复现和量化反例：125mm 格改变两转向拒绝；1/1024m 格原顺序和转向保持、最大0.618mm投影后量化偏差，面积3328.3274478912354m²。尚无实际概念挤出 CAD 证明，未知底部/地面/架空，不能报完整白模。
+- 实际 [公开原始 CAD 验收](../benchmarks/wish/public-cad/SOURCE.md)：原 CC0 DXF 8621B，不修源；35原始记录、传统 CLI 仅21条曲线，strict DXF 编码未认证而拒绝、无原生档，独立 ezdxf 1.4.5 拒绝块内缺失子类的 LWPOLYLINE。未声明三维建模完成。另[公开真实数据集](PUBLIC-WISH-DATASETS.md)记录实下载芬兰 IFC2X3 和 NYC 三个真实轮廓，许可与缺失边界。
+- 实际本地门禁 Rust 默认 **128/128**、全部 feature **130/130**，另实际 native nominal 1/1、FreeCAD AP214/AP242 2/2。默认测试明确忽略需要外部 pin/实际宿主的 opt-in；不计为默认通过。下一批保留保护数据、推进候选真实 OSM 轮廓概念挤出，不以125mm已拒收候选或外接矩形代替。

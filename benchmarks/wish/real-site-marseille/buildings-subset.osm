@@ -1,0 +1,755 @@
+<?xml version='1.0' encoding='utf-8'?>
+<osm version="0.6" generator="TOMOAI research subset (losslessly retains selected geometry IDs/coordinates and relevant tags; not full source)" copyright="OpenStreetMap and contributors" attribution="http://www.openstreetmap.org/copyright" license="http://opendatacommons.org/licenses/odbl/1-0/">
+  <bounds minlat="43.2600000" minlon="5.3945000" maxlat="43.2626000" maxlon="5.3980000" />
+  <node id="33955457" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2619188" lon="5.3961295" />
+  <node id="33955458" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2619178" lon="5.3964292" />
+  <node id="33955459" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2606841" lon="5.3964040" />
+  <node id="33955460" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2606847" lon="5.3961331" />
+  <node id="1662085919" visible="true" version="1" timestamp="2012-03-06T08:40:41Z" lat="43.2620850" lon="5.3976740" />
+  <node id="1662085935" visible="true" version="1" timestamp="2012-03-06T08:40:41Z" lat="43.2620890" lon="5.3976510" />
+  <node id="1662085970" visible="true" version="1" timestamp="2012-03-06T08:40:43Z" lat="43.2620950" lon="5.3976670" />
+  <node id="1662086160" visible="true" version="1" timestamp="2012-03-06T08:40:51Z" lat="43.2621220" lon="5.3976310" />
+  <node id="1662086175" visible="true" version="1" timestamp="2012-03-06T08:40:52Z" lat="43.2621240" lon="5.3976200" />
+  <node id="1662086214" visible="true" version="1" timestamp="2012-03-06T08:40:53Z" lat="43.2621300" lon="5.3976140" />
+  <node id="1662086277" visible="true" version="1" timestamp="2012-03-06T08:40:56Z" lat="43.2621390" lon="5.3976170" />
+  <node id="1662086312" visible="true" version="1" timestamp="2012-03-06T08:40:57Z" lat="43.2621410" lon="5.3976200" />
+  <node id="1662086496" visible="true" version="1" timestamp="2012-03-06T08:41:08Z" lat="43.2621700" lon="5.3976020" />
+  <node id="1662086501" visible="true" version="1" timestamp="2012-03-06T08:41:08Z" lat="43.2621740" lon="5.3976150" />
+  <node id="1662086519" visible="true" version="1" timestamp="2012-03-06T08:41:09Z" lat="43.2621780" lon="5.3979400" />
+  <node id="1662086533" visible="true" version="1" timestamp="2012-03-06T08:41:11Z" lat="43.2621850" lon="5.3976070" />
+  <node id="1662086543" visible="true" version="1" timestamp="2012-03-06T08:41:12Z" lat="43.2621890" lon="5.3979320" />
+  <node id="1662086565" visible="true" version="1" timestamp="2012-03-06T08:41:15Z" lat="43.2621960" lon="5.3979930" />
+  <node id="1662086592" visible="true" version="1" timestamp="2012-03-06T08:41:18Z" lat="43.2622070" lon="5.3979850" />
+  <node id="1662086848" visible="true" version="1" timestamp="2012-03-06T08:41:38Z" lat="43.2622640" lon="5.3978840" />
+  <node id="1662086983" visible="true" version="1" timestamp="2012-03-06T08:41:42Z" lat="43.2622780" lon="5.3978770" />
+  <node id="1662087028" visible="true" version="1" timestamp="2012-03-06T08:41:44Z" lat="43.2622830" lon="5.3979390" />
+  <node id="1662087037" visible="true" version="1" timestamp="2012-03-06T08:41:45Z" lat="43.2622840" lon="5.3983070" />
+  <node id="1662087052" visible="true" version="1" timestamp="2012-03-06T08:41:46Z" lat="43.2622870" lon="5.3983270" />
+  <node id="1662087055" visible="true" version="1" timestamp="2012-03-06T08:41:47Z" lat="43.2622880" lon="5.3982880" />
+  <node id="1662087056" visible="true" version="1" timestamp="2012-03-06T08:41:47Z" lat="43.2622890" lon="5.3982620" />
+  <node id="1662087065" visible="true" version="1" timestamp="2012-03-06T08:41:48Z" lat="43.2622940" lon="5.3979280" />
+  <node id="1662087070" visible="true" version="1" timestamp="2012-03-06T08:41:48Z" lat="43.2622960" lon="5.3983420" />
+  <node id="1662087075" visible="true" version="1" timestamp="2012-03-06T08:41:49Z" lat="43.2622980" lon="5.3982550" />
+  <node id="1662087081" visible="true" version="1" timestamp="2012-03-06T08:41:50Z" lat="43.2623020" lon="5.3982710" />
+  <node id="1662087095" visible="true" version="1" timestamp="2012-03-06T08:41:52Z" lat="43.2623100" lon="5.3983500" />
+  <node id="1662087203" visible="true" version="1" timestamp="2012-03-06T08:41:57Z" lat="43.2623240" lon="5.3983480" />
+  <node id="1662087303" visible="true" version="1" timestamp="2012-03-06T08:42:01Z" lat="43.2623370" lon="5.3983370" />
+  <node id="1662087359" visible="true" version="1" timestamp="2012-03-06T08:42:03Z" lat="43.2623440" lon="5.3982990" />
+  <node id="1662087360" visible="true" version="1" timestamp="2012-03-06T08:42:03Z" lat="43.2623440" lon="5.3983190" />
+  <node id="1662087387" visible="true" version="1" timestamp="2012-03-06T08:42:06Z" lat="43.2623510" lon="5.3974850" />
+  <node id="1662087396" visible="true" version="1" timestamp="2012-03-06T08:42:07Z" lat="43.2623540" lon="5.3982870" />
+  <node id="1662087613" visible="true" version="1" timestamp="2012-03-06T08:42:16Z" lat="43.2623840" lon="5.3975950" />
+  <node id="1662087616" visible="true" version="1" timestamp="2012-03-06T08:42:16Z" lat="43.2623870" lon="5.3981990" />
+  <node id="1662087624" visible="true" version="1" timestamp="2012-03-06T08:42:17Z" lat="43.2623920" lon="5.3981840" />
+  <node id="1662087673" visible="true" version="1" timestamp="2012-03-06T08:42:19Z" lat="43.2624000" lon="5.3981760" />
+  <node id="1662087704" visible="true" version="1" timestamp="2012-03-06T08:42:21Z" lat="43.2624070" lon="5.3981770" />
+  <node id="1662087729" visible="true" version="1" timestamp="2012-03-06T08:42:22Z" lat="43.2624100" lon="5.3981830" />
+  <node id="1662087780" visible="true" version="1" timestamp="2012-03-06T08:42:26Z" lat="43.2624310" lon="5.3981720" />
+  <node id="1662087796" visible="true" version="1" timestamp="2012-03-06T08:42:28Z" lat="43.2624360" lon="5.3984430" />
+  <node id="1662087803" visible="true" version="1" timestamp="2012-03-06T08:42:29Z" lat="43.2624400" lon="5.3980020" />
+  <node id="1662087804" visible="true" version="1" timestamp="2012-03-06T08:42:29Z" lat="43.2624400" lon="5.3982020" />
+  <node id="1662087824" visible="true" version="1" timestamp="2012-03-06T08:42:31Z" lat="43.2624480" lon="5.3979930" />
+  <node id="1662087845" visible="true" version="1" timestamp="2012-03-06T08:42:33Z" lat="43.2624590" lon="5.3980380" />
+  <node id="1662087859" visible="true" version="1" timestamp="2012-03-06T08:42:35Z" lat="43.2624660" lon="5.3980310" />
+  <node id="1662087885" visible="true" version="1" timestamp="2012-03-06T08:42:37Z" lat="43.2624750" lon="5.3979690" />
+  <node id="1662087946" visible="true" version="1" timestamp="2012-03-06T08:42:44Z" lat="43.2624940" lon="5.3980060" />
+  <node id="1662088039" visible="true" version="1" timestamp="2012-03-06T08:42:52Z" lat="43.2625250" lon="5.3983510" />
+  <node id="1662088227" visible="true" version="1" timestamp="2012-03-06T08:43:01Z" lat="43.2625570" lon="5.3976890" />
+  <node id="1662088722" visible="true" version="1" timestamp="2012-03-06T08:43:29Z" lat="43.2626380" lon="5.3976450" />
+  <node id="1662089154" visible="true" version="1" timestamp="2012-03-06T08:43:56Z" lat="43.2627180" lon="5.3982350" />
+  <node id="1662089496" visible="true" version="1" timestamp="2012-03-06T08:44:14Z" lat="43.2627980" lon="5.3981910" />
+  <node id="1662090156" visible="true" version="1" timestamp="2012-03-06T08:44:53Z" lat="43.2629580" lon="5.3971390" />
+  <node id="1662090240" visible="true" version="1" timestamp="2012-03-06T08:45:02Z" lat="43.2629980" lon="5.3972430" />
+  <node id="1662090320" visible="true" version="1" timestamp="2012-03-06T08:45:08Z" lat="43.2630260" lon="5.3971000" />
+  <node id="1662090781" visible="true" version="1" timestamp="2012-03-06T08:45:31Z" lat="43.2630580" lon="5.3972080" />
+  <node id="1671097644" visible="true" version="1" timestamp="2012-03-11T21:35:23Z" lat="43.2593280" lon="5.3950760" />
+  <node id="1671097680" visible="true" version="3" timestamp="2024-11-07T16:42:05Z" lat="43.2593617" lon="5.3947269" />
+  <node id="1671097713" visible="true" version="1" timestamp="2012-03-11T21:35:25Z" lat="43.2594480" lon="5.3950080" />
+  <node id="1671097768" visible="true" version="1" timestamp="2012-03-11T21:35:26Z" lat="43.2595310" lon="5.3957240" />
+  <node id="1671097958" visible="true" version="3" timestamp="2024-11-07T16:42:05Z" lat="43.2596734" lon="5.3957356" />
+  <node id="1671098024" visible="true" version="2" timestamp="2024-11-07T16:42:05Z" lat="43.2597551" lon="5.3956887" />
+  <node id="1671098071" visible="true" version="1" timestamp="2012-03-11T21:35:35Z" lat="43.2597670" lon="5.3964090" />
+  <node id="1671098076" visible="true" version="1" timestamp="2012-03-11T21:35:35Z" lat="43.2597780" lon="5.3957630" />
+  <node id="1671098077" visible="true" version="1" timestamp="2012-03-11T21:35:35Z" lat="43.2597820" lon="5.3964180" />
+  <node id="1671098081" visible="true" version="3" timestamp="2024-11-07T16:42:05Z" lat="43.2598329" lon="5.3944549" />
+  <node id="1671098084" visible="true" version="1" timestamp="2012-03-11T21:35:35Z" lat="43.2598660" lon="5.3963560" />
+  <node id="1671098093" visible="true" version="1" timestamp="2012-03-11T21:35:35Z" lat="43.2598700" lon="5.3963680" />
+  <node id="1671098094" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2599110" lon="5.3963470" />
+  <node id="1671098096" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2599200" lon="5.3947420" />
+  <node id="1671098099" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2599260" lon="5.3969420" />
+  <node id="1671098100" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2599330" lon="5.3969240" />
+  <node id="1671098105" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2599970" lon="5.3955480" />
+  <node id="1671098106" visible="true" version="3" timestamp="2024-11-07T16:42:05Z" lat="43.2595648" lon="5.3957038" />
+  <node id="1671098109" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2600190" lon="5.3968740" />
+  <node id="1671098125" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2600210" lon="5.3956230" />
+  <node id="1671098128" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2600240" lon="5.3968890" />
+  <node id="1671098129" visible="true" version="1" timestamp="2012-03-11T21:35:36Z" lat="43.2600370" lon="5.3955290" />
+  <node id="1671098131" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2600380" lon="5.3946740" />
+  <node id="1671098133" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2600630" lon="5.3968490" />
+  <node id="1671098136" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601390" lon="5.3950000" />
+  <node id="1671098138" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601390" lon="5.3967860" />
+  <node id="1671098140" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601460" lon="5.3968080" />
+  <node id="1671098148" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601530" lon="5.3967950" />
+  <node id="1671098149" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601550" lon="5.3968030" />
+  <node id="1671098151" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2601990" lon="5.3973970" />
+  <node id="1671098153" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2602020" lon="5.3954320" />
+  <node id="1671098156" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2602140" lon="5.3974050" />
+  <node id="1671098160" visible="true" version="1" timestamp="2012-03-11T21:35:37Z" lat="43.2602350" lon="5.3967300" />
+  <node id="1671098161" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602400" lon="5.3967470" />
+  <node id="1671098163" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602710" lon="5.3951800" />
+  <node id="1671098172" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602810" lon="5.3967220" />
+  <node id="1671098173" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602810" lon="5.3973490" />
+  <node id="1671098174" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602860" lon="5.3973630" />
+  <node id="1671098176" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2602970" lon="5.3972970" />
+  <node id="1671098177" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603040" lon="5.3977300" />
+  <node id="1671098178" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603060" lon="5.3972920" />
+  <node id="1671098179" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603080" lon="5.3967060" />
+  <node id="1671098180" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603090" lon="5.3952970" />
+  <node id="1671098181" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603100" lon="5.3977130" />
+  <node id="1671098184" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603110" lon="5.3967150" />
+  <node id="1671098186" visible="true" version="1" timestamp="2012-03-11T21:35:38Z" lat="43.2603220" lon="5.3973410" />
+  <node id="1671098197" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2603410" lon="5.3973290" />
+  <node id="1671098199" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2603970" lon="5.3976640" />
+  <node id="1671098200" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2603980" lon="5.3951020" />
+  <node id="1671098201" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2604010" lon="5.3976740" />
+  <node id="1671098203" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2604080" lon="5.3966480" />
+  <node id="1671098209" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2604360" lon="5.3952200" />
+  <node id="1671098211" visible="true" version="1" timestamp="2012-03-11T21:35:39Z" lat="43.2604360" lon="5.3976390" />
+  <node id="1671098226" visible="true" version="1" timestamp="2012-03-11T21:35:40Z" lat="43.2604490" lon="5.3972670" />
+  <node id="1671098230" visible="true" version="1" timestamp="2012-03-11T21:35:40Z" lat="43.2604770" lon="5.3972500" />
+  <node id="1671098241" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2605620" lon="5.3949200" />
+  <node id="1671098258" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2605760" lon="5.3971920" />
+  <node id="1671098260" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2605770" lon="5.3951940" />
+  <node id="1671098262" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2605970" lon="5.3952650" />
+  <node id="1671098264" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2606180" lon="5.3944910" />
+  <node id="1671098265" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2606270" lon="5.3953410" />
+  <node id="1671098266" visible="true" version="1" timestamp="2012-03-11T21:35:41Z" lat="43.2606310" lon="5.3953380" />
+  <node id="1671098279" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606390" lon="5.3951550" />
+  <node id="1671098281" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606460" lon="5.3948690" />
+  <node id="1671098282" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606540" lon="5.3954210" />
+  <node id="1671098283" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606770" lon="5.3951310" />
+  <node id="1671098285" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606880" lon="5.3953020" />
+  <node id="1671098287" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606920" lon="5.3952990" />
+  <node id="1671098288" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2606930" lon="5.3953020" />
+  <node id="1671098290" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2607010" lon="5.3944120" />
+  <node id="1671098291" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2607010" lon="5.3952080" />
+  <node id="1671098293" visible="true" version="1" timestamp="2012-03-11T21:35:42Z" lat="43.2607060" lon="5.3952950" />
+  <node id="1671098309" visible="true" version="1" timestamp="2012-03-11T21:35:43Z" lat="43.2607130" lon="5.3953640" />
+  <node id="1671098310" visible="true" version="1" timestamp="2012-03-11T21:35:43Z" lat="43.2607180" lon="5.3953790" />
+  <node id="1671098311" visible="true" version="1" timestamp="2012-03-11T21:35:43Z" lat="43.2607220" lon="5.3951040" />
+  <node id="1671098312" visible="true" version="1" timestamp="2012-03-11T21:35:43Z" lat="43.2607270" lon="5.3953550" />
+  <node id="1671098322" visible="true" version="1" timestamp="2012-03-11T21:35:43Z" lat="43.2608460" lon="5.3949350" />
+  <node id="1671098337" visible="true" version="1" timestamp="2012-03-11T21:35:44Z" lat="43.2608700" lon="5.3947430" />
+  <node id="1671098340" visible="true" version="1" timestamp="2012-03-11T21:35:44Z" lat="43.2610960" lon="5.3974380" />
+  <node id="1671098341" visible="true" version="1" timestamp="2012-03-11T21:35:44Z" lat="43.2611000" lon="5.3974500" />
+  <node id="1671098343" visible="true" version="1" timestamp="2012-03-11T21:35:44Z" lat="43.2611100" lon="5.3974300" />
+  <node id="1671098345" visible="true" version="1" timestamp="2012-03-11T21:35:44Z" lat="43.2611140" lon="5.3974420" />
+  <node id="1671098365" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2611257" lon="5.3961252" />
+  <node id="1671098367" visible="true" version="1" timestamp="2012-03-11T21:35:45Z" lat="43.2611260" lon="5.3960240" />
+  <node id="1671098369" visible="true" version="1" timestamp="2012-03-11T21:35:45Z" lat="43.2611260" lon="5.3960630" />
+  <node id="1671098371" visible="true" version="1" timestamp="2012-03-11T21:35:45Z" lat="43.2611300" lon="5.3960110" />
+  <node id="1671098374" visible="true" version="1" timestamp="2012-03-11T21:35:45Z" lat="43.2611340" lon="5.3960060" />
+  <node id="1671098376" visible="true" version="1" timestamp="2012-03-11T21:35:45Z" lat="43.2611390" lon="5.3960020" />
+  <node id="1671098378" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611450" lon="5.3960020" />
+  <node id="1671098381" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611500" lon="5.3960030" />
+  <node id="1671098390" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611550" lon="5.3960080" />
+  <node id="1671098392" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611580" lon="5.3960120" />
+  <node id="1671098394" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611620" lon="5.3960250" />
+  <node id="1671098397" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611640" lon="5.3960440" />
+  <node id="1671098399" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611730" lon="5.3950510" />
+  <node id="1671098401" visible="true" version="1" timestamp="2012-03-11T21:35:46Z" lat="43.2611810" lon="5.3950760" />
+  <node id="1671098403" visible="true" version="1" timestamp="2012-03-11T21:35:47Z" lat="43.2611820" lon="5.3939490" />
+  <node id="1671098406" visible="true" version="1" timestamp="2012-03-11T21:35:47Z" lat="43.2611900" lon="5.3950450" />
+  <node id="1671098408" visible="true" version="1" timestamp="2012-03-11T21:35:47Z" lat="43.2611980" lon="5.3950670" />
+  <node id="1671098424" visible="true" version="1" timestamp="2012-03-11T21:35:47Z" lat="43.2612420" lon="5.3960450" />
+  <node id="1671098426" visible="true" version="4" timestamp="2024-07-04T15:23:19Z" lat="43.2612433" lon="5.3961265" />
+  <node id="1671098430" visible="true" version="1" timestamp="2012-03-11T21:35:47Z" lat="43.2612430" lon="5.3961180" />
+  <node id="1671098442" visible="true" version="1" timestamp="2012-03-11T21:35:48Z" lat="43.2612630" lon="5.3938710" />
+  <node id="1671098445" visible="true" version="1" timestamp="2012-03-11T21:35:48Z" lat="43.2612940" lon="5.3948620" />
+  <node id="1671098463" visible="true" version="1" timestamp="2012-03-11T21:35:49Z" lat="43.2613520" lon="5.3942800" />
+  <node id="1671098466" visible="true" version="1" timestamp="2012-03-11T21:35:49Z" lat="43.2614910" lon="5.3943130" />
+  <node id="1671098478" visible="true" version="1" timestamp="2012-03-11T21:35:49Z" lat="43.2615220" lon="5.3954240" />
+  <node id="1671098573" visible="true" version="1" timestamp="2012-03-11T21:35:53Z" lat="43.2617990" lon="5.3944770" />
+  <node id="1671098662" visible="true" version="1" timestamp="2012-03-11T21:35:56Z" lat="43.2620250" lon="5.3950420" />
+  <node id="1671098667" visible="true" version="1" timestamp="2012-03-11T21:35:56Z" lat="43.2620460" lon="5.3948280" />
+  <node id="1671098684" visible="true" version="1" timestamp="2012-03-11T21:35:57Z" lat="43.2620600" lon="5.3948640" />
+  <node id="1671098690" visible="true" version="1" timestamp="2012-03-11T21:35:57Z" lat="43.2620800" lon="5.3947950" />
+  <node id="1671098693" visible="true" version="1" timestamp="2012-03-11T21:35:57Z" lat="43.2620970" lon="5.3948290" />
+  <node id="1671098695" visible="true" version="1" timestamp="2012-03-11T21:35:57Z" lat="43.2620980" lon="5.3947770" />
+  <node id="1671098711" visible="true" version="1" timestamp="2012-03-11T21:35:57Z" lat="43.2621160" lon="5.3948100" />
+  <node id="1671098713" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2621350" lon="5.3947430" />
+  <node id="1671098714" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2621380" lon="5.3947890" />
+  <node id="1671098717" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2621520" lon="5.3947760" />
+  <node id="1671098720" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2621530" lon="5.3943180" />
+  <node id="1671098725" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2622160" lon="5.3939130" />
+  <node id="1671098728" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2622630" lon="5.3946050" />
+  <node id="1671098731" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2622850" lon="5.3945840" />
+  <node id="1671098741" visible="true" version="1" timestamp="2012-03-11T21:35:58Z" lat="43.2622850" lon="5.3946480" />
+  <node id="1671098742" visible="true" version="1" timestamp="2012-03-11T21:35:59Z" lat="43.2623070" lon="5.3946270" />
+  <node id="1671098744" visible="true" version="1" timestamp="2012-03-11T21:35:59Z" lat="43.2623340" lon="5.3941440" />
+  <node id="1671098753" visible="true" version="2" timestamp="2024-11-07T16:42:05Z" lat="43.2624383" lon="5.3954335" />
+  <node id="1671098756" visible="true" version="1" timestamp="2012-03-11T21:35:59Z" lat="43.2624330" lon="5.3962490" />
+  <node id="1671098761" visible="true" version="1" timestamp="2012-03-11T21:35:59Z" lat="43.2624340" lon="5.3962960" />
+  <node id="1671098774" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2624360" lon="5.3962450" />
+  <node id="1671098775" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2624360" lon="5.3963000" />
+  <node id="1671098782" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2624540" lon="5.3963010" />
+  <node id="1671098790" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2625360" lon="5.3963020" />
+  <node id="1671098792" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2625370" lon="5.3962450" />
+  <node id="1671098807" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2625370" lon="5.3963020" />
+  <node id="1671098808" visible="true" version="1" timestamp="2012-03-11T21:36:00Z" lat="43.2625400" lon="5.3962500" />
+  <node id="1671098810" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2625400" lon="5.3962980" />
+  <node id="1671098823" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2625860" lon="5.3935580" />
+  <node id="1671098825" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2626240" lon="5.3960500" />
+  <node id="1671098832" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2627030" lon="5.3937910" />
+  <node id="1671098838" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2628870" lon="5.3936160" />
+  <node id="1671098848" visible="true" version="1" timestamp="2012-03-11T21:36:01Z" lat="43.2629750" lon="5.3958500" />
+  <node id="1671098862" visible="true" version="1" timestamp="2012-03-11T21:36:02Z" lat="43.2630180" lon="5.3938700" />
+  <node id="1671098874" visible="true" version="1" timestamp="2012-03-11T21:36:02Z" lat="43.2630450" lon="5.3939230" />
+  <node id="1671098942" visible="true" version="2" timestamp="2024-11-07T16:42:05Z" lat="43.2632397" lon="5.3949832" />
+  <node id="1671098983" visible="true" version="2" timestamp="2013-01-02T08:40:15Z" lat="43.2632499" lon="5.3950170" />
+  <node id="1671099016" visible="true" version="1" timestamp="2012-03-11T21:36:06Z" lat="43.2633340" lon="5.3952970" />
+  <node id="1671099084" visible="true" version="1" timestamp="2012-03-11T21:36:08Z" lat="43.2634240" lon="5.3955970" />
+  <node id="2364712933" visible="true" version="4" timestamp="2024-07-04T15:23:19Z" lat="43.2608554" lon="5.3964227" />
+  <node id="2364712942" visible="true" version="5" timestamp="2024-07-04T15:23:19Z" lat="43.2609979" lon="5.3961227" />
+  <node id="2364712953" visible="true" version="4" timestamp="2014-07-11T08:45:01Z" lat="43.2611953" lon="5.3960444" />
+  <node id="2364712960" visible="true" version="4" timestamp="2024-07-04T15:23:19Z" lat="43.2612791" lon="5.3964245" />
+  <node id="2365710580" visible="true" version="7" timestamp="2024-07-04T15:23:19Z" lat="43.2612212" lon="5.3964254">
+    </node>
+  <node id="2368312878" visible="true" version="3" timestamp="2024-11-07T16:42:05Z" lat="43.2595738" lon="5.3957348" />
+  <node id="2368312929" visible="true" version="6" timestamp="2024-07-04T15:23:19Z" lat="43.2615990" lon="5.3961269" />
+  <node id="2600261852" visible="true" version="1" timestamp="2013-12-29T18:50:28Z" lat="43.2601882" lon="5.3969447" />
+  <node id="2600261861" visible="true" version="1" timestamp="2013-12-29T18:50:28Z" lat="43.2598911" lon="5.3968268" />
+  <node id="2600261863" visible="true" version="1" timestamp="2013-12-29T18:50:28Z" lat="43.2602695" lon="5.3972080" />
+  <node id="2600261873" visible="true" version="1" timestamp="2013-12-29T18:50:28Z" lat="43.2598011" lon="5.3965238" />
+  <node id="2600264088" visible="true" version="1" timestamp="2013-12-29T18:51:28Z" lat="43.2602506" lon="5.3975605" />
+  <node id="2600268701" visible="true" version="4" timestamp="2024-11-07T16:42:05Z" lat="43.2594539" lon="5.3946742" />
+  <node id="3264535729" visible="true" version="2" timestamp="2024-11-07T16:42:05Z" lat="43.2595897" lon="5.3957856" />
+  <node id="3640867945" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2611143" lon="5.3960634" />
+  <node id="3640867946" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2611153" lon="5.3959914" />
+  <node id="3640867947" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2611163" lon="5.3959914" />
+  <node id="3640867948" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2611193" lon="5.3959984" />
+  <node id="3640867949" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2611253" lon="5.3960634" />
+  <node id="3640867950" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612323" lon="5.3958544" />
+  <node id="3640867951" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612323" lon="5.3958574" />
+  <node id="3640867952" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612373" lon="5.3958504" />
+  <node id="3640867953" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612373" lon="5.3958534" />
+  <node id="3640867954" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612383" lon="5.3958604" />
+  <node id="3640867955" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612386" lon="5.3958691" />
+  <node id="3640867956" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612403" lon="5.3959112" />
+  <node id="3640867957" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612423" lon="5.3959614" />
+  <node id="3640867958" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612473" lon="5.3960624" />
+  <node id="3640867959" visible="true" version="1" timestamp="2015-07-08T12:35:33Z" lat="43.2612627" lon="5.3958593" />
+  <node id="3640867960" visible="true" version="1" timestamp="2015-07-08T12:35:34Z" lat="43.2612943" lon="5.3958704" />
+  <node id="3640867961" visible="true" version="1" timestamp="2015-07-08T12:35:34Z" lat="43.2613083" lon="5.3959364" />
+  <node id="3640867962" visible="true" version="1" timestamp="2015-07-08T12:35:34Z" lat="43.2613433" lon="5.3960634" />
+  <node id="4587145608" visible="true" version="4" timestamp="2024-07-04T15:23:19Z" lat="43.2613179" lon="5.3949209" />
+  <node id="8767160510" visible="true" version="2" timestamp="2024-11-07T16:42:05Z" lat="43.2594170" lon="5.3946950" />
+  <node id="8767160512" visible="true" version="1" timestamp="2021-05-26T06:14:24Z" lat="43.2594105" lon="5.3948839" />
+  <node id="8767160513" visible="true" version="1" timestamp="2021-05-26T06:14:24Z" lat="43.2601913" lon="5.3953587" />
+  <node id="12033663039" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2613513" lon="5.3950032" />
+  <node id="12033663043" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2608113" lon="5.3961358" />
+  <node id="12033663044" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2608117" lon="5.3961231" />
+  <node id="12033663045" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619197" lon="5.3961970" />
+  <node id="12033663046" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619185" lon="5.3961642" />
+  <node id="12033663047" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619482" lon="5.3961641" />
+  <node id="12033663048" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619341" lon="5.3961973" />
+  <node id="12033663049" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619549" lon="5.3961653" />
+  <node id="12033663050" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619602" lon="5.3961717" />
+  <node id="12033663051" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619620" lon="5.3961779" />
+  <node id="12033663052" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619629" lon="5.3961838" />
+  <node id="12033663053" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619628" lon="5.3962348" />
+  <node id="12033663054" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619622" lon="5.3962426" />
+  <node id="12033663055" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619576" lon="5.3962496" />
+  <node id="12033663056" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619512" lon="5.3962531" />
+  <node id="12033663057" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619463" lon="5.3962537" />
+  <node id="12033663058" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619416" lon="5.3962509" />
+  <node id="12033663059" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619378" lon="5.3962476" />
+  <node id="12033663060" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619345" lon="5.3962398" />
+  <node id="12033663061" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2619337" lon="5.3962347" />
+  <node id="12033663062" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2608109" lon="5.3964225" />
+  <node id="12033663063" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2608100" lon="5.3964046" />
+  <node id="12033663074" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2608443" lon="5.3961231" />
+  <node id="12033663084" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2606846" lon="5.3961483" />
+  <node id="12033663091" visible="true" version="1" timestamp="2024-07-04T15:23:19Z" lat="43.2613210" lon="5.3961266" />
+  <node id="12320969751" visible="true" version="1" timestamp="2024-11-07T16:42:05Z" lat="43.2632020" lon="5.3948580" />
+  <node id="12320969752" visible="true" version="1" timestamp="2024-11-07T16:42:05Z" lat="43.2623701" lon="5.3952064" />
+  <node id="12320969753" visible="true" version="1" timestamp="2024-11-07T16:42:05Z" lat="43.2631710" lon="5.3947557" />
+  <node id="14212329109" visible="true" version="1" timestamp="2026-09-24T16:08:56Z" lat="43.2624474" lon="5.3944931" />
+  <way id="5051212" visible="true" version="26" timestamp="2025-12-04T15:25:30Z">
+    <nd ref="33955459" />
+    <nd ref="12033663084" />
+    <nd ref="33955460" />
+    <nd ref="12033663043" />
+    <nd ref="12033663044" />
+    <nd ref="12033663074" />
+    <nd ref="2364712942" />
+    <nd ref="1671098365" />
+    <nd ref="1671098426" />
+    <nd ref="12033663091" />
+    <nd ref="2368312929" />
+    <nd ref="33955457" />
+    <nd ref="12033663046" />
+    <nd ref="12033663047" />
+    <nd ref="12033663049" />
+    <nd ref="12033663050" />
+    <nd ref="12033663051" />
+    <nd ref="12033663052" />
+    <nd ref="12033663053" />
+    <nd ref="12033663054" />
+    <nd ref="12033663055" />
+    <nd ref="12033663056" />
+    <nd ref="12033663057" />
+    <nd ref="12033663058" />
+    <nd ref="12033663059" />
+    <nd ref="12033663060" />
+    <nd ref="12033663061" />
+    <nd ref="12033663048" />
+    <nd ref="12033663045" />
+    <nd ref="33955458" />
+    <nd ref="2364712960" />
+    <nd ref="2365710580" />
+    <nd ref="2364712933" />
+    <nd ref="12033663062" />
+    <nd ref="12033663063" />
+    <nd ref="33955459" />
+    <tag k="building" v="yes" />
+    <tag k="height" v="56" />
+    <tag k="layer" v="1" />
+    <tag k="name" v="Unité d'Habitation - &quot;Cité Radieuse&quot;" />
+  </way>
+  <way id="153539043" visible="true" version="1" timestamp="2012-03-06T09:49:43Z">
+    <nd ref="1662087859" />
+    <nd ref="1662087946" />
+    <nd ref="1662087885" />
+    <nd ref="1662087824" />
+    <nd ref="1662087859" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="153542832" visible="true" version="1" timestamp="2012-03-06T10:03:31Z">
+    <nd ref="1662087859" />
+    <nd ref="1662087824" />
+    <nd ref="1662087803" />
+    <nd ref="1662087845" />
+    <nd ref="1662087859" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="153547360" visible="true" version="1" timestamp="2012-03-06T10:16:04Z">
+    <nd ref="1662088227" />
+    <nd ref="1662089154" />
+    <nd ref="1662089496" />
+    <nd ref="1662088722" />
+    <nd ref="1662088227" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="153554295" visible="true" version="4" timestamp="2026-04-03T14:12:42Z">
+    <nd ref="1662086533" />
+    <nd ref="1662086501" />
+    <nd ref="1662086496" />
+    <nd ref="1662086312" />
+    <nd ref="1662086277" />
+    <nd ref="1662086214" />
+    <nd ref="1662086175" />
+    <nd ref="1662086160" />
+    <nd ref="1662085935" />
+    <nd ref="1662085970" />
+    <nd ref="1662085919" />
+    <nd ref="1662086519" />
+    <nd ref="1662086543" />
+    <nd ref="1662086592" />
+    <nd ref="1662086565" />
+    <nd ref="1662087056" />
+    <nd ref="1662087075" />
+    <nd ref="1662087081" />
+    <nd ref="1662087055" />
+    <nd ref="1662087037" />
+    <nd ref="1662087052" />
+    <nd ref="1662087070" />
+    <nd ref="1662087095" />
+    <nd ref="1662087203" />
+    <nd ref="1662087303" />
+    <nd ref="1662087360" />
+    <nd ref="1662087359" />
+    <nd ref="1662087396" />
+    <nd ref="1662087796" />
+    <nd ref="1662088039" />
+    <nd ref="1662087804" />
+    <nd ref="1662087780" />
+    <nd ref="1662087729" />
+    <nd ref="1662087704" />
+    <nd ref="1662087673" />
+    <nd ref="1662087624" />
+    <nd ref="1662087616" />
+    <nd ref="1662087065" />
+    <nd ref="1662087028" />
+    <nd ref="1662086848" />
+    <nd ref="1662086983" />
+    <nd ref="1662086533" />
+    <tag k="building" v="yes" />
+    <tag k="name" v="Immeuble Magalone" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="153560594" visible="true" version="3" timestamp="2026-03-16T16:03:47Z">
+    <nd ref="1662087613" />
+    <nd ref="1662090240" />
+    <nd ref="1662090781" />
+    <nd ref="1662090320" />
+    <nd ref="1662090156" />
+    <nd ref="1662087387" />
+    <nd ref="1662087613" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572329" visible="true" version="1" timestamp="2012-03-11T21:36:52Z">
+    <nd ref="1671098790" />
+    <nd ref="1671098807" />
+    <nd ref="1671098810" />
+    <nd ref="1671098808" />
+    <nd ref="1671098792" />
+    <nd ref="1671098774" />
+    <nd ref="1671098756" />
+    <nd ref="1671098761" />
+    <nd ref="1671098775" />
+    <nd ref="1671098782" />
+    <nd ref="1671098790" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572335" visible="true" version="10" timestamp="2024-11-07T16:42:05Z">
+    <nd ref="1671097958" />
+    <nd ref="1671098024" />
+    <nd ref="1671098076" />
+    <nd ref="1671098125" />
+    <nd ref="1671098105" />
+    <nd ref="1671098129" />
+    <nd ref="1671098153" />
+    <nd ref="8767160513" />
+    <nd ref="1671098136" />
+    <nd ref="1671098131" />
+    <nd ref="1671098096" />
+    <nd ref="1671098081" />
+    <nd ref="2600268701" />
+    <nd ref="8767160510" />
+    <nd ref="1671097680" />
+    <nd ref="8767160512" />
+    <nd ref="1671097713" />
+    <nd ref="1671097644" />
+    <nd ref="1671097768" />
+    <nd ref="1671098106" />
+    <nd ref="2368312878" />
+    <nd ref="3264535729" />
+    <nd ref="1671097958" />
+  </way>
+  <way id="154572340" visible="true" version="7" timestamp="2026-09-24T16:08:56Z">
+    <nd ref="1671098731" />
+    <nd ref="1671098742" />
+    <nd ref="14212329109" />
+    <nd ref="1671098874" />
+    <nd ref="1671098862" />
+    <nd ref="1671098838" />
+    <nd ref="1671098832" />
+    <nd ref="1671098823" />
+    <nd ref="1671098725" />
+    <nd ref="1671098744" />
+    <nd ref="1671098720" />
+    <nd ref="1671098731" />
+    <tag k="building" v="yes" />
+    <tag k="name" v="Set Squash" />
+    <tag k="source" v="INSEE - 2026-06" />
+  </way>
+  <way id="154572440" visible="true" version="5" timestamp="2023-09-16T15:57:25Z">
+    <nd ref="1671098365" />
+    <nd ref="1671098426" />
+    <nd ref="1671098430" />
+    <nd ref="1671098424" />
+    <nd ref="2364712953" />
+    <nd ref="1671098397" />
+    <nd ref="1671098394" />
+    <nd ref="1671098392" />
+    <nd ref="1671098390" />
+    <nd ref="1671098381" />
+    <nd ref="1671098378" />
+    <nd ref="1671098376" />
+    <nd ref="1671098374" />
+    <nd ref="1671098371" />
+    <nd ref="1671098367" />
+    <nd ref="1671098369" />
+    <nd ref="1671098365" />
+    <tag k="building" v="bridge" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572507" visible="true" version="6" timestamp="2024-07-04T15:23:19Z">
+    <nd ref="1671098445" />
+    <nd ref="4587145608" />
+    <nd ref="12033663039" />
+    <nd ref="1671098478" />
+    <nd ref="1671098662" />
+    <nd ref="1671098573" />
+    <nd ref="1671098445" />
+    <tag k="building" v="retail" />
+    <tag k="building:levels" v="1" />
+    <tag k="roof:levels" v="0" />
+    <tag k="roof:shape" v="flat" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572508" visible="true" version="2" timestamp="2020-07-24T10:29:51Z">
+    <nd ref="1671098099" />
+    <nd ref="1671098128" />
+    <nd ref="1671098109" />
+    <nd ref="1671098100" />
+    <nd ref="1671098077" />
+    <nd ref="1671098093" />
+    <nd ref="1671098084" />
+    <nd ref="1671098071" />
+    <nd ref="2600261873" />
+    <nd ref="2600261861" />
+    <nd ref="1671098099" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572519" visible="true" version="2" timestamp="2023-09-16T15:49:29Z">
+    <nd ref="1671098288" />
+    <nd ref="1671098309" />
+    <nd ref="1671098312" />
+    <nd ref="1671098293" />
+    <nd ref="1671098288" />
+    <tag k="building" v="service" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572570" visible="true" version="1" timestamp="2012-03-11T21:37:36Z">
+    <nd ref="1671098684" />
+    <nd ref="1671098693" />
+    <nd ref="1671098690" />
+    <nd ref="1671098667" />
+    <nd ref="1671098684" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572662" visible="true" version="1" timestamp="2012-03-11T21:37:49Z">
+    <nd ref="1671098343" />
+    <nd ref="1671098340" />
+    <nd ref="1671098341" />
+    <nd ref="1671098345" />
+    <nd ref="1671098343" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572685" visible="true" version="1" timestamp="2012-03-11T21:37:52Z">
+    <nd ref="1671098693" />
+    <nd ref="1671098711" />
+    <nd ref="1671098695" />
+    <nd ref="1671098690" />
+    <nd ref="1671098693" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572730" visible="true" version="3" timestamp="2026-09-07T18:00:45Z">
+    <nd ref="1671098406" />
+    <nd ref="1671098399" />
+    <nd ref="1671098401" />
+    <nd ref="1671098408" />
+    <nd ref="1671098406" />
+    <tag k="building" v="service" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154572906" visible="true" version="2" timestamp="2023-09-06T09:54:28Z">
+    <nd ref="1671098209" />
+    <nd ref="1671098200" />
+    <nd ref="1671098163" />
+    <nd ref="1671098180" />
+    <nd ref="1671098209" />
+    <tag k="building" v="detached" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573008" visible="true" version="1" timestamp="2012-03-11T21:38:36Z">
+    <nd ref="1671098741" />
+    <nd ref="1671098742" />
+    <nd ref="1671098731" />
+    <nd ref="1671098728" />
+    <nd ref="1671098741" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573220" visible="true" version="1" timestamp="2012-03-11T21:39:04Z">
+    <nd ref="1671098714" />
+    <nd ref="1671098717" />
+    <nd ref="1671098713" />
+    <nd ref="1671098695" />
+    <nd ref="1671098711" />
+    <nd ref="1671098714" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573225" visible="true" version="1" timestamp="2012-03-11T21:39:05Z">
+    <nd ref="1671098230" />
+    <nd ref="1671098258" />
+    <nd ref="1671098203" />
+    <nd ref="1671098179" />
+    <nd ref="1671098184" />
+    <nd ref="1671098230" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573355" visible="true" version="2" timestamp="2026-05-06T16:24:45Z">
+    <nd ref="1671098093" />
+    <nd ref="1671098077" />
+    <nd ref="1671098100" />
+    <nd ref="1671098109" />
+    <nd ref="1671098133" />
+    <nd ref="1671098094" />
+    <nd ref="1671098093" />
+    <tag k="building" v="yes" />
+    <tag k="roof:shape" v="flat" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573424" visible="true" version="1" timestamp="2012-03-11T21:39:40Z">
+    <nd ref="1671098186" />
+    <nd ref="1671098174" />
+    <nd ref="1671098156" />
+    <nd ref="1671098181" />
+    <nd ref="1671098199" />
+    <nd ref="1671098211" />
+    <nd ref="1671098197" />
+    <nd ref="1671098186" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573451" visible="true" version="2" timestamp="2013-12-29T18:50:30Z">
+    <nd ref="1671098178" />
+    <nd ref="1671098149" />
+    <nd ref="1671098148" />
+    <nd ref="1671098161" />
+    <nd ref="1671098160" />
+    <nd ref="1671098138" />
+    <nd ref="1671098140" />
+    <nd ref="2600261852" />
+    <nd ref="2600261863" />
+    <nd ref="1671098176" />
+    <nd ref="1671098178" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573477" visible="true" version="5" timestamp="2024-07-04T15:23:19Z">
+    <nd ref="1671098403" />
+    <nd ref="1671098463" />
+    <nd ref="1671098337" />
+    <nd ref="1671098290" />
+    <nd ref="1671098264" />
+    <nd ref="1671098322" />
+    <nd ref="1671098466" />
+    <nd ref="1671098442" />
+    <nd ref="1671098403" />
+    <tag k="building" v="apartments" />
+    <tag k="building:levels" v="5" />
+    <tag k="name" v="Michelet Mazargues" />
+    <tag k="roof:shape" v="flat" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573484" visible="true" version="2" timestamp="2023-09-16T15:49:34Z">
+    <nd ref="1671098288" />
+    <nd ref="1671098287" />
+    <nd ref="1671098285" />
+    <nd ref="1671098266" />
+    <nd ref="1671098265" />
+    <nd ref="1671098282" />
+    <nd ref="1671098310" />
+    <nd ref="1671098309" />
+    <nd ref="1671098288" />
+    <tag k="building" v="detached" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573486" visible="true" version="2" timestamp="2013-12-29T18:51:29Z">
+    <nd ref="1671098174" />
+    <nd ref="1671098173" />
+    <nd ref="1671098151" />
+    <nd ref="2600264088" />
+    <nd ref="1671098177" />
+    <nd ref="1671098201" />
+    <nd ref="1671098199" />
+    <nd ref="1671098181" />
+    <nd ref="1671098156" />
+    <nd ref="1671098174" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573490" visible="true" version="1" timestamp="2012-03-11T21:39:50Z">
+    <nd ref="1671098186" />
+    <nd ref="1671098197" />
+    <nd ref="1671098226" />
+    <nd ref="1671098172" />
+    <nd ref="1671098161" />
+    <nd ref="1671098148" />
+    <nd ref="1671098149" />
+    <nd ref="1671098178" />
+    <nd ref="1671098186" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573503" visible="true" version="2" timestamp="2023-09-06T09:54:28Z">
+    <nd ref="1671098241" />
+    <nd ref="1671098279" />
+    <nd ref="1671098260" />
+    <nd ref="1671098262" />
+    <nd ref="1671098291" />
+    <nd ref="1671098283" />
+    <nd ref="1671098311" />
+    <nd ref="1671098281" />
+    <nd ref="1671098241" />
+    <tag k="building" v="detached" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="154573523" visible="true" version="3" timestamp="2024-11-07T16:42:05Z">
+    <nd ref="1671098942" />
+    <nd ref="1671098753" />
+    <nd ref="1671098825" />
+    <nd ref="1671098848" />
+    <nd ref="1671099084" />
+    <nd ref="1671099016" />
+    <nd ref="1671098983" />
+    <nd ref="1671098942" />
+    <tag k="building" v="yes" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="359360781" visible="true" version="1" timestamp="2015-07-08T12:35:34Z">
+    <nd ref="3640867949" />
+    <nd ref="3640867958" />
+    <nd ref="3640867962" />
+    <nd ref="3640867961" />
+    <nd ref="3640867960" />
+    <nd ref="3640867959" />
+    <nd ref="3640867952" />
+    <nd ref="3640867953" />
+    <nd ref="3640867950" />
+    <nd ref="3640867951" />
+    <nd ref="3640867954" />
+    <nd ref="3640867955" />
+    <nd ref="3640867956" />
+    <nd ref="3640867957" />
+    <nd ref="3640867948" />
+    <nd ref="3640867947" />
+    <nd ref="3640867946" />
+    <nd ref="3640867945" />
+    <nd ref="3640867949" />
+    <tag k="building" v="roof" />
+    <tag k="layer" v="1" />
+    <tag k="source" v="cadastre-dgi-fr source : Direction Générale des Impôts - Cadastre. Mise à jour : 2012" />
+  </way>
+  <way id="1331659734" visible="true" version="1" timestamp="2024-11-07T16:42:05Z">
+    <nd ref="1671098942" />
+    <nd ref="1671098753" />
+    <nd ref="12320969752" />
+    <nd ref="12320969753" />
+    <nd ref="12320969751" />
+    <nd ref="1671098942" />
+    <tag k="building" v="yes" />
+  </way>
+  <relation id="18259739" visible="true" version="4" timestamp="2026-09-01T13:09:14Z">
+    <member type="way" ref="1331659732" role="inner" />
+    <member type="way" ref="154572335" role="outer" />
+    <tag k="building" v="retail" />
+    <tag k="name" v="Intermarché Hyper" />
+    <tag k="type" v="multipolygon" />
+  </relation>
+</osm>
