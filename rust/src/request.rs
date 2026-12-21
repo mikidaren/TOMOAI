@@ -412,3 +412,64 @@ pub fn run_workflow_request(value: Value) -> (WorkflowEnvelope, i32) {
         0,
     )
 }
+
+/// Review caller-supplied external text only. No configured model, network,
+/// context binding or execution. Allowed enum list limits candidate vocabulary,
+/// never gives authorization.
+pub fn run_model_review_request(value: Value) -> (Value, i32) {
+    use crate::provider_contract::InferenceOperation as Op;
+    if !exact_keys(&value, &["input", "externalOutput", "allowedOperations"]) {
+        return (
+            serde_json::json!({"kind":"refuse","code":"invalid_intent","message":"仅接受 input、externalOutput 和 allowedOperations；不接受授权或真实宿主字段。"}),
+            2,
+        );
+    }
+    let (Some(input), Some(raw), Some(ops)) = (
+        value["input"].as_str(),
+        value["externalOutput"].as_str(),
+        value["allowedOperations"].as_array(),
+    ) else {
+        return (
+            serde_json::json!({"kind":"refuse","code":"invalid_intent"}),
+            2,
+        );
+    };
+    if ops.len() > 6 {
+        return (
+            serde_json::json!({"kind":"refuse","code":"limit_exceeded"}),
+            2,
+        );
+    }
+    let mut allowed = Vec::new();
+    for v in ops {
+        let op = match v.as_str() {
+            Some("array_linear") => Op::ArrayLinear,
+            Some("move") => Op::Move,
+            Some("reference_reconstruction") => Op::ReferenceReconstruction,
+            Some("cad_reconstruction") => Op::CadReconstruction,
+            Some("design_optimization") => Op::DesignOptimization,
+            Some("site_massing") => Op::SiteMassing,
+            _ => {
+                return (
+                    serde_json::json!({"kind":"refuse","code":"invalid_intent"}),
+                    2,
+                )
+            }
+        };
+        if allowed.contains(&op) {
+            return (
+                serde_json::json!({"kind":"refuse","code":"invalid_intent"}),
+                2,
+            );
+        }
+        allowed.push(op);
+    }
+    let checked = crate::model_review::review_external_proposal(input, raw, &allowed, None);
+    match serde_json::to_value(checked) {
+        Ok(v) => (v, 0),
+        Err(_) => (serde_json::json!({"kind":"refuse","code":"unknown"}), 1),
+    }
+}
+pub fn bad_model_review_request() -> Value {
+    serde_json::json!({"kind":"refuse","code":"invalid_intent","message":"需要严格的外部候选审阅请求。"})
+}

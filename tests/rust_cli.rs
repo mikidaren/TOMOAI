@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -87,6 +87,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[5]["name"], "tomoai_delivery_report");
     assert_eq!(tools[6]["name"], "tomoai_ask");
     assert_eq!(tools[7]["name"], "tomoai_optimize_column_grid");
+    assert_eq!(tools[8]["name"], "tomoai_review_external_proposal");
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -339,4 +340,34 @@ fn unified_novice_ask_and_concept_optimizer_transports() {
     };
     assert_eq!(v(1)["outcome"]["kind"], "goal_intake");
     assert_eq!(v(2)["comparison"]["candidate"]["spanMm"], 42500);
+}
+
+#[test]
+fn review_cli_cannot_override_local_rejection_or_claim_execution() {
+    let f: Value =
+        serde_json::from_str(include_str!("../benchmarks/pilot/TOMO-AI-pilot.json")).unwrap();
+    let n2 = f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "N2")
+        .unwrap();
+    let req = json!({"input":n2["prompt"],"externalOutput":"not even valid JSON","allowedOperations":["array_linear"]});
+    let (code, out) = invoke("review", req.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["outcome"]["kind"], "local_decision_retained");
+    assert_eq!(out[0]["externalOutputExamined"], false);
+    assert_eq!(out[0]["writeAttempted"], false);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_review_external_proposal","arguments":req}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", data.as_bytes());
+    assert_eq!(code, 0);
+    let v: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v["outcome"]["kind"], "local_decision_retained");
+    assert_eq!(v["modelCalls"], 0);
 }

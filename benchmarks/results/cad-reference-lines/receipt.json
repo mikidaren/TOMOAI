@@ -1,0 +1,17 @@
+{
+  "actual_endpoint_bits_verified": true,
+  "actual_native_bodies": 0,
+  "actual_native_curves": 3,
+  "checkpoint_bytes": 696,
+  "checkpoint_sha256": "009339c11799d741d5738907b1e8670c65c9990e6dea59ccc6fa28943892714c",
+  "diagnostic_sha256": "94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239",
+  "full_import": false,
+  "history_entries": 3,
+  "native_cli_sha256": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+  "omitted_records": 67,
+  "scope": "explicit reference line subset only",
+  "selected": 3,
+  "source_sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+  "three_dimensional_model": false,
+  "unselected_fragments": 439
+}
