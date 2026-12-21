@@ -81,3 +81,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 实跑默认 Rust **88/88**，启用 feature **90/90**（11 实际 WASM opt-in 单列，默认忽略）；真实 pinned WASM **11/11组**全部通过，151.61s，包括原 M1 六组回归及 C4 单盒/千盒和取消、过期、丢回执恢复。真实 thousand C4：同一 C0 ID +600 mm X，999 个既有保护对象原始 B-Rep 档案逐字节不变，zero new / one updated，单次历史，Undo/Redo 独立读回一致。Node shim 实际 4/4；TS 5.9.3 检查通过。六组独立 simulated fault tests 包含错误/重复/新增/删除回执冻结，不计为 CAD。
 - 未测实际桌面 GPU/视口缓存重建及帧延迟；完整独立检查仍需读取原始全场。M2 原始产品验收还要求真实 UI 的增量行为，不能称全部达标。本仓只改 TOMOAI。
 - M3 审计实际最新 TOMO3D main `a62f062b86c08f6d07aa6ab57811076c1a6cf79c`：支持新开洞及底层支撑面编辑，不暴露持久已存在洞口的原子移动能力；不会重建墙/猜选集冒充 W1。后续先做可审查意图与独立范围证据，明确阻塞真实执行。
+
+**发布结果**：[PR #5](https://github.com/mikidaren/TOMOAI/pull/5) 已 squash-merge main `392aa9804dbee7533e98c58d0e3e27430a6cdad8`，exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/50889082405) Linux/Windows 全部步骤通过。
+
+## M3 / M4 · 安全增量与已知产品边界
+
+- Rust W1/W2 独立窗洞意图、声明证据范围检查、只读 `tomoai opening` 和 `tomoai_opening_check` MCP：原 W1 条件尺寸和净体积 5.31m³、W2 条件越界 700mm，明确不是实际 B-Rep 测量或写入。现真实 host 无原子既有洞口移动，任何实际绑定状态均拒绝；不重造墙、不放宽原题。
+- Rust metadata recovery journal 实际本地文件测试：冷启未知冻结、原请求匹配、损坏/空缺/冲突、同一请求拒绝重复；只有可信宿主查询接口可供未来接入。目前无真实 durable resolver，未接 CLI/MCP 或实际写入路径，不宣称跨平台掉电恢复/exactly-once。
+- M4 真实隔离 Rust 主生命周期产生的原始 checkpoint → source child 已退出 → fresh 独立 Node/WASM `stage_open`，**4/4** 实际测试（C1/C4 各 1 和 1000，119.17s）全部字节一致、历史/Undo/Redo 通过；旧文档拒绝，原 lease 已由 Rust bridge encapsulate，未测试旧 lease。本轮不以 Node 直建源冒称 Rust 来源；另有 direct Node 4 个真实 1/1000 C1/C4 独立冷开用例 + 1 拒收用例，真实旧 lease 失效，2 个千体原始读回收据见[证据](../benchmarks/results/m4-cold-reopen/README.md)。
+- 实际默认 Rust **112/112**、feature 版 **114/114**，另行实际 4/4 冷开；上一批真实隔离 11/11。TS 5.9.3 检查通过。四项独立 M3 安全诊断用例及五项文件恢复测试为本地条件/测试宿主，不算 CAD 成功。
+- [真实宿主缺口](HOST-INTEGRATION-GAPS.md)：M1桌面、M2真实屏幕性能、M3真正移洞、M4持久请求台账和参数/人工覆盖关系目前均未全验收。TOMO3D 只读，下一批推进实际公开资料 nominal envelope/OSM 样本而不假称全模。

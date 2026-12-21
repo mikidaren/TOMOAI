@@ -278,3 +278,75 @@ pub fn run_move_request(value: Value) -> (MoveEnvelope, i32) {
         )
     }
 }
+
+/// W1/W2 proposal and optional conditional declared-evidence arithmetic.
+/// No authority, preview lease, kernel command, or executable result.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpeningEnvelope {
+    pub plan: crate::opening_planner::OpeningPlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_check: Option<crate::opening_evidence::OpeningCheck>,
+    pub executable: bool,
+    pub actual_geometry_verified: bool,
+    pub execution_status: &'static str,
+}
+fn opening_envelope(
+    plan: crate::opening_planner::OpeningPlan,
+    evidence_check: Option<crate::opening_evidence::OpeningCheck>,
+) -> OpeningEnvelope {
+    OpeningEnvelope {
+        plan,
+        evidence_check,
+        executable: false,
+        actual_geometry_verified: false,
+        execution_status: "unsupported_host_binding",
+    }
+}
+pub fn bad_opening_request() -> OpeningEnvelope {
+    opening_envelope(
+        crate::opening_planner::OpeningPlan::Refuse {
+            code: ErrorCode::InvalidIntent,
+            message: "窗洞入口只接受 input 与可选声明 evidence；不接受提交或者授权。".into(),
+            model_calls: 0,
+        },
+        None,
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningRequest {
+    input: String,
+    evidence: Option<crate::opening_evidence::OpeningEvidence>,
+}
+pub fn run_opening_request(value: Value) -> (OpeningEnvelope, i32) {
+    if !value.is_object() {
+        return (bad_opening_request(), 2);
+    }
+    let Ok(request) = serde_json::from_value::<OpeningRequest>(value) else {
+        return (bad_opening_request(), 2);
+    };
+    let plan = crate::opening_planner::plan_move_opening(&request.input);
+    let check = match (&plan, request.evidence.as_ref()) {
+        (crate::opening_planner::OpeningPlan::Proposal { intent, .. }, Some(e)) => {
+            match crate::opening_evidence::check_opening_move(intent, e) {
+                Ok(c) => Some(c),
+                Err(f) => {
+                    return (
+                        opening_envelope(
+                            crate::opening_planner::OpeningPlan::Refuse {
+                                code: f.code,
+                                message: f.message,
+                                model_calls: 0,
+                            },
+                            None,
+                        ),
+                        0,
+                    )
+                }
+            }
+        }
+        _ => None,
+    };
+    (opening_envelope(plan, check), 0)
+}
