@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 880" width="1420" height="880" role="img" aria-label="TOMO AI 顶层系统架构图">
+  <title>TOMO AI（图谋智能）· 顶层系统架构图</title>
+  <desc>AI 原生建筑设计与精确建模系统 · 语义理解 × 结构化指令 × 增量内核协同 × 四层独立验收</desc>
+  <rect x="0" y="0" width="1420" height="880" fill="#FFFFFF"/>
+  <rect x="32" y="26" width="4" height="36" fill="#111111"/>
+  <text x="46" y="42" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2" fill="#111111">TOMO AI（图谋智能）· 顶层系统架构图</text>
+  <text x="46" y="59" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.9" fill="#555555">AI 原生建筑设计与精确建模系统 · 语义理解 × 结构化指令 × 增量内核协同 × 四层独立验收</text>
+  <rect x="1244" y="28" width="148" height="26" fill="#FFFFFF" stroke="#111111" stroke-width="1.1"/>
+  <text x="1318" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">ARCHITECTURE v0.1</text>
+  <rect x="296" y="244" width="718" height="428" fill="none" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <rect x="310" y="268" width="690" height="390" fill="none" stroke="#111111" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="314" y="260" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="700" letter-spacing="0.8" fill="#111111">本地确定性与 RUST 精确内核主权边界</text>
+  <text x="996" y="260" text-anchor="end" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="700" letter-spacing="0.7" fill="#555555">单核真源 · 修订锁 · 独立几何验收</text>
+  <line x1="660" y1="126" x2="660" y2="152" stroke="#111111" stroke-width="2"/>
+  <path d="M 655.58 146.8 L 660 152 L 664.42 146.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="438" y1="178" x2="508" y2="178" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <path d="M 503.8 174.43 L 508 178 L 503.8 181.57" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="473" y="171" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#555555">策略约束</text>
+  <line x1="882" y1="178" x2="812" y2="178" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <path d="M 816.2 174.43 L 812 178 L 816.2 181.57" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="847" y="171" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#555555">统一协议</text>
+  <polyline points="540,202 540,220 30,220 30,566" fill="none" stroke="#111111" stroke-width="1.5" stroke-linejoin="miter"/>
+  <line x1="30" y1="320" x2="46" y2="320" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 42 316.6 L 46 320 L 42 323.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="30" y1="402" x2="46" y2="402" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 42 398.6 L 46 402 L 42 405.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="30" y1="484" x2="46" y2="484" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 42 480.6 L 46 484 L 42 487.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="30" y1="566" x2="46" y2="566" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 42 562.6 L 46 566 L 42 569.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="252" y1="320" x2="268" y2="320" stroke="#111111" stroke-width="1.2"/>
+  <line x1="252" y1="402" x2="268" y2="402" stroke="#111111" stroke-width="1.2"/>
+  <line x1="252" y1="484" x2="268" y2="484" stroke="#111111" stroke-width="1.2"/>
+  <line x1="252" y1="566" x2="268" y2="566" stroke="#111111" stroke-width="1.2"/>
+  <line x1="268" y1="320" x2="268" y2="566" stroke="#111111" stroke-width="1.2"/>
+  <line x1="268" y1="446" x2="322" y2="446" stroke="#111111" stroke-width="2"/>
+  <path d="M 316.8 441.58 L 322 446 L 316.8 450.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="366" y1="446" x2="400" y2="446" stroke="#111111" stroke-width="2.2"/>
+  <path d="M 394.8 441.58 L 400 446 L 394.8 450.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="566" y1="446" x2="600" y2="446" stroke="#111111" stroke-width="2.2"/>
+  <path d="M 594.8 441.58 L 600 446 L 594.8 450.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="780" y1="446" x2="814" y2="446" stroke="#111111" stroke-width="2.2"/>
+  <path d="M 808.8 441.58 L 814 446 L 808.8 450.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <polyline points="944,396 944,220 740,220 740,204" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
+  <path d="M 736.43 208.2 L 740 204 L 743.57 208.2" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="798" y="210" width="96" height="17" fill="#FFFFFF"/>
+  <text x="846" y="222" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#444444">需要设计决策</text>
+  <polyline points="880,396 880,314 850,314" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter" stroke-dasharray="4 3"/>
+  <path d="M 854.2 310.43 L 850 314 L 854.2 317.57" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="844" y="345" width="72" height="15" fill="#FFFFFF"/>
+  <text x="880" y="356" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.1" font-weight="600" letter-spacing="0.2" fill="#555555">冲突/过期</text>
+  <polyline points="834,396 834,364 518,364 518,342" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
+  <path d="M 514.43 346.2 L 518 342 L 521.57 346.2" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="632" y="354" width="96" height="17" fill="#FFFFFF"/>
+  <text x="680" y="366" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.3" fill="#444444">可确定修复</text>
+  <line x1="450" y1="340" x2="450" y2="394" stroke="#111111" stroke-width="1.2"/>
+  <path d="M 446.43 389.8 L 450 394 L 453.57 389.8" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="456" y="370" text-anchor="start" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.1" font-weight="600" letter-spacing="0.2" fill="#555555">局部重验</text>
+  <line x1="484" y1="570" x2="484" y2="498" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 480.6 502 L 484 498 L 487.4 502" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 480.6 566 L 484 570 L 487.4 566" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="490" y="538" text-anchor="start" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="600" letter-spacing="0.2" fill="#444444">语义绑定</text>
+  <line x1="724" y1="570" x2="724" y2="510" stroke="#111111" stroke-width="1.4"/>
+  <path d="M 720.6 514 L 724 510 L 727.4 514" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M 720.6 566 L 724 570 L 727.4 566" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="730" y="542" text-anchor="start" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="600" letter-spacing="0.2" fill="#444444">选集/快照</text>
+  <line x1="898" y1="570" x2="898" y2="498" stroke="#111111" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <path d="M 894.6 502 L 898 498 L 901.4 502" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="904" y="538" text-anchor="start" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="600" letter-spacing="0.2" fill="#555555">独立读回</text>
+  <line x1="980" y1="446" x2="1034" y2="446" stroke="#111111" stroke-width="2.2"/>
+  <path d="M 1028.8 441.58 L 1034 446 L 1028.8 450.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="990" y="427" width="34" height="14" fill="#FFFFFF"/>
+  <text x="1007" y="437" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="700" letter-spacing="0.3" fill="#111111">通过</text>
+  <line x1="1152" y1="446" x2="1166" y2="446" stroke="#111111" stroke-width="2.2"/>
+  <line x1="1192" y1="320" x2="1210" y2="320" stroke="#111111" stroke-width="1.6"/>
+  <path d="M 1206 316.6 L 1210 320 L 1206 323.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1192" y1="402" x2="1210" y2="402" stroke="#111111" stroke-width="1.6"/>
+  <path d="M 1206 398.6 L 1210 402 L 1206 405.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1192" y1="484" x2="1210" y2="484" stroke="#111111" stroke-width="1.6"/>
+  <path d="M 1206 480.6 L 1210 484 L 1206 487.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="1192" y1="566" x2="1210" y2="566" stroke="#111111" stroke-width="1.6"/>
+  <path d="M 1206 562.6 L 1210 566 L 1206 569.4" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <polyline points="1304,594 1304,642 529,642" fill="none" stroke="#111111" stroke-width="1.2" stroke-linejoin="miter"/>
+  <line x1="825" y1="642" x2="825" y2="626" stroke="#111111" stroke-width="1.2"/>
+  <path d="M 821.6 630 L 825 626 L 828.4 630" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="529" y1="642" x2="529" y2="626" stroke="#111111" stroke-width="1.2"/>
+  <path d="M 525.6 630 L 529 626 L 532.4 630" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="1042" y="633" width="86" height="16" fill="#FFFFFF"/>
+  <text x="1085" y="644" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="600" letter-spacing="0.25" fill="#444444">增量回写</text>
+  <line x1="630" y1="770" x2="630" y2="756" stroke="#111111" stroke-width="2"/>
+  <path d="M 626.17 760.5 L 630 756 L 633.83 760.5" fill="none" stroke="#111111" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="630" y1="708" x2="630" y2="674" stroke="#111111" stroke-width="2"/>
+  <path d="M 625.92 678.8 L 630 674 L 634.08 678.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="535" y="82" width="250" height="44" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="660" y="100.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.4" fill="#111111">多模态建筑设计输入</text>
+  <text x="660" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.7" font-weight="400" letter-spacing="0.15" fill="#555555">自然语言 · 选中对象 · 图纸 · 参数</text>
+  <rect x="218" y="154" width="220" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="328" y="174.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">隐私权限边界门禁</text>
+  <text x="328" y="189.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="400" letter-spacing="0.15" fill="#555555">默认本地绑定 · 摘要外发须授权</text>
+  <rect x="510" y="154" width="300" height="48" fill="#111111"/>
+  <text x="660" y="174.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.4" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">意图识别与四分法任务路由</text>
+  <text x="660" y="189.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.7" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">直出预览 · 缺参追问 · 授权推理 · 边界拒绝</text>
+  <rect x="882" y="154" width="220" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="992" y="174.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">多端统一调用入口</text>
+  <text x="992" y="189.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="400" letter-spacing="0.15" fill="#555555">AI 面板 · CLI · MCP · Blueprint</text>
+  <rect x="48" y="292" width="204" height="56" fill="#111111"/>
+  <text x="150" y="316.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">本地确定性规划</text>
+  <text x="150" y="331.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">高频明确指令 · 零 Token 直出</text>
+  <rect x="48" y="374" width="204" height="56" fill="#111111"/>
+  <text x="150" y="398.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">建筑技能与参数模板</text>
+  <text x="150" y="413.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">阵列 · 柱网 · 幕墙 · 塔楼展开</text>
+  <rect x="48" y="456" width="204" height="56" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="150" y="480.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.4" fill="#111111">大模型规划与推理</text>
+  <text x="150" y="495.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">歧义消解 · 分级摘要按需读取</text>
+  <rect x="48" y="538" width="204" height="56" fill="#111111"/>
+  <text x="150" y="562.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">本地参数求解优化器</text>
+  <text x="150" y="577.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">日照 · 强排 · 容积率多目标</text>
+  <rect x="324" y="294" width="42" height="322" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="345" y="455" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.3" fill="#111111" dominant-baseline="central" transform="rotate(-90 345 455)">统一结构化设计指令协议 IR</text>
+  <rect x="402" y="288" width="210" height="52" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="507" y="310.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">可确定性本地修复</text>
+  <text x="507" y="325.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">单位 / 格式 / 参数本地重算 (0 LLM)</text>
+  <rect x="646" y="288" width="202" height="52" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="747" y="310.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">原子拒绝与过期作废</text>
+  <text x="747" y="325.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">失败零写入 · 保留用户手改</text>
+  <rect x="402" y="396" width="164" height="100" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="484" y="427.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">本地绑定与</text>
+  <text x="484" y="442.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.15" fill="#555555">约束校验</text>
+  <text x="484" y="459.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">单位换算 · 选集绑定</text>
+  <text x="484" y="472.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">预算上限 · 修订锁</text>
+  <rect x="602" y="384" width="178" height="124" fill="#111111"/>
+  <text x="691" y="425" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="13.4" font-weight="800" letter-spacing="0.7" fill="#FFFFFF">RUST KERNEL</text>
+  <text x="691" y="443" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="12.2" font-weight="700" letter-spacing="0.5" fill="#D4D4D4">SESSION V2</text>
+  <text x="691" y="463" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" letter-spacing="0.15" fill="#E0E0E0">精确几何草稿与预览</text>
+  <text x="691" y="477" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#CCCCCC">tomo.brep/2 · 原子阵列/布尔</text>
+  <rect x="816" y="396" width="164" height="100" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="898" y="427.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">四层独立</text>
+  <text x="898" y="442.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.15" fill="#555555">几何验收</text>
+  <text x="898" y="459.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">参数 · 几何拓扑闭合</text>
+  <text x="898" y="472.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">建筑关系 · 防非预期误改</text>
+  <rect x="402" y="570" width="254" height="54" fill="#111111"/>
+  <text x="529" y="593.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">轻量化建筑语义与构件依赖</text>
+  <text x="529" y="608.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">楼层 · 轴网 · 墙/窗洞宿主 · 阵列关系</text>
+  <rect x="686" y="570" width="278" height="54" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="825" y="593.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">当前文档 · 选集与分级场景索引</text>
+  <text x="825" y="608.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.15" fill="#555555">工程→建筑→楼层→构件→面 · 本地定位</text>
+  <rect x="1036" y="396" width="116" height="100" fill="#111111"/>
+  <text x="1094" y="427" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">用户确认</text>
+  <text x="1094" y="442" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.15" fill="#D4D4D4">原子提交</text>
+  <text x="1094" y="460" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">幂等同草稿</text>
+  <text x="1094" y="473" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">一次撤销</text>
+  <rect x="1168" y="296" width="24" height="318" fill="#111111"/>
+  <text x="1180" y="455" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="700" letter-spacing="1.1" fill="#FFFFFF" dominant-baseline="central" transform="rotate(-90 1180 455)">增量变更回执 REVISION DIFF</text>
+  <rect x="1212" y="292" width="184" height="56" fill="#111111"/>
+  <text x="1304" y="316.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">增量视口与 GPU 缓冲</text>
+  <text x="1304" y="331.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">仅重绘受影响构件 · 复用缓冲</text>
+  <rect x="1212" y="374" width="184" height="56" fill="#111111"/>
+  <text x="1304" y="398.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">图纸与精确算量联动</text>
+  <text x="1304" y="413.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">Make2D 平立剖 · 面积工程量</text>
+  <rect x="1212" y="456" width="184" height="56" fill="#111111"/>
+  <text x="1304" y="480.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">持续可编辑参数历史</text>
+  <text x="1304" y="495.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">滑块 · 控制点 · Blueprint 双向</text>
+  <rect x="1212" y="538" width="184" height="56" fill="#111111"/>
+  <text x="1304" y="562.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">语义与索引增量回写</text>
+  <text x="1304" y="577.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">更新构件依赖与分级摘要</text>
+  <rect x="48" y="712" width="320" height="104" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="208" y="752.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">任务级遥测与成本治理</text>
+  <text x="208" y="771.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.5" font-weight="400" letter-spacing="0.15" fill="#555555">TTVP · 成功任务单价 · 缓存/Token 拆分 · 误改率</text>
+  <text x="208" y="785.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.3" font-weight="400" letter-spacing="0.15" fill="#666666">默认隔离原始提示词与模型文件</text>
+  <rect x="460" y="708" width="340" height="46" fill="#111111"/>
+  <text x="630" y="727.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">TOMO-AGENTBENCH 公平基准</text>
+  <text x="630" y="742.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="400" letter-spacing="0.15" fill="#D4D4D4">6 组对照 (A–F) + 无模型确定性回放</text>
+  <rect x="434" y="770" width="392" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
+  <text x="630" y="790.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.3" font-weight="700" letter-spacing="0.4" fill="#111111">首轮 12 项机器可读验收用例 (PILOT v0.1)</text>
+  <text x="630" y="805.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.4" font-weight="400" letter-spacing="0.15" fill="#555555">C1–C5 柱阵列 · N1–N5 护栏 · W1–W2 窗洞移动</text>
+  <rect x="1044" y="712" width="352" height="104" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1"/>
+  <text x="1058" y="730" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="700" letter-spacing="1" fill="#555555">图例说明</text>
+  <rect x="1058" y="744" width="16" height="12" fill="#111111"/>
+  <text x="1082" y="754" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#111111">核心引擎 / 权威真源</text>
+  <rect x="1224" y="744" width="16" height="12" fill="#FFFFFF" stroke="#111111" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <text x="1248" y="754" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#111111">门禁 / 协议 / 外部推理</text>
+  <line x1="1058" y1="782" x2="1076" y2="782" stroke="#111111" stroke-width="2.2"/>
+  <path d="M 1072 778.6 L 1076 782 L 1072 785.4" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="1084" y="786" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#111111">主干指令 / 事务提交</text>
+  <line x1="1224" y1="782" x2="1242" y2="782" stroke="#111111" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <path d="M 1238 778.6 L 1242 782 L 1238 785.4" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <text x="1250" y="786" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#111111">策略 / 读回 / 冲突回退</text>
+  <text x="32" y="854" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" fill="#666666">TOMO AI · 顶层架构设计 v0.1 · github.com/mikidaren/TOMOAI · 上游内核基线: OpenRhino-RS (55c9a18)</text>
+</svg>
