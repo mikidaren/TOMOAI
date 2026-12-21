@@ -45,3 +45,5 @@
 ## Development
 
 Rust is the default TOMOAI implementation language, aligned with TOMO3D. Run `cargo test --locked`. The historical Node/TypeScript code is a reference and real WASM host-test carrier, not a second production planner. See [status](docs/STATUS.md) for actual acceptance boundaries.
+
+Read-only architectural wish intake: send `{"input":"Build a site massing model using OSM data"}` to `cargo run --locked -- goal`; `cargo run --locked -- mcp` exposes `tomoai_plan` and `tomoai_goal_intake`. Neither tool retrieves external data, edits CAD, or calls a model.

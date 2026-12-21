@@ -197,3 +197,21 @@ mod tests {
         assert!(strict_json(deep.as_bytes()).is_err());
     }
 }
+
+/// Goal intake is separate from an editable intent and accepts no host fields.
+pub fn run_goal_request(value: Value) -> (crate::goal_planner::GoalPlan, i32) {
+    if exact_keys(&value, &["input"]) {
+        if let Some(text) = value["input"].as_str() {
+            return (crate::goal_planner::plan_goal(text), 0);
+        }
+    }
+    (bad_goal_request(), 2)
+}
+pub fn bad_goal_request() -> crate::goal_planner::GoalPlan {
+    crate::goal_planner::GoalPlan::Refuse {
+        code: ErrorCode::InvalidIntent,
+        message: "目标入口只接受严格 JSON {input: string}，不接受授权、工程、工具或直接写入字段。"
+            .into(),
+        model_calls: 0,
+    }
+}

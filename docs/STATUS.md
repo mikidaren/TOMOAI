@@ -57,3 +57,18 @@ tsc --noEmit -p tsconfig.json
 - 旧 TS 对照载体实际重新运行：82 通过、0 失败、18 跳过（17 个需要传产品 WASM + 1 个额外 opt-in 项）；此前独立 pin 下的实际 17 例均通过；TS 5.9.3 生产源码检查通过，原试点回放仍保留三个未联调任务。独立链接检查 13 份文档，0 缺失。
 - [M1 实际 WASM 冷/热单样本](../benchmarks/results/m1-headless-reference/README.md) 4/4 成功。1 盒任务约 104.9/104.3ms，1000 盒 5940.2/5611.2ms，瓶颈为完整场景回读。非 Rust 生产性能、屏幕延迟或统计分布；没有宣称 999 个对象不重建。
 - Rust 迁移可作为 M0 本地交付；后续 Rust 主生命周期连实际 WASM 的桥接、真实桌面宿主 M1、愿望目标 intake/证据契约继续开发。
+
+**发布结果**：[PR #2](https://github.com/mikidaren/TOMOAI/pull/2) 已 squash-merge，main `2a8a773398232921e2c09ce78c7898bf367e06ab`（精确 Git tree `40902d6e26cf1474ecdcf43c600a5611ade4f444`，作者 mikidaren）。该 PR 无 GitHub workflow run、无 commit status；本地门禁已通过，未宣称 CI 通过。下一批从该远端 main 开始。
+
+## 下一批 · Rust 愿望式输入与实际内核桥接（开发中）
+
+- 基于 #2 的下一批代码：Rust `goal`、`goal_planner` 与 `site_evidence`，支持四类目标**识别/澄清**，仅生成隔离目标和未知事实需求。Rust CLI `tomoai goal` 及 MCP `tomoai_goal_intake` 均只读。原 8 个愿望用例作为独立盲测；从不调用网络、模型、CAD 或产生写权限。场地证据仅限调用方提供的矩形/矩形洞口毫米整数数据，完整性、单位、缺高度和去重有明确状态，非通用地理多边形或白模生成器。
+- 第一次新增门禁 47 成功、1 失败（显式 OSM 被“真实建筑”名词误分流），已修根因并新增中英文反例。实际默认 Rust 68/68 通过；feature 版本地 70/70 通过，6 个实际 WASM opt-in 测试列为忽略，另行执行。TS 5.9.3 检查通过。
+- 可选 `kernel-fixture` 功能是测试桥接，不进默认生产构建；Node 仅承载固定 pin 的产品 WASM 与测试宿主，Rust 执行真实规划、生命周期与独立 B-Rep 验证。实际隔离内核 Rust 主生命周期 6/6 组通过（78.96s：C1 一盒/千盒、C2/C3、C5 正常及未知恢复、N3/N4 与千盒 N5），0 失败/忽略。没有真实桌面/确认事件/持久台账的产品验收。
+
+- Node 仅测试的 stdio 桥在固定真实 WASM 下 3/3 通过（含非法操作不改变实际 checkpoint）。运行：
+
+```sh
+TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js cargo test --locked --features kernel-fixture --test rust_kernel_bridge -- --ignored --test-threads=1
+TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kernel/kernel-stdio.test.ts
+```
