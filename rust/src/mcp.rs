@@ -15,6 +15,8 @@ const MOVE_TOOL: &str = "tomoai_move";
 const OPENING_TOOL: &str = "tomoai_opening_check";
 const WORKFLOW_TOOL: &str = "tomoai_goal_workflow";
 const DELIVERY_TOOL: &str = "tomoai_delivery_report";
+const ASK_TOOL: &str = "tomoai_ask";
+const OPTIMIZE_TOOL: &str = "tomoai_optimize_column_grid";
 fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
     v.as_object().is_some_and(|m| {
         required.iter().all(|k| m.contains_key(*k))
@@ -72,6 +74,18 @@ pub fn workflow_schema() -> Value {
         json!({"schema":{"const":"tomoai.reference-evidence/1"},"subject":string,"claims":{"type":"array","items":claim,"maxItems":64}}),
     );
     json!({"type":"object","properties":{"input":{"type":"string"},"referenceEvidence":{"anyOf":[evidence,{"type":"null"}]}},"required":["input"],"additionalProperties":false})
+}
+pub fn optimize_schema() -> Value {
+    let mm = json!({"type":"integer","minimum":1,"maximum":1000000000});
+    let baseline = closed(
+        json!({"source":{"const":"single_selected_column"},"evidence":{"const":"caller_declared"},"countIncludingSource":{"type":"integer","minimum":2,"maximum":257},"axis":{"enum":["positive_x","negative_x","positive_y","negative_y"]},"spacingMm":mm,"columnWidthMm":mm}),
+    );
+    let constraints = closed(
+        json!({"minClearGapMm":mm,"maxSpanMm":{"anyOf":[mm,{"type":"null"}]},"preserveSource":{"const":true},"preserveCount":{"const":true},"preserveColumnWidth":{"const":true},"protectUnselected":{"const":true}}),
+    );
+    closed(
+        json!({"schema":{"const":"tomoai.optimization-evidence/1"},"objective":{"const":"compress_span"},"baseline":baseline,"constraints":constraints}),
+    )
 }
 #[derive(Default, PartialEq)]
 enum State {
@@ -151,7 +165,7 @@ impl Server {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(
                         id,
-                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":WORKFLOW_TOOL,"description":"Bounded evidence workflow and nominal envelope candidate from caller data. Does not retrieve sources, generate CAD, execute, or authorize writes.","inputSchema":workflow_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":DELIVERY_TOOL,"description":"Scope-limited report of declared source and geometry evidence, not authenticated or executed CAD.","inputSchema":delivery_request_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":WORKFLOW_TOOL,"description":"Bounded evidence workflow and nominal envelope candidate from caller data. Does not retrieve sources, generate CAD, execute, or authorize writes.","inputSchema":workflow_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":DELIVERY_TOOL,"description":"Scope-limited report of declared source and geometry evidence, not authenticated or executed CAD.","inputSchema":delivery_request_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":ASK_TOOL,"description":"Unified natural language intake. Route one complete edit or architectural goal, clarify ambiguity, never execute.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPTIMIZE_TOOL,"description":"Exact conditional fixed-count one-axis column spacing comparison with explicit minimum gap; no existing model edit, compliance or real optimization claim.","inputSchema":optimize_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
                     )
                 } else {
                     error(id, -32602, "Invalid tool list params")
@@ -165,7 +179,9 @@ impl Server {
                             || v["name"] == MOVE_TOOL
                             || v["name"] == OPENING_TOOL
                             || v["name"] == WORKFLOW_TOOL
-                            || v["name"] == DELIVERY_TOOL)
+                            || v["name"] == DELIVERY_TOOL
+                            || v["name"] == ASK_TOOL
+                            || v["name"] == OPTIMIZE_TOOL)
                         && v["arguments"].is_object()
                 }) {
                     let (encoded, code) = if v["name"] == GOAL_TOOL {
@@ -183,6 +199,28 @@ impl Server {
                     } else if v["name"] == DELIVERY_TOOL {
                         let (out, code) = run_delivery_request(v["arguments"].clone());
                         (serde_json::to_string(&out), code)
+                    } else if v["name"] == ASK_TOOL {
+                        if !allowed(&v["arguments"], &["input"], &[])
+                            || !v["arguments"]["input"].is_string()
+                        {
+                            (Ok(String::new()), 2)
+                        } else {
+                            (
+                                serde_json::to_string(&crate::ask::ask(
+                                    v["arguments"]["input"].as_str().unwrap(),
+                                )),
+                                0,
+                            )
+                        }
+                    } else if v["name"] == OPTIMIZE_TOOL {
+                        match crate::optimization_evidence::parse_optimization(
+                            &v["arguments"].to_string(),
+                        )
+                        .and_then(|r| crate::optimization::optimize_column_grid(&r))
+                        {
+                            Ok(o) => (serde_json::to_string(&o), 0),
+                            Err(_) => (Ok(String::new()), 2),
+                        }
                     } else {
                         let (out, code) = run_request(v["arguments"].clone());
                         (serde_json::to_string(&out), code)

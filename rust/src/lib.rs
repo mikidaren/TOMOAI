@@ -13,6 +13,7 @@ pub mod semantics;
 pub mod site_evidence;
 pub mod types;
 
+pub mod ask;
 pub mod cad_diagnostic;
 pub mod delivery_request;
 pub mod delivery_status;
@@ -24,6 +25,8 @@ pub mod move_semantics;
 pub mod opening_contract;
 pub mod opening_evidence;
 pub mod opening_planner;
+pub mod optimization;
+pub mod optimization_evidence;
 pub mod osm_inventory;
 pub mod recovery_journal;
 pub mod reference_batch;

@@ -841,3 +841,153 @@ fn m4_rust_source_c1_cold_one() {
 fn m4_rust_source_c1_cold_1000() {
     actual_with_cold("C1", true, false, true)
 }
+
+mod optimization_gate {
+    use super::*;
+    use tomoai_core::{
+        optimization::{optimize_column_grid, OptimizationDisposition},
+        optimization_evidence::{
+            BaselineEvidence, ColumnGridBaseline, ComparisonScope, GridConstraints,
+            OptimizationObjective, OptimizationRequest, WorldAxis, OPTIMIZATION_SCHEMA,
+        },
+    };
+    fn request() -> OptimizationRequest {
+        OptimizationRequest {
+            schema: OPTIMIZATION_SCHEMA.into(),
+            objective: OptimizationObjective::CompressSpan,
+            baseline: ColumnGridBaseline {
+                source: "single_selected_column".into(),
+                evidence: BaselineEvidence::CallerDeclared,
+                count_including_source: 8,
+                axis: WorldAxis::PositiveX,
+                spacing_mm: 8000,
+                column_width_mm: 500,
+            },
+            constraints: GridConstraints {
+                min_clear_gap_mm: 5500,
+                max_span_mm: None,
+                preserve_source: true,
+                preserve_count: true,
+                preserve_column_width: true,
+                protect_unselected: true,
+            },
+        }
+    }
+    fn actual_grid(i: &ArrayIntent, oracle_id: &str) -> (u32, Scene, Scene) {
+        let mut a = bridge(true);
+        let pid = a.fixture_process_id();
+        let base = a.read().unwrap();
+        let source = initial(&base, true);
+        let expected = case(oracle_id);
+        let vb = base.clone();
+        let vs = source.clone();
+        let ve = expected.clone();
+        let mut h = HostLifecycle::new(
+            a,
+            move |i: &Inspection, _: &ArrayIntent, _: &Snapshot, t: &InspectionTarget| {
+                verify_inspection(&ve, &vb, &vs, i, t)
+            },
+        );
+        let HostState::AwaitingConfirmation { draft } = h.preview(i).unwrap() else {
+            panic!("actual independent preview")
+        };
+        no_write(&base, &h.host_mut().read().unwrap());
+        let event = h.host_mut().confirmation_event(&draft).unwrap();
+        let committed = h.confirm(&event).unwrap();
+        let HostState::Committed {
+            receipt,
+            verified: true,
+            ..
+        } = committed
+        else {
+            panic!("actual independent commit")
+        };
+        assert_eq!(receipt.created.len(), 7);
+        assert!(receipt.updated.is_empty() && receipt.removed.is_empty());
+        let o = h.host_mut().read().unwrap();
+        let after = read(&o);
+        assert!(verify(&expected, &source, &after));
+        assert_eq!(
+            (o.revision, o.undo_depth, o.redo_depth),
+            (base.revision + 1, base.undo_depth + 1, 0)
+        );
+        assert_eq!(after.len(), 1007);
+        h.host_mut().undo().unwrap();
+        let u = h.host_mut().read().unwrap();
+        assert_eq!(read(&u), source);
+        assert_eq!(
+            (u.revision, u.undo_depth, u.redo_depth),
+            (o.revision + 1, base.undo_depth, 1)
+        );
+        h.host_mut().redo().unwrap();
+        let r = h.host_mut().read().unwrap();
+        assert_eq!(read(&r), after);
+        assert_eq!(
+            (r.revision, r.undo_depth, r.redo_depth),
+            (u.revision + 1, o.undo_depth, 0)
+        );
+        (pid, source, after)
+    }
+    fn actual_row_metrics(source: &Scene, after: &Scene) -> (f64, f64, f64) {
+        let mut row: Vec<_> = after
+            .iter()
+            .filter(|(id, _)| id.as_str() == "C0" || !source.contains_key(*id))
+            .map(|(_, b)| b)
+            .collect();
+        assert_eq!(row.len(), 8);
+        row.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+        assert!(row.iter().all(|b| near(b.size, [500., 500., 3600.])
+            && (b.min[1].abs() <= 0.01)
+            && (b.min[2].abs() <= 0.01)));
+        assert_eq!(row[0].raw, source["C0"].raw);
+        let first = row.first().unwrap();
+        let last = row.last().unwrap();
+        let span = last.min[0] + last.size[0] - first.min[0];
+        let center_span = (last.min[0] + last.size[0] / 2.) - (first.min[0] + first.size[0] / 2.);
+        let gap = row
+            .windows(2)
+            .map(|p| p[1].min[0] - (p[0].min[0] + p[0].size[0]))
+            .fold(f64::INFINITY, f64::min);
+        assert!(gap > 0.);
+        (span, gap, center_span)
+    }
+    #[test]
+    #[ignore = "requires pinned product-WASM Node fixture"]
+    fn actual_optimization_two_isolated_1000_scenes() {
+        let out = optimize_column_grid(&request()).unwrap();
+        assert_eq!(out.disposition, OptimizationDisposition::Compressed);
+        assert_eq!(
+            out.comparison.scope,
+            ComparisonScope::ConditionalConceptualOnly
+        );
+        assert!(
+            out.isolated_new_source_only
+                && !out.execution_authorized
+                && !out.existing_array_edit_supported
+        );
+        let (p1, s1, b) = actual_grid(&out.baseline_intent, "C1");
+        let (p2, s2, c) = actual_grid(out.candidate_intent.as_ref().unwrap(), "C2");
+        assert_ne!(p1, p2, "independent fixture Node processes");
+        assert_eq!(
+            s1, s2,
+            "identical original geometry and IDs before isolated comparisons"
+        );
+        let x = actual_row_metrics(&s1, &b);
+        let y = actual_row_metrics(&s2, &c);
+        for (a, b) in [
+            (x.0, 56500.),
+            (x.1, 7500.),
+            (x.2, 56000.),
+            (y.0, 42500.),
+            (y.1, 5500.),
+            (y.2, 42000.),
+            (x.0 - y.0, 14000.),
+        ] {
+            assert!(
+                (a - b).abs() <= 0.01,
+                "actual B-Rep row metric {a} expected {b}"
+            );
+        }
+        println!("actual separate fixture PIDs {p1}/{p2}; baseline span/gap/centerSpan {x:?}mm; candidate {y:?}mm; only conceptual single-axis row");
+    }
+}
