@@ -113,3 +113,14 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 实际 M6 feature 初步 **141/141**、默认139/139 本地通过；实际独立 nominal STEP oracle 再运行 1/1，原收据字节一致；当前最终 delivery report 为 scope-only declared，不提供 caller 自报 verified/full。
 - 当前实际用户可验证原生 OSM 概念棱柱 checkpoint（同源节点、独立拓扑量化和真实负向导出收据），**STEP full opt-in 仍失败**，禁止把默认忽略测试冒充全门禁。最新 drop 不含跨仓内核修改。
 - [来源准入设计](SOURCE-ADMISSION.md) 区分纯引用事实、可复检原字节、派生物、真实模型及宿主授权；下一批落地源收据和真实公开 OSM/CAD 只读诊断。
+
+**发布结果**：[PR #8](https://github.com/mikidaren/TOMOAI/pull/8) 已 squash-merge main `f180b18eeaf2c2d6aa97e9d5569cb85fa965e012`，exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/50894085792) Linux/Windows 通过。原生概念棱柱而非完整STEP/真实建筑通过。
+
+## M7 · 真实来源准入与统一只读诊断
+
+- 实现 Rust `source_receipt`，区分真实提供字节的 SHA-256/长度匹配、仅来源声明、纯引用（时间精度保留原报告，不能编造原网页 hash）。不认证来源真实性、许可或写权限，不自行 fetch/path resolution。真实两 CAD/OSM 原件独立摘要与突变拒收。派生父源声明严格绑定。
+- Rust `osm_inventory` 读取 caller 提供的 bounded XML（无DTD/外部实体访问），实际 OSM 子集 273nodes/32ways/1relation，32建筑记录分别1高度/2层数/29两者缺失，正确识别关系缺 inner way 1331659732。无实际地理语义、闭体或整个 AOI 声明。
+- Rust `cad_diagnostic` 真实 278源记录/442碎片/67 omitted 及合法 source occurrence path/单位/来源SHA；不能把 byte identity 当认证，不将诊断当真正严格导入或三维模型。全部已支持时也只是实际导入候选。
+- `tomoai report`、MCP `tomoai_delivery_report` 统一输出 Partial/Blocked/NeedsEvidence 等，输入严禁设置 Full/Verified/权限。raw stdin CLI `osm-inventory`、`cad-diagnostic`、`source-receipt` 仅处理调用方提供的文件内容，不访问指定路径网络或真实工程。Rust依赖新增纯Rust XML解析及SHA256（非CAD几何库）。
+- 闭合 Array/Move 共用 `EditIntent`、同一个 HostLifecycle 冻结跨操作 Unknown；旧 wire保持，任何另一操作不能预览/重放，原确认不可跨操作使用。单实例模拟3组独立反例验证，无真实多控制器/桌面 claim。
+- 实际 Rust 默认 **169/169**、全部 feature **171/171**（另列 opt-in 暂不重跑）；真实源证据独立测试5/5、CLI/MCP子进程11/11、跨操作模拟3/3，全通过。下一批 M8 有界单轴柱网概念优化与统一自然语言入口，不代替真实项目/全局设计。

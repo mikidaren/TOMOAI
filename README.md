@@ -72,3 +72,5 @@ cargo run --locked -- mcp
 `tomoai opening` / MCP `tomoai_opening_check` 可表达现有窗洞的相对平移，并检查调用方提供的矩形声明证据；当前内核没有真实绑定，输出明确不可执行、未验证实际几何。见 [实际宿主缺口](docs/HOST-INTEGRATION-GAPS.md)。
 
 `tomoai workflow` / MCP `tomoai_goal_workflow` 接受自然语言建筑目标和可选声明参考尺寸，生成有界步骤与缺证据清单；源材料读取、真实几何及确认必须另行验证。查看 [马赛公寓名义包络真实原生 CAD/FreeCAD 证据](benchmarks/results/marseille-nominal-envelope/README.md)、[真实 OSM 小场地](docs/REAL-SITE-PILOT.md)、[原始公开 DXF 真实诊断](benchmarks/wish/public-cad/SOURCE.md)。包络**不是完整建筑模型**。
+
+来源核验有独立只读 stdin 入口：`tomoai osm-inventory` 可读实际 OSM XML，`tomoai cad-diagnostic` 可读真实 native inspect 报告；`tomoai source-receipt` 检查声明记录，字节核验由 Rust 专用接口处理。 `tomoai report` / MCP `tomoai_delivery_report` 生成真实范围受限的声明交付报告，不允许自报完整或已验证，不执行工程写入。

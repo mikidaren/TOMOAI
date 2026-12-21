@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -84,6 +84,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[3]["name"], "tomoai_opening_check");
     assert_eq!(tools[4]["name"], "tomoai_goal_workflow");
+    assert_eq!(tools[5]["name"], "tomoai_delivery_report");
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result["preview"]["newCount"], 7);
@@ -244,4 +245,64 @@ fn real_workflow_cli_mcp_stays_partial_without_execution() {
         "nominal_candidate"
     );
     assert_eq!(result["actualModelGenerated"], false);
+}
+
+#[test]
+fn real_source_inventory_cli_never_claims_geometry() {
+    let raw = include_bytes!("../benchmarks/wish/real-site-marseille/buildings-subset.osm");
+    let (code, out) = invoke("osm-inventory", raw);
+    assert_eq!(code, 0);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0]["counts"]["building_tagged"], 32);
+    assert_eq!(out[0]["cad_geometry_generated"], false);
+    let report = include_bytes!("../benchmarks/wish/public-cad-followup/strict-inspect.json");
+    let (code, out) = invoke("cad-diagnostic", report);
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["kind"], "report");
+    assert_eq!(out[0]["summary"]["omittedRecords"], 67);
+    assert_eq!(out[0]["summary"]["nativeGeometryImported"], false);
+}
+
+#[test]
+fn report_transports_derive_status_and_refuse_forged_completion() {
+    let (code, parsed) = invoke(
+        "goal",
+        br#"{"input":"Research public records to model a landmark building"}"#,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(parsed[0]["kind"], "intake");
+    let req = json!({"kind":"goal","goal":parsed[0]["goal"]});
+    let (code, out) = invoke("report", req.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["kind"], "report");
+    assert_eq!(out[0]["report"]["completion"], "needs_evidence");
+    assert_eq!(out[0]["report"]["verifiedScope"], "none");
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_delivery_report","arguments":req.clone()}}),
+    ];
+    let input = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", input.as_bytes());
+    assert_eq!(code, 0);
+    let result: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["report"]["completion"], "needs_evidence");
+    let mut forged = req;
+    forged["verifiedScope"] = json!("full");
+    let (code, out) = invoke("report", forged.to_string().as_bytes());
+    assert_eq!(code, 2);
+    assert_eq!(out[0]["kind"], "refuse");
+}
+#[test]
+fn source_receipt_cli_citation_never_attests_authority() {
+    let source = json!({"schema":"tomoai.source-receipt/1","sourceId":"flc","publisher":"Fondation Le Corbusier","title":"Unité d’habitation","source":{"kind":"public_https","url":"https://www.fondationlecorbusier.fr/en/work-architecture/achievements-unite-dhabitation-marseille-france-1945-1952/"},"acquisition":{"kind":"citation_only","consultedDate":"2026-12-21"},"rights":{"kind":"unknown"},"claims":[]});
+    let (code, out) = invoke("source-receipt", source.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(out[0]["byteCheck"], "declared_only");
+    assert_eq!(out[0]["authority"], false);
+    let mut forged = source;
+    forged["acquisition"]["sha256"] = json!("0".repeat(64));
+    let (code, _) = invoke("source-receipt", forged.to_string().as_bytes());
+    assert_eq!(code, 2);
 }

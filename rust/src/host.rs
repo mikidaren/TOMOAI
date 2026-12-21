@@ -162,6 +162,27 @@ impl LifecycleIntent for crate::move_contract::MoveIntent {
             && Some(r.updated[0].as_str()) == id
     }
 }
+impl sealed::Sealed for crate::edit_intent::EditIntent {}
+impl LifecycleIntent for crate::edit_intent::EditIntent {
+    fn validate_context(&self, c: &Capability, s: &Snapshot) -> Result<()> {
+        match self {
+            Self::Array(i) => i.validate_context(c, s),
+            Self::Move(i) => i.validate_context(c, s),
+        }
+    }
+    fn valid_selected_body(&self, id: Option<&str>) -> bool {
+        match self {
+            Self::Array(i) => i.valid_selected_body(id),
+            Self::Move(i) => i.valid_selected_body(id),
+        }
+    }
+    fn matches_effect(&self, id: Option<&str>, r: &CommitReceipt) -> bool {
+        match self {
+            Self::Array(i) => i.matches_effect(id, r),
+            Self::Move(i) => i.matches_effect(id, r),
+        }
+    }
+}
 fn valid_receipt<I: LifecycleIntent>(receipt: &CommitReceipt, p: &Pending<I>) -> bool {
     let ids = receipt
         .created
