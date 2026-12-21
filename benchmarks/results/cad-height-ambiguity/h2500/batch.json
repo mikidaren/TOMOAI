@@ -1,0 +1,1 @@
+{"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":[{"type":"box","id":"concept-public-fixture","placement":{"origin":{"x":0.0,"y":0.0,"z":0.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0},"y_axis":{"x":0.0,"y":1.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}},"width":10.0,"depth":8.0,"height":2.5}]}

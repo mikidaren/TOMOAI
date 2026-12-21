@@ -63,7 +63,7 @@ fn exact_mm(v: f64) -> Result<i64> {
 fn point(p: [f64; 3]) -> Result<[i64; 3]> {
     Ok([exact_mm(p[0])?, exact_mm(p[1])?, exact_mm(p[2])?])
 }
-fn certify_rectangle(
+pub(super) fn certify_rectangle(
     source: &CadReferenceProposal,
 ) -> Result<([i64; 3], [u64; 2], [CadReferenceSelection; 4])> {
     let lines = &source.lines;

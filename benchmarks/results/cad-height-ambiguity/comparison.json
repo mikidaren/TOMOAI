@@ -1,0 +1,102 @@
+{
+  "scope": "isolated native CLI concept boxes from the same real public DXF A0 outline; actual M11 Rust decision and typed native batch, not real building reconstruction",
+  "source_projection_m": [
+    [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        8
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        10,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      [
+        10,
+        8
+      ]
+    ],
+    [
+      [
+        10,
+        0
+      ],
+      [
+        10,
+        8
+      ]
+    ]
+  ],
+  "height_underdetermined_by_source_projection": true,
+  "volume_difference_m3": 80,
+  "area_difference_m2": 36,
+  "models": [
+    {
+      "height_mm": 2500,
+      "height_source": "explicit fixture assumption, not observation or authorization",
+      "native_v_m3": 200,
+      "native_a_m2": 250,
+      "native_checkpoint_sha256": "c7288bd5be15273fcd49c838b07e5b87b1c2a2acf883360cf35347c4f4372863",
+      "source_receipt_sha256": "13a02f293e9fcca4d73b74ab8456e0c1b0b1544fd2d11428ce3cdb55c033179d",
+      "freecad_receipt_sha256": "e907d246b399bb322374351c0357e157a7e51ff35809ed8236153bb5fc4dd94b",
+      "freecad_grid_probes": 250,
+      "exact_native_projected_edges_match_original": true,
+      "formats": [
+        {
+          "file": "ap214.step",
+          "sha256": "358a4141d2fe8bdc9302fad7cdd3e80b581f69aca2cfa1bcf55578df30eeacf0",
+          "exact_projected_edges_match_original": true,
+          "z3m_probe_inside": false
+        },
+        {
+          "file": "ap242.step",
+          "sha256": "b341a0845ae703d721ca18ffe123009b26db75bd9b1236e5c21fe48e2069698c",
+          "exact_projected_edges_match_original": true,
+          "z3m_probe_inside": false
+        }
+      ]
+    },
+    {
+      "height_mm": 3500,
+      "height_source": "explicit fixture assumption, not observation or authorization",
+      "native_v_m3": 280,
+      "native_a_m2": 286,
+      "native_checkpoint_sha256": "fce8e9fcd9175855d76a8b2123eb87d90d7352c0d8f2ff647b325da33d8d7f09",
+      "source_receipt_sha256": "cb36b884f51aa4b5082afdd462ca49f15ca4a162a3357eb452b95ad12821391a",
+      "freecad_receipt_sha256": "aa113f1e0b3b2366ba55b952c8fa13b13d1ee370ca894462a4cc0edb2a277d18",
+      "freecad_grid_probes": 250,
+      "exact_native_projected_edges_match_original": true,
+      "formats": [
+        {
+          "file": "ap214.step",
+          "sha256": "aee5be71127c7c08070c2dd400b8d6ad298b6ec1ff8bd9235f087901c27ee671",
+          "exact_projected_edges_match_original": true,
+          "z3m_probe_inside": true
+        },
+        {
+          "file": "ap242.step",
+          "sha256": "c18112a5c8cfa50518d8bd75cd343c9261bd6527063264b2956576484626cf75",
+          "exact_projected_edges_match_original": true,
+          "z3m_probe_inside": true
+        }
+      ]
+    }
+  ],
+  "total_grid_probes": 500,
+  "total_extra_discriminating_probes": 4
+}
