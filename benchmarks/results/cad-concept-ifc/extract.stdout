@@ -1,0 +1,9 @@
+{
+  "body_count": 1,
+  "command": "ifc checkpoint",
+  "geometry_only_extraction": true,
+  "ok": true,
+  "out": "readback.checkpoint.json",
+  "revision": 1,
+  "semantic_metadata_remains_in_original_bundle": true
+}

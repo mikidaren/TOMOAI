@@ -1,0 +1,95 @@
+{
+  "scope": "actual Rust planned and native IFC4 isolated concept, not actual BIM",
+  "reader": "0.8.3",
+  "rows": [
+    {
+      "file": "concept.ifc",
+      "sha256": "63a39f9a5235e4a69bc18c063316d0d180fc6b6a41fcc2b75248ff85db631db0",
+      "schema_express_errors": 0,
+      "resolved_references": 88,
+      "product": "IfcBuildingElementProxy",
+      "guid": "0000000010080000000008",
+      "geometry": {
+        "vertices": 8,
+        "edges": 12,
+        "faces": 6,
+        "signed_volume_exact": "240",
+        "volume_m3": 240.0,
+        "area_m2": 268.0,
+        "face_area_squared_exact": [
+          "6400",
+          "6400",
+          "900",
+          "900",
+          "576",
+          "576"
+        ],
+        "local_bounds_m": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            10.0,
+            8.0,
+            3.0
+          ]
+        ]
+      },
+      "material_count": 0,
+      "layer_count": 0,
+      "quantity_sets": 0
+    },
+    {
+      "file": "readback.ifc",
+      "sha256": "b1678e285d05af5f77fca5676905a4aaea8e6f6c106959911287a385da9d8993",
+      "schema_express_errors": 0,
+      "resolved_references": 88,
+      "product": "IfcBuildingElementProxy",
+      "guid": "0000000010080000000008",
+      "geometry": {
+        "vertices": 8,
+        "edges": 12,
+        "faces": 6,
+        "signed_volume_exact": "240",
+        "volume_m3": 240.0,
+        "area_m2": 268.0,
+        "face_area_squared_exact": [
+          "6400",
+          "6400",
+          "900",
+          "900",
+          "576",
+          "576"
+        ],
+        "local_bounds_m": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            10.0,
+            8.0,
+            3.0
+          ]
+        ]
+      },
+      "material_count": 0,
+      "layer_count": 0,
+      "quantity_sets": 0
+    }
+  ],
+  "source_and_returned_geometry_exact": true,
+  "source_id": "concept-public-fixture",
+  "readback_id": "ifc4:0000000010080000000008",
+  "source_id_preserved": false,
+  "vertices": 8,
+  "master_edges": 12,
+  "plane_face_loops": 6,
+  "reciprocal_coedges": 24,
+  "independently_verified_native_receipt_sha256": "6636236d221989372f856e622c3bf6b3a1d8b54111222dae4ad93654968cd594",
+  "actual_building_reconstructed": false,
+  "mvd_or_ids_certified": false
+}

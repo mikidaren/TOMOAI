@@ -22,6 +22,7 @@ pub mod cad_reference;
 pub mod cad_reference_batch;
 pub mod cad_reference_request;
 pub mod cad_user_review;
+pub mod concept_export_plan;
 pub mod delivery_request;
 pub mod delivery_status;
 pub mod edit_intent;

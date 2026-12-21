@@ -165,3 +165,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 同一原始 A0、显式测试高度2.5/3.5m，实际 Rust决策→原生Batch→实际闭体/STEP，原始XY边集合与native 2/2、STEP 4/4精确一致；V200/280m³、A250/286m²，FreeCAD 4/4 valid closed（体积误差≤5.7e-14），500网格 + 4判别点正确，(5,4,3)矮体外/高体内。独立证明平面不足以确定Z，不是实际楼层高度。[实际成果](../benchmarks/results/cad-height-ambiguity/README.md)。
 - [愿望式UX官方资料调研](WISH-UX-RESEARCH.md) Reer已有3D→drawing，RhinoAI使用对象引用/图像及多步交互，Forma DXF底图描绘；未实测竞品。建议真实原图/选择可点引用、最少澄清、草案变化并列及宿主单次确认，不宣传任意CAD还原。
 - 本地实跑默认Rust **218/218**、全部feature **220/220**，7/23另列opt-in；实际双高度 native gate1/1（1.70s），FreeCAD4/4及504 probes，新增实际大请求审查子进程1/1。无新真实桌面/WASM/lost-reply 产品回归；下一阶段仅实际原生OpenBIM能力和证据侧车，禁止虚构分类及项目楼层。
+
+**发布结果**：[PR #13](https://github.com/mikidaren/TOMOAI/pull/13) 已 squash-merge main `19fffd80cfae4796410ac63eb00b6f2afa77b19c`；exact-head [CI 50899515667](https://github.com/mikidaren/TOMOAI/actions/runs/50899515667) Linux/Windows 均全绿。
+
+## M12 · 同一 CAD 概念体的真实 IFC4 交换
+
+- Rust `concept_export_plan` 复用原始来源→矩形→原生 typed batch，不新造 IFC 内核。只允许隔离概念 scope，原生 STEP AP214/AP242 或 IFC4 参数；现有建筑 BIM、篡改候选/来源/假设拒绝。计划与实际执行/独立验收状态分开，来源身份只是字节绑定；源建筑标题、作者和日期未知。
+- 真实A0 10×8m、明确测试假设3m的实际 Rust plan → pinned native CLI export→strict import→geometry checkpoint→complete takeoff→re-export；原文件 no-clobber 拒绝。仅一个 IfcBuildingElementProxy/NOTDEFINED，IFC schema 要求的合成项目/场地/建筑/楼层容器明示非现实，稳定ID只在隔离夹具，不可联邦；无墙、板、开洞、材料、图层、工程量、作者归属。
+- IfcOpenShell0.8.3 对实际导出及重导两份 IFC4 **schema/EXPRESS 0错误**，各88引用 resolve、SI identity placement、真实闭合8V/12E/6F有向精确几何；V240m³/A268m²，冷回读 native 8顶点/12 line master/6平面回路/24 reciprocal coedges同形，**BodyId 重建、文件不逐字节同**。底层bundle保留可支持语义，提取checkpoint仅几何。并非实际建筑/全IFC/MVD/IDS。[实际产物](../benchmarks/results/cad-concept-ifc/)。
+- [交付状态与技术路径](IFC-EXCHANGE-REVIEW.md) 和 [OpenBIM概念范围](OPENBIM-CONCEPT-SCOPE.md) 核对 buildingSMART 与产品官方来源；记录下一步目标profile协商、证据侧车、IDS与几何各验收。未安装/实测竞品或真实产品 UI。
+- 本地实跑默认Rust **221/221**，全部feature **223/223**，8/24另列opt-in；真实Rust→native IFC循环1/1（1.57s）、IfcOpenShell独立2/2。其余项目未重跑真实WASM/桌面。下一轮 M13 回到用户 OSM 场地愿望：只按真实已选来源清点标签、缺高度、缺关系成员及实际可构造轮廓，不猜测地形或层高。
