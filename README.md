@@ -2,12 +2,14 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
-**AI 原生的建筑设计与精确建模系统**——让建筑师用尽可能少的自然语言交互，完成准确、可修改、可追溯、可撤销的复杂建筑建模，并让计算成本主要取决于本次修改的内容。
+**TOMOAI 理解设计意图，TOMO3D 持有工程，建筑师决定是否采纳。** 首个流程从一根选中的柱开始，完成阵列预览、本地改参、一次可撤销提交和独立读回。
 
-[![Architecture v0.1](https://img.shields.io/badge/Architecture-v0.1-111111)](ARCHITECTURE.md)
+[![Architecture v0.2](https://img.shields.io/badge/Architecture-v0.2-111111)](ARCHITECTURE.md)
 [![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
-[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%2055c9a18-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/55c9a1891c970dde0e1a31ab4b8e435bf0ed5047)
+[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
 [![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
+
+**当前为设计与验收规格阶段。** [开发职责](AGENTS.md) · [双仓架构 v0.2](ARCHITECTURE.md) · [12 项试点用例](benchmarks/pilot/TOMO-AI-pilot.json)。下图保留 v0.1 产品流程，宿主联调与 CAD 验收尚待执行。
 
 ---
 
@@ -30,7 +32,8 @@
 
 | 路径 | 内容说明 |
 | --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | **《TOMO AI 顶层架构设计》**——总体目标、五层边界、主线 5 项源码问题（`55c9a18`）、六大架构柱石、Token 优化与七阶段路线图 |
+| [`AGENTS.md`](AGENTS.md) | 开发职责、双仓协作、验收证据与交付要求 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 双仓分工、意图契约、宿主接口、事务恢复、持续编辑与 M0–M4 验收 |
 | [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | **《建筑改模试点设计与工程评审方案》**——主线复用清单、5 阶段交付与停止条件、公平对比与独立验收协议 |
 | [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | **《Neon 报告评审、竞品核查与 TOMO-AgentBench 基准设计》**——七维评分、Rhino 9 与 ALPA 核查、文献纠错与 H1–H3 研究假设 |
 | [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | **首批 12 项机器可读验收用例**（`C1–C5` 柱阵列、`N1–N5` 交互护栏、`W1–W2` 窗洞平移与冲突） |
@@ -38,14 +41,14 @@
 
 ---
 
-## 四、七阶段研发路线图摘要
+## 四、近期交付顺序
 
-1. **第一阶段**：修正规划路由（消除本地空命令早退）、建立任务级遥测。
-2. **第二阶段**：打通结构化设计指令与 Rust `KernelSessionV2` 精确预览。
-3. **第三阶段**：增量视口、分级场景查询与局部验证。
-4. **第四阶段**：轻量化建筑语义、参数保存与构件依赖关系。
-5. **第五阶段**：Blueprint 双向编辑、算量与图纸联动。
-6. **第六阶段**：本地参数求解器、多目标方案搜索与性能优化。
-7. **第七阶段**：积累经严格验收的操作轨迹数据集、专项微调与学术论文。
+| 阶段 | 建筑师能验证的结果 |
+| --- | --- |
+| M0 契约与回放 | 明确指令、缺参、未识别、能力不足得到不同处理 |
+| M1 选柱阵列 | 预览改间距，改选后旧确认失效，重复确认只写一次 |
+| M2 局部性能 | 移动一根柱，核对其余 999 根及视口重建量 |
+| M3 墙与洞口 | 移窗不改邻墙，越界时解释冲突并保留原模型 |
+| M4 持久编辑 | 重开工程后继续改参，保留人工调整 |
 
-> 注：本仓当前为 TOMO AI 独立顶层架构、评审规格与验收基准仓；核心几何内核位于上游 [`OpenRhino-RS`](https://github.com/mikidaren/OpenRhino-RS)。
+后续方向包括 Blueprint 联动、图纸与算量更新、方案求解和研究评测。精确几何和工程状态由 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 管理。

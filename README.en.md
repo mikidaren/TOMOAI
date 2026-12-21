@@ -2,12 +2,14 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-An **AI-native architectural design and exact modeling system** designed to let architects complete accurate, editable, traceable, and undoable complex architectural modeling with minimal natural-language turns — while keeping compute cost proportional to the local edit rather than total scene size.
+**TOMOAI plans architectural edits. TOMO3D owns the document. The architect decides what to apply.** The first workflow takes one selected column through array preview, local parameter changes, a single undoable commit and independent verification.
 
-[![Architecture v0.1](https://img.shields.io/badge/Architecture-v0.1-111111)](ARCHITECTURE.md)
+[![Architecture v0.2](https://img.shields.io/badge/Architecture-v0.2-111111)](ARCHITECTURE.md)
 [![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
-[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%2055c9a18-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/55c9a1891c970dde0e1a31ab4b8e435bf0ed5047)
+[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
 [![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
+
+**Design stage.** [Agent responsibilities](AGENTS.md) · [Architecture v0.2](ARCHITECTURE.md) · [12 pilot cases](benchmarks/pilot/TOMO-AI-pilot.json). The v0.1 diagram illustrates the workflow. Host integration and CAD acceptance remain unverified.
 
 ---
 
@@ -30,7 +32,8 @@ An **AI-native architectural design and exact modeling system** designed to let 
 
 | Path | Description |
 | --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Top-level architecture design (ZH): goals, 5 design boundaries, 5 `OpenRhino-RS@55c9a18` source findings, 6 architectural pillars, Token optimization & 7-stage roadmap |
+| [`AGENTS.md`](AGENTS.md) | Development responsibilities, cross-repository handoffs and evidence requirements |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries, proposed host protocol, recovery, persistent editing and M0–M4 delivery criteria |
 | [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | Engineering review & 5-stage pilot delivery plan referencing `TOMO-AI-pilot.json` |
 | [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | Neon report scorecard, Rhino 9 & ALPA empirical check, citation corrections, `TOMO-AgentBench` matrix (A–F + replay) & H1–H3 hypotheses |
 | [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | 12 machine-readable pilot acceptance cases (`C1–C5`, `N1–N5`, `W1–W2`) |

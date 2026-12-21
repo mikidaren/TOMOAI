@@ -31,6 +31,8 @@
 
 ## 二、主线中可以复用的部分
 
+> 下表记录历史基线。后续 TOMO3D 已合入 [精确视口增量复用](https://github.com/mikidaren/OpenRhino-RS/pull/853)、[混合原子批处理](https://github.com/mikidaren/OpenRhino-RS/pull/855) 和 [浏览器自动保存与恢复](https://github.com/mikidaren/OpenRhino-RS/pull/856)。当前集成决策见 [双仓架构 v0.2](../ARCHITECTURE.md)。
+
 | 位置 | 代码现状（`55c9a18`） | 建议 |
 | --- | --- | --- |
 | [规划器](https://github.com/mikidaren/OpenRhino-RS/blob/55c9a1891c970dde0e1a31ab4b8e435bf0ed5047/apps/desktop/src/ai/tomoAiEngine.ts#L1028-L1069) | 本地命令为空会早退。云端请求由系统指令和用户文本组成，未使用场景摘要。 | 区分可执行、缺参、未识别、能力不足。只把合适的未识别意图交给已获准的模型。 |
