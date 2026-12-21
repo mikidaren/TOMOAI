@@ -6,9 +6,10 @@ use tomoai_core::{
     delivery_request::{bad_delivery_request, run_delivery_request},
     osm_inventory::inventory_osm,
     request::{
-        bad_goal_request, bad_move_request, bad_opening_request, bad_request, bad_workflow_request,
-        run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
-        strict_json, MAX_INPUT_BYTES,
+        bad_goal_request, bad_model_review_request, bad_move_request, bad_opening_request,
+        bad_request, bad_workflow_request, run_goal_request, run_model_review_request,
+        run_move_request, run_opening_request, run_request, run_workflow_request, strict_json,
+        MAX_INPUT_BYTES,
     },
     source_receipt::{parse_source_receipt, verify_supplied_bytes},
     types::{ErrorCode, Fault},
@@ -65,6 +66,7 @@ fn main() {
         Some("opening") => json_mode(run_opening_request, bad_opening_request),
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
+        Some("review") => json_mode(run_model_review_request, bad_model_review_request),
         Some("ask") => raw_mode(MAX_INPUT_BYTES, |b| {
             let input = std::str::from_utf8(b).map_err(|_| {
                 Fault::new(ErrorCode::InvalidIntent, "请输入UTF-8建筑愿望或明确操作")

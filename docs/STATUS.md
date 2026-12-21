@@ -133,3 +133,14 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `tomoai optimize` / `tomoai_optimize_column_grid` 仅支持明确目标、固定柱数/宽度、最小净距和明确 nullable 最大跨度的单轴概念优化，独立整数区间穷举与失败边界；超限/违反保护拒绝，若需扩跨度纠正不冒称压缩。不是通用设计、工程合规、现有真实阵列修改。
 - 真正求解器两候选→独立真实 pinned WASM **两个1000实体隔离场景**，原 C1/C2 独立oracle + 实际 B-Rep readback：outer span 56.5→42.5m、净距7.5→5.5m、减少14m；每场景原柱和999保护对象原档逐字节一致，真实 Undo/Redo，一项实际 1/1 成功 80.58s。[真实验收](../benchmarks/results/optimization-column-grid/README.md)。
 - 实测默认 Rust **185/185**、feature **187/187**；CLI/MCP子进程 **12/12**，新增实际优选对照另行运行。新增[论文研究假设](../论文/004-带硬约束的愿望优化.md)核对已有硬约束/依赖/保护研究，不声称创新或全局CAD成果。
+
+**发布结果**：[PR #10](https://github.com/mikidaren/TOMOAI/pull/10) 已 squash-merge main `7bb714a35ad35f3864c7679c46604f0c2035e2f1`；exact-head [CI 50896676585](https://github.com/mikidaren/TOMOAI/actions/runs/50896676585) Linux/Windows 每步均成功。
+
+## M9 · 真实来源参考线与外部模型候选安全审查
+
+- Rust Provider 合约仅准备本地未识别请求：只交付原文本与允许枚举，不发送对象、源档、工具或权限。真实供应商未配置、未调用，不能宣称 AI 联网能力。
+- `tomoai review` / MCP `tomoai_review_external_proposal` 审查独立提供的模型候选；原始 pilot 8题+wish 8题决策优先，已识别/澄清/拒绝连模型字节也不读。未识别候选严格 schema、未知证据及用户原文一致性；仍须人审，不等于正确语义或获准执行。参数声明不是 host 授权。
+- 真实 CAD 双 SHA 回执重新核验所有 278 来源、442片段、67遗漏；1–256条明示 LINE 片段候选保留原 handle、边界、层引用、occurrence path 和所有未选/遗漏；只生成隔离新ID typed batch、不自动执行、不创建来源图层、非完整导入。
+- 实际 pinned native CLI 独立原始 DXF group code 检查：AB/AC/1DF 三条真 LINE、零 solids、三条独立历史、端点 binary64 逐位一致；439未选/67遗漏，重复输出拒绝且档案不变。另一个实际149明示片段隔离见证零端点偏差、零 solids（不是建筑墙识别）。[可复验成果](../benchmarks/results/cad-reference-lines/README.md)。
+- [与 TOMO3D 集成交接](TOMO3D-INTEGRATION-HANDOFF.md)只读审计主线 e0eba89e；产品 P0/P1/P2 分阶段接现有 owner、lease、renderer、store，仍缺实际产品包联调、多输出原生preview与持久request ledger，不修改 TOMO3D。
+- 本地实跑默认 **201/201**（5另列 opt-in）、全部 feature **203/203**（21另列 opt-in），真实 CLI/MCP 子进程13/13，独立原16题回归1/1，真实 native 三参考线 opt-in 1/1（2.59s）；本轮没有新的实际 WASM 端到端/产品 UI 运行，不把已知 M6 STEP 失败算绿。下一步 M10 明示用户概念高度与真实封闭矩形 CAD 来源绑定，实际建概念体量而非猜测真实建筑。

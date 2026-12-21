@@ -1,0 +1,23 @@
+[
+  {
+    "selection": {
+      "source_ordinal": 12,
+      "fragment_index": 0
+    },
+    "entityId": "fixture-ref-1"
+  },
+  {
+    "selection": {
+      "source_ordinal": 13,
+      "fragment_index": 0
+    },
+    "entityId": "fixture-ref-2"
+  },
+  {
+    "selection": {
+      "source_ordinal": 266,
+      "fragment_index": 0
+    },
+    "entityId": "fixture-ref-3"
+  }
+]

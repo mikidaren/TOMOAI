@@ -1,8 +1,8 @@
 //! Read-only, bounded MCP stdio transport for the Rust planner. No CAD writes.
 use crate::delivery_request::{delivery_request_schema, run_delivery_request};
 use crate::request::{
-    run_goal_request, run_move_request, run_opening_request, run_request, run_workflow_request,
-    strict_json, MAX_INPUT_BYTES,
+    run_goal_request, run_model_review_request, run_move_request, run_opening_request, run_request,
+    run_workflow_request, strict_json, MAX_INPUT_BYTES,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -17,6 +17,7 @@ const WORKFLOW_TOOL: &str = "tomoai_goal_workflow";
 const DELIVERY_TOOL: &str = "tomoai_delivery_report";
 const ASK_TOOL: &str = "tomoai_ask";
 const OPTIMIZE_TOOL: &str = "tomoai_optimize_column_grid";
+const REVIEW_TOOL: &str = "tomoai_review_external_proposal";
 fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
     v.as_object().is_some_and(|m| {
         required.iter().all(|k| m.contains_key(*k))
@@ -165,7 +166,7 @@ impl Server {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(
                         id,
-                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":WORKFLOW_TOOL,"description":"Bounded evidence workflow and nominal envelope candidate from caller data. Does not retrieve sources, generate CAD, execute, or authorize writes.","inputSchema":workflow_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":DELIVERY_TOOL,"description":"Scope-limited report of declared source and geometry evidence, not authenticated or executed CAD.","inputSchema":delivery_request_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":ASK_TOOL,"description":"Unified natural language intake. Route one complete edit or architectural goal, clarify ambiguity, never execute.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPTIMIZE_TOOL,"description":"Exact conditional fixed-count one-axis column spacing comparison with explicit minimum gap; no existing model edit, compliance or real optimization claim.","inputSchema":optimize_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":WORKFLOW_TOOL,"description":"Bounded evidence workflow and nominal envelope candidate from caller data. Does not retrieve sources, generate CAD, execute, or authorize writes.","inputSchema":workflow_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":DELIVERY_TOOL,"description":"Scope-limited report of declared source and geometry evidence, not authenticated or executed CAD.","inputSchema":delivery_request_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":ASK_TOOL,"description":"Unified natural language intake. Route one complete edit or architectural goal, clarify ambiguity, never execute.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPTIMIZE_TOOL,"description":"Exact conditional fixed-count one-axis column spacing comparison with explicit minimum gap; no existing model edit, compliance or real optimization claim.","inputSchema":optimize_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":REVIEW_TOOL,"description":"Review separately supplied untrusted model candidate only when local ask is unrecognized. No provider invocation, network, binding, approval, preview or execution.","inputSchema":closed(json!({"input":{"type":"string"},"externalOutput":{"type":"string"},"allowedOperations":{"type":"array","items":{"enum":["array_linear","move","reference_reconstruction","cad_reconstruction","design_optimization","site_massing"]},"maxItems":6,"uniqueItems":true}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
                     )
                 } else {
                     error(id, -32602, "Invalid tool list params")
@@ -181,7 +182,8 @@ impl Server {
                             || v["name"] == WORKFLOW_TOOL
                             || v["name"] == DELIVERY_TOOL
                             || v["name"] == ASK_TOOL
-                            || v["name"] == OPTIMIZE_TOOL)
+                            || v["name"] == OPTIMIZE_TOOL
+                            || v["name"] == REVIEW_TOOL)
                         && v["arguments"].is_object()
                 }) {
                     let (encoded, code) = if v["name"] == GOAL_TOOL {
@@ -212,6 +214,9 @@ impl Server {
                                 0,
                             )
                         }
+                    } else if v["name"] == REVIEW_TOOL {
+                        let (out, code) = run_model_review_request(v["arguments"].clone());
+                        (serde_json::to_string(&out), code)
                     } else if v["name"] == OPTIMIZE_TOOL {
                         match crate::optimization_evidence::parse_optimization(
                             &v["arguments"].to_string(),
