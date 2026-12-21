@@ -1,0 +1,707 @@
+{
+  "scope": "fresh Linux processes, cache not flushed; wall includes process start/read/serialize/exit, not kernel or UI. Consumer fixture bytes are embedded; CLI reads stdin transport; scope is not equal-input-format speedup.",
+  "measured_clock": "native minimal-launcher CLOCK_MONOTONIC; per-child Linux wait4 ru_maxrss",
+  "repeats": 12,
+  "path_dependency_bin_sha256": "04f7d8ce42c7c9af6218783f878ecf23c4e348b5611a9d5284cdb6e97ae5d2f0",
+  "comparison_cli_bin_sha256": "2dab88d8306f3f2a04cc2aa87d4b0269517c9aa57909626f9ec4476a52ca9321",
+  "fixture_hashes": {
+    "cad.dxf": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+    "cad.report.json": "94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239",
+    "osm.xml": "de92a3d663553a61c3eca8e5a2473f4b1fffc76ad674e3fe8a1c3d912c4131ba"
+  },
+  "launcher_bin_sha256": "e285b01a9a1d22abc79e9468eef1b8749b713073d23c1ed755caf751de275e88",
+  "cases": {
+    "generic": {
+      "samples": [
+        {
+          "consumer": {
+            "pid": 15,
+            "wall_ns": 57798690,
+            "peak_rss_kib": 7404,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 17,
+            "wall_ns": 46720002,
+            "peak_rss_kib": 8500,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 21,
+            "wall_ns": 49342368,
+            "peak_rss_kib": 7324,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 19,
+            "wall_ns": 41968355,
+            "peak_rss_kib": 8508,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 23,
+            "wall_ns": 42388121,
+            "peak_rss_kib": 7272,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 25,
+            "wall_ns": 43470779,
+            "peak_rss_kib": 8584,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 29,
+            "wall_ns": 135729315,
+            "peak_rss_kib": 7404,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 27,
+            "wall_ns": 52046270,
+            "peak_rss_kib": 8604,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 31,
+            "wall_ns": 52641962,
+            "peak_rss_kib": 7320,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 33,
+            "wall_ns": 53514859,
+            "peak_rss_kib": 8604,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 37,
+            "wall_ns": 65849588,
+            "peak_rss_kib": 7344,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 35,
+            "wall_ns": 86066974,
+            "peak_rss_kib": 8604,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 39,
+            "wall_ns": 60032271,
+            "peak_rss_kib": 7192,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 41,
+            "wall_ns": 46328722,
+            "peak_rss_kib": 8584,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 45,
+            "wall_ns": 65065294,
+            "peak_rss_kib": 7372,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 43,
+            "wall_ns": 47904349,
+            "peak_rss_kib": 8412,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 47,
+            "wall_ns": 52234706,
+            "peak_rss_kib": 7344,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 49,
+            "wall_ns": 54014746,
+            "peak_rss_kib": 8572,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 53,
+            "wall_ns": 52688617,
+            "peak_rss_kib": 7272,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 51,
+            "wall_ns": 49667286,
+            "peak_rss_kib": 8588,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 55,
+            "wall_ns": 37656252,
+            "peak_rss_kib": 7200,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 57,
+            "wall_ns": 49614756,
+            "peak_rss_kib": 8608,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        },
+        {
+          "consumer": {
+            "pid": 61,
+            "wall_ns": 40857179,
+            "peak_rss_kib": 7196,
+            "stdout_bytes": 265,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 59,
+            "wall_ns": 74507552,
+            "peak_rss_kib": 8620,
+            "stdout_bytes": 243,
+            "stdin_bytes": 66
+          }
+        }
+      ],
+      "consumer": {
+        "p50_ms": 52.6652895,
+        "p95_nearest_rank_ms": 135.729315,
+        "max_rss_kib": 7404
+      },
+      "cli": {
+        "p50_ms": 49.641021,
+        "p95_nearest_rank_ms": 86.066974,
+        "max_rss_kib": 8620
+      }
+    },
+    "cad": {
+      "samples": [
+        {
+          "consumer": {
+            "pid": 63,
+            "wall_ns": 86010075,
+            "peak_rss_kib": 9712,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 65,
+            "wall_ns": 119588090,
+            "peak_rss_kib": 13044,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 69,
+            "wall_ns": 90513941,
+            "peak_rss_kib": 9776,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 67,
+            "wall_ns": 99114098,
+            "peak_rss_kib": 12812,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 71,
+            "wall_ns": 90659526,
+            "peak_rss_kib": 9840,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 73,
+            "wall_ns": 99232825,
+            "peak_rss_kib": 12932,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 77,
+            "wall_ns": 79128768,
+            "peak_rss_kib": 9836,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 75,
+            "wall_ns": 108058678,
+            "peak_rss_kib": 12804,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 79,
+            "wall_ns": 88537569,
+            "peak_rss_kib": 9680,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 81,
+            "wall_ns": 92390976,
+            "peak_rss_kib": 12808,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 85,
+            "wall_ns": 175766281,
+            "peak_rss_kib": 9840,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 83,
+            "wall_ns": 105223946,
+            "peak_rss_kib": 12928,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 87,
+            "wall_ns": 99733293,
+            "peak_rss_kib": 9624,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 89,
+            "wall_ns": 136502560,
+            "peak_rss_kib": 12844,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 93,
+            "wall_ns": 94215733,
+            "peak_rss_kib": 9796,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 91,
+            "wall_ns": 109238832,
+            "peak_rss_kib": 12972,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 95,
+            "wall_ns": 83275199,
+            "peak_rss_kib": 9816,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 97,
+            "wall_ns": 99121242,
+            "peak_rss_kib": 12900,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 101,
+            "wall_ns": 77331706,
+            "peak_rss_kib": 9840,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 99,
+            "wall_ns": 104720879,
+            "peak_rss_kib": 13028,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 103,
+            "wall_ns": 100436944,
+            "peak_rss_kib": 9804,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 105,
+            "wall_ns": 104521816,
+            "peak_rss_kib": 12936,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        },
+        {
+          "consumer": {
+            "pid": 109,
+            "wall_ns": 90570300,
+            "peak_rss_kib": 9628,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 107,
+            "wall_ns": 102135005,
+            "peak_rss_kib": 12892,
+            "stdout_bytes": 4378,
+            "stdin_bytes": 707208
+          }
+        }
+      ],
+      "consumer": {
+        "p50_ms": 90.5421205,
+        "p95_nearest_rank_ms": 175.766281,
+        "max_rss_kib": 9840
+      },
+      "cli": {
+        "p50_ms": 104.6213475,
+        "p95_nearest_rank_ms": 136.50256,
+        "max_rss_kib": 13044
+      }
+    },
+    "osm": {
+      "samples": [
+        {
+          "consumer": {
+            "pid": 111,
+            "wall_ns": 69011726,
+            "peak_rss_kib": 8052,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 113,
+            "wall_ns": 15494073,
+            "peak_rss_kib": 7160,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 119,
+            "wall_ns": 56195229,
+            "peak_rss_kib": 7780,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 117,
+            "wall_ns": 12937292,
+            "peak_rss_kib": 7148,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 121,
+            "wall_ns": 52776165,
+            "peak_rss_kib": 7840,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 123,
+            "wall_ns": 14451300,
+            "peak_rss_kib": 6936,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 127,
+            "wall_ns": 66419874,
+            "peak_rss_kib": 7968,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 125,
+            "wall_ns": 19136949,
+            "peak_rss_kib": 7304,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 129,
+            "wall_ns": 53132280,
+            "peak_rss_kib": 7784,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 131,
+            "wall_ns": 12096821,
+            "peak_rss_kib": 6936,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 135,
+            "wall_ns": 57723495,
+            "peak_rss_kib": 8056,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 133,
+            "wall_ns": 12310049,
+            "peak_rss_kib": 7176,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 137,
+            "wall_ns": 63628368,
+            "peak_rss_kib": 8052,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 139,
+            "wall_ns": 14989981,
+            "peak_rss_kib": 7304,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 143,
+            "wall_ns": 57318655,
+            "peak_rss_kib": 7792,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 141,
+            "wall_ns": 13454348,
+            "peak_rss_kib": 7164,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 145,
+            "wall_ns": 57204746,
+            "peak_rss_kib": 7868,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 147,
+            "wall_ns": 18118955,
+            "peak_rss_kib": 7152,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 151,
+            "wall_ns": 92996460,
+            "peak_rss_kib": 7876,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 149,
+            "wall_ns": 38825840,
+            "peak_rss_kib": 7236,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 153,
+            "wall_ns": 52141297,
+            "peak_rss_kib": 7964,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 155,
+            "wall_ns": 15939966,
+            "peak_rss_kib": 6812,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        },
+        {
+          "consumer": {
+            "pid": 159,
+            "wall_ns": 57069026,
+            "peak_rss_kib": 8052,
+            "stdout_bytes": 24484,
+            "stdin_bytes": 0
+          },
+          "cli": {
+            "pid": 157,
+            "wall_ns": 18282318,
+            "peak_rss_kib": 7236,
+            "stdout_bytes": 20545,
+            "stdin_bytes": 56878
+          }
+        }
+      ],
+      "consumer": {
+        "p50_ms": 57.2617005,
+        "p95_nearest_rank_ms": 92.99646,
+        "max_rss_kib": 8056
+      },
+      "cli": {
+        "p50_ms": 15.242027,
+        "p95_nearest_rank_ms": 38.82584,
+        "max_rss_kib": 7304
+      }
+    }
+  },
+  "capability_snapshot": {
+    "faults": {
+      "missing_stamp": {
+        "code": "stale",
+        "message": "审阅选择或来源已变化，请刷新后再查看。"
+      },
+      "stale_revision": {
+        "code": "stale",
+        "message": "审阅选择或来源已变化，请刷新后再查看。"
+      },
+      "wrong_source": {
+        "code": "stale",
+        "message": "审阅选择或来源已变化，请刷新后再查看。"
+      }
+    },
+    "integration": "typed Rust Cargo path dependency only",
+    "snapshot_after": {
+      "document": "embed-smoke-document",
+      "planeVersion": 1,
+      "revision": 7,
+      "selectionCount": 0,
+      "selectionEditable": false,
+      "selectionExact": false,
+      "selectionVersion": 2,
+      "session": "embed-smoke-session"
+    },
+    "snapshot_before": {
+      "document": "embed-smoke-document",
+      "planeVersion": 1,
+      "revision": 7,
+      "selectionCount": 0,
+      "selectionEditable": false,
+      "selectionExact": false,
+      "selectionVersion": 2,
+      "session": "embed-smoke-session"
+    },
+    "stable_binary_abi_claimed": false,
+    "transport": {
+      "cli": false,
+      "mcp": false,
+      "network": false,
+      "npm": false
+    }
+  },
+  "capability_process": {
+    "pid": 161,
+    "wall_ns": 47936055,
+    "peak_rss_kib": 8268,
+    "stdout_bytes": 885,
+    "stdin_bytes": 0
+  },
+  "full_local_receipt_sha256": "75b84b534500054e9e826856668fe89bfac3644bc47dd9c57c880bf3bafcfef3",
+  "semantic_result_sha256": {
+    "generic": {
+      "consumer": "414398b65630785a5babd58b48770185522d31781cb9df6051189c2a4b85411f",
+      "cli": "85f058de8a907d156308066f2f85eaee9fd966560aed0451021203393d9b83d0"
+    },
+    "cad": {
+      "consumer": "d1f4499c39882db0e94a2a12ca2925c23e92c975729c6a763bb6b75e80ec66cd",
+      "cli": "d1f4499c39882db0e94a2a12ca2925c23e92c975729c6a763bb6b75e80ec66cd"
+    },
+    "osm": {
+      "consumer": "0200c6ef152c10cab3e0b80cd70d241158c7041293986d3fa7c8766b963a559f",
+      "cli": "41a37736bc167ec738c5cd7111eaa34e1d905f8be79f2f1dcc8547ef8d7edc53"
+    }
+  },
+  "semantic_comparison": "all 72 timed processes matched per route; OSM plain ask separately checked, not included in CLI timing",
+  "launcher_calibration": {
+    "runnable": "/bin/true",
+    "samples": 3,
+    "max_child_rss_kib": 384,
+    "outer_invoker_constructed_40MB": true,
+    "note": "Independent Linux benchmark harness only; product implementation is Rust."
+  }
+}

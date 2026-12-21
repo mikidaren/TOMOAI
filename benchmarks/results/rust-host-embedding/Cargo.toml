@@ -1,0 +1,13 @@
+[package]
+name = "tomoai-embed-smoke"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dependencies]
+tomoai-core = { path = "../../..", default-features = false }
+serde_json = "1"
+
+[profile.dev]
+debug = 0
+incremental = false

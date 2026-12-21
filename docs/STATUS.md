@@ -186,3 +186,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - [真实凸轮廓交换拒绝](../benchmarks/results/osm-convex-step-refusal/) way154572329 v1 全10原序，原投影/量化各80严格半空间通过、max0.470mm；显式3m测试假设实际原生20V/30E/12F闭体，V161.675354m³/A203.812232m²。AP214/AP242真拒绝、无STEP/FreeCAD。20项所拥有顶点的 binary64 法向精确点积非零（max4.6621e−17m），0非拥有点违反半空间；明确是STEP证书边界不是非凸。不改内核、不替换形状。
 - [OSM实际产品UX](OSM-SITE-UX.md) 与[接入卡](OSM-WISH-REVIEW.md)区分HTML瓦片、数据、地形/单位、用户高度假设、授权和署名。默认保留概念轮廓；不宣传完整城市或实时OSM下载。
 - 本地实跑默认 **225/225**、全部feature **227/227**（8/24另列opt-in），真实OSM selection4/4、实际小型 CLI/MCP件包含其内；独立native 2D与10节点3D真实另行验证，STEP未绿故不当全链通过。下一轮M14打包层Rust嵌入、真实消费者和选择版本失效测试，不换当前TOMO3D工作。
+
+**发布结果**：[PR #15](https://github.com/mikidaren/TOMOAI/pull/15) 已 squash-merge main `85c8a11a655ed88a4f16b2b8cb94af0b23486833`；exact-head [CI 50901329610](https://github.com/mikidaren/TOMOAI/actions/runs/50901329610) Linux/Windows 均全绿。
+
+## M14 · 可直接嵌入的只读 Rust 入口
+
+- `host_readonly_review` 复用统一 Ask、现有 CAD/OSM 审阅，仅匹配的 goal 读取对应已选原始资料。opaque 进程内显示戳绑定实际宿主提供的 session/document/revision/selection/plane 与原始字节、两类来源和有序选择，改变则拒绝刷新；同字节更换 OSM 收据声明也拒绝。声明不等于认证；调用方必须真实取得一份一致 host snapshot，不能从 UI JSON 伪造。无模型/网络/执行/写入。
+- 实际公共 CAD/OSM 独立门禁 3/3：提问或明确高度只改变卡片；缺/旧/交叉戳、过期文档版本或选择、源字节篡改拒；已有本地提案、澄清、拒绝和未知路径完全不读坏来源。不是实际 Tauri 选集联调。
+- [实际独立 Cargo 消费](../benchmarks/results/rust-host-embedding/) default features off、真实 path dependency 3/3 与真实 CLI 语义一致。每路每入口真实12次冷进程共72次计时，debug0/未刷新OS缓存、不是产品时间；原生最小 Linux launcher 校准 /bin/true 384KiB。p50 嵌入/CLI：普通52.67/49.64ms，CAD90.54/104.62ms，OSM57.26/15.24ms（CLI仅证据审阅，Ask另验不计时）。maxRSS对应7404/8620、9840/13044、8056/7304 KiB，不能宣称普遍或等工作量加速。
+- [TOMO3D只读接入指南](RUST-EMBEDDING.md) 核对主线 a401dfc4 真实 Tauri registry、共享 owner 和 panel 入口；选集变化不必升级内核revision，App 捕获和返回都要核对对象引用/opaque 世代，旧写入mesh、模型/云、随意选择 ID 不回退；未改 TOMO3D/未实际桌面联调。[论文006](../论文/006-首次可用草案与澄清成本.md) 拟比较同内核首次可用计划与真实草案，明确未实测招募。
+- 本地实跑默认Rust **228/228**、全部feature **230/230**（8/24另列opt-in）；独立消费者真实路径 3/3；下一批只处理当前 CAD 概念高度的一句自然答复，保留来源和确认边界。
