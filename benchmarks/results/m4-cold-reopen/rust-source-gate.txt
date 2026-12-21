@@ -1,0 +1,10 @@
+Actual opt-in Rust lifecycle source -> separate fresh Node/WASM cold-open:
+m4_rust_source_c1_cold_1000 ... ok
+m4_rust_source_c1_cold_one ... ok
+move_gate::m4_rust_source_c4_cold_1000 ... ok
+move_gate::m4_rust_source_c4_cold_one ... ok
+4 passed, 0 failed, 0 ignored, 11 filtered; 119.17s actual wall for this test group.
+The original source checkpoint is independently checked by Rust and the cold
+reader; old document rejected. Opaque native lease was not exported from
+Rust; no old-lease assertion in this group. Direct Node tests independently
+cover lease rejection. No production durable request ledger or UI claim.

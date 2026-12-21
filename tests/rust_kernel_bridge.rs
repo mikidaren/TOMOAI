@@ -361,6 +361,9 @@ fn verify_inspection(
     }
 }
 fn actual(id: &str, large: bool, unknown_recovery: bool) {
+    actual_with_cold(id, large, unknown_recovery, false)
+}
+fn actual_with_cold(id: &str, large: bool, unknown_recovery: bool, cold: bool) {
     let mut adapter = bridge(large);
     let base = adapter.read().unwrap();
     let original = initial(&base, large);
@@ -460,6 +463,13 @@ fn actual(id: &str, large: bool, unknown_recovery: bool) {
     assert_eq!(redone.undo_depth, after.undo_depth);
     assert_eq!(redone.redo_depth, 0);
     assert_eq!(read(&redone), after_scene);
+    if cold {
+        assert_eq!(id, "C1");
+        let source_pid = h.host().fixture_process_id();
+        let old_document = draft.binding.document.clone();
+        drop(h);
+        cold_readback("C1", large, source_pid, &old_document, &base, &after);
+    }
 }
 #[test]
 #[ignore = "requires pinned actual product-WASM Node fixture"]
@@ -624,6 +634,9 @@ mod move_gate {
         Unknown,
     }
     fn actual_move(large: bool, run: Run) {
+        actual_move_with_cold(large, run, false)
+    }
+    fn actual_move_with_cold(large: bool, run: Run, cold: bool) {
         let mut adapter = move_bridge(large);
         let base = adapter.read().unwrap();
         let original = initial(&base, large);
@@ -717,6 +730,23 @@ mod move_gate {
         assert_eq!(redone.undo_depth, after.undo_depth);
         assert_eq!(redone.redo_depth, 0);
         assert_eq!(read(&redone), after_scene);
+        if cold {
+            assert!(run == Run::Commit);
+            let source_pid = h.host().fixture_process_id();
+            let old_document = draft.binding.document.clone();
+            drop(h);
+            cold_readback("C4", large, source_pid, &old_document, &base, &after);
+        }
+    }
+    #[test]
+    #[ignore = "requires pinned actual product WASM and fresh separate Node process"]
+    fn m4_rust_source_c4_cold_one() {
+        actual_move_with_cold(false, Run::Commit, true)
+    }
+    #[test]
+    #[ignore = "requires pinned actual product WASM and fresh separate Node process"]
+    fn m4_rust_source_c4_cold_1000() {
+        actual_move_with_cold(true, Run::Commit, true)
     }
     #[test]
     #[ignore = "requires pinned actual product-WASM Node fixture"]
@@ -745,4 +775,69 @@ mod move_gate {
         actual_move(false, Run::Lost);
         actual_move(false, Run::Unknown)
     }
+}
+
+/// The source checkpoint comes from the actual Rust-controlled transaction.
+/// Source child is dropped before the independent fresh Node/WASM instance.
+fn cold_readback(
+    id: &str,
+    large: bool,
+    source_pid: u32,
+    old_document: &str,
+    base: &KernelObservation,
+    after: &KernelObservation,
+) {
+    use std::{io::Write, process::Stdio};
+    let size = if large { 1000 } else { 1 };
+    let data = serde_json::to_vec(&serde_json::json!({
+      "schema":"tomoai.cold-fixture/1","case":id,"sceneSize":size,"sourcePid":source_pid,
+      "oldDocument":old_document,"before":base.archive,"after":after.archive
+    }))
+    .unwrap();
+    assert!(data.len() <= 64 * 1024 * 1024);
+    let mut p = Command::new("node")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["benchmarks/runner/kernel-reopen.ts", "reopen"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = p.id();
+    assert_ne!(pid, source_pid);
+    p.stdin.take().unwrap().write_all(&data).unwrap();
+    let out = p.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["sourcePid"], source_pid);
+    assert_eq!(r["reopenPid"], pid);
+    assert_eq!(r["coldCheckpointByteExact"], true);
+    assert_eq!(r["oldDocumentCode"], "documentNotOpen");
+    // The Rust bridge encapsulates the lease; no old lease probe claim here.
+    assert_eq!(r["staleLeaseCode"], Value::Null);
+    assert_eq!(r["durableRequestLedger"], Value::Null);
+    let n = size + if id == "C1" { 7 } else { 0 };
+    assert_eq!(r["bodyCounts"], serde_json::json!([size, n, size, n]));
+    assert_eq!(
+        r["historyCursor"],
+        serde_json::json!([size, size + 1, size, size + 1])
+    );
+    assert_eq!(
+        r["revisions"],
+        serde_json::json!([size, size + 1, size + 2, size + 3])
+    );
+}
+#[test]
+#[ignore = "requires pinned actual product WASM and fresh separate Node process"]
+fn m4_rust_source_c1_cold_one() {
+    actual_with_cold("C1", false, false, true)
+}
+#[test]
+#[ignore = "requires pinned actual product WASM and fresh separate Node process"]
+fn m4_rust_source_c1_cold_1000() {
+    actual_with_cold("C1", true, false, true)
 }

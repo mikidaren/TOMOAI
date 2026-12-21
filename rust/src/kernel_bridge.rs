@@ -181,6 +181,10 @@ impl KernelBridge {
     ) -> Result<HostConfirmationEvent> {
         self.call("confirmation_event", json!({"draft":draft}))
     }
+    /// Actual child PID for independent test-only cold-open provenance.
+    pub fn fixture_process_id(&self) -> u32 {
+        self.child.id()
+    }
     pub fn read(&mut self) -> Result<KernelObservation> {
         self.call("read", json!({}))
     }

@@ -49,3 +49,5 @@ Rust is the default TOMOAI implementation language, aligned with TOMO3D. Run `ca
 Read-only architectural wish intake: send `{"input":"Build a site massing model using OSM data"}` to `cargo run --locked -- goal`; `cargo run --locked -- mcp` exposes `tomoai_plan` and `tomoai_goal_intake`. Neither tool retrieves external data, edits CAD, or calls a model.
 
 The `move` command and `tomoai_move` MCP tool generate a read-only selected-body displacement proposal using caller-declared context. Actual host binding and commit remain separate.
+
+`tomoai opening` and MCP `tomoai_opening_check` describe an existing-opening relocation and optionally check declared integer-mm evidence. They never perform CAD execution; real opening binding is currently unsupported. See [host integration gaps](docs/HOST-INTEGRATION-GAPS.md).

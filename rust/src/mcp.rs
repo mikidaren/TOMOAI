@@ -1,6 +1,7 @@
 //! Read-only, bounded MCP stdio transport for the Rust planner. No CAD writes.
 use crate::request::{
-    run_goal_request, run_move_request, run_request, strict_json, MAX_INPUT_BYTES,
+    run_goal_request, run_move_request, run_opening_request, run_request, strict_json,
+    MAX_INPUT_BYTES,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -10,6 +11,7 @@ const VERSION: &str = "2025-11-25";
 const TOOL: &str = "tomoai_plan";
 const GOAL_TOOL: &str = "tomoai_goal_intake";
 const MOVE_TOOL: &str = "tomoai_move";
+const OPENING_TOOL: &str = "tomoai_opening_check";
 fn allowed(v: &Value, required: &[&str], optional: &[&str]) -> bool {
     v.as_object().is_some_and(|m| {
         required.iter().all(|k| m.contains_key(*k))
@@ -41,6 +43,20 @@ pub fn tool_schema() -> Value {
         "capability": closed(json!({"protocolMajor":n,"hostVersion":s,"operations":{"type":"array","items":s,"maxItems":4096,"uniqueItems":true},"maxNew":n,"preview":b,"undo":b,"writeAuthorized":b})),
         "snapshot":closed(json!({"session":s,"document":s,"revision":n,"selectionVersion":n,"planeVersion":n,"selectionCount":n,"selectionEditable":b,"selectionExact":b}))
     }))
+}
+pub fn opening_schema() -> Value {
+    let string = json!({"type":"string"});
+    let uint = json!({"type":"integer","minimum":0,"maximum":crate::types::MAX_SAFE_INTEGER});
+    let coord = json!({"type":"integer","minimum":-(crate::types::MAX_SAFE_INTEGER as i64),"maximum":crate::types::MAX_SAFE_INTEGER});
+    let vector = |n| json!({"type":"array","items":coord,"minItems":n,"maxItems":n});
+    let optional = |v| json!({"anyOf":[v,{"type":"null"}]});
+    let owner = closed(
+        json!({"session":string,"document":string,"revision":uint,"selection_version":uint,"plane_version":uint,"wall_body_id":string,"opening_id":string,"entry_face_id":string,"exit_face_id":string,"entry_rim_loop_id":string,"exit_rim_loop_id":string,"jamb_face_ids":{"type":"array","items":string,"minItems":4,"maxItems":4},"declared_body_archive_sha256":string}),
+    );
+    let evidence = closed(
+        json!({"grade":{"enum":["unverified","synthetic_fixture","caller_supplied_owner_evidence"]},"owner":optional(owner),"frame":{"enum":["world_xz_thickness_y","other_or_unknown"]},"wall":optional(closed(json!({"min":vector(3),"max":vector(3)}))),"opening":optional(closed(json!({"x":vector(2),"y":vector(2),"z":vector(2)}))),"declared_rectangular_wall":{"type":"boolean"},"declared_through_opening":{"type":"boolean"},"opening_count":optional(json!({"type":"integer","minimum":0}))}),
+    );
+    json!({"type":"object","properties":{"input":{"type":"string"},"evidence":optional(evidence)},"required":["input"],"additionalProperties":false})
 }
 #[derive(Default, PartialEq)]
 enum State {
@@ -120,7 +136,7 @@ impl Server {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(
                         id,
-                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
+                        json!({"tools":[{"name":TOOL,"description":"Offline TOMOAI intent and descriptive preview. No CAD connection, object binding, execution, commit or model call.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":GOAL_TOOL,"description":"Classify architectural wishes into an isolated, evidence-bounded goal intake or ask for missing evidence. No retrieval, model call, or geometry execution.","inputSchema":closed(json!({"input":{"type":"string"}})),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":MOVE_TOOL,"description":"Offline selected-root world displacement proposal. No CAD connection, object binding, or execution.","inputSchema":tool_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},{"name":OPENING_TOOL,"description":"Read-only existing-window opening proposal and optional conditional integer evidence check. Real host binding is unsupported; never executes CAD.","inputSchema":opening_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}]}),
                     )
                 } else {
                     error(id, -32602, "Invalid tool list params")
@@ -129,7 +145,10 @@ impl Server {
             "tools/call" => {
                 if let Some(v) = p.filter(|v| {
                     allowed(v, &["name", "arguments"], &["_meta"])
-                        && (v["name"] == TOOL || v["name"] == GOAL_TOOL || v["name"] == MOVE_TOOL)
+                        && (v["name"] == TOOL
+                            || v["name"] == GOAL_TOOL
+                            || v["name"] == MOVE_TOOL
+                            || v["name"] == OPENING_TOOL)
                         && v["arguments"].is_object()
                 }) {
                     let (encoded, code) = if v["name"] == GOAL_TOOL {
@@ -137,6 +156,9 @@ impl Server {
                         (serde_json::to_string(&out), code)
                     } else if v["name"] == MOVE_TOOL {
                         let (out, code) = run_move_request(v["arguments"].clone());
+                        (serde_json::to_string(&out), code)
+                    } else if v["name"] == OPENING_TOOL {
+                        let (out, code) = run_opening_request(v["arguments"].clone());
                         (serde_json::to_string(&out), code)
                     } else {
                         let (out, code) = run_request(v["arguments"].clone());
