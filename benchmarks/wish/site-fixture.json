@@ -1,0 +1,44 @@
+{
+  "schema": "tomoai.site.synthetic-wish/1",
+  "status": "Synthetic design fixture only; no OSM records, real geography or CAD execution.",
+  "crs": "fictional local Cartesian metres, no geographic reference",
+  "assumedGroundZ": 0,
+  "cases": [
+    {
+      "id": "synthetic-elevated-rectangle",
+      "outer": [[0,0],[10,0],[10,6],[0,6],[0,0]],
+      "holes": [],
+      "mockTags": {"height":"12","min_height":"3"},
+      "expected": {"bottomM":3,"topM":12,"areaM2":60,"volumeM3":540,"centroidM":[5,3,7.5],"heightStatus":"mapped_tag"}
+    },
+    {
+      "id": "synthetic-courtyard",
+      "outer": [[0,0],[20,0],[20,10],[0,10],[0,0]],
+      "holes": [[[7,3],[7,7],[13,7],[13,3],[7,3]]],
+      "mockTags": {"height":"5"},
+      "expected": {
+        "bottomM":0,"topM":5,"areaM2":176,"volumeM3":880,"centroidM":[10,5,2.5],
+        "probes":[{"pointM":[10,5,2.5],"material":false},{"pointM":[2,2,2.5],"material":true}]
+      }
+    },
+    {
+      "id": "synthetic-levels",
+      "outer": [[0,0],[4,0],[4,5],[0,5],[0,0]],
+      "mockTags":{"building:levels":"4"},
+      "approvedAssumptions":{"metresPerLevel":3,"flatRoofSimplification":true},
+      "expected":{"topM":12,"areaM2":20,"volumeM3":240,"heightStatus":"estimated_from_levels"}
+    },
+    {
+      "id":"synthetic-unknown",
+      "outer": [[0,0],[1,0],[1,1],[0,1],[0,0]],
+      "mockTags":{},
+      "expected":{"heightStatus":"unknown","createBody":false}
+    },
+    {
+      "id":"synthetic-conflicting-height",
+      "outer": [[0,0],[1,0],[1,1],[0,1],[0,0]],
+      "mockTags":{"height":"3","min_height":"4"},
+      "expected":{"createBody":false,"reason":"invalid_vertical_interval"}
+    }
+  ]
+}

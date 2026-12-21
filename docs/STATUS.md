@@ -36,3 +36,24 @@ tsc --noEmit -p tsconfig.json
 状态区分本地验证、模拟宿主与真实 CAD。模拟生成的盒仅用于协议验收，不能计为真实 CAD 建模成功。所有测试保留原试点判据。
 
 接手与恢复使用 [DOT 操作指令](DOT-PLAYBOOK.md)，开发边界见 [AGENTS.md](../AGENTS.md)。
+
+## 2026-12-22 · M0 发布与 Rust 优先转向
+
+- M0 TypeScript 行为基线 [#1](https://github.com/mikidaren/TOMOAI/pull/1) 已 squash-merge 至 `78a6188612a0c0bd24a36bb946152b6ff59698b5`。本仓当时未配置 CI，门禁为实际本地 63 项和模拟回放，不宣称 Windows CI。
+- M1 已有实际固定 TOMO3D 产品 WASM 隔离工程证据：单盒控制 8/8、1000 盒原试点 9/9（合计 17/17）。验证真实内核 preview/commit/cancel、冷重开、原有对象保护及 Undo/Redo。选集、确认事件、请求状态台账仍是测试夹具；没有真实桌面宿主联调，不计为完整 M1。TOMO3D 源只读。
+- 用户确认默认语言为 Rust。共享 DTO 冻结在 `rust/src/types.rs`，六路按新 Rust 文件归属迁移核心，主 DOT 集成只读 CLI/MCP；Rust 门禁尚在执行。原 TS 与实际 WASM 载体暂为对照，不作为第二套生产实现。
+- 研究与长期验收新增四类愿望式建模：公开资料地标、真实图纸、设计优化、OSM 白模，8 个拟定正负用例；[产品对标](WISH-PRODUCT-REVIEW.md)、[目标协议](GOAL-PROTOCOL.md)、[图纸设计流程](CAD-TO-DESIGN-WORKFLOW.md)、[场地数据流程](SITE-EVIDENCE-PIPELINE.md)、[研究假设](../论文/README.md)。这些是规划和来源证据，不是已运行 CAD 成果。
+
+### Rust 首次集成实跑
+
+- 已接通 `rust/src/{contracts,planner,semantics,host,feedback,request,mcp}.rs`、`tomoai plan`（stdin JSON）及 `tomoai mcp`（stdio；协议握手 2025-11-25 及兼容旧握手）。只有描述性提案，不连接实际宿主、模型或外部服务。
+- 首轮实际 `cargo test --locked --offline` 先发现摘要未知字段被接受（31 通过、1 失败），根因修复为共享 `ArraySummary` 严格字段；第二轮实际 43/43 无失败/忽略（32 单元、7 独立原题、4 子进程 CLI/MCP）。
+- Rust 本地识别正式支持明确的全角 ASCII、空白、Unicode 负号，未声称与 JS 全量 NFKC 等价；JSON 数量采用严格整数 token，未测的阶段耗时 null（不是零）。旧 TS 的行为、实际 WASM 回读载体保留用于历史对照。
+- 下一步：独立 Rust 模拟宿主几何/历史复核、最终 Rust 测试与旧基线回归；实际隔离内核冷/热单样本单独测量。真实桌面宿主联调和四类许愿实际建模仍待开发。
+
+### Rust M0 迁移最终本地门禁
+
+- 实际 `cargo test --locked --offline`：**48/48** 通过、0 失败、0 忽略（32 单元 + 12 独立原题/模拟宿主 + 4 实进程 CLI/MCP）；独立模拟验证 1/1000 盒、真实生命周期调用与另外计算的几何/历史判据，错误方向/数量/重复历史校准均奏效。无真实 CAD 结论来自这些 Rust 模拟用例。
+- 旧 TS 对照载体实际重新运行：82 通过、0 失败、18 跳过（17 个需要传产品 WASM + 1 个额外 opt-in 项）；此前独立 pin 下的实际 17 例均通过；TS 5.9.3 生产源码检查通过，原试点回放仍保留三个未联调任务。独立链接检查 13 份文档，0 缺失。
+- [M1 实际 WASM 冷/热单样本](../benchmarks/results/m1-headless-reference/README.md) 4/4 成功。1 盒任务约 104.9/104.3ms，1000 盒 5940.2/5611.2ms，瓶颈为完整场景回读。非 Rust 生产性能、屏幕延迟或统计分布；没有宣称 999 个对象不重建。
+- Rust 迁移可作为 M0 本地交付；后续 Rust 主生命周期连实际 WASM 的桥接、真实桌面宿主 M1、愿望目标 intake/证据契约继续开发。

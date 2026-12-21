@@ -1,6 +1,6 @@
 # TOMOAI × TOMO3D 顶层架构
 
-**设计基线 v0.2** · [开发职责](AGENTS.md) · [试点规格 v0.1](benchmarks/pilot/TOMO-AI-pilot.json) · [原始设计 v0.1](https://github.com/mikidaren/TOMOAI/blob/ef2e21f8559f7d477963b7b416d22a0bd8a03151/ARCHITECTURE.md)
+**设计基线 v0.3 · Rust-first** · [开发职责](AGENTS.md) · [试点规格 v0.1](benchmarks/pilot/TOMO-AI-pilot.json) · [原始设计 v0.1](https://github.com/mikidaren/TOMOAI/blob/ef2e21f8559f7d477963b7b416d22a0bd8a03151/ARCHITECTURE.md)
 
 **TOMOAI 理解设计意图，TOMO3D 持有工程，建筑师决定是否采纳。** 用户应能看清将改动什么、拖动参数比较结果、一次撤销整次修改，并在下一次设计迭代中保留已有成果。
 
@@ -19,7 +19,7 @@
 
 ## 2. 两个仓库，一份工程状态
 
-**首版部署决定**采用嵌入式本地规划库。计划在本仓开发无 UI 的 TypeScript 核心和版本化数据契约，由 TOMO3D 按固定版本集成。Web 与桌面共用规划逻辑，宿主分别接入 WASM 或原生执行端。离线操作不依赖云服务、常驻 AI 进程或本地端口。
+**首版部署决定（2026-12-22 用户确认）**采用嵌入式本地 Rust 规划库与版本化 JSON 契约，与 TOMO3D 的 Rust 技术栈一致。原 v0.2 TypeScript M0 是可复现行为对照基线，不作为第二套生产规划器继续扩展。Rust 持有本地规划、语义、事务编排、反馈、CLI/MCP；TypeScript 仅保留薄 Web/WASM 绑定及旧基线验证载体。Web 和桌面共用 Rust 规划逻辑，由宿主按固定版本连接 WASM 或原生执行端。离线操作不依赖云服务、常驻 AI 进程或本地端口。迁移验收沿用原试点，不把 Rust 编译通过或 headless WASM 结果冒称真实桌面联调。
 
 ```mermaid
 flowchart TB
@@ -58,7 +58,7 @@ flowchart TB
 | 凭据、端点许可和网络发送 | TOMO3D 宿主服务 | TOMOAI 在本地构造有限请求，使用受控调用接口，凭据不入模型上下文 |
 | 试题、独立判定与比较协议 | TOMOAI | 测试驱动从宿主只读接口取证，答案不进入规划请求 |
 
-**依赖方向**为 TOMO3D 引入 TOMOAI 的版本化库。TOMOAI 只依赖抽象宿主接口，不导入 TOMO3D 的 React、Three.js、Rust 私有类型或仓库路径。自然语言、表单、CLI、MCP 和 Blueprint 可以生成同一类提案，写入仍须经过同一宿主控制点。没有交互确认能力的首版调用端只能查询或生成提案。
+**依赖方向**为 TOMO3D 引入 TOMOAI 的版本化 Rust 库。TOMOAI 只依赖抽象宿主接口，不导入 TOMO3D 的 React、Three.js、Rust 私有类型或仓库路径。自然语言、表单、CLI、MCP 和 Blueprint 可以生成同一类提案，写入仍须经过同一宿主控制点。没有交互确认能力的首版调用端只能查询或生成提案。
 
 ### 2.1 从现有实现迁移
 
@@ -182,3 +182,7 @@ C1 的规范化提案示例。字段名为本仓设计，尚未发布 SDK。
 ![TOMOAI 设计流程 v0.1](docs/assets/architecture-zh.svg)
 
 [英文流程图](docs/assets/architecture-en.svg) · [生成脚本](tools/generate_architecture_svg.mjs) · [试点评审](docs/REVIEW-AND-PILOT.md) · [实验与研究假设](docs/EVIDENCE-AND-BENCHMARKS.md)
+
+## 10. 自然语言愿望与证据链（后续设计，未实现）
+
+参见 [目标协议](docs/GOAL-PROTOCOL.md)、[产品对标](docs/WISH-PRODUCT-REVIEW.md)、[图纸与设计工作流](docs/CAD-TO-DESIGN-WORKFLOW.md)、[场地白模证据](docs/SITE-EVIDENCE-PIPELINE.md) 及 [许愿式独立验收](benchmarks/wish/TOMOAI-wish-v0.1.json)。原 M0–M4 验收仍有效。研究假设单独记录于 [论文](论文/README.md)，不作为既成创新或产品能力。
