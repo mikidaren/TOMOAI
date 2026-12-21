@@ -32,6 +32,7 @@
 
 | 路径 | 内容说明 |
 | --- | --- |
+| [DOT 操作指令](docs/DOT-PLAYBOOK.md) · [当前状态](docs/STATUS.md) | 可直接交给主 DOT 的启动指令、六路分工、半小时汇报与断点续做 |
 | [`AGENTS.md`](AGENTS.md) | 开发职责、双仓协作、验收证据与交付要求 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 双仓分工、意图契约、宿主接口、事务恢复、持续编辑与 M0–M4 验收 |
 | [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | **《建筑改模试点设计与工程评审方案》**——主线复用清单、5 阶段交付与停止条件、公平对比与独立验收协议 |
