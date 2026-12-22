@@ -18,6 +18,13 @@ pub use local_cad_operator::{
     run_local_cad_operator, LocalCadOperatorPaths, MAX_LOCAL_CAD_OPERATOR_INPUT,
 };
 
+#[path = "agent_reference_observation.rs"]
+mod reference_observation;
+pub use reference_observation::{
+    ReferenceObservationAdmission, ReferenceObservationWitness, ReferenceViewCue,
+    ReferenceViewRole, ReviewedReferenceView,
+};
+
 const FRAME: usize = 64 * 1024;
 const MCP_REPLY: usize = 256 * 1024;
 const REPLY: usize = 32 * 1024;
@@ -260,6 +267,37 @@ impl Journal {
         pin: &str,
         out: &std::path::Path,
     ) -> Result<Value> {
+        self.execute_prepared_with_context(receipt_id, None, native, pin, out)
+    }
+
+    /// Trusted owning host must recheck its current run/evidence epoch before
+    /// using an observed-source receipt. Legacy executors cannot consume it.
+    pub fn execute_observed_prepared_isolated(
+        &mut self,
+        receipt_id: u32,
+        current_run_sha: &str,
+        current_epoch: u64,
+        native: &std::path::Path,
+        pin: &str,
+        out: &std::path::Path,
+    ) -> Result<Value> {
+        self.execute_prepared_with_context(
+            receipt_id,
+            Some((current_run_sha, current_epoch)),
+            native,
+            pin,
+            out,
+        )
+    }
+
+    fn execute_prepared_with_context(
+        &mut self,
+        receipt_id: u32,
+        context: Option<(&str, u64)>,
+        native: &std::path::Path,
+        pin: &str,
+        out: &std::path::Path,
+    ) -> Result<Value> {
         if self.prepared_receipt.take() != Some(receipt_id) {
             return Err(fault(
                 ErrorCode::WriteNotAuthorized,
@@ -274,6 +312,23 @@ impl Journal {
             .iter()
             .find(|(id, _, _, _)| *id == receipt_id)
             .ok_or_else(|| fault(ErrorCode::Stale, "prepared arguments missing"))?;
+        if let Some(e) = source_evidence
+            .as_ref()
+            .filter(|e| e["state"] == "source_informed_editable_concept")
+        {
+            if !context
+                .is_some_and(|(run, epoch)| e["run_sha256"] == run && e["host_epoch"] == epoch)
+            {
+                return Err(fault(
+                    ErrorCode::Stale,
+                    "source-informed draft requires matching current owning-host epoch",
+                ));
+            }
+        } else if context.is_some() {
+            return Err(invalid(
+                "observed-source execution requires an observed-source receipt",
+            ));
+        }
         let raw = bytes(args);
         let recomputed = compile_prepared(*tool, &raw)?;
         if &recomputed != plan {
@@ -302,6 +357,20 @@ impl Journal {
 /// Trusted host transport. An attempt count is not proof a remote model ran.
 /// Implementations must enforce byte, token and in-flight deadlines and never retry.
 pub trait LoopHost {
+    /// Optional owning-host composition. Return a moved, not replayable admission.
+    fn take_reference_observation(&mut self) -> Option<ReferenceObservationAdmission> {
+        None
+    }
+    /// Independently current session correlation and evidence epoch.
+    fn reference_observation_context(&self) -> Option<(&str, u64)> {
+        None
+    }
+    /// Separate planning disclosure gate for the exact frame, even after a previously
+    /// approved photo/perception call. Local hosts may approve their local transport.
+    fn allow_reference_observation_payload(&mut self, _exact: &[u8]) -> bool {
+        false
+    }
+
     /// Trusted same-request host capability. The model cannot propose or grant it.
     fn allows_isolated_assumption_preview(&self, _prompt_sha: &str) -> bool {
         false
@@ -699,10 +768,29 @@ pub fn run_loop(
         route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
     let named_public_reference = named_clarification || reference_goal;
     let requested_sha = hash(input.as_bytes());
-    let assumption_preview = (reference_goal || named_clarification)
+    let admission =
+        if named_public_reference && reference_observation::explicit_source_concept(input) {
+            h.take_reference_observation()
+        } else {
+            None
+        };
+    if admission
+        .as_ref()
+        .is_some_and(|a| !a.matches(&requested_sha, h.reference_observation_context()))
+    {
+        j.events
+            .push(json!({"event":"reference_observation_stale","native_geometry_generated":false}));
+        return Ok(End::Stopped {
+            reason: StopReason::NeedEvidence,
+        });
+    }
+    let observed_concept = admission.is_some();
+    let assumption_preview = !observed_concept
+        && (reference_goal || named_clarification)
         && h.allows_isolated_assumption_preview(&requested_sha)
         && admits_assumption_preview(input);
-    let needs_independent_binding = named_public_reference && !assumption_preview;
+    let needs_independent_binding =
+        named_public_reference && !assumption_preview && !observed_concept;
     if needs_independent_binding && !allowed.contains(&PrepareTool::PublicResearch) {
         j.events
             .push(json!({"event":"exact_building_evidence_required","identity_verified":false}));
@@ -731,6 +819,7 @@ pub fn run_loop(
     }
     if explicitly_offline
         && !assumption_preview
+        && !observed_concept
         && route == "goal_intake"
         && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction"
     {
@@ -743,7 +832,7 @@ pub fn run_loop(
     }
     match route {
         "goal_intake" | "unrecognized" | "concept_draft_intake" => {}
-        "goal_clarify" if named_public_clarification || assumption_preview => {}
+        "goal_clarify" if named_public_clarification || assumption_preview || observed_concept => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
             return Ok(End::LocalOnly);
         }
@@ -756,6 +845,7 @@ pub fn run_loop(
         || route == "unrecognized"
         || named_public_clarification
         || assumption_preview
+        || observed_concept
     {
         if (!a["skill"].is_null() && a["skill"]["id"] != reference_skill::ID)
             || !names.contains("tomoai_get_skill")
@@ -783,7 +873,7 @@ pub fn run_loop(
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
         .filter(|&&t| {
-            !assumption_preview
+            !(assumption_preview || observed_concept)
                 || matches!(
                     t,
                     PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
@@ -821,6 +911,7 @@ pub fn run_loop(
     }
     let mut corrections_used = 0u8;
     let public_required = !assumption_preview
+        && !observed_concept
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
         && (route == "goal_intake" || named_public_clarification);
@@ -854,16 +945,28 @@ pub fn run_loop(
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted);
         }
-        let skill_for_turn = if concept_draft || assumption_preview {
+        if admission
+            .as_ref()
+            .is_some_and(|a| !a.matches(&requested_sha, h.reference_observation_context()))
+        {
+            j.events.push(
+                json!({"event":"reference_observation_stale","native_geometry_generated":false}),
+            );
+            return Ok(End::Stopped {
+                reason: StopReason::NeedEvidence,
+            });
+        }
+        let skill_for_turn = if concept_draft || assumption_preview || observed_concept {
             json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
         } else if turn_index == 0 {
             skill.clone()
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let source_ready = !needs_independent_binding
-            && (primary_source_bytes_acquired
-                || (explicit_concept_request && secondary_concept_context && !photo_required));
+        let source_ready = observed_concept
+            || !needs_independent_binding
+                && (primary_source_bytes_acquired
+                    || (explicit_concept_request && secondary_concept_context && !photo_required));
         let offered = if public_required && (!source_ready || photo_required) {
             offers
                 .iter()
@@ -887,6 +990,11 @@ pub fn run_loop(
             "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts."
         };
         let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule,"scope":if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
+        if let Some(a) = &admission {
+            frame_value["reference_observation"] = a.projection().clone();
+            frame_value["scope"]=json!("This is only a source-informed editable concept. Use the admitted qualitative cues, not raw images or verified dimensions. Keep evidence kind explicit_concept and unresolved forms explicit; no identity, permission, or as-built assertions.");
+            frame_value["workflow_rule"]=json!("No public retrieval in this admitted observation run. Use the observed cues to propose a bounded isolated layout, or report unsupported requirements.");
+        }
         if inline_finish_route {
             frame_value["reply_contract"]["exactly_one_json_object"][0]["finish_if_prepared"]=json!("Optional boolean, default false. True selects only this call's host-verified prepared concept; no receipt ID, writes or execution authority. Refused plans cannot finish.");
         }
@@ -895,7 +1003,9 @@ pub fn run_loop(
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
             return Ok(End::BudgetExhausted);
         }
-        if !h.allow_provider_payload(&frame) {
+        if observed_concept && !h.allow_reference_observation_payload(&frame)
+            || !h.allow_provider_payload(&frame)
+        {
             j.events
                 .push(json!({"event":"provider_payload_not_authorized","sha256":hash(&frame)}));
             return Ok(End::ProviderNotAuthorized);
@@ -926,6 +1036,15 @@ pub fn run_loop(
             }
             Err(e) => return Err(e),
         };
+        // Recheck after provider work, before selection or preparing any new plan.
+        if admission
+            .as_ref()
+            .is_some_and(|a| !a.matches(&requested_sha, h.reference_observation_context()))
+        {
+            return Ok(End::Stopped {
+                reason: StopReason::NeedEvidence,
+            });
+        }
         match decision {
             Decision::Stop { reason } => {
                 if reason == StopReason::NeedEvidence
@@ -1038,7 +1157,7 @@ pub fn run_loop(
                         "inline finish requires an admitted assumption-only draft call",
                     ));
                 }
-                if assumption_preview
+                if (assumption_preview || observed_concept)
                     && (!matches!(
                         t,
                         PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
@@ -1105,7 +1224,8 @@ pub fn run_loop(
                 }
                 let mut source_binding = None;
                 let invoked=t.validate(&a,input).and_then(|()|{
-                    if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
+                    if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
+                    else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
                     else {
                         source_binding=h.evidence_binding(t,&a)?;
                         if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
