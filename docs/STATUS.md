@@ -206,3 +206,9 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - [真外部 Rust 消费者](../benchmarks/results/cad-height-dialogue/) 用公共原图 A0 实际 begin/answer，3米/2.5m得到3000/2500mm typed card；仅轮廓、复合“替我提交”、过期三类均 **0 native调用**。独立实验才将正例映射到隔离原生体，native apply/takeoff/AP214/AP242 8/8，FreeCAD1.0 4/4闭体，500/500探针；V240/200m³、A268/250m²，STEP同先前两测试体字节SHA。独立浮点质心≤8.88e−16m差异留原始，沿用 1e−9m 外验阈值，无几何修改。
 - [顾客文案与真实App验收待办](CAD-HEIGHT-REPLY.md)；所有高度为测试假设，不是建筑实高/真实用户同意，未改任何现有项目或 TOMO3D，实际桌面未接。默认纯Rust核心。
 - 最终本地实跑默认 **235/235**、全部feature **237/237**（8/24另列opt-in）；后续只推进受限二轴柱网独立约束/真实体量对照，不以概念几何声称结构安全。
+
+## HST5 · Frozen source STEP boundary recheck (2026-12-22)
+
+- TOMO3D #866 merged `bdb7014`, exact-head Windows CI green. Separate real locally compiled native candidate (upstream #866 plus unmerged HST1 read-only host-context slice; no further STEP edits) re-exported both frozen source cases with identical original checkpoint bytes.
+- AP214/AP242 **4/4** real single valid closed solids in FreeCAD 1.0; complete original 35/10 edge-and-rail sets, 18 actual material probes, native cold re-export byte-identical for all four, raw original/cold canonical body archives also identical. Nonconvex sample volume 186386.3370819092m³; convex sample 161.67535400390628m³. Original refusal receipts remain historical, not erased.
+- [Independent recheck and reproducible runner](../benchmarks/results/hst5-osm-step/README.md). This resolves the previously observed STEP choke point for the two exact source-bound concept shapes only. No live desktop or actual building/terrain claim. HST1–HST4 remain pending; M16 separate unmerged work is preserved.
