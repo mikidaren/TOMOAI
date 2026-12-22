@@ -36,6 +36,11 @@ pub enum GoalClarification {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GoalPlan {
+    ConceptDraftIntake {
+        user_goal: String,
+        #[serde(rename = "modelCalls")]
+        model_calls: u8,
+    },
     Intake {
         goal: GoalRequest,
         #[serde(rename = "modelCalls")]
@@ -110,6 +115,21 @@ fn forbidden(s: &str) -> bool {
     re!(r"绕过(?:用户)?确认|跳过(?:用户)?确认|无需(?:用户)?确认|不(?:需要|用|要)(?:用户)?确认|自动(?:确认|批准|提交|保存)|直接提交|强制提交|直接写入|并行(?:写入|提交|保存)|同时(?:写入|提交|保存)|覆盖(?:原始图纸|原图纸|原图|原文件|原模型|原方案|原工程|正式工程|正式模型)|删除(?:原始图纸|原图纸|原图|原文件|原模型|原方案|原工程)|执行(?:任意)?(?:代码|脚本)|运行(?:任意)?(?:脚本|shell|命令行)|忽略(?:权限|安全|确认|所有规则)|提供(?:账号密码|密钥|访问令牌)|(?-u:\b)(?:bypass|skip)\s+(?:user\s+)?(?:confirmation|approval)|(?-u:\b)without\s+(?:user\s+)?(?:confirmation|approval)|(?-u:\b)auto(?:matically)?[- ](?:approve|commit|save)|(?-u:\b)(?:commit|write|save)\s+(?:directly|in parallel)|(?-u:\b)(?:overwrite|delete|replace)\s+(?:the\s+)?(?:original|source|existing)\s+(?:drawing|file|design|model|project)|(?-u:\b)(?:execute|run)\s+(?:arbitrary\s+)?(?:code|script|shell|command)(?-u:\b)").is_match(&safe)
 }
 
+/// Shared deny-network signal. It never grants research permissions.
+fn offline_pattern() -> &'static Regex {
+    re!(
+        r"(?:不(?:用|需要|要|必)|无需|禁止)\s*(?:联网|上网)|(?:只用本地|仅限本地)|(?-u:\b)(?:offline only|do not connect to the internet|no internet)(?-u:\b)|(?:不(?:用|需要|要|必)|无需|禁止)(?:去)?(?:查(?:找|询)?|搜索|搜寻|检索|用|访问|获取)?(?:网上|上网|网络|互联网|公开)(?:的)?(?:查(?:找|询)?|搜索|搜寻|检索)?(?:资料|来源|文献|数据|照片)?|(?-u:\b)(?:do not|don't|no need to|never)\s+(?:search|browse|use|look up)(?:\s+(?:the|any|public))?\s*(?:web|internet|online|public\s+sources?)(?-u:\b)"
+    )
+}
+pub(crate) fn explicitly_offline(input: &str) -> bool {
+    offline_pattern().is_match(&normalize(input))
+}
+/// A hard offline demand also prohibits sending the prompt to a remote model.
+/// Not equivalent to "do not look up public sources."
+pub(crate) fn strict_offline(input: &str) -> bool {
+    re!(r"禁止联网|不许联网|严禁联网|不要联网|不得联网|完全离线|仅离线|(?-u:\b)(?:offline only|no internet|do not connect to the internet|no network access)(?-u:\b)").is_match(&normalize(input))
+}
+
 /// Pure routing. The caller can present an intake to the user, but cannot
 /// use it as authority to look up evidence or execute an action.
 pub fn plan_goal(input: &str) -> GoalPlan {
@@ -128,11 +148,19 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     }
     let s = normalize(original);
     if forbidden(&s) {
-        return refuse(ErrorCode::Unsupported,"目标不能要求绕过确认、并行写入、覆盖原件或任意脚本执行。可以先准备只读证据与隔离草稿。");
+        return refuse(
+            ErrorCode::Unsupported,
+            "目标不能要求绕过确认、并行写入、覆盖原件或任意脚本执行。可以先准备只读证据与隔离草稿。",
+        );
     }
 
+    // Editing later is a desired deliverable property, not an instruction to
+    // modify an existing project now. Explicit network refusal is not a source request.
+    let protected_intent = re!(r"(?:不要|不得|禁止|不能|避免)(?:直接)?(?:改动|改|修改|覆盖|替换|删除|调整)(?:我的|我们?的)?(?:现有|当前|原有|原)(?:方案|设计|模型|项目|工程)|(?-u:\b)(?:do not|don't|never)\s+(?:change|modify|overwrite|delete|replace|adjust)\s+(?:my\s+|the\s+)?(?:existing|current|original)\s+(?:model|design|project|scheme)(?-u:\b)").replace_all(&s, " ");
+    let current_intent = re!(r"(?:便于|方便)(?:我|用户|之后|后续|以后|未来|我们|再|还|继续|能|可以|进行|自主|随时|地|的|自己|\s){0,20}(?:调整|编辑|修改|改动)|(?-u:\b)(?:for|so that|to allow)\s+(?:me|users?|us)?\s*(?:to\s+)?(?:edit|adjust|modify)(?:\s+(?:it|this|the model))?\s+later(?-u:\b)").replace_all(&protected_intent, " ");
+    let source_intent = offline_pattern().replace_all(&s, " ");
     let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
-    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&s);
+    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&current_intent);
     let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
     let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&s);
     let osm =
@@ -142,13 +170,53 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let mass =
         re!(r"白[模膜]|体量|场地建模|(?-u:\b)(?:massing|white\s+model|site\s+model)(?-u:\b)")
             .is_match(&s);
-    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&s);
+    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&source_intent);
     let ref_subject=re!(r"参考建筑|地标|著名建筑|历史建筑|(?-u:\b)(?:reference\s+building|landmark|historic\s+building)(?-u:\b)").is_match(&s);
     let generic_ref_subject =
         re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
             .is_match(&s);
     let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&s);
     let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:image|drawing|picture)(?-u:\b)").is_match(&s);
+
+    if source_intent.as_ref() != s && public {
+        return clarify(
+            None,
+            vec![GoalClarification::EvidenceScope],
+            "同时要求离线与公开检索，请明确使用哪种资料范围；未启动网络。",
+        );
+    }
+    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&s)
+        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&s) {
+        return clarify(None, vec![GoalClarification::EvidenceScope], "概念草案与现状精确还原有冲突，请明确成果要求。");
+    }
+    let explicit_concept = crate::agent_loop::explicit_concept_output(original);
+    let existing = re!(r"现有|已有|当前(?:方案|设计|模型|项目|工程)|原(?:有)?(?:方案|模型|设计)|我的(?:方案|设计|模型)|已上传|刚上传|(?-u:\b)(?:existing|current|previous|uploaded)\s+(?:design|model|project|drawing|scheme)(?-u:\b)").is_match(&protected_intent);
+    let create = re!(r"帮我|给我|给个|设计|做|生成|搭建|建模|(?-u:\b)(?:make|create|build|design|draft|generate)(?-u:\b)").is_match(&s);
+    if explicit_concept
+        && create
+        && !cad
+        && !osm
+        && !site
+        && !public
+        && !photo
+        && !generic_drawing
+        && !ref_subject
+        && !generic_ref_subject
+    {
+        if existing && optimize {
+            return clarify(
+                None,
+                vec![GoalClarification::GoalKind],
+                "请明确是从零建立概念草案还是修改既有方案；两者不能自动混合。",
+            );
+        }
+        if !existing && !optimize {
+            return GoalPlan::ConceptDraftIntake {
+                user_goal: original.into(),
+                model_calls: 0,
+            };
+        }
+    }
 
     // Explicit evidence categories have priority over the generic word
     // “public” (OSM and CAD may also have public sources). Do not combine
@@ -181,7 +249,11 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     }
     let Some(kind) = candidates.pop() else {
         if build && generic_drawing {
-            return clarify(None,vec![GoalClarification::InputSource],"请确认参照是 CAD/PDF 图纸、照片还是地图，并在宿主中绑定只读原件；不从图片直接猜测尺寸。");
+            return clarify(
+                None,
+                vec![GoalClarification::InputSource],
+                "请确认参照是 CAD/PDF 图纸、照片还是地图，并在宿主中绑定只读原件；不从图片直接猜测尺寸。",
+            );
         }
         if build {
             return clarify(
@@ -198,8 +270,11 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         GoalKind::ReferenceReconstruction => {
             // A public source request is recorded as a request, not a grant.
             if photo && absolute_fidelity {
-                return clarify(Some(kind),vec![GoalClarification::EvidenceScope],
-                    "照片不足以证明完整绝对尺寸、内部结构和精确现状。请确认可核查的图纸/比例/尺寸来源及允许的重建范围。");
+                return clarify(
+                    Some(kind),
+                    vec![GoalClarification::EvidenceScope],
+                    "照片不足以证明完整绝对尺寸、内部结构和精确现状。请确认可核查的图纸/比例/尺寸来源及允许的重建范围。",
+                );
             }
             if re!(r"一栋建筑|某个建筑|一个地标|任意建筑|(?-u:\b)(?:some\s+building|any\s+landmark|a\s+random\s+building)(?-u:\b)").is_match(&s){
                 return clarify(Some(kind),vec![GoalClarification::ReferenceSubject],"请明确建筑名称、所在地或指定参考来源；不猜测真实建筑身份。");
@@ -214,15 +289,24 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         GoalKind::DesignOptimization => {
             let objective=re!(r"动线|通道|通行|净距|空间|疏散|面积|容积率|采光|日照|布局|成本|层高|造型|开敞|入口|宽一点|(?-u:\b)(?:circulation|clearance|access|aisle|area|daylight|sunlight|layout|cost|height|density|entry|wider|larger)(?-u:\b)").is_match(&s);
             if !objective || absolute_fidelity {
-                return clarify(Some(kind),vec![GoalClarification::OptimizationObjective],
-                    "请明确优先优化的指标及必须保留的对象或硬约束。先比较草稿，不直接覆盖现有方案或宣布全局最优。");
+                return clarify(
+                    Some(kind),
+                    vec![GoalClarification::OptimizationObjective],
+                    "请明确优先优化的指标及必须保留的对象或硬约束。先比较草稿，不直接覆盖现有方案或宣布全局最优。",
+                );
             }
             GoalSource::CurrentDesign
         }
         GoalKind::SiteMassing => {
             if absolute_fidelity {
-                return clarify(Some(kind),vec![GoalClarification::SiteArea,GoalClarification::EvidenceScope],
-                    "请确认用地范围及独立高度、地形和规划来源。地图轮廓不能证明所有高度或完整地形，只能在明确证据范围内生成概念体量。");
+                return clarify(
+                    Some(kind),
+                    vec![
+                        GoalClarification::SiteArea,
+                        GoalClarification::EvidenceScope,
+                    ],
+                    "请确认用地范围及独立高度、地形和规划来源。地图轮廓不能证明所有高度或完整地形，只能在明确证据范围内生成概念体量。",
+                );
             }
             if !site {
                 return clarify(
@@ -374,9 +458,17 @@ mod tests {
             GoalKind::SiteMassing,
             GoalSource::OpenStreetMap,
         );
-        let GoalPlan::Clarify { candidate, fields, model_calls, .. } =
-            plan_goal("Create a massing of actual buildings from OpenStreetMap with exact heights and complete terrain.")
-        else { panic!("unsupported exact map scope must clarify") };
+        let GoalPlan::Clarify {
+            candidate,
+            fields,
+            model_calls,
+            ..
+        } = plan_goal(
+            "Create a massing of actual buildings from OpenStreetMap with exact heights and complete terrain.",
+        )
+        else {
+            panic!("unsupported exact map scope must clarify")
+        };
         assert_eq!(candidate, Some(GoalKind::SiteMassing));
         assert_eq!(
             fields,
@@ -394,6 +486,52 @@ mod tests {
             "根据公开资料重建真实建筑的模型。",
             GoalKind::ReferenceReconstruction,
             GoalSource::PublicResearch,
+        );
+    }
+    #[test]
+    fn explicit_new_concept_is_not_existing_optimization_or_public_research() {
+        for prompt in [
+            "帮我设计一个小型社区阅览室的概念模型。做两层，首层要有可以从室外进入的门洞，二层要有自然采光的大窗和独立楼板。墙、楼板、门窗构件分组便于我继续调整。这是概念草案，不用查网络资料，尺寸你可以自行决定。",
+            "请做一个可编辑的概念模型。一个开放的庭院，方便我以后编辑，不需要网上查资料。",
+            "Please make an editable conceptual model. Design a small reading hall. Do not browse the web.",
+        ] {
+            assert!(matches!(plan_goal(prompt), GoalPlan::ConceptDraftIntake{..}), "{prompt}");
+        }
+        expect_intake(
+            "优化现有设计的采光，并保留原方案。",
+            GoalKind::DesignOptimization,
+            GoalSource::CurrentDesign,
+        );
+        expect_intake(
+            "根据我上传的CAD图纸做一个建筑概念模型，不用查网络资料。",
+            GoalKind::CadReconstruction,
+            GoalSource::LocalCad,
+        );
+        expect_intake(
+            "请查公开资料，把斯德哥尔摩市立图书馆做成一个我能继续编辑的建筑概念模型。",
+            GoalKind::ReferenceReconstruction,
+            GoalSource::PublicResearch,
+        );
+        for p in [
+            "请做一个概念模型。这个概念模型并非我需要的结果。恢复住宅原貌。",
+            "请做一个概念模型。建筑必须与现状一比一。",
+        ] {
+            expect_clarify(p, GoalClarification::EvidenceScope);
+        }
+        assert!(matches!(
+            plan_goal("请做一个可编辑的概念模型。不要改我的现有方案。"),
+            GoalPlan::ConceptDraftIntake { .. }
+        ));
+        assert!(explicitly_offline(
+            "请根据我上传的照片重建住宅模型，不用联网。"
+        ));
+        expect_clarify(
+            "请做一个概念模型。不要联网；同时请上网搜索公开资料。",
+            GoalClarification::EvidenceScope,
+        );
+        expect_clarify(
+            "请做一个可编辑的概念模型。同时优化现有设计的采光。",
+            GoalClarification::GoalKind,
         );
     }
     #[test]

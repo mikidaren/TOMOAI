@@ -67,6 +67,29 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if self.mode == 4 || self.mode == 5 {
+            assert_eq!(turn["localRoute"], "concept_draft_intake");
+            let offered = turn["offers"].as_array().unwrap();
+            assert!(!offered.is_empty());
+            assert!(offered.iter().all(|o| matches!(
+                o["tool"].as_str(),
+                Some(
+                    "component_layout"
+                        | "analytic_component_layout"
+                        | "parametric_wall_blueprint"
+                        | "architectural_assembly"
+                )
+            )));
+            if self.mode == 5 {
+                return Ok(serde_json::to_vec(&json!({"type":"call","tool":"reference_plan","arguments":{"schema":"tomoai.reference-plan/1","prompt":turn["original"]}})).unwrap());
+            }
+            let answer = if self.calls == 1 {
+                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})
+            } else {
+                json!({"type":"finish","receipt_id":turn["observations"].as_array().unwrap().last().unwrap()["receipt_id"]})
+            };
+            return Ok(serde_json::to_vec(&answer).unwrap());
+        }
         assert!(turn["original"].as_str().unwrap().contains("火车站"));
         if self.mode == 3 {
             let v = if self.calls == 1 {
@@ -268,4 +291,40 @@ fn same_agent_wall_receipt_bakes_editable_blueprint_and_native_walls() {
             && out.join("master.checkpoint.json").is_file()
     );
     std::fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
+fn new_concept_route_offers_only_draft_tools_and_rejects_hidden_reference() {
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut h = Harness::new(true, 4);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("concept draft not prepared")
+    };
+    assert_eq!(
+        j.local_result(receipt_id).unwrap()["native_document_written"],
+        false
+    );
+    assert_eq!(j.mcp_tool_attempts, 3); // ask + built-in skill + component layout
+    let mut h = Harness::new(true, 5);
+    let mut j = Journal::default();
+    assert!(run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).is_err());
+    assert_eq!(
+        j.mcp_tool_attempts, 2,
+        "unadvertised reference tool must not reach MCP"
+    );
+}
+
+#[test]
+fn strict_offline_concept_never_invokes_remote_provider_or_draft() {
+    let mut h = Harness::new(true, 4);
+    let mut j = Journal::default();
+    let prompt = "请做一个可编辑的概念模型。禁止联网。";
+    let e = run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap();
+    assert!(matches!(e, End::LocalOnly));
+    assert_eq!(h.calls, 0);
+    assert_eq!(j.provider_attempts, 0);
+    assert_eq!(j.mcp_tool_attempts, 1); // ask only
 }

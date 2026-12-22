@@ -533,7 +533,7 @@ pub fn run_loop(
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         || allowed.is_empty()
-        || allowed.len() > 5
+        || allowed.len() > PrepareTool::WITH_PUBLIC_RESEARCH.len()
         || allowed.iter().collect::<BTreeSet<_>>().len() != allowed.len()
         || !j.events.is_empty()
         || j.provider_attempts != 0
@@ -604,7 +604,14 @@ pub fn run_loop(
     j.events
         .push(json!({"event":"local_route","result_sha256":hash(&bytes(&a)),"route":route}));
     j.local_results.push((0, a.clone()));
-    let named_public_clarification = route == "goal_clarify"
+    let explicitly_offline = crate::goal_planner::explicitly_offline(input);
+    if crate::goal_planner::strict_offline(input) {
+        j.events.push(json!({"event":"strict_offline_remote_provider_not_invoked","native_geometry_generated":false}));
+        return Ok(End::LocalOnly);
+    }
+
+    let named_public_clarification = !explicitly_offline
+        && route == "goal_clarify"
         && allowed.contains(&PrepareTool::PublicResearch)
         && a["outcome"]["fields"] == json!(["goal_kind"])
         && a["outcome"]["candidate"].is_null()
@@ -618,8 +625,19 @@ pub fn run_loop(
             reason: StopReason::NeedEvidence,
         });
     }
+    if explicitly_offline
+        && route == "goal_intake"
+        && a["outcome"]["goal"]["goal_kind"] == "reference_reconstruction"
+    {
+        // This runner has no admitted local reference attachment at intake.
+        // Do not use public lookup or substitute a concept for the requested reconstruction.
+        j.events.push(json!({"event":"offline_reference_host_binding_required","native_geometry_generated":false}));
+        return Ok(End::Stopped {
+            reason: StopReason::NeedEvidence,
+        });
+    }
     match route {
-        "goal_intake" | "unrecognized" => {}
+        "goal_intake" | "unrecognized" | "concept_draft_intake" => {}
         "goal_clarify" if named_public_clarification => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
             return Ok(End::LocalOnly);
@@ -651,8 +669,20 @@ pub fn run_loop(
             .push(json!({"event":"builtin_skill_loaded","sha256":s["instruction_sha256"]}));
         skill = json!({"id":reference_skill::ID,"sha256":s["instruction_sha256"],"instructions":s["instructions"]});
     }
+    let concept_draft = route == "concept_draft_intake";
     let offers: Vec<_> = allowed
         .iter()
+        .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
+        .filter(|&&t| {
+            !concept_draft
+                || matches!(
+                    t,
+                    PrepareTool::ComponentLayout
+                        | PrepareTool::AnalyticComponentLayout
+                        | PrepareTool::ArchitecturalAssembly
+                        | PrepareTool::ParametricWallBlueprint
+                )
+        })
         .map(|&t| {
             let d = items
                 .iter()
@@ -661,11 +691,15 @@ pub fn run_loop(
             json!({"tool":t,"description":d["description"],"inputSchema":d["inputSchema"]})
         })
         .collect();
+    if offers.is_empty() {
+        return Ok(End::LocalOnly);
+    }
     let mut tried = BTreeSet::new();
     let mut ready = BTreeSet::new();
     let mut observations = Vec::new();
     let mut corrections_used = 0u8;
-    let public_required = allowed.contains(&PrepareTool::PublicResearch)
+    let public_required = !explicitly_offline
+        && allowed.contains(&PrepareTool::PublicResearch)
         && (route == "goal_intake" || named_public_clarification);
     let mut primary_source_bytes_acquired = false;
     let mut secondary_concept_context = false;
@@ -1017,7 +1051,7 @@ pub fn run_loop(
 
 /// A secondary description may unlock only an explicitly requested concept.
 /// Unknown, quoted, conditional and conflicting product modes remain closed.
-fn explicit_concept_output(input: &str) -> bool {
+pub(crate) fn explicit_concept_output(input: &str) -> bool {
     use std::sync::OnceLock;
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
     static NEGATIVE: OnceLock<regex::Regex> = OnceLock::new();
@@ -1043,7 +1077,7 @@ fn explicit_concept_output(input: &str) -> bool {
         r"不要|不想|不用|不做|不应|不能|不必|不需要|不是|禁止|拒绝|别|\b(?:not|no|never|without|don't|cant|can't)\b"
     ).expect("fixed negative mode expression"));
     let accept = ACCEPT.get_or_init(|| regex::Regex::new(
-        r"^(?:(?:请|帮我|请帮我)?(?:把[^，,。；;]{1,80})?(?:只|先)?(?:需要|做成|做|制作|生成|建|建模)(?:\s*(?:一个|一份))?(?:\s*(?:我能继续编辑的|可编辑的?))?\s*(?:建筑)?概念(?:建筑)?模型|(?:这是|本次是)\s*(?:一个|一份)?概念草案|(?:please\s+)?(?:only\s+)?(?:make|create|build|draft)\s+(?:only\s+)?(?:a|an)\s+(?:editable\s+)?(?:concept|conceptual)\s+(?:building\s+)?model)$"
+        r"^(?:(?:请|帮我|请帮我)?(?:把[^，,。；;]{1,80})?(?:只|先)?(?:需要|做成|做|制作|生成|建|建模)(?:\s*(?:一个|一份))?(?:\s*(?:我能继续编辑的|可编辑的?))?\s*(?:建筑)?概念(?:建筑)?模型|(?:这是|本次是)\s*(?:一个|一份)?概念(?:草案|设计)|(?:please\s+)?(?:only\s+)?(?:make|create|build|draft)\s+(?:only\s+)?(?:a|an)\s+(?:editable\s+)?(?:concept|conceptual)\s+(?:building\s+)?model)$"
     ).expect("fixed explicit concept expression"));
     let clauses: Vec<_> = text
         .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
