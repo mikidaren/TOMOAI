@@ -6,6 +6,7 @@ pub mod goal;
 pub mod goal_planner;
 pub mod host;
 pub mod host_readonly_review;
+pub mod isolated_draft_request;
 #[cfg(feature = "kernel-fixture")]
 pub mod kernel_bridge;
 pub mod mcp;
