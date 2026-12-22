@@ -316,6 +316,12 @@ fn actual_mcp_checks_only_explicit_nominal_support_graphs() {
     assert!(rel
         .iter()
         .all(|r| r["nominal_area_mm2"] == "120000" && r["nominal_contact_z_mm"] == 100));
+    let absent = get(5)["structuredContent"]["message"].as_str().unwrap();
+    assert!(absent.contains("missing roots 1 first east.base[0]"));
+    assert!(absent.contains("extra anchors 0"));
+    let lateral = get(10)["structuredContent"]["message"].as_str().unwrap();
+    assert!(lateral.contains("axis x lateral contact unsupported"));
+    assert!(lateral.contains("east.base[0]") && lateral.contains("west.base[0]"));
     for (i, code) in [
         (5, "support_anchor"),
         (6, "support_area"),

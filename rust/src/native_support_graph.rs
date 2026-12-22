@@ -12,6 +12,8 @@ struct Body {
     actual: Span<Q>,
     low_face: String,
     high_face: String,
+    low_faces: [Option<String>; 3],
+    high_faces: [Option<String>; 3],
     native_instance_id: String,
     native_object_id: String,
     native_definition_id: String,
@@ -62,6 +64,8 @@ fn actual_body(
     prove_rect(&t, d)?;
     let mut low_face = None;
     let mut high_face = None;
+    let mut low_faces: [Option<String>; 3] = Default::default();
+    let mut high_faces: [Option<String>; 3] = Default::default();
     let mut bound = [0.; 3];
     for (fid, f) in t.f {
         let fr = &f["surface"]["frame"];
@@ -76,6 +80,9 @@ fn actual_body(
         for j in 0..3 {
             if n[j] == 1. {
                 bound[j] = v[j];
+                high_faces[j] = Some(fid.to_owned());
+            } else if n[j] == -1. {
+                low_faces[j] = Some(fid.to_owned());
             }
         }
     }
@@ -96,6 +103,8 @@ fn actual_body(
         actual: Span { lo, hi },
         low_face: low_face.ok_or_else(|| fail("missing BRep lower support face"))?,
         high_face: high_face.ok_or_else(|| fail("missing BRep upper support face"))?,
+        low_faces,
+        high_faces,
         native_instance_id: native_instance_id.to_owned(),
         native_object_id: native_object_id.to_owned(),
         native_definition_id: native_definition_id.to_owned(),
@@ -152,10 +161,145 @@ fn key(row: &Value) -> Result<(&str, &str)> {
     ))
 }
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SupportIssue {
+    DeclaredZGap,
+    DeclaredZOverlap,
+    DeclaredFootprintLost,
+    RawVolumeOverlap,
+    RawUndeclaredFaceContact,
+    RawBoundaryDimensionChanged,
+    InvalidBindingOrUnsupported,
+}
+
+impl SupportIssue {
+    fn action(self) -> &'static str {
+        match self {
+            Self::DeclaredZGap | Self::DeclaredZOverlap => {
+                "check_authored_vertical_datums_and_prepare_a_new_isolated_candidate"
+            }
+            Self::DeclaredFootprintLost => {
+                "check_footprint_overlap_do_not_treat_edge_or_point_as_support"
+            }
+            Self::RawVolumeOverlap => {
+                "review_intersecting_bodies_declaration_cannot_remove_intrusion"
+            }
+            Self::RawUndeclaredFaceContact => {
+                "review_unexpected_join_do_not_infer_a_support_declaration"
+            }
+            Self::RawBoundaryDimensionChanged => "review_the_pair_in_the_original_model",
+            Self::InvalidBindingOrUnsupported => "check_archive_binding_units_shape_and_placement",
+        }
+    }
+}
+
+fn contact_dimension(x: [std::cmp::Ordering; 3]) -> &'static str {
+    use std::cmp::Ordering::{Equal, Less};
+    if x.contains(&Less) {
+        return "disjoint";
+    }
+    ["volume", "face", "edge", "point"][x.iter().filter(|&&c| c == Equal).count()]
+}
+
+fn issue_body(key: (&str, &str), b: &Body, face: Option<&str>) -> Value {
+    json!({
+        "instance_key": key.0, "body_id": key.1,
+        "native_instance_id": b.native_instance_id, "native_object_id": b.native_object_id,
+        "native_definition_id": b.native_definition_id, "face_id": face,
+    })
+}
+
+fn pair_issue(
+    issue: SupportIssue,
+    ak: (&str, &str),
+    a: &Body,
+    bk: (&str, &str),
+    b: &Body,
+    declared: bool,
+    signed_gap: Option<Q>,
+) -> Result<Value> {
+    use std::cmp::Ordering::Equal;
+    let n = kind(a.nominal, b.nominal);
+    let q = kind(a.actual, b.actual);
+    let raw_axis = if contact_dimension(q) == "face" {
+        q.iter().position(|&x| x == Equal)
+    } else {
+        None
+    };
+    let (fa, fb) = if signed_gap.is_some() {
+        (Some(a.high_face.as_str()), Some(b.low_face.as_str()))
+    } else if let Some(j) = raw_axis {
+        if a.actual.hi[j] == b.actual.lo[j] {
+            (a.high_faces[j].as_deref(), b.low_faces[j].as_deref())
+        } else {
+            (a.low_faces[j].as_deref(), b.high_faces[j].as_deref())
+        }
+    } else {
+        // A volume overlap, edge or point has no single opposing face pair.
+        (None, None)
+    };
+    let mut spans = Vec::new();
+    for j in 0..3 {
+        let s = a.actual.hi[j]
+            .min(b.actual.hi[j])
+            .checked_sub(a.actual.lo[j].max(b.actual.lo[j]))
+            .ok_or_else(|| fail("native support diagnostic span overflow"))?;
+        spans.push(tick(s)?.to_string());
+    }
+    let gap = signed_gap.map(tick).transpose()?.map(|n| n.to_string());
+    Ok(json!({
+        "classification": issue, "suggested_action": issue.action(), "declared": declared,
+        "pair": [issue_body(ak, a, fa), issue_body(bk, b, fb)],
+        "nominal_contact_dimension": contact_dimension(n), "raw_contact_dimension": contact_dimension(q),
+        "raw_contact_axis": raw_axis.map(|j| ["x","y","z"][j]),
+        "signed_z_gap_ticks": gap,
+        "intersection_span_ticks": {"x":spans[0],"y":spans[1],"z":spans[2]}
+    }))
+}
+
+#[cfg(test)]
 pub(crate) fn verify_native_support(
     graph_cp: &[u8],
     stage_cp: &[u8],
     plan: &Value,
+) -> Result<Value> {
+    verify_native_support_with_diagnostic(graph_cp, stage_cp, plan, &mut None)
+}
+
+// The result path and original Fault are unchanged. The optional sidecar is
+// produced only for rejected support verification, never a model/draft receipt.
+pub(crate) fn verify_native_support_with_diagnostic(
+    graph_cp: &[u8],
+    stage_cp: &[u8],
+    plan: &Value,
+    diagnostic: &mut Option<Value>,
+) -> Result<Value> {
+    *diagnostic = None;
+    let mut first_issue = None;
+    let result = verify_native_support_inner(graph_cp, stage_cp, plan, &mut first_issue);
+    if result.is_err() {
+        *diagnostic = Some(json!({
+            "schema":"tomoai.native-support-diagnostic/1",
+            "state":"cold_native_support_rejected",
+            "source_checkpoint_sha256":hash(stage_cp), "checkpoint_sha256":hash(graph_cp),
+            "length_tick_unit":"2^-62 m", "details_complete":false,
+            "first_issue":first_issue.unwrap_or_else(||json!({
+                "classification":SupportIssue::InvalidBindingOrUnsupported,
+                "suggested_action":SupportIssue::InvalidBindingOrUnsupported.action()
+            })),
+            "verified_native_draft_available":false,
+            "structural_safety_assessed":false,"project_write_authorized":false
+        }));
+    }
+    result
+}
+
+fn verify_native_support_inner(
+    graph_cp: &[u8],
+    stage_cp: &[u8],
+    plan: &Value,
+    first_issue: &mut Option<Value>,
 ) -> Result<Value> {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let witness = &plan["declared_support"];
@@ -326,6 +470,12 @@ pub(crate) fn verify_native_support(
             .checked_sub(a.actual.hi[2])
             .ok_or_else(|| fail("support gap overflow"))?;
         if gap != Q::ZERO {
+            let classification = if gap > Q::ZERO {
+                SupportIssue::DeclaredZGap
+            } else {
+                SupportIssue::DeclaredZOverlap
+            };
+            *first_issue = pair_issue(classification, ak, a, bk, b, true, Some(gap)).ok();
             return Err(Fault::new(
                 ErrorCode::Unsupported,
                 format!(
@@ -334,10 +484,19 @@ pub(crate) fn verify_native_support(
                 ),
             ));
         }
-        need(
-            kind(a.actual, b.actual) == [Greater, Greater, Equal],
-            "cold support footprint area vanished",
-        )?;
+        if kind(a.actual, b.actual) != [Greater, Greater, Equal] {
+            *first_issue = pair_issue(
+                SupportIssue::DeclaredFootprintLost,
+                ak,
+                a,
+                bk,
+                b,
+                true,
+                Some(gap),
+            )
+            .ok();
+            return Err(fail("cold support footprint area vanished"));
+        }
         let mut clip = Vec::new();
         for j in 0..2 {
             clip.push(tick(a.actual.lo[j].max(b.actual.lo[j]))?.to_string());
@@ -357,31 +516,45 @@ pub(crate) fn verify_native_support(
         for &(bk, b) in &rows[j + 1..] {
             let n = kind(a.nominal, b.nominal);
             let q = kind(a.actual, b.actual);
-            need(
-                q.contains(&Less) || q.contains(&Equal),
-                "native support layout has positive material overlap",
-            )?;
-            // Preserve actual contact dimensionality, but do not reject
-            // unrelated axes moving across a threshold on disjoint pairs.
-            if n.contains(&Less) {
-                need(
-                    q.contains(&Less),
+            let declared = pairs.contains(&(**ak, *bk));
+            let undirected_face = !declared && contact_dimension(q) == "face";
+            let (issue, message) = if !q.contains(&Less) && !q.contains(&Equal) {
+                (
+                    SupportIssue::RawVolumeOverlap,
+                    "native support layout has positive material overlap",
+                )
+            } else if n.contains(&Less) && !q.contains(&Less) {
+                (
+                    if undirected_face {
+                        SupportIssue::RawUndeclaredFaceContact
+                    } else {
+                        SupportIssue::RawBoundaryDimensionChanged
+                    },
                     "cold support gained undeclared boundary contact",
-                )?;
-            } else {
-                need(
-                    !q.contains(&Less)
-                        && q.iter().filter(|&&x| x == Equal).count()
-                            == n.iter().filter(|&&x| x == Equal).count(),
+                )
+            } else if !n.contains(&Less)
+                && (q.contains(&Less)
+                    || q.iter().filter(|&&x| x == Equal).count()
+                        != n.iter().filter(|&&x| x == Equal).count())
+            {
+                (
+                    if undirected_face {
+                        SupportIssue::RawUndeclaredFaceContact
+                    } else {
+                        SupportIssue::RawBoundaryDimensionChanged
+                    },
                     "nominal/native support contact dimensionality differs",
-                )?;
-            }
-            if q.iter().filter(|&&x| x == Equal).count() == 1 && !q.contains(&Less) {
-                need(
-                    pairs.contains(&(**ak, *bk)),
+                )
+            } else if undirected_face {
+                (
+                    SupportIssue::RawUndeclaredFaceContact,
                     "undeclared native face-area contact",
-                )?;
-            }
+                )
+            } else {
+                continue;
+            };
+            *first_issue = pair_issue(issue, **ak, a, *bk, b, declared, None).ok();
+            return Err(fail(message));
         }
     }
     let anchors = arr(&witness["anchors"])?;

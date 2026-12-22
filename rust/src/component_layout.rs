@@ -208,9 +208,17 @@ fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>
         return Err(bad("support_cycle: declared bearing graph is cyclic"));
     }
     if roots != anchors {
-        return Err(bad(
-            "support_anchor: every graph root must be explicitly founded",
-        ));
+        let missing = roots.difference(&anchors).collect::<Vec<_>>();
+        let extra = anchors.difference(&roots).collect::<Vec<_>>();
+        let label = |v: &[&SupportLeaf]| {
+            v.first()
+                .map(|k| format!("{}.{}[{}]", k.instance, k.part, k.repeat_index))
+                .unwrap_or_else(|| "-".to_owned())
+        };
+        return Err(bad(format!(
+            "support_anchor: missing roots {} first {}; extra anchors {} first {}; only actual founded roots, otherwise declare actual bearing",
+            missing.len(), label(&missing), extra.len(), label(&extra)
+        )));
     }
     let resolve = |k: &SupportLeaf| json!({"selector":k,"definition_body":bodies[k].body});
     let mut contacts = Vec::new();
@@ -242,9 +250,25 @@ fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>
             let spans: [i64; 3] =
                 std::array::from_fn(|j| u.high[j].min(v.high[j]) - u.low[j].max(v.low[j]));
             if spans.iter().all(|&n| n >= 0) && spans.iter().filter(|&&n| n == 0).count() == 1 {
+                let axis = spans
+                    .iter()
+                    .position(|&n| n == 0)
+                    .expect("one contact axis");
+                let action = if axis == 2 {
+                    "declare intended vertical bearing"
+                } else {
+                    "lateral contact unsupported; clearance only if design allows"
+                };
                 return Err(bad(format!(
-                    "support_undeclared_contact: {}.{} with {}.{}",
-                    a.instance, a.part, b.instance, b.part
+                    "support_undeclared_contact: axis {} {}; {}.{}[{}] with {}.{}[{}]",
+                    ["x", "y", "z"][axis],
+                    action,
+                    a.instance,
+                    a.part,
+                    a.repeat_index,
+                    b.instance,
+                    b.part,
+                    b.repeat_index
                 )));
             }
         }

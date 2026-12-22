@@ -1015,4 +1015,4 @@ mod tests;
 
 #[path = "native_support_graph.rs"]
 mod native_support_graph;
-pub(crate) use native_support_graph::verify_native_support;
+pub(crate) use native_support_graph::verify_native_support_with_diagnostic;
