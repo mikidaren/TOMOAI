@@ -1,0 +1,4 @@
+{
+  "error": "kernel command 1 failed: unsupported degeneracy for cut_planar_wall_opening: aperture meets an existing rim or leaves the wall region",
+  "ok": false
+}

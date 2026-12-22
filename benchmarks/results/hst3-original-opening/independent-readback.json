@@ -1,0 +1,22 @@
+{
+  "reader": "FreeCAD 1.0.0",
+  "scope": "independent planar faces reconstructed from actual kernel archive; not STEP import or actual product viewport",
+  "results": [
+    {
+      "case": "before",
+      "status": "independent_native_archive_reconstruction_valid_closed",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999999,
+      "probes": 45,
+      "native_archive_sha256": "1f7e4ec2063142b9af0223a724aba29d39207c4d4df791bab1b5830c0934adf4"
+    },
+    {
+      "case": "after",
+      "status": "independent_native_archive_reconstruction_valid_closed",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999999,
+      "probes": 45,
+      "native_archive_sha256": "2615ecdf83d90e0e974898e0583235c75055793c9837d5d8acc04c466bb4c74d"
+    }
+  ]
+}

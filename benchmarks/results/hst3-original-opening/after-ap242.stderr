@@ -1,0 +1,4 @@
+{
+  "error": "unsupported interchange data: persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile",
+  "ok": false
+}

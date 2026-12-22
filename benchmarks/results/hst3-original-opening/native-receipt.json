@@ -1,0 +1,47 @@
+{
+  "cli_sha256": "30329621863d9349020398754e485735e245d6e8f34815dcec57d1c156ebd84b",
+  "scope": "original dimensional W1/W2 isolated native checkpoint, not live desktop",
+  "initial_sha256": "1f7e4ec2063142b9af0223a724aba29d39207c4d4df791bab1b5830c0934adf4",
+  "w1_rim": {
+    "x_mm": [
+      1800,
+      3300
+    ],
+    "z_mm": [
+      900,
+      2400
+    ]
+  },
+  "w2_right_boundary_mm": 8700,
+  "w2_overrun_mm": 700,
+  "w2_native_refused": true,
+  "protected_peer_raw_sha256": "6daed2622ff96dedd64e3e616db5ec9c21ea81c00cdb65cc6047175852e7044c",
+  "cold_undo_redo_raw_identical": true,
+  "reader": "FreeCAD 1.0.0",
+  "step": [
+    {
+      "case": "before",
+      "schema": "ap214",
+      "status": "actual_step_refusal",
+      "exit": 1
+    },
+    {
+      "case": "before",
+      "schema": "ap242",
+      "status": "actual_step_refusal",
+      "exit": 1
+    },
+    {
+      "case": "after",
+      "schema": "ap214",
+      "status": "actual_step_refusal",
+      "exit": 1
+    },
+    {
+      "case": "after",
+      "schema": "ap242",
+      "status": "actual_step_refusal",
+      "exit": 1
+    }
+  ]
+}

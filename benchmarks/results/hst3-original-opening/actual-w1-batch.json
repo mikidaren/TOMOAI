@@ -1,0 +1,17 @@
+{
+  "schema": "tomo.cli.kernel-batch/1",
+  "expected_revision": 4,
+  "commands": [
+    {
+      "type": "move_planar_wall_opening_mm",
+      "body": "W0",
+      "entry_face": "f3",
+      "exit_face": "f2",
+      "outer_rim": "W0-window",
+      "displacement_mm": [
+        0,
+        600
+      ]
+    }
+  ]
+}
