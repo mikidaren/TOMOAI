@@ -91,3 +91,5 @@ pub mod reference_image_roi;
 pub mod reference_skill;
 
 pub mod reference_input;
+
+pub mod reference_loggia_family;

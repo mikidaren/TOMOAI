@@ -811,3 +811,129 @@ pub fn run_drawing_type_witness(
     json_new(&dir.join("run-report.json"), &report)?;
     Ok(report)
 }
+
+/// Execute an independently source-bound representative loggia, never a
+/// current building modification. Reuse pinned native runner and cold archive
+/// topology/bounds checks, including explicit air-cavity protection.
+pub fn run_source_glazing_loggia_family(
+    bytes: &[u8],
+    source_root: &Path,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let review = crate::reference_loggia_family::prepare_glazing_loggia_family(bytes, source_root)?;
+    if review["state"] != "representative_concept_family_prepared" {
+        return Err(bad(
+            "paired source dimensions and explicit concept assumptions required",
+        ));
+    }
+    let plan = &review["assembly"];
+    let batches = plan["batches"]
+        .as_array()
+        .ok_or_else(|| bad("family assembly batches"))?;
+    if batches.len() != 1 {
+        return Err(bad("representative family must fit one native batch"));
+    }
+    let cmds = batches[0]["commands"]
+        .as_array()
+        .filter(|v| (10..=128).contains(&v.len()))
+        .ok_or_else(|| bad("unexpected family parts"))?;
+    let count = cmds.len();
+    if !native.is_absolute()
+        || !output.is_absolute()
+        || expected_sha.len() != 64
+        || !expected_sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(bad(
+            "absolute trusted native/output path and exact binary SHA required",
+        ));
+    }
+    let native = fs::canonicalize(native).map_err(|_| bad("native path unavailable"))?;
+    if digest_file(&native, 256 * 1024 * 1024)? != expected_sha {
+        return Err(bad("pinned native binary mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("new isolated family output required"))?;
+    let dir = fs::canonicalize(output).map_err(|_| bad("family directory"))?;
+    json_new(&dir.join("family-review.json"), &review)?;
+    json_new(&dir.join("plan.json"), plan)?;
+    let batch = dir.join("stage-000.batch.json");
+    json_new(&batch, &batches[0])?;
+    let tmp = dir.join("stage-000.checkpoint.json");
+    let o = execute_stage(&native, &dir, &batch, None, &tmp, 0)?;
+    if o["ok"] != true
+        || o["base_revision"] != 0
+        || o["revision"].as_u64() != Some(count as u64)
+        || o["body_count"].as_u64() != Some(count as u64)
+        || o["command_count"].as_u64() != Some(count as u64)
+        || o["curve_count"] != 0
+        || o["point_count"] != 0
+    {
+        return Err(bad("family native receipt mismatch"));
+    }
+    let (hash, actual, bounds) = archive(&tmp, count)?;
+    if actual.len() != cmds.len() {
+        return Err(bad("family body count mismatch"));
+    }
+    for c in cmds {
+        if c["type"] != "box" {
+            return Err(bad("unexpected family native shape"));
+        }
+        let id = c["id"].as_str().ok_or_else(|| bad("family ID missing"))?;
+        let b = bounds
+            .get(id)
+            .ok_or_else(|| bad("family ID missing in cold native archive"))?;
+        let ideal = command_bbox(c)?;
+        if (0..3).any(|i| (b.0[i] - ideal.0[i]).abs() > 1e-9 || (b.1[i] - ideal.1[i]).abs() > 1e-9)
+        {
+            return Err(bad("family native bounds differ"));
+        }
+    }
+    let bounds_vec = bounds.iter().collect::<Vec<_>>();
+    let positive_overlap = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| {
+        (0..3).all(|i| a.1[i].min(b.1[i]) - a.0[i].max(b.0[i]) > 1e-9)
+    };
+    for (i, (_, a)) in bounds_vec.iter().enumerate() {
+        for (_, b) in bounds_vec.iter().skip(i + 1) {
+            if positive_overlap(a, b) {
+                return Err(bad("actual family material positive-volume overlap"));
+            }
+        }
+    }
+    let cavity = &review["protected_loggia_cavity"];
+    let mm = |k: &str| -> Result<[f64; 3]> {
+        let v = cavity[k]
+            .as_array()
+            .filter(|a| a.len() == 3)
+            .ok_or_else(|| bad("cavity bounds"))?;
+        let mut a = [0.; 3];
+        for (i, n) in v.iter().enumerate() {
+            a[i] = n
+                .as_i64()
+                .ok_or_else(|| bad("cavity integer coordinates"))? as f64
+                / 1000.;
+        }
+        Ok(a)
+    };
+    let cavity_m = (mm("lo_mm")?, mm("hi_mm")?);
+    if (0..3).any(|i| cavity_m.1[i] <= cavity_m.0[i])
+        || bounds.values().any(|x| positive_overlap(x, &cavity_m))
+    {
+        return Err(bad("protected loggia cavity occupied"));
+    }
+    fs::rename(&tmp, dir.join("master.checkpoint.json"))
+        .map_err(|_| bad("family master archive"))?;
+    let report = json!({"schema":"tomoai.source-glazing-loggia-native/1","state":"isolated_representative_concept_created",
+        "component_count":actual.len(),"native_revision":count,"checkpoint":"master.checkpoint.json","checkpoint_sha256":hash,
+        "native_cli_sha256":expected_sha,"native_body_archive_sha256":actual,"native_body_bounds_m":bounds,
+        "actual_all_boxes_cold_topology_verified":true,"actual_material_positive_overlap_pairs":0,
+        "actual_cavity_world_bounds_m":[cavity_m.0,cavity_m.1],"actual_cavity_clear_by_bounds":true,
+        "reported_glazing_extent_mm":review["reported_glazing_extent_mm"],"explicit_concept_assumptions":review["explicit_concept_assumptions"],
+        "actual_geometry_generated":true,"independent_step_readback_measured":false,
+        "actual_bay_binding":false,"actual_building_reconstruction":false,"photographic_similarity_verified":false,
+        "model_calls":0,"network_calls":0,"project_write_authorized":false});
+    json_new(&dir.join("run-report.json"), &report)?;
+    Ok(report)
+}

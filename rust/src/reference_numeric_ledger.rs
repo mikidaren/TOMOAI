@@ -359,6 +359,28 @@ fn patterns() -> Vec<Pattern> {
             r"(?i)\b(?:vitrage|acristalamiento)\b\s+de\s+[0-9]{{1,9}}(?:[.,][0-9]{{1,6}})?\s*m\.?\s*de\s*(?:largeur|ancho)\s*(?:et|y)\s*{num}\s*{unit}\.?\s*de\s*(?:hauteur|alto)\b"
         ),
     );
+    // Same anchored glazing noun and explicit width/height grammar. Never
+    // combine a separate room clearance or an unrelated window dimension.
+    push(
+        Role::GlazingWidth,
+        format!(r"(?i)\b(?:glazing|glass\s+pane)\b\s*(?:is\s+)?{num}\s*{unit}\s+wide\b"),
+    );
+    push(
+        Role::GlazingHeight,
+        format!(
+            r"(?i)\b(?:glazing|glass\s+pane)\b\s*(?:is\s+)?[0-9]{{1,9}}(?:[.,][0-9]{{1,6}})?\s*(?:millimetres?|millimeters?|centimetres?|centimeters?|metres?|meters?|mm|cm|m)\s+wide\s+and\s+{num}\s*{unit}\s+high\b"
+        ),
+    );
+    push(
+        Role::GlazingWidth,
+        format!(r"玻璃(?:面板)?宽(?:度)?[:：]?\s*{num}\s*{unit}"),
+    );
+    push(
+        Role::GlazingHeight,
+        format!(
+            r"玻璃(?:面板)?宽(?:度)?[:：]?\s*[0-9]{{1,9}}(?:[.,][0-9]{{1,6}})?\s*(?:毫米|厘米|米|mm|cm|m)\s*[、，,和及]\s*高(?:度)?[:：]?\s*{num}\s*{unit}"
+        ),
+    );
     push(
         Role::BuildingDepth,
         format!(

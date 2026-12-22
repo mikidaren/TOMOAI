@@ -54,6 +54,46 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-source-glazing-loggia-family") {
+        let c = if args.len() == 3 && args[1] == "--source-root" {
+            raw_mode(tomoai_core::reference_loggia_family::MAX_INPUT, |b| {
+                tomoai_core::reference_loggia_family::prepare_glazing_loggia_family(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-source-glazing-loggia-family --source-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-source-glazing-loggia-family") {
+        let c = if args.len() == 9
+            && args[1] == "--source-root"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+        {
+            raw_mode(tomoai_core::reference_loggia_family::MAX_INPUT, |b| {
+                tomoai_core::reference_runner::run_source_glazing_loggia_family(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-source-glazing-loggia-family --source-root ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("prepare-reference-input") {
         let c = if args.len() == 3 && args[1] == "--attachment-root" {
             raw_mode(tomoai_core::reference_input::MAX_INPUT, |b| {

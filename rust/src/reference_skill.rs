@@ -48,7 +48,7 @@ pub fn load_skill(id: &str) -> Result<Value> {
         "stages":[
           {"id":"evidence_identity","gate":"source_identity_epoch_and_scope_review","implemented_local_entry":"prepare-reference-input","source_role_review":"review-acquired-reference-roles"},
           {"id":"structure","gate":"source_bound_level_scheme_and_axes","implemented_local_entry":"prepare-acquired-reference-concept","capability_boundary":"uniform_slab_pilotis_concept_only; actual sectional topology not implemented"},
-          {"id":"representative_family","gate":"editable_hosted_parts_and_protected_voids","capability_boundary":"generic complete source-bound family synthesis not implemented"},
+          {"id":"representative_family","gate":"editable_hosted_parts_and_protected_voids","implemented_local_entry":"prepare-source-glazing-loggia-family","execution_local_entry":"run-source-glazing-loggia-family","capability_boundary":"isolated reported glazing rectangular loggia concept only; actual bay binding not implemented"},
           {"id":"native_assembly","gate":"native_closed_placed_components","implemented_local_entry":"run-acquired-reference-concept","capability_boundary":"isolated_native_only"},
           {"id":"visual_comparison","gate":"independent_applicable_view_and_metric_residuals","implemented_local_entry":"review-acquired-reference-details","capability_boundary":"unclassified_pixel_evidence; comprehensive geometric similarity not implemented"},
           {"id":"bounded_repair","gate":"improvement_without_regression","capability_boundary":"multi-family automated repair not implemented"}
