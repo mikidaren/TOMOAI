@@ -64,7 +64,7 @@ fn token(s: &str) -> bool {
 }
 /// Full-resolution PNG RGB hash for attachment intake. No resizing, image
 /// interpretation, alpha compositing or export. Larger than facade probe cap.
-fn decode(raw: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
+pub(crate) fn decode(raw: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
     let d = png::Decoder::new_with_limits(
         Cursor::new(raw),
         png::Limits {

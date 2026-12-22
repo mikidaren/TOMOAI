@@ -23,6 +23,8 @@ struct Request {
     grid_concept_request: Value,
     representative_family_request: Value,
     policy: String,
+    #[serde(default)]
+    explicit_reveal_depth_mm: Option<i64>,
 }
 pub fn prepare_reference_depth_concept(
     bytes: &[u8],
@@ -74,8 +76,10 @@ pub fn prepare_reference_depth_concept(
     let web = a["detailed_grid"]["parapet_web_mm"]
         .as_i64()
         .ok_or_else(|| bad("explicit parapet web assumption required"))?;
-    let wall = l - p;
-    if wall <= p || l <= wall || t <= 0 {
+    // Optional explicit visual-design candidate, distinct from source
+    // evidence. Prior default remains the representative concept envelope.
+    let wall = r.explicit_reveal_depth_mm.unwrap_or(l - p);
+    if wall <= p || l <= wall || t <= 0 || wall < 300 || wall > l - p {
         return Err(bad("depth concept parameters incompatible"));
     }
     let mut session: Value = serde_json::from_str(
@@ -129,7 +133,7 @@ pub fn prepare_reference_depth_concept(
         json!({"schema":"tomoai.reference-depth-concept-review/1","state":"explicit_depth_and_single_band_concept_prepared",
         "reported_glazing_family_is_not_bound_to_actual_target_bays":true,"grid_concept_pitch_mm":grid["nominal_concept_pitch_mm"],
         "representative_family_source_pair":family["reported_glazing_extent_mm"],"all_depth_and_parapet_dimensions_are_explicit_concept_assumptions":true,
-        "old_wall_reveal_depth_mm":old_wall,"new_concept_wall_reveal_depth_mm":wall,"new_concept_glazing_inset_mm":l,
+        "old_wall_reveal_depth_mm":old_wall,"new_concept_wall_reveal_depth_mm":wall,"explicit_reveal_override_mm":r.explicit_reveal_depth_mm,"new_concept_glazing_inset_mm":l,
         "front_glazing_thickness_mm":t,"new_end_return_mm":front_return,"selected_tall_band_regions":detail_count,
         "two_concept_parapet_slots_each":true,"target_region_pixel_evidence_unchanged":true,"component_count":plan["component_count"],
         "protected_void_count":plan["protected_voids"].as_array().map_or(0,|a|a.len()),"effective_session_json":plan_input,
