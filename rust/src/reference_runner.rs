@@ -330,6 +330,84 @@ fn verify_voids(path: &Path, plan: &Value) -> Result<Value> {
         json!({"candidate_recesses":zones.len(),"proven_clear_by_disjoint_actual_world_bounds":clear,"possible_obstructed_recesses":conflicts.len(),"conflicts":conflicts,"actual_survey_or_window_identity_verified":false}),
     )
 }
+fn verify_projected_roof(path: &Path, plan: &Value) -> Result<Option<Value>> {
+    let roof = &plan["stage_reports"]["roof"];
+    if roof["projective_camera"].is_null() {
+        return Ok(None);
+    }
+    let camera: crate::reference_camera::ChartFit =
+        serde_json::from_value(roof["projective_camera"].clone())
+            .map_err(|_| bad("projective camera receipt"))?;
+    let cp: Value = serde_json::from_slice(&read_bounded(path, MAX_CP)?)
+        .map_err(|_| bad("projective roof native checkpoint"))?;
+    let snapshots = cp["snapshots"]
+        .as_array()
+        .ok_or_else(|| bad("snapshot rows"))?;
+    let mut actual = BTreeMap::new();
+    for item in cp["current"]
+        .as_array()
+        .ok_or_else(|| bad("current rows"))?
+    {
+        let ix = item
+            .as_u64()
+            .and_then(|x| usize::try_from(x).ok())
+            .ok_or_else(|| bad("snapshot index"))?;
+        let body: Value = serde_json::from_str(
+            snapshots
+                .get(ix)
+                .and_then(|v| v["archive"].as_str())
+                .ok_or_else(|| bad("archive missing"))?,
+        )
+        .map_err(|_| bad("body archive"))?;
+        let id = body["id"].as_str().ok_or_else(|| bad("body ID"))?;
+        if id.starts_with("visual-roof-") {
+            actual.insert(id.to_string(), bbox(&body)?);
+        }
+    }
+    let fits = roof["silhouette_fit_reports"]
+        .as_array()
+        .ok_or_else(|| bad("projected roof fits"))?;
+    if actual.len() != fits.len() {
+        return Err(bad("actual projected roof body count differs"));
+    }
+    let mut results = Vec::new();
+    for row in fits {
+        let id = row["id"].as_str().ok_or_else(|| bad("silhouette fit id"))?;
+        let prefix = format!("visual-roof-{id}-");
+        let matches = actual
+            .iter()
+            .filter(|(id, _)| id.starts_with(&prefix))
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return Err(bad("ambiguous actual projected roof body"));
+        }
+        let f = &row["fit"];
+        let ridge: [[f64; 2]; 2] = serde_json::from_value(f["projection_ridge_px"].clone())
+            .map_err(|_| bad("projection ridge"))?;
+        let pad = f["clip_pad_px"]
+            .as_f64()
+            .ok_or_else(|| bad("projection pad"))?;
+        let target: [f64; 4] =
+            serde_json::from_value(f["target_bbox_px"].clone()).map_err(|_| bad("target bbox"))?;
+        let planned: [f64; 4] = serde_json::from_value(f["fitted_projected_bbox_px"].clone())
+            .map_err(|_| bad("planned bbox"))?;
+        let (body, (lo, hi)) = matches[0];
+        let bbox =
+            crate::reference_roof_fit::visible_box_bbox_world(&camera, *lo, *hi, ridge, pad)?;
+        let err = (0..4)
+            .map(|i| (bbox[i] - target[i]).abs())
+            .fold(0., f64::max);
+        if err > 6. || (0..4).any(|i| (bbox[i] - planned[i]).abs() > 1e-6) {
+            return Err(bad(
+                "actual projected roof disagrees with selected visual target plan",
+            ));
+        }
+        results.push(json!({"id":body,"actual_projected_bbox_px":bbox,"target_bbox_px":target,"max_edge_error_px":err,"physical_geometry_certified_by_image":false}));
+    }
+    Ok(Some(
+        json!({"state":"actual_native_bounds_reprojected","observations":results,"not_survey_or_independent_camera_certification":true}),
+    ))
+}
 fn execute_stage(
     cli: &Path,
     dir: &Path,
@@ -562,6 +640,10 @@ fn run_reference_with_placement(
     if recess["possible_obstructed_recesses"] != 0 {
         return Err(bad("protected recess possibly obstructed; preserve isolated temporary candidate, no final publication"));
     }
+    let roof_projection = verify_projected_roof(&last, &plan)?;
+    if let Some(v) = &roof_projection {
+        json_new(&dir.join("roof-projection-verification.json"), v)?;
+    }
     let final_path = dir.join("master.checkpoint.json");
     // New directory, no model-chosen destination; preserve final native bytes.
     if final_path.exists() {
@@ -570,7 +652,7 @@ fn run_reference_with_placement(
     fs::rename(&last, &final_path).map_err(|_| bad("cannot publish isolated draft"))?;
     let sha = receipts.last().unwrap()["checkpoint_sha256"].clone();
     let report = json!({"schema":"tomoai.reference-run/1","state":"isolated_native_archive_created","checkpoint":"master.checkpoint.json","checkpoint_sha256":sha,
- "component_count":expected.len(),"native_revision":native_revision,"local_placement_moves":total_moves,"local_placement_bounds_checked":local_placement,"recess_verification":recess,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
+ "component_count":expected.len(),"native_revision":native_revision,"local_placement_moves":total_moves,"local_placement_bounds_checked":local_placement,"recess_verification":recess,"roof_projection_verification":roof_projection,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
  "actual_geometry_generated":true,"observed_native_archive_topology":true,"independent_step_readback_measured":false,
  "project_write_authorized":false,"live_desktop_verified":false,"model_calls":0,"network_calls":0,"multi_batch_atomic":false});
     json_new(&dir.join("run-report.json"), &report)?;

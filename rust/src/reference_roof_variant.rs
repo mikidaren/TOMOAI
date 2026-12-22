@@ -28,6 +28,8 @@ struct Request {
     assumed_depth_mm: i64,
     assumed_setback_mm: i64,
     variant_policy: String,
+    #[serde(default)]
+    projective_fit: bool,
 }
 pub fn prepare_roof_variant(bytes: &[u8]) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_ROOF_VARIANT_BYTES)
@@ -65,7 +67,7 @@ pub fn prepare_roof_variant(bytes: &[u8]) -> Result<Value> {
         .ok_or_else(|| bad("sampled roof alignment absent"))?;
     let grid_sha = sha(grid.to_string().as_bytes());
     let align_sha = sha(align.to_string().as_bytes());
-    e.insert("roof_visual".into(),json!({"image":r.roof_image,"depth_mm":r.assumed_depth_mm,"setback_mm":r.assumed_setback_mm,"side_mapping":"screen_left_negative_y_screen_right_positive_x","height_basis":"projective_facade_height_proxy_above_parapet_explicit_concept"}));
+    e.insert("roof_visual".into(),json!({"image":r.roof_image,"depth_mm":r.assumed_depth_mm,"setback_mm":r.assumed_setback_mm,"side_mapping":"screen_left_negative_y_screen_right_positive_x","height_basis":if r.projective_fit{"projective_box_silhouette_fit_explicit_concept"}else{"projective_facade_height_proxy_above_parapet_explicit_concept"}}));
     let effective = session.to_string();
     let new = plan_reference_session(effective.as_bytes())?;
     if new["state"] != "partial_isolated_plan"

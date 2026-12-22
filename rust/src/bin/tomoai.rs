@@ -242,6 +242,10 @@ fn main() {
             tomoai_core::reference_roof_variant::MAX_ROOF_VARIANT_BYTES,
             tomoai_core::reference_roof_variant::prepare_roof_variant,
         ),
+        Some("review-reference-camera") => raw_mode(
+            tomoai_core::reference_session::MAX_REFERENCE_SESSION_BYTES,
+            tomoai_core::reference_camera::review_reference_camera,
+        ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,
             tomoai_core::reference_provider::prepare_perception,

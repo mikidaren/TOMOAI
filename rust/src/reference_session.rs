@@ -548,7 +548,11 @@ fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value
     if !size(r.depth_mm)
         || !size(r.setback_mm)
         || r.side_mapping != "screen_left_negative_y_screen_right_positive_x"
-        || r.height_basis != "projective_facade_height_proxy_above_parapet_explicit_concept"
+        || !matches!(
+            r.height_basis.as_str(),
+            "projective_facade_height_proxy_above_parapet_explicit_concept"
+                | "projective_box_silhouette_fit_explicit_concept"
+        )
     {
         return Err(bad("visual roof depth/setback/concept mapping required"));
     }
@@ -585,6 +589,15 @@ fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value
     let [x, y, _] = f.origin_mm;
     let t = f.parapet_thickness_mm;
     let z = f.roof_z_mm + f.roof_thickness_mm;
+    let camera = if r.height_basis == "projective_box_silhouette_fit_explicit_concept" {
+        Some(crate::reference_camera::fit_from_reference_frame(
+            &json!({"origin_mm":f.origin_mm,"length_mm":f.length_mm,"depth_mm":f.depth_mm,"roof_z_mm":f.roof_z_mm,"roof_thickness_mm":f.roof_thickness_mm,"parapet_height_mm":f.parapet_height_mm}),
+            faces,
+        )?)
+    } else {
+        None
+    };
+    let mut fit_reports = Vec::new();
     let mut families = Vec::new();
     let mut footprints: Vec<([i64; 2], [i64; 2])> = Vec::new();
     for o in review["observations"]
@@ -634,7 +647,7 @@ fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value
         let oy = fc["origin_mm"][1]
             .as_i64()
             .ok_or_else(|| bad("visual facade origin"))?;
-        let (origin, dims) = if i == 0 {
+        let (mut origin, mut dims) = if i == 0 {
             (
                 [ox + a, y + t + r.setback_mm, z],
                 [b - a, r.depth_mm, height],
@@ -645,6 +658,29 @@ fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value
                 [r.depth_mm, b - a, height],
             )
         };
+        if let Some(camera) = &camera {
+            let q = &planes["planes"][i]["corners_px"];
+            let rho = |n: usize, k: usize| q[n][k].as_f64().ok_or_else(|| bad("ridge coordinate"));
+            let ridge = [[rho(0, 0)?, rho(0, 1)?], [rho(1, 0)?, rho(1, 1)?]];
+            let target = std::array::from_fn(|k| o["pixel_bbox"][k].as_u64().unwrap_or(0) as f64);
+            let pad = (r.image["height"]
+                .as_u64()
+                .ok_or_else(|| bad("roof image height"))? as f64
+                * 0.008)
+                .ceil()
+                .max(2.);
+            let (lo, hi) = if i == 0 {
+                (x + t, x + f.length_mm - t)
+            } else {
+                (y + t, y + f.depth_mm - t)
+            };
+            let fit = crate::reference_roof_fit::fit_visual_box(
+                camera, origin, dims, i, lo, hi, ridge, pad, target,
+            )?;
+            origin = fit.origin_mm;
+            dims = fit.size_mm;
+            fit_reports.push(json!({"id":o["id"],"fit":fit}));
+        }
         let lo = [origin[0], origin[1]];
         let hi = [lo[0] + dims[0], lo[1] + dims[1]];
         if lo[0] < x + t
@@ -666,7 +702,7 @@ fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value
     let a=prepare_assembly(json!({"schema":"tomoai.arch-assembly/2","coordinate_policy":"integer_mm_to_binary64_m","destination":"new_isolated_checkpoint","claims":claims,"families":families}).to_string().as_bytes())?;
     Ok((
         a,
-        json!({"state":"visual_reference_only_concept_candidates","silhouette_review":review,"assumed_depth_mm":r.depth_mm,"assumed_setback_mm":r.setback_mm,"height_basis":r.height_basis,"hidden_roof_complete":false}),
+        json!({"state":"visual_reference_only_concept_candidates","silhouette_review":review,"assumed_depth_mm":r.depth_mm,"assumed_setback_mm":r.setback_mm,"height_basis":r.height_basis,"hidden_roof_complete":false,"projective_camera":camera,"silhouette_fit_reports":fit_reports}),
     ))
 }
 
@@ -700,7 +736,7 @@ pub fn reference_session_schema() -> Value {
     );
     let evidence = closed(
         json!({"subject":{"type":"string"},"frame":frame,"facades":{"type":"array","maxItems":2,"items":crate::facade_observation::facade_schema()},
-       "roof_grid":crate::roof_evidence::roof_grid_schema(),"roof_visual":closed(json!({"image":closed(json!({"schema":{"const":"tomoai.local-roof-silhouette-image/1"},"width":{"type":"integer","minimum":80,"maximum":1024},"height":{"type":"integer","minimum":80,"maximum":1024},"rgb_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"}}),&[]),"depth_mm":positive,"setback_mm":positive,"side_mapping":{"const":"screen_left_negative_y_screen_right_positive_x"},"height_basis":{"const":"projective_facade_height_proxy_above_parapet_explicit_concept"}}),&[]),"roof_alignment":closed(json!({"translation_mm":xyz,"basis":{"const":"explicit_conceptual_translation"}}),&[])}),
+       "roof_grid":crate::roof_evidence::roof_grid_schema(),"roof_visual":closed(json!({"image":closed(json!({"schema":{"const":"tomoai.local-roof-silhouette-image/1"},"width":{"type":"integer","minimum":80,"maximum":1024},"height":{"type":"integer","minimum":80,"maximum":1024},"rgb_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"}}),&[]),"depth_mm":positive,"setback_mm":positive,"side_mapping":{"const":"screen_left_negative_y_screen_right_positive_x"},"height_basis":{"enum":["projective_facade_height_proxy_above_parapet_explicit_concept","projective_box_silhouette_fit_explicit_concept"]}}),&[]),"roof_alignment":closed(json!({"translation_mm":xyz,"basis":{"const":"explicit_conceptual_translation"}}),&[])}),
         &["roof_grid", "roof_alignment", "roof_visual"],
     );
     closed(
