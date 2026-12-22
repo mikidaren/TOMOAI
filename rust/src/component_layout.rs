@@ -66,6 +66,9 @@ struct Part {
 #[serde(deny_unknown_fields)]
 struct Prototype {
     key: String,
+    /// Lower corner in prototype coordinates; instance origin still places local zero.
+    #[serde(default)]
+    local_min_mm: V3,
     extent_mm: V3,
     parts: Vec<Part>,
     protected_voids: Vec<Rect>,
@@ -111,39 +114,53 @@ fn bounded(v: i64) -> bool {
 fn positive(v: i64) -> bool {
     (1..=LIMIT).contains(&v)
 }
-fn add(a: V3, b: V3) -> Result<V3> {
-    let mut out = [0; 3];
-    for i in 0..3 {
-        out[i] = a[i]
-            .checked_add(b[i])
-            .filter(|v| bounded(*v))
-            .ok_or_else(|| bad("coordinate outside integer-mm budget"))?;
-    }
-    Ok(out)
-}
+const AXES: [&str; 3] = ["x", "y", "z"];
+const WORLD_MIN: V3 = [-LIMIT; 3];
+const WORLD_MAX: V3 = [LIMIT; 3];
+
 impl Rect {
-    fn ends(&self) -> Result<V3> {
-        if self.origin_mm.iter().any(|x| !bounded(*x)) || self.size_mm.iter().any(|x| !positive(*x))
-        {
-            return Err(bad("invalid positive integer-mm rectangular extent"));
+    fn checked_in(&self, low: V3, high: V3, context: &str) -> Result<V3> {
+        let mut ends = [0; 3];
+        for (i, axis) in AXES.iter().enumerate() {
+            let start = self.origin_mm[i];
+            let size = self.size_mm[i];
+            if !positive(size) {
+                return Err(bad(format!(
+                    "{context}: axis {axis} size {size} mm, expected [1, {LIMIT}] mm"
+                )));
+            }
+            let end = i128::from(start) + i128::from(size);
+            if start < low[i] || end > i128::from(high[i]) {
+                return Err(bad(format!(
+                    "{context}: axis {axis} actual [{start}, {end}] mm, expected within [{}, {}] mm",
+                    low[i], high[i]
+                )));
+            }
+            ends[i] = end as i64;
         }
-        add(self.origin_mm, self.size_mm)
+        Ok(ends)
     }
-    fn in_extent(&self, extent: V3) -> Result<()> {
-        let hi = self.ends()?;
-        if (0..3).any(|i| self.origin_mm[i] < 0 || hi[i] > extent[i]) {
-            return Err(bad("component or protected void outside prototype extent"));
-        }
-        Ok(())
-    }
-    fn moved(self, by: V3) -> Result<Self> {
-        let out = Self {
-            origin_mm: add(self.origin_mm, by)?,
+
+    fn moved(self, by: V3) -> Self {
+        // All callers translate previously validated bounded coordinates. Deliberately
+        // retain out-of-budget results until the contextual whole-rectangle check.
+        Self {
+            origin_mm: std::array::from_fn(|i| self.origin_mm[i] + by[i]),
             size_mm: self.size_mm,
-        };
-        out.ends()?;
-        Ok(out)
+        }
     }
+}
+
+fn check_translation(t: V3, context: &str) -> Result<()> {
+    for (i, axis) in AXES.iter().enumerate() {
+        if !bounded(t[i]) {
+            return Err(bad(format!(
+                "{context}: axis {axis} translation {} mm, expected within [{}, {LIMIT}] mm",
+                t[i], -LIMIT
+            )));
+        }
+    }
+    Ok(())
 }
 struct Solid {
     name: String,
@@ -153,9 +170,9 @@ struct Solid {
 impl Solid {
     fn new(name: String, rect: Rect) -> Result<Self> {
         Ok(Self {
+            hi: rect.checked_in(WORLD_MIN, WORLD_MAX, &name)?,
             name,
             rect,
-            hi: rect.ends()?,
         })
     }
     fn intersects(&self, other: &Self) -> bool {
@@ -171,10 +188,11 @@ fn named_rows(a: &Value, k: &str) -> bool {
 struct Seed {
     stage: V3,
     members: Vec<String>,
-    parts: Vec<(String, Rect)>,
+    parts: Vec<(String, String, Rect)>,
+    local_min: V3,
     voids: Vec<Rect>,
 }
-fn repeat_origins(part: &Part, remaining: usize) -> Result<Vec<V3>> {
+fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3>> {
     let mut rr = part.repeats.clone();
     rr.sort_by_key(|r| r.axis);
     if rr.len() > 2
@@ -183,23 +201,25 @@ fn repeat_origins(part: &Part, remaining: usize) -> Result<Vec<V3>> {
             .iter()
             .any(|r| r.axis > 2 || !(2..=32).contains(&r.count) || !positive(r.pitch_mm))
     {
-        return Err(bad("only bounded independent positive orthogonal repeats"));
+        return Err(bad(format!(
+            "{context}: only bounded independent positive orthogonal repeats"
+        )));
     }
     let n = rr.iter().map(|r| usize::from(r.count)).product::<usize>();
     if n > remaining {
-        return Err(bad("prototype component budget exceeded"));
+        return Err(bad(format!(
+            "{context}: prototype component budget exceeded"
+        )));
     }
     let mut out = vec![part.rect.origin_mm];
     for r in rr {
         let mut next = Vec::with_capacity(out.len() * usize::from(r.count));
         for prev in out {
             for i in 0..r.count {
-                let mut d = [0; 3];
-                d[r.axis] = r
-                    .pitch_mm
-                    .checked_mul(i64::from(i))
-                    .ok_or_else(|| bad("repeat overflow"))?;
-                next.push(add(prev, d)?);
+                let mut station = prev;
+                // Validated pitch <= LIMIT, count <= 32, and each axis is used once.
+                station[r.axis] += r.pitch_mm * i64::from(i);
+                next.push(station);
             }
         }
         out = next;
@@ -290,21 +310,43 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     for p in &mut r.prototypes {
         if !key(&p.key)
             || seeds.contains_key(&p.key)
-            || p.extent_mm.iter().any(|x| !positive(*x))
             || p.parts.is_empty()
             || p.protected_voids.len() > 32
         {
-            return Err(bad("invalid prototype geometry"));
+            return Err(bad(format!("invalid prototype geometry for '{}'", p.key)));
         }
+        let proto_context = format!("prototype '{}'", p.key);
+        let local_hi = Rect {
+            origin_mm: p.local_min_mm,
+            size_mm: p.extent_mm,
+        }
+        .checked_in(
+            WORLD_MIN,
+            WORLD_MAX,
+            &format!("{proto_context} local domain"),
+        )?;
         let mut seed = Seed {
             stage: [staging_x, 0, 0],
             members: Vec::new(),
             parts: Vec::new(),
             voids: p.protected_voids.clone(),
+            local_min: p.local_min_mm,
         };
-        staging_x = add(seed.stage, [p.extent_mm[0], 0, 0])?[0];
-        for rect in &seed.voids {
-            rect.in_extent(p.extent_mm)?;
+        staging_x = Rect {
+            origin_mm: seed.stage,
+            size_mm: p.extent_mm,
+        }
+        .checked_in(
+            WORLD_MIN,
+            WORLD_MAX,
+            &format!("{proto_context} native staging domain"),
+        )?[0];
+        for (idx, rect) in seed.voids.iter().enumerate() {
+            rect.checked_in(
+                p.local_min_mm,
+                local_hi,
+                &format!("{proto_context} protected void {idx}"),
+            )?;
         }
         p.parts.sort_by(|a, b| a.key.cmp(&b.key));
         let mut seen = BTreeSet::new();
@@ -322,9 +364,12 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                     "invalid part key, material, source basis or region note",
                 ));
             }
+            let part_context = format!("{proto_context} part '{}'", part.key);
+            part.rect
+                .checked_in(p.local_min_mm, local_hi, &part_context)?;
             let c = format!("p{}-{}-{}", p.key.len(), p.key, part.key);
             claims.push(json!({"id":c,"basis":part.basis,"reference":source_ref,"statement":part.photo_region_note}));
-            for (idx, origin_mm) in repeat_origins(part, CAP - families.len())?
+            for (idx, origin_mm) in repeat_origins(part, CAP - families.len(), &part_context)?
                 .into_iter()
                 .enumerate()
             {
@@ -332,8 +377,10 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                     origin_mm,
                     size_mm: part.rect.size_mm,
                 };
-                rect.in_extent(p.extent_mm)?;
-                let staged = rect.moved(seed.stage)?;
+                let context = format!("{part_context} repeat {idx}");
+                rect.checked_in(p.local_min_mm, local_hi, &context)?;
+                let staged = rect.moved(std::array::from_fn(|i| seed.stage[i] - p.local_min_mm[i]));
+                staged.checked_in(WORLD_MIN, WORLD_MAX, &format!("{context} native staging"))?;
                 let f = format!("{c}-{idx:03}");
                 let body = format!("{f}-000-000");
                 if !body_ids.insert(body.clone()) {
@@ -341,7 +388,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 }
                 families.push(json!({"key":f,"role":part.role,"origin_mm":staged.origin_mm,"shape":{"kind":"box","size_mm":staged.size_mm},"repeats":[],"claims":[c],"appearance_hint":"neutral"}));
                 bindings.push(json!({"body":body,"material":part.material}));
-                seed.parts.push((body.clone(), rect));
+                seed.parts.push((body.clone(), part.key.clone(), rect));
                 seed.members.push(body);
             }
         }
@@ -359,30 +406,35 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             || !key(&i.group)
             || !seen.insert(i.key.as_str())
             || body_ids.contains(&i.key)
-            || i.origin_mm.iter().any(|x| !bounded(*x))
         {
             return Err(bad("invalid instance or membership"));
         }
+        let instance_context = format!("instance '{}' prototype '{}'", i.key, i.prototype);
+        check_translation(i.origin_mm, &format!("{instance_context} origin"))?;
         let a = seeds
             .get(&i.prototype)
-            .ok_or_else(|| bad("unknown instance prototype"))?;
+            .ok_or_else(|| bad(format!("{instance_context}: unknown prototype")))?;
         if solids.len() + a.parts.len() > CAP || voids.len() + a.voids.len() > CAP {
             return Err(bad("expanded world component or void budget exceeded"));
         }
-        let t = add(i.origin_mm, a.stage.map(|x| -x))?;
+        // A world point is local + instance origin. In the native staged
+        // definition the same point is local - local_min + stage.
+        let t = std::array::from_fn(|k| i.origin_mm[k] + a.local_min[k] - a.stage[k]);
+        check_translation(t, &format!("{instance_context} native occurrence"))?;
         occurrences
             .entry(&i.prototype)
             .or_default()
             .push(json!({"key":i.key,"translation_mm":t}));
         groups.entry(&i.group).or_default().push(&i.key);
         for (idx, rect) in a.voids.iter().enumerate() {
-            let placed = rect.moved(i.origin_mm)?;
+            let placed = rect.moved(i.origin_mm);
+            let solid = Solid::new(format!("{instance_context} protected void {idx}"), placed)?;
             world_voids.push(json!({"instance":i.key,"bounds_mm":placed}));
-            voids.push(Solid::new(format!("{}:void-{idx}", i.key), placed)?);
+            voids.push(solid);
         }
-        for (id, rect) in &a.parts {
-            let rect = rect.moved(i.origin_mm)?;
-            let solid = Solid::new(format!("{}:{id}", i.key), rect)?;
+        for (id, part, rect) in &a.parts {
+            let rect = rect.moved(i.origin_mm);
+            let solid = Solid::new(format!("{instance_context} part '{part}' ({id})"), rect)?;
             if let Some(other) = solids.iter().find(|b| solid.intersects(b)) {
                 return Err(bad(format!(
                     "positive volume overlap: {} with {}",
@@ -456,9 +508,13 @@ pub fn layout_schema() -> Value {
     let part = obj(
         json!({"key":key,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},"rect":rect,"repeats":arr(repeat,0,2),"material":key,"basis":{"enum":["reference_image_estimate","explicit_concept_assumption"]},"photo_region_note":{"type":"string","minLength":1,"maxLength":256}}),
     );
-    let proto = obj(
+    let mut proto = obj(
         json!({"key":key,"extent_mm":size,"parts":arr(part,1,256),"protected_voids":arr(rect,0,32)}),
     );
+    proto["properties"]["local_min_mm"] = json!({
+        "type":"array","items":int(-LIMIT,LIMIT),"minItems":3,"maxItems":3,
+        "description":"Optional lower corner in local coordinates, default [0,0,0]. Bounds are local_min_mm through local_min_mm + extent_mm. Instance origin_mm places the local zero in world."
+    });
     let placed = obj(json!({"key":key,"prototype":key,"group":key,"origin_mm":axis}));
     let material = obj(json!({"key":key,"rgb":arr(int(0,255),3,3)}));
     let source = obj(

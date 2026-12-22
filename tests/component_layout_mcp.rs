@@ -1,5 +1,6 @@
 //! Real MCP subprocess test; a generic conceptual layout, not an agent benchmark.
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -14,6 +15,39 @@ fn request() -> Value {
 fn call(id: u32, a: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"tomoai_prepare_component_layout","arguments":a}})
 }
+fn rpc(frames: Vec<Value>) -> Vec<String> {
+    let mut p = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = p.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        for f in frames {
+            writeln!(input, "{f}").unwrap();
+        }
+    });
+    let out = p.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn init() -> [Value; 3] {
+    [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"layout-gate","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    ]
+}
+
 #[test]
 fn actual_mcp_layout_with_protected_voids_and_separate_provenance() {
     let r = request();
@@ -29,35 +63,20 @@ fn actual_mcp_layout_with_protected_voids_and_separate_provenance() {
     wrong_units["units"] = json!("m");
     let mut blocked = r.clone();
     blocked["prototypes"][0]["protected_voids"][0]["origin_mm"][0] = json!(99);
-    let frames = [
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"layout-gate","version":"1"}}}),
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-        call(3, r),
-        call(4, collision),
-        call(5, injected),
-        call(6, photo),
-        call(7, wrong_units),
-        call(8, blocked),
-    ];
-    let mut p = Command::new(env!("CARGO_BIN_EXE_tomoai"))
-        .arg("mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    {
-        let mut input = p.stdin.take().unwrap();
-        for f in frames {
-            writeln!(input, "{f}").unwrap();
-        }
-    }
-    let out = p.wait_with_output().unwrap();
-    assert!(out.status.success());
-    let rows = String::from_utf8(out.stdout)
-        .unwrap()
-        .lines()
+    let frames = init()
+        .into_iter()
+        .chain([
+            call(3, r),
+            call(4, collision),
+            call(5, injected),
+            call(6, photo),
+            call(7, wrong_units),
+            call(8, blocked),
+        ])
+        .collect();
+    let raw = rpc(frames);
+    let rows = raw
+        .iter()
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .collect::<Vec<_>>();
     let get = |id: u64| rows.iter().find(|r| r["id"] == id).unwrap();
@@ -69,6 +88,16 @@ fn actual_mcp_layout_with_protected_voids_and_separate_provenance() {
     assert_eq!(entry["inputSchema"]["additionalProperties"], false);
     let planned = &get(3)["result"]["structuredContent"];
     assert_eq!(get(3)["result"]["isError"], false);
+    // Captured before the change from the previous actual MCP binary, sans LF.
+    let old = &raw[rows.iter().position(|r| r["id"] == 3).unwrap()];
+    assert_eq!(old.len(), 4398);
+    assert_eq!(
+        Sha256::digest(old.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+        "9ead29c584c74444f005e591b22f0839e8dd0896f617d923471e16d63a8a416e"
+    );
     assert_eq!(planned["world_components"].as_array().unwrap().len(), 6);
     assert_eq!(
         planned["document_manifest_template"]["bindings"]
@@ -91,4 +120,116 @@ fn actual_mcp_layout_with_protected_voids_and_separate_provenance() {
     );
     assert_eq!(get(7)["result"]["isError"], true);
     assert_eq!(get(8)["result"]["isError"], true);
+}
+
+#[test]
+fn actual_mcp_local_origin_preserves_world_bounds_and_native_occurrences() {
+    let legacy = request();
+    let mut shifted = legacy.clone();
+    let min = [-500, 200, -300];
+    let p = &mut shifted["prototypes"][0];
+    p["local_min_mm"] = json!(min);
+    let update = |origin: &mut Value, sign: i64| {
+        for (i, delta) in min.iter().enumerate() {
+            origin[i] = json!(origin[i].as_i64().unwrap() + sign * delta);
+        }
+    };
+    for part in p["parts"].as_array_mut().unwrap() {
+        update(&mut part["rect"]["origin_mm"], 1);
+    }
+    for void in p["protected_voids"].as_array_mut().unwrap() {
+        update(&mut void["origin_mm"], 1);
+    }
+    for i in shifted["instances"].as_array_mut().unwrap() {
+        update(&mut i["origin_mm"], -1);
+    }
+
+    let mut two = shifted.clone();
+    let mut extra = legacy["prototypes"][0].clone();
+    extra["key"] = json!("z-peer");
+    extra["extent_mm"] = json!([500, 500, 500]);
+    extra["local_min_mm"] = json!([-250, -125, 0]);
+    let mut part = extra["parts"][0].clone();
+    part["rect"] = rect([-250, -125, 0], [500, 500, 500]);
+    extra["parts"] = json!([part]);
+    extra["protected_voids"] = json!([]);
+    two["prototypes"].as_array_mut().unwrap().push(extra);
+    two["instances"].as_array_mut().unwrap().push(json!({
+        "key":"peer","prototype":"z-peer","group":"reading-deck","origin_mm":[4500,-500,0]
+    }));
+
+    let mut null = shifted.clone();
+    null["prototypes"][0]["local_min_mm"] = Value::Null;
+    let mut outside = shifted.clone();
+    outside["prototypes"][0]["parts"][1]["repeats"] = json!([{"axis":0,"count":2,"pitch_mm":1950}]);
+    let mut world_bad = shifted.clone();
+    world_bad["instances"][1]["origin_mm"][0] = json!(999999000);
+    let mut bad_domain = shifted.clone();
+    bad_domain["prototypes"][0]["local_min_mm"][0] = json!(999999999);
+    let mut void_before_min = shifted.clone();
+    void_before_min["prototypes"][0]["protected_voids"][0]["origin_mm"][1] = json!(199);
+
+    let frames = init()
+        .into_iter()
+        .chain([
+            call(3, legacy),
+            call(4, shifted),
+            call(5, two),
+            call(6, null),
+            call(7, outside),
+            call(8, world_bad),
+            call(9, bad_domain),
+            call(10, void_before_min),
+        ])
+        .collect();
+    let rows = rpc(frames)
+        .into_iter()
+        .map(|l| serde_json::from_str::<Value>(&l).unwrap())
+        .collect::<Vec<_>>();
+    let get = |id: u64| rows.iter().find(|r| r["id"] == id).unwrap();
+    let catalog = get(2)["result"]["tools"].as_array().unwrap();
+    let entry = catalog
+        .iter()
+        .find(|r| r["name"] == "tomoai_prepare_component_layout")
+        .unwrap();
+    let proto = &entry["inputSchema"]["properties"]["prototypes"]["items"];
+    assert_eq!(proto["properties"]["local_min_mm"]["type"], "array");
+    assert!(!proto["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("local_min_mm")));
+    let result = |id| &get(id)["result"]["structuredContent"];
+    for id in 3..=5 {
+        assert_eq!(get(id)["result"]["isError"], false, "{}", result(id));
+    }
+    assert_eq!(result(3), result(4)); // zero-origin equivalent, boundary contact retained.
+    let r = result(5);
+    let peer = r["world_components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["instance"] == "peer")
+        .unwrap();
+    assert_eq!(peer["bounds_mm"], rect([4250, -625, 0], [500, 500, 500]));
+    let body = r["assembly_plan"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == peer["definition_body"])
+        .unwrap();
+    assert_eq!(body["origin_mm"], json!([2000, 0, 0]));
+    assert_eq!(
+        r["document_manifest_template"]["prototypes"][1]["instances"][0]["translation_mm"],
+        json!([2250, -625, 0])
+    );
+    for (id, expected) in [
+        (6, "invalid component layout fields"),
+        (7, "prototype 'alcove' part 'left' repeat 1: axis x actual [1450, 1550] mm, expected within [-500, 1500]"),
+        (8, "instance 'east' prototype 'alcove' protected void 0: axis x actual [999998600, 1000000400] mm"),
+        (9, "prototype 'alcove' local domain: axis x actual [999999999, 1000001999] mm"),
+        (10, "prototype 'alcove' protected void 0: axis y actual [199, 1399] mm, expected within [200, 1400]"),
+    ] {
+        assert_eq!(get(id)["result"]["isError"], true);
+        assert!(result(id)["message"].as_str().unwrap().contains(expected), "{}", result(id));
+    }
 }

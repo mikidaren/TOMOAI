@@ -122,7 +122,11 @@ pub mod desktop_plan;
 
 pub mod component_layout;
 
+pub mod agent_cad_binding;
 pub mod agent_loop;
+pub mod agent_loopback;
+pub mod agent_numeric_binding;
+pub mod associated_wall;
 
 pub mod agent_provider;
 
