@@ -29,6 +29,8 @@ pub enum Phase {
     Search,
     Identity,
     OfficialIdentity,
+    IdentityMedia,
+    IdentitySummary,
     Links,
     Acquire,
     CommonsImages,
@@ -44,12 +46,14 @@ enum Action {
     Search,
     SourceLinks { page_id: u64 },
     VerifyRegistry { page_id: u64 },
+    IdentityMedia { page_id: u64 },
+    DescribeBuilding { page_id: u64 },
     Acquire { lead_id: u16 },
     CommonsImages,
     AcquireCommonsImage { page_id: u64 },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
 pub struct Session {
     base: Vec<u8>,
@@ -65,6 +69,8 @@ pub struct Session {
     search_report: Option<Value>,
     identity_report: Option<crate::reference_identity::IdentityReport>,
     registry_attempted: bool,
+    category_attempted: bool,
+    summary_attempted: bool,
     subject_scope: Option<crate::reference_subject_scope::SubjectScope>,
     links: BTreeMap<u16, Value>,
     commons_attempted: bool,
@@ -126,6 +132,8 @@ impl Session {
             search_report: None,
             identity_report: None,
             registry_attempted: false,
+            category_attempted: false,
+            summary_attempted: false,
             subject_scope: None,
             links: BTreeMap::new(),
             commons_attempted: false,
@@ -197,7 +205,10 @@ impl Session {
             .ok_or_else(|| bad("named public research action required"))?;
         let fields = match v["operation"].as_str() {
             Some("search") => &["operation"][..],
-            Some("source_links") | Some("verify_registry") => &["operation", "page_id"][..],
+            Some("source_links")
+            | Some("verify_registry")
+            | Some("identity_media")
+            | Some("describe_building") => &["operation", "page_id"][..],
             Some("acquire") => &["operation", "lead_id"][..],
             Some("commons_images") => &["operation"][..],
             Some("acquire_commons_image") => &["operation", "page_id"][..],
@@ -259,6 +270,86 @@ impl Session {
                 }
                 Ok(
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"search","receipt":r,"identity_report":self.identity_report,"execution_authorized":false,"metadata_untrusted":true}),
+                )
+            }
+            Action::DescribeBuilding { page_id } => {
+                use crate::reference_identity::IdentityKind;
+                if self.summary_attempted {
+                    return Err(bad("public page description already consumed"));
+                }
+                let r = self
+                    .identity_report
+                    .as_ref()
+                    .ok_or_else(|| bad("actual identity report first"))?;
+                let c = r
+                    .candidates
+                    .iter()
+                    .find(|c| c.page.page_id == page_id && c.kind == IdentityKind::Building)
+                    .cloned()
+                    .ok_or_else(|| bad("select actual compatible building page ID"))?;
+                let manifest = json!({"schema":"tomoai.identity-summary-disclosure/1","original_goal_sha256":self.original_sha,"page_id":page_id,"language":c.page.language,"qid":c.qid,"max_transport_calls":1,"max_response_bytes":262144,"character_limit":1200,"timeout_seconds":15});
+                let prep = json!({"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest)),"disclosure_manifest":manifest});
+                let _approval = self.grant(Phase::IdentitySummary, &prep)?;
+                ensure_time(deadline, 15)?;
+                self.summary_attempted = true;
+                let mut carrier =
+                    crate::reference_identity_transport::PinnedIdentityTransport::new(
+                        &self.curl,
+                        &self.curl_sha,
+                    )
+                    .map_err(|_| bad("identity summary carrier unavailable"))?;
+                let summary =
+                    crate::reference_identity_summary::resolve_identity_summary(&c, &mut carrier)?;
+                let description = serde_json::to_value(summary)
+                    .map_err(|_| bad("identity summary report encoding"))?;
+                Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"describe_building","state":description["state"],"identity_summary":description,"execution_authorized":false,"metadata_untrusted":true}),
+                )
+            }
+            Action::IdentityMedia { page_id } => {
+                use crate::reference_identity::IdentityKind;
+                if self.category_attempted || self.commons_acquire_attempted {
+                    return Err(bad(
+                        "identity media already consumed or image already acquired",
+                    ));
+                }
+                let report = self
+                    .identity_report
+                    .as_ref()
+                    .ok_or_else(|| bad("actual identity candidate report required"))?;
+                let c = report
+                    .candidates
+                    .iter()
+                    .find(|c| c.page.page_id == page_id && c.kind == IdentityKind::Building)
+                    .cloned()
+                    .ok_or_else(|| bad("select a compatible returned building page ID"))?;
+                let manifest = json!({"schema":"tomoai.identity-media-disclosure/1","original_goal_sha256":self.original_sha,"page_id":page_id,"qid":c.qid,"commons_sitelinks":c.sitelinks.iter().filter(|s|s.site==crate::reference_identity::IdentitySite::Commons).collect::<Vec<_>>(),"max_transport_calls":crate::reference_identity_media::MAX_MEDIA_METADATA_CALLS,"max_response_bytes":262144,"shared_timeout_seconds":crate::reference_identity_media::MEDIA_METADATA_TIMEOUT.as_secs()});
+                let prep = json!({"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest)),"disclosure_manifest":manifest});
+                let _approval = self.grant(Phase::IdentityMedia, &prep)?;
+                ensure_time(
+                    deadline,
+                    crate::reference_identity_media::MEDIA_METADATA_TIMEOUT.as_secs(),
+                )?;
+                self.category_attempted = true;
+                let mut carrier =
+                    crate::reference_identity_transport::PinnedIdentityTransport::new(
+                        &self.curl,
+                        &self.curl_sha,
+                    )
+                    .map_err(|_| bad("identity media carrier unavailable"))?;
+                let media =
+                    crate::reference_identity_media::resolve_identity_media(&c, &mut carrier)?;
+                self.commons_rows.clear();
+                for row in &media.candidates {
+                    if let Some(lead) = media.eligible_lead(row.page_id) {
+                        self.commons_rows.insert(row.page_id, lead.clone());
+                    }
+                }
+                let summary = serde_json::to_value(&media)
+                    .map_err(|_| bad("identity media report encoding"))?;
+                self.commons_sha = Some(crate::agent_loop::hash(&as_bytes(&summary)));
+                Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"identity_media","state":summary["state"],"identity_media_report":summary,"execution_authorized":false,"metadata_untrusted":true}),
                 )
             }
             Action::VerifyRegistry { page_id } => {
@@ -437,7 +528,23 @@ impl Session {
                     {
                         let id = (i + 1) as u16;
                         self.links.insert(id, item.clone());
-                        leads.push(json!({"lead_id":id,"host":item["host"],"candidate_only":true}));
+                        let url = item["url"].as_str().unwrap_or("");
+                        let path_hint = url
+                            .strip_prefix("https://")
+                            .and_then(|u| u.split_once('/').map(|(_, p)| p))
+                            .unwrap_or("")
+                            .split(['?', '#'])
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(100)
+                            .collect::<String>();
+                        // Built-in catalog hint only. Actual host authority still decides and verifies on acquire.
+                        let supported = CatalogPublicAuthority
+                            .bind_source(url, &format!("research-source-{id}"))
+                            .is_some();
+                        leads.push(json!({"lead_id":id,"host":item["host"],"path_hint":path_hint,"catalog_profile_hint":supported,"candidate_only":true}));
                     }
                 }
                 Ok(
@@ -458,6 +565,7 @@ impl Session {
                     && r["disclosure_sha256"] == approved
                     && r["verified_http_successes"] == 1
                 {
+                    self.commons_rows.clear();
                     self.commons_sha = r["response_sha256"].as_str().map(str::to_owned);
                     for v in r["leads"].as_array().into_iter().flatten() {
                         if let Some(id) = v["page_id"].as_u64() {

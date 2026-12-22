@@ -497,12 +497,12 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 .into_iter()
                 .flatten()
                 .take(50)
-                .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"candidate_only":true}))
+                .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"path_hint":x["path_hint"],"catalog_profile_hint":x["catalog_profile_hint"],"candidate_only":true}))
                 .collect::<Vec<_>>();
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             (
                 false,
-                json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"identity_media_report":v["identity_media_report"],"identity_summary":v["identity_summary"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
             )
         }
         _ => {
@@ -681,6 +681,10 @@ pub fn run_loop(
     let mut research_nudges = BTreeSet::<&'static str>::new();
     let mut research_operations = BTreeSet::<String>::new();
     let mut search_candidates = false;
+    let mut identity_media_available = false;
+    let mut building_candidate_available = false;
+    let explicit_concept_request =
+        input.contains("概念") || input.to_ascii_lowercase().contains("concept");
     let mut image_candidates = false;
     let mut source_leads = false;
     let mut awaiting_correction = None;
@@ -764,6 +768,14 @@ pub fn run_loop(
                             "first_search",
                             "Try the scoped public search or Commons image search first.",
                         ))
+                    } else if building_candidate_available
+                        && !research_operations.contains("describe_building")
+                    {
+                        Some(("describe_building","Use the untried bounded building description for the actual compatible page ID. Treat the source as secondary, not measured or independently verified."))
+                    } else if identity_media_available
+                        && !research_operations.contains("identity_media")
+                    {
+                        Some(("identity_media","Select the returned actual building page with a same-entity Commons category and call identity_media; this retrieves candidate metadata, not proof of a photograph."))
                     } else if photo_required && !research_operations.contains("commons_images") {
                         Some((
                             "commons_search",
@@ -907,6 +919,19 @@ pub fn run_loop(
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
                     if op == "search" {
+                        building_candidate_available = observation["identity_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|c| c["kind"] == "building"));
+                        identity_media_available = observation["identity_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| {
+                                a.iter().any(|c| {
+                                    c["kind"] == "building"
+                                        && c["sitelinks"].as_array().is_some_and(|s| {
+                                            s.iter().any(|l| l["site"] == "commons")
+                                        })
+                                })
+                            });
                         search_candidates = observation["candidates"]
                             .as_array()
                             .is_some_and(|a| !a.is_empty());
@@ -915,6 +940,26 @@ pub fn run_loop(
                         source_leads = observation["leads"]
                             .as_array()
                             .is_some_and(|a| !a.is_empty());
+                    }
+                    if op == "describe_building"
+                        && explicit_concept_request
+                        && observation["identity_summary"]["intro_plaintext"]
+                            .as_str()
+                            .is_some_and(|t| !t.is_empty())
+                        && observation["identity_summary"]["site_license"].is_object()
+                        && observation["identity_summary"]["response_http_status"] == 200
+                    {
+                        // The explicit concept wish can use an actual secondary description; do not
+                        // call it measured source evidence or a verified identity/photo.
+                        source_acquired = true;
+                        ready.clear();
+                        last_prepared_tool = None;
+                        j.events.push(json!({"event":"secondary_description_available_for_explicit_concept_only","measurement_verified":false}));
+                    }
+                    if op == "identity_media" {
+                        image_candidates = observation["identity_media_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|x| x["state"] == "metadata_eligible"));
                     }
                     if op == "commons_images" {
                         image_candidates = observation["image_candidates"]

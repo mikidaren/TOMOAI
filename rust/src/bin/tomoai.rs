@@ -54,6 +54,93 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review") {
+        let code = if args.len() == 1 {
+            raw_mode(
+                tomoai_core::construction_knowledge::MAX_LIBRARY_BYTES,
+                |raw| {
+                    let index =
+                        tomoai_core::construction_knowledge::KnowledgeIndex::ingest_jsonl(raw)?;
+                    Ok(
+                        json!({"schema":"tomoai.construction-knowledge-review/1","card_count":index.card_count(),"source_count":index.source_count(),"source_content_verified":false,"execution_authorized":false}),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"construction-knowledge-review accepts bounded original JSONL on stdin"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-query") {
+        use tomoai_core::construction_knowledge::{
+            KnowledgeIndex, KnowledgeSession, Lookup, MAX_LIBRARY_BYTES,
+        };
+        let code = if args.len() == 5 && args[1] == "--library" && args[3] == "--library-sha256" {
+            raw_mode(4096, |query| {
+                use sha2::{Digest, Sha256};
+                let hash = |b: &[u8]| {
+                    Sha256::digest(b)
+                        .iter()
+                        .map(|x| format!("{x:02x}"))
+                        .collect::<String>()
+                };
+                let path = std::path::Path::new(&args[2]);
+                let meta = std::fs::symlink_metadata(path).map_err(|_| {
+                    Fault::new(ErrorCode::InvalidIntent, "knowledge library unavailable")
+                })?;
+                if !path.is_absolute() || !meta.is_file() || meta.len() > MAX_LIBRARY_BYTES as u64 {
+                    return Err(Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "explicit bounded regular knowledge JSONL required",
+                    ));
+                }
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)
+                    .and_then(|f| {
+                        f.take((MAX_LIBRARY_BYTES + 1) as u64)
+                            .read_to_end(&mut bytes)
+                    })
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "knowledge library read"))?;
+                if bytes.len() > MAX_LIBRARY_BYTES || hash(&bytes) != args[4].to_str().unwrap_or("")
+                {
+                    return Err(Fault::new(ErrorCode::Stale, "knowledge byte pin mismatch"));
+                }
+                let index = KnowledgeIndex::ingest_jsonl(&bytes)?;
+                let run = hash(
+                    format!(
+                        "{}:{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_err(|_| Fault::new(ErrorCode::Unknown, "clock"))?
+                            .as_nanos()
+                    )
+                    .as_bytes(),
+                );
+                let mut scope = KnowledgeSession::new(&index, &run)?;
+                let report = scope.lookup(&Lookup::parse(query)?)?;
+                let mut details = Vec::new();
+                for hit in report["hits"].as_array().into_iter().flatten() {
+                    let h = hit["handle"]
+                        .as_str()
+                        .ok_or_else(|| Fault::new(ErrorCode::Unknown, "knowledge handle absent"))?;
+                    details.push(json!({"handle":h,"card":scope.resolve(h)?}));
+                }
+                Ok(
+                    json!({"lookup":report,"local_card_summaries":details,"provider_calls":0,"execution_authorized":false}),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"construction-knowledge-query --library ABS --library-sha256 SHA ; bounded JSON query stdin; local only"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-web-test") {
         use tomoai_core::agent_loopback::{serve, Config, Research};
         let valid = args.len() >= 12

@@ -1,4 +1,5 @@
 //! TOMOAI Rust core; TOMO3D remains the sole geometry authority.
+pub mod construction_knowledge;
 pub mod contracts;
 pub mod explicit_host_context;
 pub mod feedback;
@@ -75,6 +76,8 @@ pub mod local_roof_silhouette;
 pub mod public_source_acquisition;
 pub mod reference_camera;
 pub mod reference_identity;
+pub mod reference_identity_media;
+pub mod reference_identity_summary;
 pub mod reference_identity_transport;
 pub mod reference_numeric_ledger;
 pub mod reference_perception_host;
