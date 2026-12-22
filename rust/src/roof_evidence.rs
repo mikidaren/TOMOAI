@@ -90,7 +90,7 @@ fn source_valid(s: &Source) -> bool {
 /// Decompose a connected finite cell set into disjoint horizontal-run
 /// rectangles, merging only identical runs on adjacent rows. The union
 /// equals the supplied selected cells, not their rectangular hull.
-fn rectangles(cells: &[usize], w: usize) -> Vec<[usize; 4]> {
+pub(crate) fn rectangles(cells: &[usize], w: usize) -> Vec<[usize; 4]> {
     let mut rows: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for &i in cells {
         rows.entry(i / w).or_default().push(i % w);
