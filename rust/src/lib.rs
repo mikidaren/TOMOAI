@@ -25,6 +25,7 @@ pub mod cad_height_reply;
 pub mod cad_reference;
 pub mod cad_reference_batch;
 pub mod cad_reference_request;
+pub mod cad_source_audit;
 pub mod cad_user_review;
 pub mod concept_export_plan;
 pub mod delivery_request;

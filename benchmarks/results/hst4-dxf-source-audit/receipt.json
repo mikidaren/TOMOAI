@@ -1,0 +1,14 @@
+{
+  "source_sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+  "source_audit_sha256": "7a5a5c6528a66ef078140b47f242bac2c1de571a786ba8edcae526e0a22d28ce",
+  "old_exact_report_sha256": "94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239",
+  "source_bytes": 86949,
+  "ezdxf_version": "1.4.5",
+  "audit_errors": 0,
+  "audit_fixes": 0,
+  "root_attributed_insert_count": 15,
+  "reachable_annotations": 21,
+  "old_omitted": 67,
+  "old_curves": 442,
+  "exact_scope": "source evidence only; no strict full import or geometry promotion"
+}
