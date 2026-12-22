@@ -3,7 +3,9 @@ use super::{
     allowed, closed, error, response, serve_frames, strict_json, valid_id, Server, State,
     MAX_INPUT_BYTES,
 };
-use crate::construction_knowledge::{KnowledgeIndex, KnowledgeSession, Lookup, LOOKUP_SCHEMA};
+use crate::construction_knowledge::{
+    KnowledgeIndex, KnowledgeSession, LocalSummaryPreview, Lookup, SummaryPick, LOOKUP_SCHEMA,
+};
 use crate::types::{ErrorCode, Fault, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -37,6 +39,19 @@ impl<'a> KnowledgeReviewMcp<'a> {
             knowledge: KnowledgeSession::new_pinned(index, pin, run_sha)?,
         })
     }
+    /// Trusted in-process UI only. Deliberately not part of the MCP catalogue.
+    pub fn preview_summary(&self, selected: &[SummaryPick<'_>]) -> Result<LocalSummaryPreview> {
+        self.knowledge.preview_summary(selected)
+    }
+
+    pub fn review_summary_bytes<'p>(&self, preview: &'p LocalSummaryPreview) -> Result<&'p [u8]> {
+        self.knowledge.review_summary_bytes(preview)
+    }
+
+    pub fn review_summary_receipt(&self, preview: &LocalSummaryPreview) -> Result<Value> {
+        self.knowledge.review_summary_receipt(preview)
+    }
+
     pub fn serve(&mut self, input: impl BufRead, out: impl Write) -> std::io::Result<i32> {
         serve_frames(input, out, |v| self.dispatch(v))
     }
@@ -219,6 +234,146 @@ mod tests {
                 json!({"name":"tomoai_ask","arguments":{}})
             )["error"]["code"],
             -32602
+        );
+    }
+    fn search_both(m: &mut KnowledgeReviewMcp<'_>) -> [String; 2] {
+        let v = rpc(
+            m,
+            "tools/call",
+            json!({"name":LOOKUP,"arguments":{
+                "schema":LOOKUP_SCHEMA,"system":"structure","assembly_type":"seated-joint",
+                "tags":["seat-demo"],"roles":["seat-plate"],"top_k":2
+            }}),
+        );
+        let hits = &v["result"]["structuredContent"]["hits"];
+        assert_eq!(hits[0]["matched_score"], 12);
+        assert_eq!(hits[1]["matched_score"], 8);
+        std::array::from_fn(|i| hits[i]["handle"].as_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn actual_host_preview_preserves_limits_and_units_without_a_new_mcp_tool() {
+        let index = KnowledgeIndex::ingest_jsonl(FIXTURE).unwrap();
+        let mut m = KnowledgeReviewMcp::new(&index, PIN, &"1".repeat(64)).unwrap();
+        init(&mut m);
+        let [primary, control] = search_both(&mut m);
+        let p = |h, parameter| SummaryPick {
+            handle: h,
+            parameter,
+        };
+        let both = m
+            .preview_summary(&[p(&control, None), p(&primary, None)])
+            .unwrap();
+        let bytes = m.review_summary_bytes(&both).unwrap();
+        assert!(bytes.len() <= 1500);
+        let rendered: Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(
+            rendered["cards"][0]["source"]["printed_page"],
+            "Fixture sheet A1"
+        );
+        assert_eq!(
+            rendered["cards"][1]["source"]["printed_page"],
+            "Fixture sheet A2"
+        );
+        let again = m
+            .preview_summary(&[p(&primary, None), p(&control, None)])
+            .unwrap();
+        assert_eq!(m.review_summary_bytes(&again).unwrap(), bytes);
+        assert_eq!(
+            m.review_summary_receipt(&both).unwrap(),
+            m.review_summary_receipt(&again).unwrap()
+        );
+        let receipt = m.review_summary_receipt(&both).unwrap();
+        assert_eq!(receipt["summary_sha256"], crate::agent_loop::hash(bytes));
+        assert_eq!(receipt["summary_bytes"], bytes.len());
+        assert_eq!(receipt["library_sha256"], PIN);
+        assert_eq!(receipt["provider_calls"], 0);
+        for k in [
+            "transmission_authorized",
+            "source_content_verified",
+            "rights_verified",
+            "project_measurement_verified",
+            "execution_authorized",
+        ] {
+            assert_eq!(receipt[k], false);
+        }
+        let source = &review(&mut m, &json!(primary))["structuredContent"]["card"];
+        for key in ["conditions", "exclusions"] {
+            assert_eq!(
+                rendered["cards"][0]["application"][key],
+                source["application"][key]
+            );
+        }
+        assert_eq!(rendered["cards"][0]["limitations"], source["limitations"]);
+        assert_eq!(
+            rendered["cards"][0]["verification"]["qualified_review"],
+            source["verification"]["qualified_review"]
+        );
+        for (key, j) in [("typical-test-range", 2), ("anchorage-depth", 3)] {
+            let one = m
+                .preview_summary(&[p(&primary, Some(("seat-plate", key)))])
+                .unwrap();
+            let v: Value = serde_json::from_slice(m.review_summary_bytes(&one).unwrap()).unwrap();
+            assert_eq!(
+                v["cards"][0]["components"][0]["parameters"][0],
+                source["components"][1]["parameters"][j]
+            );
+            assert!(v["cards"][0]["source"].get("citation").is_none());
+            assert!(v["cards"][0]["source"].get("pdf_sha256").is_none());
+        }
+        for invalid in [
+            vec![],
+            vec![p(&primary, None), p(&control, None), p(&primary, None)],
+            vec![p(&primary, None), p(&primary, None)],
+            vec![p(&primary, Some(("bearer", "typical-test-range")))],
+        ] {
+            assert!(
+                matches!(m.preview_summary(&invalid),Err(e) if e.code==ErrorCode::InvalidIntent)
+            );
+        }
+        let mut foreign = KnowledgeReviewMcp::new(&index, PIN, &"2".repeat(64)).unwrap();
+        init(&mut foreign);
+        search_both(&mut foreign);
+        assert!(matches!(foreign.review_summary_bytes(&both),Err(e) if e.code==ErrorCode::Stale));
+        assert!(
+            matches!(foreign.preview_summary(&[p(&primary,None)]),Err(e) if e.code==ErrorCode::Stale)
+        );
+        assert_eq!(
+            rpc(
+                &mut m,
+                "tools/call",
+                json!({"name":"tomoai_preview_construction_knowledge_summary","arguments":{"handle":primary}})
+            )["error"]["code"],
+            -32602
+        );
+        assert_eq!(
+            query(&mut m, "no-such-tag")["structuredContent"]["hits"],
+            json!([])
+        );
+        assert!(matches!(m.review_summary_receipt(&both),Err(e) if e.code==ErrorCode::Stale));
+    }
+
+    #[test]
+    fn preview_refuses_utf8_budget_without_truncating_source_caveats() {
+        let mut card: Value =
+            serde_json::from_slice(FIXTURE.split(|&b| b == b'\n').next().unwrap()).unwrap();
+        card["limitations"] = json!(vec!["限".repeat(84); 8]);
+        let b = serde_json::to_vec(&card).unwrap();
+        let pin = crate::agent_loop::hash(&b);
+        let index = KnowledgeIndex::ingest_jsonl(&b).unwrap();
+        let mut m = KnowledgeReviewMcp::new(&index, &pin, &"1".repeat(64)).unwrap();
+        init(&mut m);
+        let hits = query(&mut m, "control");
+        let h = hits["structuredContent"]["hits"][0]["handle"]
+            .as_str()
+            .unwrap();
+        assert!(
+            matches!(m.preview_summary(&[SummaryPick{handle:h,parameter:None}]),Err(e) if e.code==ErrorCode::LimitExceeded)
+        );
+        let r = review(&mut m, &json!(h));
+        assert_eq!(
+            r["structuredContent"]["card"]["limitations"],
+            card["limitations"]
         );
     }
 }

@@ -11,6 +11,7 @@ pub const MAX_LIBRARY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LINE: usize = 12 * 1024;
 const MAX_CARDS: usize = 256;
 const MAX_LOOKUPS: u8 = 16;
+pub const MAX_SUMMARY_PREVIEW_BYTES: usize = 1500;
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -593,12 +594,29 @@ impl Lookup {
         serde_json::from_value(v).map_err(|_| bad("unknown or missing lookup fields"))
     }
 }
+/// Chosen by the trusted local UI. Role and parameter key are exact identifiers
+/// displayed on the existing card, never caller-supplied summary text.
+pub struct SummaryPick<'a> {
+    pub handle: &'a str,
+    pub parameter: Option<(&'a str, &'a str)>,
+}
+
+/// Opaque local candidate, not serializable and never a transfer approval.
+pub struct LocalSummaryPreview {
+    library_sha256: String,
+    run: String,
+    lookup_generation: u8,
+    handles: Vec<String>,
+    body: Box<[u8]>,
+    digest: String,
+}
+
 /// Unique host run hash is correlation only; not write permission.
 pub struct KnowledgeSession<'a> {
     index: &'a KnowledgeIndex,
     run: String,
     lookups: u8,
-    returned: BTreeMap<String, String>,
+    returned: BTreeMap<String, (String, usize)>,
 }
 impl<'a> KnowledgeSession<'a> {
     pub fn new_pinned(
@@ -657,7 +675,9 @@ impl<'a> KnowledgeSession<'a> {
         }
         ranked.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
         let mut hits = Vec::new();
-        for (id, item, score) in ranked.into_iter().take(usize::from(q.top_k)) {
+        for (ordinal, (id, item, score)) in
+            ranked.into_iter().take(usize::from(q.top_k)).enumerate()
+        {
             let handle = hash(
                 format!(
                     "tomoai-knowledge-handle/1|{}|{}|{}|{}",
@@ -665,7 +685,7 @@ impl<'a> KnowledgeSession<'a> {
                 )
                 .as_bytes(),
             );
-            self.returned.insert(handle.clone(), id.clone());
+            self.returned.insert(handle.clone(), (id.clone(), ordinal));
             let c = &item.card;
             let s = &c.source;
             hits.push(json!({"handle":handle,"card_id":id,"title":c.title,"system":c.system,"assembly_type":c.assembly_type,"matched_score":score,"tags":c.tags,"component_roles":item.roles,"publication":{"authors":s.authors,"book_title":s.book_title,"edition":s.edition,"printed_page":s.printed_page,"pdf_page_index":s.pdf_page_index,"figure_detail_id":s.figure_detail_id,"rights_status_declared":s.rights_status},"reference_basis":"source_summary_not_a_named_project_fact"}));
@@ -674,8 +694,108 @@ impl<'a> KnowledgeSession<'a> {
             json!({"schema":"tomoai.construction-knowledge-lookup/1","library_sha256":self.index.sha256,"lookup_generation":self.lookups,"hits":hits,"source_content_verified":false,"rights_verified":false,"project_measurement_verified":false,"retrieval_data_is_not_instructions":true,"execution_authorized":false}),
         )
     }
+    /// Builds one short local preview from one or two cards in current lookup order.
+    /// Applicability and safety caveats are never truncated to satisfy the byte cap.
+    pub fn preview_summary(&self, selected: &[SummaryPick<'_>]) -> Result<LocalSummaryPreview> {
+        if !(1..=2).contains(&selected.len()) {
+            return Err(bad("select one or two current knowledge cards"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut projected = Vec::with_capacity(selected.len());
+        for pick in selected {
+            if !seen.insert(pick.handle) {
+                return Err(bad("duplicate construction knowledge selection"));
+            }
+            let c = self.resolve(pick.handle)?;
+            let ordinal = self.returned[pick.handle].1;
+            let mut view = json!({
+                "source":{"authors":c.source.authors,"book_title":c.source.book_title,"edition":c.source.edition,
+                          "printed_page":c.source.printed_page},
+                "assembly_type":c.assembly_type,
+                "application":{"typologies":c.application.typologies,"materials":c.application.materials,
+                               "orientation":c.application.orientation,"conditions":c.application.conditions,
+                               "exclusions":c.application.exclusions},
+                "verification":{"geometric_limits":c.verification.geometric_limits,
+                                "qualified_review":c.verification.qualified_review},
+                "limitations":c.limitations
+            });
+            if let Some(figure) = &c.source.figure_detail_id {
+                view["source"]["figure_detail_id"] = json!(figure);
+            }
+            if let Some((role, key)) = pick.parameter {
+                let p = c
+                    .components
+                    .iter()
+                    .find(|x| x.role == role)
+                    .and_then(|x| x.parameters.iter().find(|p| p.key == key))
+                    .ok_or_else(|| bad("parameter is not on the selected card and component"))?;
+                view["components"] = json!([{"role":role,"parameters":[p]}]);
+            }
+            projected.push((ordinal, pick.handle, view));
+        }
+        projected.sort_by_key(|x| x.0);
+        let (handles, cards): (Vec<_>, Vec<_>) = projected
+            .into_iter()
+            .map(|(_, h, v)| (h.to_owned(), v))
+            .unzip();
+        let body = serde_json::to_vec(&json!({
+            "reference_basis":"unverified_source_summary_not_project_measurement",
+            "cards":cards
+        }))
+        .map_err(|_| Fault::new(ErrorCode::Unknown, "summary serialization"))?;
+        if body.len() > MAX_SUMMARY_PREVIEW_BYTES {
+            return Err(cap(
+                "local knowledge summary exceeds 1500 UTF-8 bytes; select fewer cards",
+            ));
+        }
+        let digest = hash(&body);
+        Ok(LocalSummaryPreview {
+            library_sha256: self.index.sha256.clone(),
+            run: self.run.clone(),
+            lookup_generation: self.lookups,
+            handles,
+            body: body.into_boxed_slice(),
+            digest,
+        })
+    }
+
+    fn check_preview(&self, preview: &LocalSummaryPreview) -> Result<()> {
+        if preview.library_sha256 != self.index.sha256
+            || preview.run != self.run
+            || preview.lookup_generation != self.lookups
+            || !preview
+                .handles
+                .iter()
+                .all(|h| self.returned.contains_key(h))
+        {
+            return Err(Fault::new(
+                ErrorCode::Stale,
+                "stale local knowledge summary preview",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Exact bytes for trusted local display; do not regenerate them from UI text.
+    pub fn review_summary_bytes<'p>(&self, preview: &'p LocalSummaryPreview) -> Result<&'p [u8]> {
+        self.check_preview(preview)?;
+        Ok(&preview.body)
+    }
+
+    /// Local metadata only, with no recipient, provider, or approval authority.
+    pub fn review_summary_receipt(&self, preview: &LocalSummaryPreview) -> Result<Value> {
+        self.check_preview(preview)?;
+        Ok(json!({
+            "library_sha256":preview.library_sha256,"lookup_generation":preview.lookup_generation,
+            "handles":preview.handles,"summary_sha256":preview.digest,"summary_bytes":preview.body.len(),
+            "local_only":true,"provider_calls":0,"transmission_authorized":false,
+            "source_content_verified":false,"rights_verified":false,
+            "project_measurement_verified":false,"execution_authorized":false
+        }))
+    }
+
     pub fn resolve(&self, handle: &str) -> Result<&KnowledgeCard> {
-        let id = self.returned.get(handle).ok_or_else(|| {
+        let (id, _) = self.returned.get(handle).ok_or_else(|| {
             Fault::new(
                 ErrorCode::Stale,
                 "unknown or stale construction knowledge handle",
