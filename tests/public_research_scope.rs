@@ -170,3 +170,78 @@ fn actual_public_search_through_bound_mcp() {
         true
     );
 }
+
+#[test]
+#[ignore = "actual approved Commons HTTPS image retrieval; run explicitly"]
+fn actual_commons_metadata_then_licensed_image_bytes_through_bound_mcp() {
+    use sha2::{Digest, Sha256};
+    let curl = PathBuf::from(std::env::var("TOMOAI_TEST_PUBLIC_CURL").expect("curl path"));
+    let pin = Sha256::digest(std::fs::read(&curl).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-commons-gate-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let ses = Session::bind(
+        PROMPT,
+        curl,
+        pin,
+        root.clone(),
+        Box::new(tomoai_core::public_research_mcp::CatalogPublicAuthority),
+    )
+    .unwrap();
+    let mut s = LocalAgentMcp::with_public_research(ses);
+    boot(&mut s);
+    exchange(&mut s, call(2, "tomoai_ask", json!({"input":PROMPT}))).unwrap();
+    let r = exchange(&mut s, call(3, TOOL, json!({"operation":"commons_images"}))).unwrap();
+    let receipt = &r["result"]["structuredContent"]["receipt"];
+    println!(
+        "actual metadata state={} rows={}",
+        receipt["state"], receipt["leads"]
+    );
+    assert_eq!(receipt["verified_http_successes"], 1);
+    assert_eq!(receipt["state"], "image_candidates");
+    let lead = receipt["leads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["acquisition_eligible"] == true)
+        .expect("no image result within license and raster budgets");
+    let id = lead["page_id"].as_u64().unwrap();
+    let a = exchange(
+        &mut s,
+        call(
+            4,
+            TOOL,
+            json!({"operation":"acquire_commons_image","page_id":id}),
+        ),
+    )
+    .unwrap();
+    println!("actual image acquisition {}", a);
+    let img = &a["result"]["structuredContent"]["local_image"];
+    assert_eq!(img["state"], "downloaded_and_decode_checked");
+    assert_eq!(img["building_identity_verified"], false);
+    assert_eq!(img["physical_photo_verified"], false);
+    assert_eq!(img["raw_bytes_exposed"], false);
+    assert!(root.join(format!("commons-{id}/source.bin")).is_file());
+    assert_eq!(
+        exchange(
+            &mut s,
+            call(
+                5,
+                TOOL,
+                json!({"operation":"acquire_commons_image","page_id":id})
+            )
+        )
+        .unwrap()["result"]["isError"],
+        true
+    );
+    println!("local licensed evidence retained: {}", root.display());
+}

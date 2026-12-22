@@ -474,6 +474,13 @@ impl LocalAgentMcp {
             research: Some(session),
         })
     }
+    pub(crate) fn admitted_public_image(&self) -> crate::types::Result<Option<(Vec<u8>, Value)>> {
+        if let Some(s) = &self.0.research {
+            s.admitted_image()
+        } else {
+            Ok(None)
+        }
+    }
     pub fn exchange(
         &mut self,
         frame: &[u8],

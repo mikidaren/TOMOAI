@@ -609,3 +609,12 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 在下一增量中，同次 Journal selected receipt 绑定 prompt/args/plan SHA，重放的是本地纯编译校验而非重新调用模型，执行权一次消费，原生固定pin、新目录no clobber。实际同次 MCP模拟provider→隔离native测试2/2：构件组实际原生实例/材质/保护空区，以及2层实际墙体+独立editable Blueprint文件；不是模型实推理、不是已写现有项目、不是live association。新增 product agent-build 明确请求公开文本权限和新隔离草稿权限，缺真实provider仍无模型调用。
 - 新可选public research MCP网关绑定原提示，只有宿主配置scope后暴露。仅search/选择本轮真实page ID/选择本轮真实lead ID，严格新目录、既有固定来源catalog、版权未知保留本地。实际悉尼歌剧院HTTP200，3424B，响应SHA e69f671720970b51553a3f45ae075577efe1852fac4c0e99c7813190d3b25bd9，5个来源线索（不等于来源验证或测绘）；重复搜索拒绝。检查到 unit variant 额外字段曾在授权门处拒绝而非严格参数处拒绝，已明确字段集合，最新 scope负控1/1通过；真实链接选择再验中。当前P1全套门禁尚未确认，不合并无完整CI的恢复分支。
 - 仍缺：配置真实provider、让本地实取资料成为经证据绑定可传递的建模参数（不能只传hash冒充理解）、实际照片/图纸多模态、真正完整建筑盲测与桌面。禁止为指定案例写答案。
+
+
+## 2026-12-23 00:56 真实 OpenCode Provider 与 Commons 图片路径（待整体验收）
+
+- #60 exact-head 51110932829 Linux/Windows success，已squash main2599f290ad2940be1366a1f9ae5d99dbf6f56。用户授权 OpenCode API 测试、免费模型明确拒绝自动切换、付费 DeepSeek 并发最多3；无需将密钥写入任何仓库。当前 key 只在受保护本地配置/运行环境，禁止日志回显；不修改账户隐私策略。
+- 官方 OpenCode 2.6.7 CLI 真实模型目录返回可选免费与Go名单。首次免费 DeepSeek provider.free-limit HTTP429（retry-after 4344000ms）；Go Iceman免费 provider.invalid-request HTTP400 账户隐私策略（不变更）。明确授权的Go DeepSeek V4.1 Flash真实简单文字JSON smoke：输入229、输出19、推理33；CLI cost 0（不等于账单核实或免费）。受控#low variant另真实小探针成功 input220/output12/reasoning28。供应商HTTP request ID不由CLI事件提供，保留真实CLI session/message和原始事件哈希，不伪造。
+- 真实 Commons 元数据五项候选，实际 acquisition page5420726（Sydney Opera House，Diliff CC BY-SA 3.0，2544×1406，1,271,018B）成功HTTP/本地解码，原SHA 9b04c1c3da5f0a4948d59c583d0535a339799d234aa3f5e7125b4d0cc9dbf8cf、RGB SHA 6e173bf02f80641e3ee67054658deb052b668b505e792c0259816154513af249；文件身份/建筑年代仍未认证。两次相同采集被拒绝，不把元数据当测绘。真DeepSeek实际输入该CC图片，输出可见壳顶/重叠/玻璃/遮挡观察，input1258/output244/reasoning519，CLI cost0；这仅视觉理解，不是原生建筑。实际公开图片经同次host绑定后方可允许声明照片估计；不把照片权利或模型识别当测绘。
+- 真实产品模型测试：第一次概念Agent未知超时（未重放、0 native）；第二次实际 DeepSeek 在原用户式简短prompt后自己生成遮荫廊架部件参数，CLI input9831/output1064/reasoning15366，但返回单键call包装，被旧决策合同拒绝；第三次模型自己生成候车廊部件参数，input9893/output886/reasoning9463，返回扁平tool/arguments无type，再被旧合同拒绝（没有MCP执行/没有原生模型，绝不从日志人工补案）。Villa Savoye真实provider input10124/output12/reasoning356合法返回need_evidence，但未主动使用已提供公开研究工具，故不算自主建模；已强化通用工具描述和先检索后停规则。当前修复只允许等价严格决策对象（明确type/单键包装/完整键集），原始参数仍由模型产生，故不会为马赛写答案。新两条prompt-only试验进行中。每次运行有界付费/模型日志，官方CLI只做响应传输且全工具权限deny，TOMOAI自身MCP/Skill负责CAD执行。
+- 尚未完成：真实模型同次工具选择→真MCP→原生通过完整流水线，公开图片身份复核、多来源尺寸的事实绑定、实时编辑的桌面预览和确认，以及用户批准的最终例库。不要把旧人工模型或上述独立视觉/文字测试拼成当前全楼成果。

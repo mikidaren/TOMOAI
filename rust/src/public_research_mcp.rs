@@ -3,8 +3,8 @@
 use crate::{
     public_source_acquisition::{prepare_source_acquisition, run_source_acquisition},
     reference_public_discovery::{
-        prepare_public_discovery, prepare_public_source_links, run_public_discovery,
-        run_public_source_links,
+        prepare_commons_images, prepare_public_discovery, prepare_public_source_links,
+        run_commons_images, run_public_discovery, run_public_source_links,
     },
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
@@ -29,6 +29,8 @@ pub enum Phase {
     Search,
     Links,
     Acquire,
+    CommonsImages,
+    AcquireCommonsImage,
 }
 pub trait ResearchAuthority {
     fn permit(&mut self, phase: Phase, prepared: &Value) -> bool;
@@ -40,9 +42,11 @@ enum Action {
     Search,
     SourceLinks { page_id: u64 },
     Acquire { lead_id: u16 },
+    CommonsImages,
+    AcquireCommonsImage { page_id: u64 },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}},"required":["operation","lead_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
 pub struct Session {
     base: Vec<u8>,
@@ -57,6 +61,11 @@ pub struct Session {
     acquire_attempted: bool,
     search_report: Option<Value>,
     links: BTreeMap<u16, Value>,
+    commons_attempted: bool,
+    commons_acquire_attempted: bool,
+    commons_rows: BTreeMap<u64, Value>,
+    commons_sha: Option<String>,
+    admitted_image: Option<(Value, Value, PathBuf)>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).expect("Value serializes")
@@ -108,6 +117,11 @@ impl Session {
             acquire_attempted: false,
             search_report: None,
             links: BTreeMap::new(),
+            commons_attempted: false,
+            commons_acquire_attempted: false,
+            commons_rows: BTreeMap::new(),
+            commons_sha: None,
+            admitted_image: None,
         })
     }
     pub(crate) fn arm(&mut self, prompt: &str) -> Result<()> {
@@ -116,6 +130,23 @@ impl Session {
         }
         self.armed = true;
         Ok(())
+    }
+    /// Process-local admitted Commons original. The model cannot pass a path.
+    pub(crate) fn admitted_image(&self) -> Result<Option<(Vec<u8>, Value)>> {
+        let Some((lead, receipt, dir)) = &self.admitted_image else {
+            return Ok(None);
+        };
+        let mut check = crate::commons_image::recheck_image(lead, receipt, dir)?;
+        check["source_id"] = receipt["source_receipt"]["sourceId"].clone();
+        check["media_type"] = lead["mime"].clone();
+        let bytes = crate::public_source_acquisition::bounded_file(
+            &dir.join("source.bin"),
+            4 * 1024 * 1024,
+        )?;
+        if check["encoded_sha256"] != crate::agent_loop::hash(&bytes) {
+            return Err(bad("admitted photo bytes changed"));
+        }
+        Ok(Some((bytes, check)))
     }
     fn grant(&mut self, phase: Phase, prep: &Value) -> Result<String> {
         let sha = prep["disclosure_sha256"]
@@ -139,6 +170,8 @@ impl Session {
             Some("search") => &["operation"][..],
             Some("source_links") => &["operation", "page_id"][..],
             Some("acquire") => &["operation", "lead_id"][..],
+            Some("commons_images") => &["operation"][..],
+            Some("acquire_commons_image") => &["operation", "page_id"][..],
             _ => return Err(bad("unknown public research operation")),
         };
         if row.len() != fields.len() || !fields.iter().all(|k| row.contains_key(*k)) {
@@ -209,6 +242,64 @@ impl Session {
                 }
                 Ok(
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"source_links","receipt":r,"leads":leads,"execution_authorized":false,"metadata_untrusted":true}),
+                )
+            }
+            Action::CommonsImages => {
+                if self.commons_attempted {
+                    return Err(bad("Commons metadata search already consumed"));
+                }
+                let prep = prepare_commons_images(&self.base)?;
+                ensure_time(deadline, 15)?;
+                let approved = self.grant(Phase::CommonsImages, &prep)?;
+                ensure_time(deadline, 15)?;
+                self.commons_attempted = true;
+                let r = run_commons_images(&self.base, &self.curl, &self.curl_sha, &approved)?;
+                if r["state"] == "image_candidates"
+                    && r["disclosure_sha256"] == approved
+                    && r["verified_http_successes"] == 1
+                {
+                    self.commons_sha = r["response_sha256"].as_str().map(str::to_owned);
+                    for v in r["leads"].as_array().into_iter().flatten() {
+                        if let Some(id) = v["page_id"].as_u64() {
+                            self.commons_rows.insert(id, v.clone());
+                        }
+                    }
+                }
+                Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"commons_images","receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
+                )
+            }
+            Action::AcquireCommonsImage { page_id } => {
+                if self.commons_acquire_attempted {
+                    return Err(bad("Commons image acquisition already consumed"));
+                }
+                let lead = self
+                    .commons_rows
+                    .get(&page_id)
+                    .ok_or_else(|| bad("file not in actual current Commons results"))?
+                    .clone();
+                let req = crate::commons_image::request_for_verified_metadata(&lead)?;
+                let b = as_bytes(&req);
+                let mut prep = prepare_source_acquisition(&b)?;
+                if prep["disclosure_manifest"]["max_bytes"]
+                    .as_u64()
+                    .is_none_or(|n| n > 4 * 1024 * 1024)
+                {
+                    return Err(bad("image acquisition size limit"));
+                }
+                prep["actual_commons_metadata_sha256"] = json!(self.commons_sha);
+                prep["selected_file_metadata"] = lead.clone();
+                ensure_time(deadline, 60)?;
+                let approved = self.grant(Phase::AcquireCommonsImage, &prep)?;
+                ensure_time(deadline, 60)?;
+                self.commons_acquire_attempted = true;
+                let dest = self.root.join(format!("commons-{page_id}"));
+                let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
+                let mut checked = crate::commons_image::recheck_image(&lead, &r, &dest)?;
+                checked["source_id"] = r["source_receipt"]["sourceId"].clone();
+                self.admitted_image = Some((lead.clone(), r.clone(), dest));
+                Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
                 )
             }
             Action::Acquire { lead_id } => {

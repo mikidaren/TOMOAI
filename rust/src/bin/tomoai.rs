@@ -54,6 +54,98 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("agent-opencode-build") {
+        let c = if args.len() >= 15
+            && args[1] == "--opencode"
+            && args[3] == "--opencode-sha256"
+            && args[5] == "--provider-work"
+            && args[7] == "--native-cli"
+            && args[9] == "--native-sha256"
+            && args[11] == "--out"
+            && args[13] == "--allow-public-text"
+            && args[14] == "--allow-isolated-draft"
+        {
+            let mut index = 15;
+            let mut paid = false;
+            let mut prefer = false;
+            if args
+                .get(index)
+                .is_some_and(|a| a == "--allow-paid-deepseek")
+            {
+                paid = true;
+                index += 1;
+            }
+            if args
+                .get(index)
+                .is_some_and(|a| a == "--prefer-paid-deepseek")
+            {
+                prefer = true;
+                index += 1;
+            }
+            let research = if (args.len() == index + 7
+                || args.len() == index + 8 && args[index + 7] == "--allow-public-images")
+                && args[index] == "--research-root"
+                && args[index + 2] == "--curl"
+                && args[index + 4] == "--curl-sha256"
+                && args[index + 6] == "--allow-public-research"
+            {
+                Some(index)
+            } else {
+                None
+            };
+            if args.len() != index && research.is_none() {
+                emit(
+                    &json!({"ok":false,"message":"invalid OpenCode agent arguments"}),
+                    2,
+                )
+            } else {
+                raw_mode(8192, |b| {
+                    let prompt = std::str::from_utf8(b)
+                        .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "prompt UTF-8"))?;
+                    let native = std::path::Path::new(&args[8]);
+                    let out = std::path::Path::new(&args[12]);
+                    let pin = args[10].to_str().unwrap_or("");
+                    if !native.is_absolute()
+                        || !out.is_absolute()
+                        || out.exists()
+                        || pin.len() != 64
+                    {
+                        return Err(Fault::new(
+                            ErrorCode::InvalidIntent,
+                            "pinned native and fresh absolute output required",
+                        ));
+                    }
+                    let mut host = tomoai_core::opencode_provider::OpenCodeCarrier::new(
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[6]),
+                        std::env::var("TOMOAI_OPENCODE_API_KEY").ok(),
+                        true,
+                        paid,
+                        prefer,
+                    )?;
+                    if let Some(i) = research {
+                        host.enable_public_research(
+                            prompt,
+                            std::path::Path::new(&args[i + 3]),
+                            args[i + 5].to_str().unwrap_or(""),
+                            std::path::Path::new(&args[i + 1]),
+                        )?;
+                        if args.len() == i + 8 {
+                            host.enable_public_image_payload()?;
+                        }
+                    }
+                    Ok(host.run(prompt, Some((native, pin, out))))
+                })
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-opencode-build --opencode ABS --opencode-sha256 SHA --provider-work NEW --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft [--allow-paid-deepseek] [--prefer-paid-deepseek] [--research-root ABS --curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-plan") {
         let c = if (args.len() == 7 || args.len() == 8 && args[7] == "--allow-public-text")
             && args[1] == "--model"

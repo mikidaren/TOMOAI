@@ -654,3 +654,53 @@ mod tests {
         assert!(prepare_public_source_links(bad.to_string().as_bytes()).is_err());
     }
 }
+
+fn commons_prepare(bytes: &[u8]) -> Result<(Value, String)> {
+    let (bound, _, _) = prepare(bytes)?;
+    let m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    let d = sha(&serde_json::to_vec(&m).map_err(|_| bad("Commons manifest"))?);
+    Ok((m, d))
+}
+pub fn prepare_commons_images(bytes: &[u8]) -> Result<Value> {
+    let (m, d) = commons_prepare(bytes)?;
+    Ok(
+        json!({"schema":"tomoai.commons-image-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"requires_operator_disclosure_approval":true,"actual_network_calls":0}),
+    )
+}
+pub fn run_commons_images(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved: &str,
+) -> Result<Value> {
+    let (m, d) = commons_prepare(bytes)?;
+    if approved != d {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "exact Commons disclosure not approved",
+        ));
+    }
+    let args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    match pinned_public_get(
+        curl,
+        curl_sha,
+        "https://commons.wikimedia.org/w/api.php",
+        &args,
+    )? {
+        HttpAttempt::Failed(state, ms) => Ok(
+            json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"retry_allowed":false}),
+        ),
+        HttpAttempt::Success(body, ms) => {
+            let parsed = crate::commons_image::parse_leads(&body);
+            let state = match &parsed {
+                Ok((v, _)) if v.is_empty() => "no_candidates",
+                Ok(_) => "image_candidates",
+                Err(_) => "api_error_or_invalid_response_no_replay",
+            };
+            let (leads, more) = parsed.unwrap_or_default();
+            Ok(
+                json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":ms,"leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false}),
+            )
+        }
+    }
+}
