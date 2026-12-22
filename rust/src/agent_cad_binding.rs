@@ -11,6 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
@@ -111,7 +112,9 @@ struct Scratch<'a>(&'a Path);
 impl Drop for Scratch<'_> {
     fn drop(&mut self) {
         // No recursive deletion and no paths furnished by CAD content.
-        let _ = fs::remove_file(self.0.join("source.dxf"));
+        for leaf in ["source.dxf", "review.json", "cold.json"] {
+            let _ = fs::remove_file(self.0.join(leaf));
+        }
         let _ = fs::remove_dir(self.0);
     }
 }
@@ -129,11 +132,24 @@ fn create_scratch(path: &Path) -> Result<Scratch<'_>> {
 }
 
 fn native_inspect(cli: &Path, input: &Path, scratch: &Path) -> Result<Vec<u8>> {
+    native_stdout(
+        cli,
+        scratch,
+        &[
+            OsStr::new("kernel"),
+            OsStr::new("dxf-inspect-exact"),
+            input.as_os_str(),
+            OsStr::new("--units"),
+            OsStr::new("declared"),
+        ],
+        MAX_REPORT_BYTES,
+    )
+}
+
+fn native_stdout(cli: &Path, scratch: &Path, fixed_args: &[&OsStr], cap: usize) -> Result<Vec<u8>> {
     let deadline = Instant::now() + NATIVE_TIMEOUT;
     let mut child = Command::new(cli)
-        .args(["kernel", "dxf-inspect-exact"])
-        .arg(input)
-        .args(["--units", "declared"])
+        .args(fixed_args)
         .current_dir(scratch)
         .env_clear()
         .stdin(Stdio::null())
@@ -152,9 +168,7 @@ fn native_inspect(cli: &Path, input: &Path, scratch: &Path) -> Result<Vec<u8>> {
         .name("cad-inspect-stdout".into())
         .spawn(move || {
             let mut out = Vec::new();
-            let res = stdout
-                .take(MAX_REPORT_BYTES as u64 + 1)
-                .read_to_end(&mut out);
+            let res = stdout.take(cap as u64 + 1).read_to_end(&mut out);
             let _ = tx.send(res.map(|_| out));
         })
         .is_err()
@@ -168,7 +182,7 @@ fn native_inspect(cli: &Path, input: &Path, scratch: &Path) -> Result<Vec<u8>> {
     }
     let received = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     let out = match received {
-        Ok(Ok(out)) if out.len() <= MAX_REPORT_BYTES => out,
+        Ok(Ok(out)) if out.len() <= cap => out,
         failure => {
             let (code, message) = match &failure {
                 Ok(Ok(_)) => (
@@ -375,5 +389,224 @@ pub fn inspect_bound_dxf(
             three_dimensional_model: false,
             execution_authorized: false,
         },
+    })
+}
+
+const ATTRIBUTED_SOURCE_CAP: usize = 2 * 1024 * 1024;
+const ATTRIBUTED_WIRE_CAP: usize = 8 * 1024 * 1024;
+
+/// Only safe aggregate evidence leaves the host. This is never a commit grant.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCadReviewSummary {
+    pub schema: &'static str,
+    pub source_sha256: String,
+    pub native_cli_sha256: String,
+    pub inspection_sha256: String,
+    pub exact_report_sha256: String,
+    pub source_audit_sha256: String,
+    pub bundle_sha256: String,
+    pub context_sha256: String,
+    pub source_insunits: i64,
+    pub metres_per_source_unit: f64,
+    pub native_curves: usize,
+    pub native_arcs: usize,
+    pub omitted_source_records: usize,
+    pub omitted_session_segments: usize,
+    pub cold_revision: u64,
+    pub review_candidate_only: bool,
+    pub complete_drawing: bool,
+    pub strict_import_performed: bool,
+    pub vertical_dimensions_verified: bool,
+    pub three_dimensional_model: bool,
+    pub project_write_authorized: bool,
+    pub project_committed: bool,
+    pub independent_native_report_and_archive_match: bool,
+}
+
+fn write_snapshot(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| bad("cannot create private CAD review artifact"))?;
+    f.write_all(bytes)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| bad("cannot seal private CAD review artifact"))
+}
+
+fn bounded_artifact(path: &Path, cap: usize) -> Result<Vec<u8>> {
+    let m = fs::symlink_metadata(path).map_err(|_| bad("missing native CAD review artifact"))?;
+    if !m.is_file() || m.len() == 0 || m.len() > cap as u64 {
+        return Err(bad("native CAD review artifact type or size not certified"));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|_| bad("cannot open native CAD review artifact"))?
+        .take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| bad("cannot read native CAD review artifact"))?;
+    if bytes.len() as u64 != m.len() || bytes.len() > cap {
+        return Err(err(ErrorCode::Stale, "native CAD review artifact changed"));
+    }
+    Ok(bytes)
+}
+
+/// Trusted local host API; approval must result from a local user interaction,
+/// not a model-generated value or a persisted receipt. Paths never come from CAD
+/// data, prompts or MCP. Two producer calls and one separate cold context query.
+pub fn prepare_bound_dxf_review(
+    native_cli: &Path,
+    native_pin: &str,
+    source: &Path,
+    source_pin: &str,
+    fresh_scratch: &Path,
+    locally_approved: bool,
+) -> Result<AgentCadReviewSummary> {
+    if !locally_approved {
+        return Err(err(
+            ErrorCode::Unsupported,
+            "explicit local CAD review approval required",
+        ));
+    }
+    if !native_cli.is_absolute()
+        || !source.is_absolute()
+        || !fresh_scratch.is_absolute()
+        || !is_digest(native_pin)
+        || !is_digest(source_pin)
+        || !source
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("dxf"))
+    {
+        return Err(bad(
+            "absolute host-selected DXF, native binary, fresh scratch and SHA-256 pins required",
+        ));
+    }
+    let raw = bounded_artifact(source, ATTRIBUTED_SOURCE_CAP)?;
+    if hex_sha(&raw) != source_pin {
+        return Err(err(ErrorCode::Stale, "selected DXF SHA-256 pin mismatch"));
+    }
+    let cli = fs::canonicalize(native_cli).map_err(|_| bad("pinned native CLI not available"))?;
+    pin_cli(&cli, native_pin)?;
+    let _scratch = create_scratch(fresh_scratch)?;
+    let input = fresh_scratch.join("source.dxf");
+    let bundle_path = fresh_scratch.join("review.json");
+    let cold_path = fresh_scratch.join("cold.json");
+    write_snapshot(&input, &raw)?;
+    let pinned_call = |args: &[&OsStr]| -> Result<Vec<u8>> {
+        pin_cli(&cli, native_pin)?;
+        if bounded_artifact(&input, ATTRIBUTED_SOURCE_CAP)? != raw
+            || bounded_artifact(source, ATTRIBUTED_SOURCE_CAP)? != raw
+        {
+            return Err(err(
+                ErrorCode::Stale,
+                "DXF original or isolated snapshot changed",
+            ));
+        }
+        let out = native_stdout(&cli, fresh_scratch, args, ATTRIBUTED_WIRE_CAP)?;
+        pin_cli(&cli, native_pin)?;
+        if bounded_artifact(&input, ATTRIBUTED_SOURCE_CAP)? != raw
+            || bounded_artifact(source, ATTRIBUTED_SOURCE_CAP)? != raw
+        {
+            return Err(err(
+                ErrorCode::Stale,
+                "DXF original or isolated snapshot changed",
+            ));
+        }
+        Ok(out)
+    };
+    let inspection = pinned_call(&[
+        OsStr::new("kernel"),
+        OsStr::new("dxf-inspect-attributed-review"),
+        input.as_os_str(),
+        OsStr::new("--units"),
+        OsStr::new("declared"),
+    ])?;
+    let prepared = pinned_call(&[
+        OsStr::new("kernel"),
+        OsStr::new("dxf-prepare-attributed-review"),
+        input.as_os_str(),
+        OsStr::new("--units"),
+        OsStr::new("declared"),
+        OsStr::new("--out"),
+        bundle_path.as_os_str(),
+    ])?;
+    let bundle = bounded_artifact(&bundle_path, ATTRIBUTED_WIRE_CAP)?;
+    let v = crate::cad_reviewed_evidence::bind_attributed_review(
+        &raw,
+        source_pin,
+        &inspection,
+        &bundle,
+    )?;
+    let receipt = crate::request::strict_json_bounded(&prepared, ATTRIBUTED_WIRE_CAP)
+        .map_err(|_| bad("invalid native prepare receipt"))?;
+    let b = v.binding;
+    if receipt["schema"] != "tomo.dxf-attributed-review/1"
+        || receipt["ok"] != true
+        || receipt["complete_drawing"] != false
+        || receipt["project_committed"] != false
+        || receipt["review_candidate_only"] != true
+        || receipt["user_confirmation_required"] != true
+        || receipt["revision"] != 1
+        || receipt["admitted_segments"].as_u64() != Some(b.admitted.len() as u64)
+        || receipt["omitted_source_records"].as_u64() != Some(b.omitted_source_records as u64)
+        || receipt["omitted_session_segments"].as_u64() != Some(b.omitted_session_segments as u64)
+    {
+        return Err(bad(
+            "native prepare receipt disagrees with reviewed curve ledger",
+        ));
+    }
+    write_snapshot(&cold_path, v.checkpoint.as_bytes())?;
+    let context = pinned_call(&[
+        OsStr::new("kernel"),
+        OsStr::new("context"),
+        cold_path.as_os_str(),
+        OsStr::new("--expect-revision"),
+        OsStr::new("1"),
+    ])?;
+    if bounded_artifact(&cold_path, ATTRIBUTED_WIRE_CAP)? != v.checkpoint.as_bytes() {
+        return Err(err(ErrorCode::Stale, "isolated CAD checkpoint changed"));
+    }
+    let ctx = crate::request::strict_json_bounded(&context, ATTRIBUTED_WIRE_CAP)
+        .map_err(|_| bad("invalid native cold context"))?;
+    if ctx["schema"] != "tomo.host-context/1"
+        || ctx["scope"] != "explicit_kernel_query"
+        || ctx["revision"] != 1
+        || ctx["geometry_units"] != "m"
+        || ctx["authoring_authorized"] != false
+        || !ctx["document_incarnation"].is_null()
+        || ctx["active_kernel_entity_count"].as_u64() != Some(b.admitted.len() as u64)
+    {
+        return Err(bad(
+            "cold native CAD context disagrees with reviewed curve ledger",
+        ));
+    }
+    Ok(AgentCadReviewSummary {
+        schema: "tomoai.agent-cad-review/1",
+        source_sha256: b.source_sha256,
+        native_cli_sha256: native_pin.into(),
+        inspection_sha256: v.inspection_sha256,
+        exact_report_sha256: b.exact_report_sha256,
+        source_audit_sha256: b.source_audit_sha256,
+        bundle_sha256: b.bundle_sha256,
+        context_sha256: hex_sha(&context),
+        source_insunits: v
+            .source_insunits
+            .ok_or_else(|| bad("native CAD review lacks declared units"))?,
+        metres_per_source_unit: v.metres_per_source_unit,
+        native_curves: b.admitted.len(),
+        native_arcs: v.arc_count,
+        omitted_source_records: b.omitted_source_records,
+        omitted_session_segments: b.omitted_session_segments,
+        cold_revision: 1,
+        review_candidate_only: true,
+        complete_drawing: false,
+        strict_import_performed: false,
+        vertical_dimensions_verified: false,
+        three_dimensional_model: false,
+        project_write_authorized: false,
+        project_committed: false,
+        independent_native_report_and_archive_match: true,
     })
 }

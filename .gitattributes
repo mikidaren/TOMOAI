@@ -10,3 +10,5 @@ benchmarks/results/** -text
 
 # Pinned construction knowledge fixture: retain original JSONL bytes on every checkout.
 benchmarks/construction-knowledge/*.jsonl -text
+# Actual native review fixture triple is independently byte-addressed.
+tests/fixtures/attributed-review/** -text

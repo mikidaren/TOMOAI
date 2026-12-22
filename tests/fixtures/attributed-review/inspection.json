@@ -1,0 +1,357 @@
+{
+  "complete_drawing": false,
+  "diagnostic": {
+    "inspection_only": true,
+    "profile": "exact_curve_geometry",
+    "report": {
+      "complete": false,
+      "curves": [
+        {
+          "curve": {
+            "end": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "kind": "line",
+            "start": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            }
+          },
+          "domain": {
+            "max": 1.0,
+            "min": 0.0
+          },
+          "segment": 0,
+          "source_record": 1
+        },
+        {
+          "curve": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 2.0,
+                "y": 3.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "kind": "ellipse",
+            "radius_x": 1.0,
+            "radius_y": 0.5
+          },
+          "domain": {
+            "max": 1.5,
+            "min": 0.1
+          },
+          "segment": 0,
+          "source_record": 2
+        },
+        {
+          "curve": {
+            "end": {
+              "x": 7.0,
+              "y": 7.0,
+              "z": 0.0
+            },
+            "kind": "line",
+            "start": {
+              "x": 6.0,
+              "y": 7.0,
+              "z": 0.0
+            }
+          },
+          "domain": {
+            "max": 1.0,
+            "min": 0.0
+          },
+          "segment": 0,
+          "source_record": 7
+        },
+        {
+          "curve": {
+            "angles": {
+              "max": 1.5707963267948966,
+              "min": 0.0
+            },
+            "frame": {
+              "normal": {
+                "x": -0.0,
+                "y": -0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 6.0,
+                "y": 7.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              }
+            },
+            "kind": "arc",
+            "radius": 1.0
+          },
+          "domain": {
+            "max": 1.5707963267948966,
+            "min": 0.0
+          },
+          "segment": 0,
+          "source_record": 8
+        }
+      ],
+      "metres_per_source_unit": 0.001,
+      "resolved_units": "Millimeters",
+      "source_insunits": 4,
+      "source_records": [
+        {
+          "accepted_segments": 1,
+          "disposition": "accepted",
+          "handle": "40",
+          "kind": "LINE",
+          "layer": "0",
+          "line": 229,
+          "occurrence_path": [],
+          "ordinal": 1,
+          "reason": null
+        },
+        {
+          "accepted_segments": 1,
+          "disposition": "accepted",
+          "handle": "44",
+          "kind": "ELLIPSE",
+          "layer": "0",
+          "line": 253,
+          "occurrence_path": [],
+          "ordinal": 2,
+          "reason": null
+        },
+        {
+          "accepted_segments": 0,
+          "disposition": "omitted",
+          "handle": "45",
+          "kind": "TEXT",
+          "layer": "0",
+          "line": 283,
+          "occurrence_path": [],
+          "ordinal": 3,
+          "reason": "unsupported exact DXF curve: unsupported source entity in precise curve profile"
+        },
+        {
+          "accepted_segments": 0,
+          "disposition": "expanded",
+          "handle": "41",
+          "kind": "INSERT",
+          "layer": "0",
+          "line": 305,
+          "occurrence_path": [],
+          "ordinal": 4,
+          "reason": null
+        },
+        {
+          "accepted_segments": 0,
+          "disposition": "omitted",
+          "handle": "42",
+          "kind": "ATTRIB",
+          "layer": "0",
+          "line": 339,
+          "occurrence_path": [],
+          "ordinal": 5,
+          "reason": "unsupported exact DXF curve: unsupported source entity in precise curve profile"
+        },
+        {
+          "accepted_segments": 0,
+          "disposition": "omitted",
+          "handle": "43",
+          "kind": "SEQEND",
+          "layer": "0",
+          "line": 367,
+          "occurrence_path": [],
+          "ordinal": 6,
+          "reason": "unsupported exact DXF curve: unsupported source entity in precise curve profile"
+        },
+        {
+          "accepted_segments": 1,
+          "disposition": "accepted",
+          "handle": "32",
+          "kind": "LINE",
+          "layer": "0",
+          "line": 131,
+          "occurrence_path": [
+            4
+          ],
+          "ordinal": 7,
+          "reason": null
+        },
+        {
+          "accepted_segments": 1,
+          "disposition": "accepted",
+          "handle": "33",
+          "kind": "ARC",
+          "layer": "0",
+          "line": 155,
+          "occurrence_path": [
+            4
+          ],
+          "ordinal": 8,
+          "reason": null
+        },
+        {
+          "accepted_segments": 0,
+          "disposition": "omitted",
+          "handle": "34",
+          "kind": "ATTDEF",
+          "layer": "0",
+          "line": 181,
+          "occurrence_path": [
+            4
+          ],
+          "ordinal": 9,
+          "reason": "source ATTDEF retained as annotation evidence, not imported geometry"
+        }
+      ],
+      "unreferenced_blocks": [
+        "*MODEL_SPACE"
+      ]
+    }
+  },
+  "excluded_blocks": [
+    {
+      "block": "*MODEL_SPACE",
+      "reason": "unexpanded_block_definition",
+      "records": []
+    }
+  ],
+  "inspection_only": true,
+  "native_geometry_profile": "attributed_insert_cardinal_v1",
+  "project_committed": false,
+  "review_candidate_only": true,
+  "schema": "tomo.dxf-attributed-inspection/1",
+  "source_audit": {
+    "attributed_root_inserts": [
+      {
+        "attributes": [
+          {
+            "layer": "0",
+            "raw_owner": "20",
+            "raw_value": "K-7",
+            "source": {
+              "handle": "42",
+              "line": 339
+            },
+            "tag": "MARK"
+          }
+        ],
+        "block_name": "TEST_SYMBOL",
+        "layer": "0",
+        "raw_owner": "20",
+        "seqend": {
+          "handle": "43",
+          "line": 367
+        },
+        "source": {
+          "handle": "41",
+          "line": 305
+        }
+      }
+    ],
+    "coverage": "root_model_attributed_inserts_and_annotations_reached_by_exact_v1_traversal_only",
+    "exact_omitted": 4,
+    "exact_profile_complete": false,
+    "metres_per_source_unit": 0.001,
+    "other_model_seqend_count": 0,
+    "reachable_model_annotations": [
+      {
+        "annotation": {
+          "block_name": null,
+          "data": {
+            "display_text": "Plan note",
+            "kind": "text",
+            "multiline": false,
+            "raw_text": "Plan note",
+            "style": null
+          },
+          "fields": [
+            [
+              5,
+              "45"
+            ],
+            [
+              330,
+              "20"
+            ],
+            [
+              100,
+              "AcDbEntity"
+            ],
+            [
+              8,
+              "0"
+            ],
+            [
+              100,
+              "AcDbText"
+            ],
+            [
+              10,
+              "1000"
+            ],
+            [
+              20,
+              "1000"
+            ],
+            [
+              30,
+              "0"
+            ],
+            [
+              40,
+              "100"
+            ],
+            [
+              1,
+              "Plan note"
+            ]
+          ],
+          "handle": "45",
+          "layer": "0",
+          "layout": null,
+          "paper_space": false
+        },
+        "effective_layer": "0",
+        "exact_ordinal": 3,
+        "occurrence_path": [],
+        "source": {
+          "handle": "45",
+          "line": 283
+        }
+      }
+    ],
+    "resolved_units": "Millimeters",
+    "schema": "tomo.dxf.source-audit/1",
+    "source_bytes": 1681,
+    "source_insunits": 4
+  }
+}
