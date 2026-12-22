@@ -102,6 +102,14 @@ fn main() {
             tomoai_core::reference_provider::MAX_OBSERVATION_BYTES,
             tomoai_core::reference_provider::review_local_perception,
         ),
+        Some("audit-reference-frame-numeric-ledger") => raw_mode(
+            12 * 1024 * 1024,
+            tomoai_core::reference_numeric_ledger::audit_reference_frame,
+        ),
+        Some("review-reference-numeric-ledger") => raw_mode(
+            tomoai_core::reference_numeric_ledger::MAX_NUMERIC_LEDGER_BYTES,
+            tomoai_core::reference_numeric_ledger::review_numeric_ledger,
+        ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,
             tomoai_core::reference_provider::prepare_perception,
