@@ -992,16 +992,47 @@ pub fn prepare_acquired_ledger(bytes: &[u8], root: &Path) -> Result<Value> {
 #[cfg(test)]
 mod artifact_tests {
     use super::*;
+    static ROOT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    fn reserve_root() -> std::path::PathBuf {
+        use std::sync::atomic::Ordering;
+        // Windows clock resolution can return identical timestamps for parallel tests.
+        // The atomic suffix and create_dir collision retry reserve rather than assume uniqueness.
+        for _ in 0..64 {
+            let root = std::env::temp_dir().join(format!(
+                "tomoai-source-artifact-{}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                ROOT_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&root) {
+                Ok(()) => return root,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("reserve actual source artifact root: {e}"),
+            }
+        }
+        panic!("failed to reserve a fresh source artifact root")
+    }
+    #[test]
+    fn actual_parallel_artifact_roots_are_unique() {
+        let tasks: Vec<_> = (0..32).map(|_| std::thread::spawn(reserve_root)).collect();
+        let roots: Vec<_> = tasks.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(
+            roots
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            32
+        );
+        for root in roots {
+            assert!(root.is_dir());
+            fs::remove_dir(root).unwrap();
+        }
+    }
     fn setup() -> (std::path::PathBuf, Value) {
-        let root = std::env::temp_dir().join(format!(
-            "tomoai-source-artifact-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&root).unwrap();
+        let root = reserve_root();
         let dir = root.join("source-a");
         fs::create_dir(&dir).unwrap();
         let raw = b"<p>Building 12 m long and 8 m wide.</p>";
