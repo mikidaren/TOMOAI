@@ -972,3 +972,33 @@ pub fn run_grid_concept_repair(
     report["source_grid_concept_repair"] = audit;
     Ok(report)
 }
+
+pub fn run_reference_depth_concept(
+    bytes: &[u8],
+    root: &Path,
+    target: &Path,
+    public_photo_dir: &Path,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let repair = crate::reference_depth_concept::prepare_reference_depth_concept(
+        bytes,
+        root,
+        target,
+        public_photo_dir,
+    )?;
+    let effective = repair["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("depth concept session missing"))?;
+    let mut report =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = repair.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(&output.join("depth-concept-audit.json"), &audit)?;
+    report["depth_concept"] = audit;
+    Ok(report)
+}

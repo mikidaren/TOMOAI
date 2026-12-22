@@ -53,6 +53,15 @@ struct Facade {
     glass_inset_mm: i64,
     glass_thickness_mm: i64,
     horizontal_concept_mapping: Option<HorizontalMapping>,
+    visual_detail_concept: Option<VisualDepthDetail>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct VisualDepthDetail {
+    policy: String,
+    parapet_height_mm: i64,
+    parapet_depth_mm: i64,
+    web_mm: i64,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -472,6 +481,16 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
                         || g.mapped_active_end_mm <= 0
                         || g.mapped_active_end_mm >= f.width_mm
                 })
+                || f.visual_detail_concept.as_ref().is_some_and(|g| {
+                    !matches!(f.orientation, Orientation::NegativeY)
+                        || f.horizontal_concept_mapping.is_none()
+                        || g.policy != "tallest_observed_band_concept_only"
+                        || !(10..=1000).contains(&g.parapet_depth_mm)
+                        || g.parapet_depth_mm >= f.wall_depth_mm
+                        || !(10..=150).contains(&g.web_mm)
+                        || g.parapet_height_mm <= g.web_mm * 2
+                        || g.parapet_height_mm > 2500
+                })
         })
     {
         return Err(bad("facade bounds, calibration or source policy invalid"));
@@ -649,6 +668,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
     }
     let count = rect.len() + regions.len() + color_regions.len();
     let mut assembly = None;
+    let mut detail_rows = Vec::new();
     if let Some(f) = f.filter(|_| !regions.is_empty() && count <= 1024) {
         let mut families = Vec::new();
         for (i, &b) in rect.iter().enumerate() {
@@ -684,6 +704,79 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
             }
             families.push(family);
         }
+        if let Some(g) = &f.visual_detail_concept {
+            // The previously admitted pixel regions determine the selected
+            // band. Never claim historical rail dimensions or every window.
+            let tallest = regions
+                .iter()
+                .filter(|o| !o.repeated_inferred)
+                .map(|o| o.rect[3] - o.rect[1])
+                .max()
+                .ok_or_else(|| bad("no observed facade detail region"))?;
+            let mut candidates = std::collections::BTreeMap::<(usize, usize), Vec<usize>>::new();
+            for (i, o) in regions.iter().enumerate() {
+                if !o.repeated_inferred && o.rect[3] - o.rect[1] == tallest {
+                    candidates
+                        .entry((o.rect[1], o.rect[3]))
+                        .or_default()
+                        .push(i);
+                }
+            }
+            let chosen = candidates
+                .into_iter()
+                .max_by_key(|(bounds, c)| (c.len(), std::cmp::Reverse(*bounds)))
+                .map(|(_, c)| c)
+                .filter(|c| c.len() >= 3)
+                .ok_or_else(|| bad("at least three observed tall-band regions required"))?;
+            if count + 3 * chosen.len() > 1024 {
+                return Err(bad("detail family exceeds facade component budget"));
+            }
+            for i in chosen {
+                let key = format!("fa-pane-{i:04}");
+                let pane = families
+                    .iter()
+                    .find(|v| v["key"] == key)
+                    .ok_or_else(|| bad("detail pane missing"))?;
+                let origin: [i64; 3] = serde_json::from_value(pane["origin_mm"].clone())
+                    .map_err(|_| bad("detail pane origin"))?;
+                let size: [i64; 3] = serde_json::from_value(pane["shape"]["size_mm"].clone())
+                    .map_err(|_| bad("detail pane extent"))?;
+                let [px, _, pz] = origin;
+                let [pw, _, ph] = size;
+                if pw < 3 * g.web_mm || ph <= 2 * g.parapet_height_mm {
+                    return Err(bad(
+                        "tall detail region cannot fit explicit concept parapet",
+                    ));
+                }
+                let left = (pw - g.web_mm) / 2;
+                let right = pw - left - g.web_mm;
+                let mid_height = g.parapet_height_mm - 2 * g.web_mm;
+                let [_, y, _] = f.origin_mm;
+                let add = |id: String, o: [i64; 3], s: [i64; 3]| {
+                    json!({"key":id,"role":"balcony_rail","origin_mm":o,
+                    "shape":{"kind":"box","size_mm":s},"repeats":[],"claims":["image-observation","facade-concept"],"appearance_hint":"concrete"})
+                };
+                families.push(add(
+                    format!("fa-detail-bottom-{i:04}"),
+                    [px, y, pz],
+                    [pw, g.parapet_depth_mm, g.web_mm],
+                ));
+                families.push(add(
+                    format!("fa-detail-top-{i:04}"),
+                    [px, y, pz + g.parapet_height_mm - g.web_mm],
+                    [pw, g.parapet_depth_mm, g.web_mm],
+                ));
+                families.push(add(
+                    format!("fa-detail-post-{i:04}"),
+                    [px + left, y, pz + g.web_mm],
+                    [g.web_mm, g.parapet_depth_mm, mid_height],
+                ));
+                detail_rows.push(json!({"pane_family":key,"region_index":i,"parapet_depth_mm":g.parapet_depth_mm,
+                    "parapet_height_mm":g.parapet_height_mm,"web_mm":g.web_mm,"left_slot_width_mm":left,"right_slot_width_mm":right,
+                    "lower_slot_z_mm":pz+g.web_mm,"upper_slot_z_mm":pz+g.parapet_height_mm-g.web_mm,
+                    "appearance_and_dimensions_are_explicit_concept":true}));
+            }
+        }
         for (i, o) in color_regions.iter().enumerate() {
             let d = (f.glass_inset_mm - f.wall_depth_mm).min(125);
             families.push(proposal_box(
@@ -708,6 +801,9 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
  "calibration":r.calibration,"dark_luma_max":r.dark_luma_max,"local_contrast_min":r.local_contrast_min,"periodic_grid_summary":grid_summary,"include_repeated_hypotheses":r.include_repeated_hypotheses,"omitted_repeated_regions":omitted_repeated_regions,"candidate_region_count":regions.len(),"observed_region_count":regions.iter().filter(|x|!x.repeated_inferred).count(),"rejected_region_count":refused,"candidate_opening_pixels":holes,"opaque_rectangles":rect.len(),"opaque_pixels":opaque.len(),"regions":regions,"color_regions":color_regions,
  "assembly":assembly,"assembly_state":if pixel_only{"evidence_only_pixel_scope"}else if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
  "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true});
+    if !detail_rows.is_empty() {
+        report["concept_detail_rows"] = json!(detail_rows);
+    }
     if let Some(g) = f.and_then(|f| f.horizontal_concept_mapping.as_ref()) {
         report["horizontal_concept_mapping"] = json!(g);
     }
@@ -750,8 +846,8 @@ pub fn facade_schema() -> Value {
         &[],
     );
     let facade = closed(
-        json!({"orientation":{"enum":["negative_y","positive_x"]},"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-100000000,"maximum":100000000}},"width_mm":positive,"height_mm":positive,"wall_depth_mm":positive,"glass_inset_mm":positive, "glass_thickness_mm":positive,"horizontal_concept_mapping":closed(json!({"basis":{"const":"source_compatible_grid_concept_not_survey"},"active_end_px":{"type":"integer","minimum":1,"maximum":1023},"mapped_active_end_mm":positive}),&[])}),
-        &["horizontal_concept_mapping"],
+        json!({"orientation":{"enum":["negative_y","positive_x"]},"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-100000000,"maximum":100000000}},"width_mm":positive,"height_mm":positive,"wall_depth_mm":positive,"glass_inset_mm":positive, "glass_thickness_mm":positive,"horizontal_concept_mapping":closed(json!({"basis":{"const":"source_compatible_grid_concept_not_survey"},"active_end_px":{"type":"integer","minimum":1,"maximum":1023}, "mapped_active_end_mm":positive}),&[]),"visual_detail_concept":closed(json!({"policy":{"const":"tallest_observed_band_concept_only"},"parapet_height_mm":positive,"parapet_depth_mm":positive,"web_mm":positive}),&[])}),
+        &["horizontal_concept_mapping", "visual_detail_concept"],
     );
     closed(
         json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"}}),

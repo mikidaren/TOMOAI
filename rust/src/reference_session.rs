@@ -451,11 +451,48 @@ pub fn plan_reference_session(bytes: &[u8]) -> Result<Value> {
                         [ox as f64 / 1000., py + d, pz + h],
                     )
                 };
-                protected_voids.push(json!({"pane":format!("{key}-{id}"),"min_m":lo,"max_m":hi}));
+                if let Some(detail) = report["concept_detail_rows"].as_array().and_then(|rows| {
+                    rows.iter().find(|v| {
+                        v["pane_family"]
+                            .as_str()
+                            .is_some_and(|k| id == format!("{k}-000-000"))
+                    })
+                }) {
+                    if key != "front" {
+                        return Err(bad("detail voids require front facade"));
+                    }
+                    let m = |k: &str| {
+                        detail[k]
+                            .as_i64()
+                            .map(|n| n as f64 / 1000.)
+                            .ok_or_else(|| bad("detail slot integer coordinates"))
+                    };
+                    let dep = m("parapet_depth_mm")?;
+                    let hp = m("parapet_height_mm")?;
+                    let web = m("web_mm")?;
+                    let left = m("left_slot_width_mm")?;
+                    let lower = m("lower_slot_z_mm")?;
+                    let upper = m("upper_slot_z_mm")?;
+                    let pane = format!("{key}-{id}");
+                    // The front parapet occupies an explicit small portion.
+                    // Verify the full clear recess behind it, both actual
+                    // open slots, and the opening above; no masking errors.
+                    protected_voids.push(json!({"pane":pane,"scope":"clear_deep_recess","min_m":[lo[0],lo[1]+dep,lo[2]],"max_m":hi}));
+                    protected_voids.push(json!({"pane":pane,"scope":"left_parapet_slot","min_m":[lo[0],lo[1],lower],"max_m":[lo[0]+left,lo[1]+dep,upper]}));
+                    protected_voids.push(json!({"pane":pane,"scope":"right_parapet_slot","min_m":[lo[0]+left+web,lo[1],lower],"max_m":[hi[0],lo[1]+dep,upper]}));
+                    protected_voids.push(json!({"pane":pane,"scope":"above_parapet","min_m":[lo[0],lo[1],lo[2]+hp],"max_m":[hi[0],lo[1]+dep,hi[2]]}));
+                } else {
+                    protected_voids
+                        .push(json!({"pane":format!("{key}-{id}"),"min_m":lo,"max_m":hi}));
+                }
             }
             face_plans.push((key, report["assembly"].clone()));
         }
-        reports.push(json!({"stage":key,"candidate_region_count":report["candidate_region_count"],"directly_supported_region_count":report["observed_region_count"],"omitted_repeated_regions":report["omitted_repeated_regions"],"assembly_state":report["assembly_state"],"image_sha256":report["source_image_sha256"],"periodic_grid":report["periodic_grid_summary"],"claim_ledger":report["assembly"]["claims"]}));
+        let mut stage = json!({"stage":key,"candidate_region_count":report["candidate_region_count"],"directly_supported_region_count":report["observed_region_count"],"omitted_repeated_regions":report["omitted_repeated_regions"],"assembly_state":report["assembly_state"],"image_sha256":report["source_image_sha256"],"periodic_grid":report["periodic_grid_summary"],"claim_ledger":report["assembly"]["claims"]});
+        if report["concept_detail_rows"].is_array() {
+            stage["concept_detail_rows"] = report["concept_detail_rows"].clone();
+        }
+        reports.push(stage);
     }
     // The right side may not occupy the front wall/recess zone. Require the
     // caller to declare actual visible return rather than shrink it silently.

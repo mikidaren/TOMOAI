@@ -1128,3 +1128,85 @@ fn concept_grid_mapping_repositions_geometry_not_observed_pixels() {
     let (code, _) = invoke("review-facade", q.to_string().as_bytes());
     assert_ne!(code, 0);
 }
+
+#[test]
+fn explicit_tall_band_detail_keeps_pixels_and_builds_three_open_slot_parts_per_observed_bay() {
+    use sha2::{Digest, Sha256};
+    let (w, h) = (120usize, 96usize);
+    let mut rgb = vec![180u8; w * h * 3];
+    for row in 0..4 {
+        for col in 0..6 {
+            let row_height = if row == 2 { 12 } else { 9 };
+            for y in 8 + 20 * row..8 + 20 * row + row_height {
+                for x in 4 + 16 * col..14 + 16 * col {
+                    rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].fill(25);
+                }
+            }
+        }
+    }
+    let hex = |b: &[u8]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+    let mut q = synthetic_facade();
+    q["width"] = json!(w);
+    q["height"] = json!(h);
+    q["rgb_hex"] = json!(hex(&rgb));
+    q["rgb_sha256"] = json!(hex(&Sha256::digest(&rgb)));
+    q["calibration"]["corners_px"] = json!([[0, 0], [119, 0], [119, 95], [0, 95]]);
+    q["calibration"]["rectified_width"] = json!(w);
+    q["calibration"]["rectified_height"] = json!(h);
+    q["periodic_grid"] = json!(true);
+    q["dark_luma_max"] = json!(75);
+    q["facade"]["width_mm"] = json!(24000);
+    q["facade"]["height_mm"] = json!(12000);
+    q["facade"]["wall_depth_mm"] = json!(800);
+    q["facade"]["glass_inset_mm"] = json!(1000);
+    q["facade"]["glass_thickness_mm"] = json!(50);
+    q["facade"]["horizontal_concept_mapping"] = json!({"basis":"source_compatible_grid_concept_not_survey","active_end_px":96,"mapped_active_end_mm":20000});
+    let (code, a) = invoke("review-facade", q.to_string().as_bytes());
+    assert_eq!(code, 0, "{a:?}");
+    q["facade"]["visual_detail_concept"] = json!({"policy":"tallest_observed_band_concept_only","parapet_height_mm":300,"parapet_depth_mm":100,"web_mm":40});
+    let (code, b) = invoke("review-facade", q.to_string().as_bytes());
+    assert_eq!(code, 0, "{b:?}");
+    assert_eq!(a[0]["regions"], b[0]["regions"]);
+    let d = b[0]["concept_detail_rows"].as_array().unwrap();
+    // The original periodic detector can discard weak/cropped detections.
+    // Detail synthesis must cover exactly the previously admitted tallest
+    // row, not fill the sixth unseen hypothetical region.
+    let mut rows = std::collections::BTreeMap::<(u64, u64), usize>::new();
+    for region in a[0]["regions"].as_array().unwrap() {
+        if region["repeated_inferred"] == true {
+            continue;
+        }
+        let t = region["rect"][1].as_u64().unwrap();
+        let b = region["rect"][3].as_u64().unwrap();
+        *rows.entry((t, b)).or_default() += 1;
+    }
+    let tallest = rows.keys().map(|(t, b)| b - t).max().unwrap();
+    let expected = rows
+        .iter()
+        .filter(|((t, b), _)| b - t == tallest)
+        .map(|(_, n)| *n)
+        .max()
+        .unwrap();
+    assert!((5..=6).contains(&expected));
+    assert_eq!(d.len(), expected);
+    assert_eq!(
+        b[0]["assembly"]["component_count"].as_u64().unwrap()
+            - a[0]["assembly"]["component_count"].as_u64().unwrap(),
+        3 * expected as u64
+    );
+    for r in d {
+        assert_eq!(
+            r["upper_slot_z_mm"].as_i64().unwrap() - r["lower_slot_z_mm"].as_i64().unwrap(),
+            220
+        );
+        assert_eq!(r["parapet_depth_mm"], 100);
+        assert!(
+            r["left_slot_width_mm"].as_i64().unwrap() > 0
+                && r["right_slot_width_mm"].as_i64().unwrap() > 0
+        );
+    }
+    assert_eq!(b[0]["execution_authorized"], false);
+    q["facade"]["visual_detail_concept"]["parapet_depth_mm"] = json!(800);
+    let (code, _) = invoke("review-facade", q.to_string().as_bytes());
+    assert_ne!(code, 0);
+}
