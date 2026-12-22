@@ -344,3 +344,57 @@ mod host {
         .is_err());
     }
 }
+
+#[test]
+fn local_recognition_requires_no_caller_reply_or_handmarked_corners() {
+    let mut rgb = vec![215u8; 200 * 160 * 3];
+    for x in 25usize..=167 {
+        let y0 = if x <= 110 {
+            70. - 48. * (x - 25) as f64 / 85.
+        } else {
+            22. + 22. * (x - 110) as f64 / 57.
+        };
+        for y in y0.ceil() as usize..124 {
+            let facade = if x <= 110 { 100 } else { 138 };
+            let window = (x % 17 >= 4 && x % 17 <= 10)
+                && (y % 18 >= 5 && y % 18 <= 10)
+                && y > y0 as usize + 6
+                && y < 115
+                && x.abs_diff(110) > 5;
+            rgb[(y * 200 + x) * 3..(y * 200 + x) * 3 + 3].fill(if window { 25 } else { facade });
+        }
+    }
+    let mut p = packet();
+    p["images"][0]["width"] = json!(200);
+    p["images"][0]["height"] = json!(160);
+    p["images"][0]["rgb_sha256"] = json!(sha(&rgb));
+    p["plane_slots"][0]["layout_mode"] = json!("direct");
+    let mut end = p["plane_slots"][0].clone();
+    end["id"] = json!("end");
+    end["orientation"] = json!("positive_x");
+    p["plane_slots"].as_array_mut().unwrap().push(end);
+    let hex = rgb.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let r = json!({"schema":"tomoai.local-reference-perception/1","packet_json":p.to_string(),"image_id":"a","rgb_hex":hex,"screen_left_plane_id":"front","screen_right_plane_id":"end"});
+    let v =
+        tomoai_core::reference_provider::review_local_perception(r.to_string().as_bytes()).unwrap();
+    assert_eq!(v["status"], "reviewed_candidates", "{v}");
+    assert_eq!(v["observation_origin"], "actual_local_pixel_algorithm");
+    assert_eq!(v["actual_model_calls"], 0);
+    assert_eq!(v["facade_evidence"].as_array().unwrap().len(), 2);
+    for v in v["observation_reports"].as_array().unwrap() {
+        assert_eq!(v["local_calibration_is_estimate"], true);
+        assert!(v["candidate_region_count"].as_u64().unwrap() > 0);
+    }
+    let mut bad = r.clone();
+    bad["screen_right_plane_id"] = json!("front");
+    assert!(
+        tomoai_core::reference_provider::review_local_perception(bad.to_string().as_bytes())
+            .is_err()
+    );
+    let mut bad = r;
+    bad["reply_json"] = json!("forged");
+    assert!(
+        tomoai_core::reference_provider::review_local_perception(bad.to_string().as_bytes())
+            .is_err()
+    );
+}

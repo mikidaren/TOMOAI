@@ -321,6 +321,9 @@ pub fn prepare_perception(bytes: &[u8]) -> Result<Value> {
     )
 }
 pub fn review_perception(bytes: &[u8]) -> Result<Value> {
+    review_with_basis(bytes, "provider_image_plane_estimate")
+}
+fn review_with_basis(bytes: &[u8], basis: &str) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_OBSERVATION_BYTES)
         .map_err(|_| bad("strict perception review required"))?;
     if !named(&v, &["local_rgb_assets"]) {
@@ -405,15 +408,75 @@ pub fn review_perception(bytes: &[u8]) -> Result<Value> {
         let ht = f["height_mm"].as_i64().unwrap();
         let rw = ((long * 300 / ht).clamp(32, 800)) as usize;
         let req = json!({"schema":"tomoai.facade-observation/1","source_image_sha256":img.image_sha256,"rgb_sha256":img.rgb_sha256,
-     "width":img.width,"height":img.height,"rgb_hex":rgb,"calibration":{"corners_px":o.corners_px,"rectified_width":rw,"rectified_height":300,"basis":"provider_image_plane_estimate"},"facade":f,
+     "width":img.width,"height":img.height,"rgb_hex":rgb,"calibration":{"corners_px":o.corners_px,"rectified_width":rw,"rectified_height":300,"basis":basis},"facade":f,
      "dark_luma_max":75,"min_region_pixels":12,"periodic_grid":plane.layout_mode == LayoutMode::Periodic,"include_repeated_hypotheses":false});
         let report = review_facade(req.to_string().as_bytes())?;
         reports.push(json!({"plane_id":plane.id,"image_id":img.id,"candidate_region_count":report["candidate_region_count"],"assembly_state":report["assembly_state"],
-     "provider_calibration_is_estimate":true,"decoded_rgb_identity_verified":report["decoded_rgb_bytes_verified"],"original_encoded_image_identity_verified":false,"encoded_to_rgb_binding_verified":false}));
+     "provider_calibration_is_estimate":basis=="provider_image_plane_estimate","local_calibration_is_estimate":basis=="local_image_plane_estimate","decoded_rgb_identity_verified":report["decoded_rgb_bytes_verified"],"original_encoded_image_identity_verified":false,"encoded_to_rgb_binding_verified":false}));
         facades.push(req);
     }
     Ok(
         json!({"schema":"tomoai.reference-perception-reviewed/1","packet_sha256":digest,"reply_sha256":hash(request.reply_json.as_bytes()),"status":match reply.status{ReplyStatus::Observations=>"reviewed_candidates",ReplyStatus::NeedsEvidence=>"needs_evidence",ReplyStatus::Unsupported=>"unsupported"},
   "facade_evidence":facades,"observation_reports":reports,"gaps":reply.gaps,"caller_supplied_reply_not_authenticated_as_live_model":true,"numeric_values_are_host_declared_not_verified_source_transcriptions":true,"actual_model_calls":0,"actual_network_calls":0,"execution_authorized":false,"requires_review_before_use":true,"facade_evidence_contains_local_rgb_do_not_forward":true,"review_scope_is_atomic":true}),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalReview {
+    schema: String,
+    packet_json: String,
+    image_id: String,
+    rgb_hex: String,
+    screen_left_plane_id: String,
+    screen_right_plane_id: String,
+}
+/// Image corner hypotheses come directly from the local algorithm, not a
+/// handwritten provider reply. World plane assignment/scale remains evidence.
+pub fn review_local_perception(bytes: &[u8]) -> Result<Value> {
+    let value = strict_json_bounded(bytes, MAX_OBSERVATION_BYTES)
+        .map_err(|_| bad("local perception review JSON"))?;
+    if !value.is_object() {
+        return Err(bad("named local review required"));
+    }
+    let r: LocalReview = serde_json::from_value(value).map_err(|_| bad("invalid local review"))?;
+    if r.schema != "tomoai.local-reference-perception/1"
+        || r.screen_left_plane_id == r.screen_right_plane_id
+    {
+        return Err(bad("distinct bound planes required"));
+    }
+    let (p, _, digest) = packet(r.packet_json.as_bytes())?;
+    let image = p
+        .images
+        .iter()
+        .find(|i| i.id == r.image_id)
+        .ok_or_else(|| bad("unknown local image"))?;
+    if p.plane_slots.len() != 2
+        || [&r.screen_left_plane_id, &r.screen_right_plane_id]
+            .iter()
+            .any(|id| {
+                !p.plane_slots
+                    .iter()
+                    .any(|s| s.id.as_str() == id.as_str() && s.image_ids.contains(&r.image_id))
+            })
+    {
+        return Err(bad("unknown image/plane mapping"));
+    }
+    let input = json!({"schema":"tomoai.local-facade-plane-image/1","width":image.width,"height":image.height,"rgb_sha256":image.rgb_sha256,"rgb_hex":r.rgb_hex});
+    let local = crate::local_facade_planes::estimate_planes(input.to_string().as_bytes())?;
+    if local["state"] != "candidate_only" {
+        return Ok(
+            json!({"schema":"tomoai.local-reference-perception-reviewed/1","status":"needs_evidence","local_plane_review":local,"actual_model_calls":0,"execution_authorized":false}),
+        );
+    }
+    let reply = json!({"schema":"tomoai.reference-perception-reply/1","packet_sha256":digest,"status":"observations","observations":[
+        {"image_id":r.image_id,"plane_id":r.screen_left_plane_id,"corners_px":local["planes"][0]["corners_px"]},
+        {"image_id":r.image_id,"plane_id":r.screen_right_plane_id,"corners_px":local["planes"][1]["corners_px"]}],"gaps":[]});
+    let review = json!({"schema":"tomoai.reference-perception-review/1","packet_json":r.packet_json,"reply_json":reply.to_string(),"local_rgb_assets":[{"image_id":r.image_id,"rgb_hex":r.rgb_hex}]});
+    let mut result =
+        review_with_basis(review.to_string().as_bytes(), "local_image_plane_estimate")?;
+    result["schema"] = json!("tomoai.local-reference-perception-reviewed/1");
+    result["local_plane_review"] = local;
+    result["observation_origin"] = json!("actual_local_pixel_algorithm");
+    Ok(result)
 }

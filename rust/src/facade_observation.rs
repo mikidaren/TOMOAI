@@ -399,7 +399,9 @@ pub fn review_facade(bytes: &[u8]) -> Result<Value> {
         || pixels > 300_000
         || !matches!(
             c.basis.as_str(),
-            "manual_image_plane_estimate" | "provider_image_plane_estimate"
+            "manual_image_plane_estimate"
+                | "provider_image_plane_estimate"
+                | "local_image_plane_estimate"
         )
         || !(20..=120).contains(&r.dark_luma_max)
         || r.local_contrast_min.is_some_and(|v| !(5..=40).contains(&v))
@@ -671,7 +673,7 @@ pub fn facade_schema() -> Value {
     let positive = json!({"type":"integer","minimum":1,"maximum":1000000});
     let corners = json!({"type":"array","minItems":4,"maxItems":4,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}});
     let calibration = closed(
-        json!({"corners_px":corners,"rectified_width":{"type":"integer","minimum":16,"maximum":1024},"rectified_height":{"type":"integer","minimum":16,"maximum":512},"basis":{"enum":["manual_image_plane_estimate","provider_image_plane_estimate"]}}),
+        json!({"corners_px":corners,"rectified_width":{"type":"integer","minimum":16,"maximum":1024},"rectified_height":{"type":"integer","minimum":16,"maximum":512},"basis":{"enum":["manual_image_plane_estimate","provider_image_plane_estimate","local_image_plane_estimate"]}}),
         &[],
     );
     let facade = closed(
