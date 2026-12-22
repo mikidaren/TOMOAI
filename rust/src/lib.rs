@@ -72,6 +72,7 @@ pub mod drawing_annotation;
 pub mod evidence_reference_concept;
 pub mod local_facade_planes;
 pub mod local_roof_silhouette;
+pub mod public_source_acquisition;
 pub mod reference_camera;
 pub mod reference_numeric_ledger;
 pub mod reference_perception_host;
@@ -80,3 +81,5 @@ pub mod reference_public_discovery;
 pub mod reference_roof_fit;
 pub mod reference_roof_variant;
 pub mod reference_source_variant;
+
+pub mod acquired_reference_concept;

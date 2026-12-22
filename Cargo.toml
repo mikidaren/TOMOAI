@@ -17,6 +17,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 regex = "1"
 sha2 = "0.11.3"
 quick-xml = "0.42.0"
+png = "=0.18.1"
 
 [features]
 # Opt-in isolated product-WASM test bridge; absent from production default.
