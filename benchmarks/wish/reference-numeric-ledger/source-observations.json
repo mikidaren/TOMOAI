@@ -1,0 +1,596 @@
+{
+  "schema": "tomoai.reference-numeric-ledger-public-witness/1",
+  "date": "2026-12-22",
+  "cases": [
+    {
+      "id": "marseille",
+      "sources": [
+        {
+          "id": "flc-paragraphs",
+          "publisher": "Fondation Le Corbusier",
+          "url": "https://www.fondationlecorbusier.fr/oeuvre-architecture/realisations-unite-dhabitation-marseille-france-1945-1952/",
+          "original_media_type": "text/html",
+          "original_bytes": 115523,
+          "original_sha256": "8b77e612114cc070bcc98982724be536588d2afd004ef19ec5bb5449717c0fb2",
+          "derived_text_sha256": "8f6ec9b35579e51e41d249abb2030aa8428c5bad4438ad4191dd269b1f311251",
+          "derived_text_bytes": 8382,
+          "rights": {
+            "kind": "citation_facts_only",
+            "basisUrl": "https://www.fondationlecorbusier.fr/droits-auteur/"
+          },
+          "derivation": "Concatenate normalized visible paragraph texts; no numeric filtering"
+        },
+        {
+          "id": "docomomo-text",
+          "publisher": "Docomomo France",
+          "url": "https://www.docomomo.fr/sites/default/files/2018-10/unite-habitation-marseille.pdf",
+          "original_media_type": "application/pdf",
+          "original_bytes": 29139,
+          "original_sha256": "5c12f57f4b03563f4b2dd6b468d3023de0b3c460cc2987018f47261b2a26b94f",
+          "derived_text_sha256": "70b277d8ec4b5f691ba8c00b34978d591c9ffaa872b282f891281ac30639c3ca",
+          "derived_text_bytes": 24280,
+          "rights": {
+            "kind": "unknown"
+          },
+          "derivation": "pdftotext -layout"
+        },
+        {
+          "id": "resident-text",
+          "publisher": "Association des habitants de l’UH",
+          "url": "https://citeradieuse-marseille.com/la-cite-radieuse/chiffres-mesure-taille/",
+          "original_media_type": "text/html",
+          "original_bytes": 168350,
+          "original_sha256": "3083bb6207b625fdbdd99359eee805c4f54ee23f5f0fe4452408efb679ae8ace",
+          "derived_text_sha256": "553bdf932030c6570a9c72260ac6560b5b31ee52c87f74cc7fe3484fbdc60bd2",
+          "derived_text_bytes": 2028,
+          "rights": {
+            "kind": "unknown"
+          },
+          "derivation": "HTMLParser visible headings and paragraphs"
+        },
+        {
+          "id": "wogenscky-text",
+          "publisher": "André Wogenscky, 1950 (institutional republication)",
+          "url": "https://riunet.upv.es/bitstreams/b09b7677-e98f-4836-94cf-b18ca8e7e28b/download",
+          "original_media_type": "application/pdf",
+          "original_bytes": 7547118,
+          "original_sha256": "79f1522526707d719e85c5d869427d85011c93e02f1081d285cc53b310db86c9",
+          "derived_text_sha256": "de387e186be4f3bf3e500a700a4e094e238ea07f6acbe1fc508197d4f87c6fe4",
+          "derived_text_bytes": 28896,
+          "rights": {
+            "kind": "unknown"
+          },
+          "derivation": "pdftotext -layout"
+        }
+      ],
+      "observations": [
+        {
+          "source_id": "docomomo-text",
+          "role": "width",
+          "normalized_value": 24000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            13201,
+            13203
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "height",
+          "normalized_value": 56000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            13220,
+            13222
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "column_count",
+          "normalized_value": 34,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            13605,
+            13607
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "portal_frame_count",
+          "normalized_value": 17,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            13633,
+            13635
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "portal_frame_pitch",
+          "normalized_value": 8380,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            13675,
+            13679
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "slab_level_count",
+          "normalized_value": 18,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            13781,
+            13783
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "docomomo-text",
+          "role": "height",
+          "normalized_value": 2260,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            15995,
+            15999
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "flc-paragraphs",
+          "role": "length",
+          "normalized_value": 135000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1765,
+            1768
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "flc-paragraphs",
+          "role": "width",
+          "normalized_value": 24000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1780,
+            1782
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "flc-paragraphs",
+          "role": "height",
+          "normalized_value": 56000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1795,
+            1797
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "width",
+          "normalized_value": 4000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1271,
+            1272
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "length",
+          "normalized_value": 21000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1303,
+            1305
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "level_count",
+          "normalized_value": 2,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            1383,
+            1384
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "column_count",
+          "normalized_value": 34,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            1394,
+            1396
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "length",
+          "normalized_value": 137180,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1507,
+            1513
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "height",
+          "normalized_value": 56000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1535,
+            1537
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "level_count",
+          "normalized_value": 18,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            1647,
+            1649
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "floor_count",
+          "normalized_value": 9,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            1672,
+            1673
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "length",
+          "normalized_value": 137180,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1831,
+            1837
+          ],
+          "entity_scope_hint": "scope_unresolved",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "width",
+          "normalized_value": 24410,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1854,
+            1859
+          ],
+          "entity_scope_hint": "scope_unresolved",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "height",
+          "normalized_value": 56000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1876,
+            1878
+          ],
+          "entity_scope_hint": "scope_unresolved",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "column_count",
+          "normalized_value": 34,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            1997,
+            1999
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "resident-text",
+          "role": "support_height",
+          "normalized_value": 8000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            2011,
+            2012
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "clear_height",
+          "normalized_value": 2260,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1090,
+            1094
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "glazing_width",
+          "normalized_value": 3660,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            2559,
+            2563
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "glazing_height",
+          "normalized_value": 4800,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            2581,
+            2585
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "length",
+          "normalized_value": 137000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            8168,
+            8171
+          ],
+          "entity_scope_hint": "building_envelope_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "building_depth",
+          "normalized_value": 24500,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            8190,
+            8195
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "slab_level_count",
+          "normalized_value": 18,
+          "normalized_unit": "count",
+          "number_byte_span": [
+            9264,
+            9266
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "roof_terrace_elevation",
+          "normalized_value": 56000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            9329,
+            9331
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "length",
+          "normalized_value": 300000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            13094,
+            13097
+          ],
+          "entity_scope_hint": "feature_lexical_context",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "glazing_width",
+          "normalized_value": 3660,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            17145,
+            17149
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        },
+        {
+          "source_id": "wogenscky-text",
+          "role": "glazing_height",
+          "normalized_value": 4800,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            17164,
+            17168
+          ],
+          "entity_scope_hint": "named_component_or_structural_lexical_role",
+          "approximate_alternate_unit": null
+        }
+      ],
+      "rejected_count": 0,
+      "unobserved_roles": [
+        "column_pitch",
+        "slab_thickness"
+      ],
+      "source_identity_and_scope_not_certified": true,
+      "geometry_generated": false
+    },
+    {
+      "id": "reading-room",
+      "sources": [
+        {
+          "id": "loc-text",
+          "publisher": "Nicolas Boring / Library of Congress",
+          "url": "https://blogs.loc.gov/law/2019/01/the-library-of-the-french-national-assembly-pic-of-the-week/",
+          "original_media_type": "text/html",
+          "original_bytes": 66066,
+          "original_sha256": "eb823df651a38c79184fe4879a524e0d7932591b058b587516d21183ec0fcce7",
+          "derived_text_sha256": "f9cfccdfce3d8d6d89223918bf3be247a044115aa87b3ec390f4e113de102813",
+          "derived_text_bytes": 3084,
+          "rights": {
+            "kind": "citation_facts_only",
+            "basisUrl": "https://blogs.loc.gov/about/"
+          },
+          "derivation": "Extract normalized visible paragraphs"
+        }
+      ],
+      "observations": [
+        {
+          "source_id": "loc-text",
+          "role": "length",
+          "normalized_value": 42000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1148,
+            1150
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": "138 feet"
+        },
+        {
+          "source_id": "loc-text",
+          "role": "width",
+          "normalized_value": 10000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1175,
+            1177
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": "33 feet"
+        },
+        {
+          "source_id": "loc-text",
+          "role": "height",
+          "normalized_value": 15000,
+          "normalized_unit": "mm",
+          "number_byte_span": [
+            1205,
+            1207
+          ],
+          "entity_scope_hint": "space_lexical_context",
+          "approximate_alternate_unit": "49 feet"
+        }
+      ],
+      "rejected_count": 0,
+      "unobserved_roles": [
+        "column_pitch",
+        "clear_height",
+        "slab_thickness",
+        "column_count",
+        "floor_count",
+        "level_count",
+        "portal_frame_count",
+        "portal_frame_pitch",
+        "support_height",
+        "roof_terrace_elevation",
+        "glazing_width",
+        "glazing_height",
+        "slab_level_count",
+        "building_depth"
+      ],
+      "source_identity_and_scope_not_certified": true,
+      "geometry_generated": false
+    },
+    {
+      "id": "barraca-area-negative",
+      "sources": [
+        {
+          "id": "barraca-text",
+          "publisher": "Òscar Selfa",
+          "url": "https://zenodo.org/records/14293897/files/BRC-OSP-XXX-ZZZ-PLA-ARQ-0200-tipologiaGen%C3%A8rica-A1-P2.pdf?download=1",
+          "original_media_type": "application/pdf",
+          "original_bytes": 157747,
+          "original_sha256": "da96e6c42fb7f25d50417db18ce3b7edb4937ad6532826fdd87615765785fb11",
+          "derived_text_sha256": "02c16d3c24f3694ac5534094c076a9a79b86f47ee1bda53de3b69c5f91993bfc",
+          "derived_text_bytes": 8694,
+          "rights": {
+            "kind": "declared_license",
+            "identifier": "CC-BY-4.0",
+            "basisUrl": "https://api.datacite.org/dois/10.5281/zenodo.14293897",
+            "attribution": "Òscar Selfa, DOI 10.5281/zenodo.14293897",
+            "scopeNote": "Derived text from published teaching drawing"
+          },
+          "derivation": "pdftotext -layout"
+        }
+      ],
+      "observations": [],
+      "rejected_count": 0,
+      "unobserved_roles": [
+        "length",
+        "width",
+        "height",
+        "column_pitch",
+        "clear_height",
+        "slab_thickness",
+        "column_count",
+        "floor_count",
+        "level_count",
+        "portal_frame_count",
+        "portal_frame_pitch",
+        "support_height",
+        "roof_terrace_elevation",
+        "glazing_width",
+        "glazing_height",
+        "slab_level_count",
+        "building_depth"
+      ],
+      "source_identity_and_scope_not_certified": true,
+      "geometry_generated": false
+    }
+  ]
+}
