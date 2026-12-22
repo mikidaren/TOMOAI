@@ -602,3 +602,10 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 新通用 MCP tool tomoai_prepare_component_layout，完整 named schema、原型/实例/Group/材质与保护空区，正体积交叠 fail-closed，来源摘要仅 declared_only；实际 MCP 冷进程1/1，另一非马赛阅读廊通用 fixture 的MCP方案经真实原生内核生成三实体，实际document assembly 1 Block定义、2实例、1组、2材质、3原始body档逐字节不改，checkpoint SHA 3864b0519285e41df9bc123289d3b4c702de0cc3db823e8d95622e73831b2d43，rev11；fixture不是模型自主建模也不是马赛。
 - Agent loop 真实 MCP 握手/list/skill/动态参数调用；provider 决策为严格 JSON，不能授予写权限或自签证据。模拟 provider（非实推理）动态产生有冲突的输入→真实MCP拒收→改参数→生成草案，不是人工预填 host slots。实际新进程3/3（还覆盖无配置/拒权、伪造finish、未知不重放），MCP layout1/1，已有CLI38/38，lib all-features229/229（4 ignored），无假称私库全部测试；CI将跑完整树。本地 agent-plan 在明确无TOMOAI_OPENAI_API_KEY时返回 provider_not_authorized、0 HTTP，当前环境没有接可用模型。已实现固定模型、固定OpenAI Chat JSON adapter、显式公开文本许可、curl pin、usage和请求摘要，真实HTTP仍未调用。外部 provider/公开资料搜索与隔离原生授权分别控制。
 - 下一阶段重点：受限公开检索/可信来源获取 + 同次 Agent 的隔离原生执行器（自动使用真实计划，不需人工写构件参数），配置真实provider后开展实际prompt-only P/K测试，桌面D独立验收。禁止把编排fixture当模型能力，未经用户确认不收录example。
+
+## 2026-12-23 00:32 同次 Agent 隔离原生与公开检索恢复分支（未验收合并）
+
+- #59 exact-head 51108771928 Ubuntu/Windows success，已经 squash main f1fbfc7a4e7764a97a4d114d2ef53325600b0032。TOMO3D #895 exact-head Windows CI 51106633671 success，squash main 6f1701f1f905dd51e0a04d6518196c3edd925446；目前只证明纯Rust native generic transaction，不冒称新WASM/桌面联动。
+- 在下一增量中，同次 Journal selected receipt 绑定 prompt/args/plan SHA，重放的是本地纯编译校验而非重新调用模型，执行权一次消费，原生固定pin、新目录no clobber。实际同次 MCP模拟provider→隔离native测试2/2：构件组实际原生实例/材质/保护空区，以及2层实际墙体+独立editable Blueprint文件；不是模型实推理、不是已写现有项目、不是live association。新增 product agent-build 明确请求公开文本权限和新隔离草稿权限，缺真实provider仍无模型调用。
+- 新可选public research MCP网关绑定原提示，只有宿主配置scope后暴露。仅search/选择本轮真实page ID/选择本轮真实lead ID，严格新目录、既有固定来源catalog、版权未知保留本地。实际悉尼歌剧院HTTP200，3424B，响应SHA e69f671720970b51553a3f45ae075577efe1852fac4c0e99c7813190d3b25bd9，5个来源线索（不等于来源验证或测绘）；重复搜索拒绝。检查到 unit variant 额外字段曾在授权门处拒绝而非严格参数处拒绝，已明确字段集合，最新 scope负控1/1通过；真实链接选择再验中。当前P1全套门禁尚未确认，不合并无完整CI的恢复分支。
+- 仍缺：配置真实provider、让本地实取资料成为经证据绑定可传递的建模参数（不能只传hash冒充理解）、实际照片/图纸多模态、真正完整建筑盲测与桌面。禁止为指定案例写答案。

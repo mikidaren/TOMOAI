@@ -110,9 +110,16 @@ enum State {
 #[derive(Default)]
 struct Server {
     state: State,
+    research: Option<crate::public_research_mcp::Session>,
 }
 impl Server {
     fn dispatch(&mut self, raw: Value) -> Option<Value> {
+        self.dispatch_at(
+            raw,
+            std::time::Instant::now() + std::time::Duration::from_secs(90),
+        )
+    }
+    fn dispatch_at(&mut self, raw: Value, deadline: std::time::Instant) -> Option<Value> {
         let id = if valid_id(&raw["id"]) {
             raw["id"].clone()
         } else {
@@ -136,7 +143,7 @@ impl Server {
             }
             return None;
         }
-        let result = match method {
+        let mut result = match method {
             "ping" => {
                 if p.is_none_or(|v| allowed(v, &[], &["_meta"])) {
                     response(id, json!({}))
@@ -203,6 +210,8 @@ impl Server {
                             || v["name"] == ROOF_GRID_TOOL
                             || v["name"] == FACADE_TOOL
                             || v["name"] == REFERENCE_SESSION_TOOL
+                            || (v["name"] == crate::public_research_mcp::TOOL
+                                && self.research.is_some())
                             || v["name"] == COMPONENT_LAYOUT_TOOL
                             || v["name"] == SKILL_TOOL
                             || v["name"] == PARAM_WALL_TOOL
@@ -210,6 +219,22 @@ impl Server {
                             || v["name"] == DESKTOP_PLAN_TOOL)
                         && v["arguments"].is_object()
                 }) {
+                    if v["name"] == crate::public_research_mcp::TOOL {
+                        let receipt = self
+                            .research
+                            .as_mut()
+                            .expect("offered host scope")
+                            .call(v["arguments"].to_string().as_bytes(), deadline);
+                        let body = match receipt {
+                            Ok(r) => {
+                                json!({"content":[{"type":"text","text":"Scoped public research tool returned data; check receipt."}],"structuredContent":r,"isError":false})
+                            }
+                            Err(e) => {
+                                json!({"content":[{"type":"text","text":"Scoped public research tool refused."}],"structuredContent":{"schema":"tomoai.public-research-error/1","code":e.code,"message":e.message},"isError":true})
+                            }
+                        };
+                        return Some(response(id, body));
+                    }
                     if v["name"] == COMPONENT_LAYOUT_TOOL {
                         let result = match crate::component_layout::prepare_component_layout(
                             v["arguments"].to_string().as_bytes(),
@@ -247,6 +272,18 @@ impl Server {
                         {
                             (Ok(String::new()), 2)
                         } else {
+                            if let Some(session) = self.research.as_mut() {
+                                if session
+                                    .arm(v["arguments"]["input"].as_str().unwrap())
+                                    .is_err()
+                                {
+                                    return Some(error(
+                                        id,
+                                        -32602,
+                                        "Public research scope needs the exact original prompt",
+                                    ));
+                                }
+                            }
                             (
                                 serde_json::to_string(&crate::ask::ask(
                                     v["arguments"]["input"].as_str().unwrap(),
@@ -364,6 +401,11 @@ impl Server {
             }
             _ => error(id, -32601, "Method not found"),
         };
+        if method == "tools/list" && self.research.is_some() {
+            if let Some(tools) = result["result"]["tools"].as_array_mut() {
+                tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
+            }
+        }
         Some(result)
     }
 }
@@ -426,6 +468,12 @@ pub fn serve(mut input: impl BufRead, mut out: impl Write) -> std::io::Result<i3
 #[derive(Default)]
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
+    pub fn with_public_research(session: crate::public_research_mcp::Session) -> Self {
+        Self(Server {
+            state: State::New,
+            research: Some(session),
+        })
+    }
     pub fn exchange(
         &mut self,
         frame: &[u8],
@@ -438,7 +486,7 @@ impl LocalAgentMcp {
         let value = crate::request::strict_json_bounded(frame, 64 * 1024)
             .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "invalid bounded MCP frame"))?;
         self.0
-            .dispatch(value)
+            .dispatch_at(value, deadline)
             .map(|r| {
                 serde_json::to_vec(&r)
                     .map_err(|_| Fault::new(ErrorCode::Unknown, "MCP response encoding"))

@@ -38,6 +38,7 @@ pub enum PrepareTool {
     ArchitecturalAssembly,
     ComponentLayout,
     ParametricWallBlueprint,
+    PublicResearch,
 }
 impl PrepareTool {
     pub const ALL: [Self; 4] = [
@@ -46,12 +47,20 @@ impl PrepareTool {
         Self::ComponentLayout,
         Self::ParametricWallBlueprint,
     ];
+    pub const WITH_PUBLIC_RESEARCH: [Self; 5] = [
+        Self::ReferencePlan,
+        Self::ArchitecturalAssembly,
+        Self::ComponentLayout,
+        Self::ParametricWallBlueprint,
+        Self::PublicResearch,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::ReferencePlan => "tomoai_plan_reference_session",
             Self::ArchitecturalAssembly => "tomoai_prepare_architectural_assembly",
             Self::ComponentLayout => "tomoai_prepare_component_layout",
             Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
+            Self::PublicResearch => crate::public_research_mcp::TOOL,
         }
     }
     fn validate(self, a: &Value, original: &str) -> Result<()> {
@@ -97,6 +106,12 @@ pub struct Journal {
     pub events: Vec<Value>,
     #[serde(skip)]
     local_results: Vec<(u32, Value)>,
+    #[serde(skip)]
+    prepared_receipt: Option<u32>,
+    #[serde(skip)]
+    prepared_inputs: Vec<(u32, PrepareTool, Value)>,
+    #[serde(skip)]
+    original_prompt_sha256: Option<String>,
 }
 impl Journal {
     pub fn local_result(&self, id: u32) -> Option<&Value> {
@@ -104,6 +119,58 @@ impl Journal {
             .iter()
             .find(|(i, _)| *i == id)
             .map(|(_, v)| v)
+    }
+}
+impl Journal {
+    /// Consume the exact chosen receipt from this run. Output is always a new
+    /// isolated draft; a failed/unknown operation is never replayed.
+    pub fn execute_prepared_isolated(
+        &mut self,
+        receipt_id: u32,
+        native: &std::path::Path,
+        pin: &str,
+        out: &std::path::Path,
+    ) -> Result<Value> {
+        if self.prepared_receipt.take() != Some(receipt_id) {
+            return Err(fault(
+                ErrorCode::WriteNotAuthorized,
+                "no selected live agent draft receipt",
+            ));
+        }
+        let plan = self
+            .local_result(receipt_id)
+            .ok_or_else(|| fault(ErrorCode::Stale, "prepared receipt missing"))?;
+        let (_, tool, args) = self
+            .prepared_inputs
+            .iter()
+            .find(|(id, _, _)| *id == receipt_id)
+            .ok_or_else(|| fault(ErrorCode::Stale, "prepared arguments missing"))?;
+        let raw = bytes(args);
+        let recomputed = match tool {
+            PrepareTool::ComponentLayout => {
+                crate::component_layout::prepare_component_layout(&raw)?
+            }
+            PrepareTool::ArchitecturalAssembly => {
+                crate::architectural_assembly::prepare_assembly(&raw)?
+            }
+            PrepareTool::ParametricWallBlueprint => {
+                crate::parametric_wall_blueprint::prepare(&raw)?
+            }
+            PrepareTool::ReferencePlan | PrepareTool::PublicResearch => {
+                return Err(fault(
+                    ErrorCode::Unsupported,
+                    "no isolated reference plan from this stage",
+                ))
+            }
+        };
+        if &recomputed != plan {
+            return Err(fault(
+                ErrorCode::Unknown,
+                "MCP plan differs from local compiler; no native invocation",
+            ));
+        }
+        let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256});
+        crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
     }
 }
 /// Trusted host transport. An attempt count is not proof a remote model ran.
@@ -172,6 +239,20 @@ fn tool(
                 .take(180)
                 .collect::<String>();
             return Err(invalid(message));
+        }
+        if name == crate::public_research_mcp::TOOL
+            && s["schema"] == "tomoai.public-research-error/1"
+        {
+            let code = serde_json::from_value::<ErrorCode>(s["code"].clone())
+                .unwrap_or(ErrorCode::Unknown);
+            let message = s["message"]
+                .as_str()
+                .unwrap_or("public research refused")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(180)
+                .collect::<String>();
+            return Err(fault(code, message));
         }
         return Err(fault(ErrorCode::Unknown, "unrecognized MCP tool failure"));
     }
@@ -248,6 +329,26 @@ fn summarize(t: PrepareTool, v: &Value) -> Result<(bool, Value)> {
                 json!({"state":"blueprint_draft_prepared","control_count":v["controls"].as_array().map(Vec::len),"wall_count":v["wall_bindings"].as_array().map(Vec::len),"scope":"straight_cardinal_walls_no_corners_or_openings"}),
             )
         }
+        PrepareTool::PublicResearch if v["schema"] == "tomoai.public-research-tool-receipt/1" => {
+            let r = &v["receipt"];
+            let state = if v["state"].is_string() {
+                v["state"].clone()
+            } else {
+                r["state"].clone()
+            };
+            let candidates=r["candidates"].as_array().into_iter().flatten().take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"].as_str().unwrap_or("").chars().filter(|c|!c.is_control()).take(128).collect::<String>(),"candidate_only":true})).collect::<Vec<_>>();
+            let leads = v["leads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(50)
+                .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"candidate_only":true}))
+                .collect::<Vec<_>>();
+            (
+                false,
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+            )
+        }
         _ => {
             return Err(fault(
                 ErrorCode::Unknown,
@@ -276,7 +377,7 @@ pub fn run_loop(
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         || allowed.is_empty()
-        || allowed.len() > 4
+        || allowed.len() > 5
         || allowed.iter().collect::<BTreeSet<_>>().len() != allowed.len()
         || !j.events.is_empty()
         || j.provider_attempts != 0
@@ -287,7 +388,13 @@ pub fn run_loop(
             "bounded original input, unique tools and fresh journal required",
         ));
     }
-    let deadline = Instant::now() + Duration::from_secs(90);
+    j.original_prompt_sha256 = Some(hash(input.as_bytes()));
+    let deadline = Instant::now()
+        + Duration::from_secs(if allowed.contains(&PrepareTool::PublicResearch) {
+            180
+        } else {
+            90
+        });
     let d = rpc(
         h,
         1,
@@ -392,7 +499,7 @@ pub fn run_loop(
             return Ok(End::BudgetExhausted);
         }
         let frame = bytes(
-            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill,"offers":offers,"observations":observations,"reply_contract":{"call":{"type":"call","tool":"one offered tool","arguments":"object matching inputSchema"},"finish":{"type":"finish","receipt_id":"prepared draft receipt integer"},"stop":{"type":"stop","reason":"need_evidence|need_user_choice|unsupported"}},"scope":"Only explicit conceptual geometry. No source/measurement assertions, execution, permissions or confirmation. Reference plan needs original prompt; do not fabricate proof."}),
+            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill,"offers":offers,"observations":observations,"reply_contract":{"call":{"type":"call","tool":"one offered tool","arguments":"object matching inputSchema"},"finish":{"type":"finish","receipt_id":"prepared draft receipt integer"},"stop":{"type":"stop","reason":"need_evidence|need_user_choice|unsupported"}},"scope":"Only explicit conceptual geometry. Public research offers only unverified source leads and local receipts, not proof of dimensions. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
         );
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
@@ -426,6 +533,7 @@ pub fn run_loop(
                 if awaiting_correction.is_some() || !ready.contains(&receipt_id) {
                     return Err(invalid("finish has no accepted prepared-draft receipt"));
                 }
+                j.prepared_receipt = Some(receipt_id);
                 return Ok(End::PreparedDraft { receipt_id });
             }
             Decision::Call {
@@ -461,6 +569,7 @@ pub fn run_loop(
                 let (candidate, observation) = summarize(t, &result)?;
                 if candidate {
                     ready.insert(rpc_id);
+                    j.prepared_inputs.push((rpc_id, t, a.clone()));
                 }
                 let digest = hash(&bytes(&result));
                 j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"sha256":digest,"native_geometry_generated":false}));

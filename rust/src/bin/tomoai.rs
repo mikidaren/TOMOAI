@@ -81,6 +81,52 @@ fn main() {
         std::process::exit(c);
     }
 
+    if args.first().and_then(|s| s.to_str()) == Some("agent-build") {
+        let c = if (args.len() == 15
+            || args.len() == 18
+                && args[15] == "--research-root"
+                && args[17] == "--allow-public-research")
+            && args[1] == "--model"
+            && args[3] == "--curl"
+            && args[5] == "--curl-sha256"
+            && args[7] == "--allow-public-text"
+            && args[8] == "--native-cli"
+            && args[10] == "--native-sha256"
+            && args[12] == "--out"
+            && args[14] == "--allow-isolated-draft"
+        {
+            raw_mode(8192, |b| {
+                let prompt = std::str::from_utf8(b)
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "prompt must be UTF-8"))?;
+                let native = std::path::Path::new(&args[9]);
+                let out = std::path::Path::new(&args[13]);
+                let pin = args[11].to_str().unwrap_or("");
+                if !native.is_absolute() || !out.is_absolute() || out.exists() || pin.len() != 64 {
+                    return Err(Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "fixed native and new absolute output required",
+                    ));
+                }
+                let mut provider = tomoai_core::agent_provider::PublicOpenAiHost::new(
+                    args[2].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    true,
+                    std::env::var("TOMOAI_OPENAI_API_KEY").ok(),
+                )?;
+                if args.len() == 18 {
+                    provider.enable_public_research(prompt, std::path::Path::new(&args[16]))?;
+                }
+                Ok(provider.run_isolated(prompt, native, pin, out))
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-build --model EXACT_MODEL --curl ABS --curl-sha256 SHA --allow-public-text --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--research-root ABS --allow-public-research]"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-document-assembly") {
         let c = if args.len() == 9
             && args[1] == "--checkpoint"
