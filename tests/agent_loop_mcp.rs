@@ -67,7 +67,7 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if self.mode == 4 || self.mode == 5 {
+        if self.mode == 4 || self.mode == 5 || self.mode == 12 {
             assert_eq!(turn["localRoute"], "concept_draft_intake");
             let offered = turn["offers"].as_array().unwrap();
             assert!(!offered.is_empty());
@@ -84,9 +84,32 @@ impl LoopHost for Harness {
                 return Ok(serde_json::to_vec(&json!({"type":"call","tool":"reference_plan","arguments":{"schema":"tomoai.reference-plan/1","prompt":turn["original"]}})).unwrap());
             }
             let answer = if self.calls == 1 {
-                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})
+                let mut a = generated_args(3000);
+                if self.mode == 12 {
+                    let leaf = |i: &str, p: &str| json!({"instance":i,"part":p,"repeat_index":0});
+                    let mut anchors = Vec::new();
+                    let mut relations = Vec::new();
+                    for i in ["a", "b"] {
+                        for p in ["left", "right"] {
+                            anchors.push(leaf(i, p));
+                            relations.push(json!({"kind":"vertical_bearing","support":leaf(i,p),"supported":leaf(i,"lintel")}));
+                        }
+                    }
+                    a["support_graph"] = json!({"schema":"tomoai.component-support-graph/1","anchors":anchors,"relations":relations});
+                }
+                json!({"type":"call","tool":"component_layout","arguments":a})
             } else {
-                json!({"type":"finish","receipt_id":turn["observations"].as_array().unwrap().last().unwrap()["receipt_id"]})
+                let observation = turn["observations"].as_array().unwrap().last().unwrap();
+                if self.mode == 12 {
+                    let s = &observation["observation"]["declared_support"];
+                    assert_eq!(s["state"], "declared_nominal_geometry_checked");
+                    assert_eq!(s["relation_count"], 4);
+                    assert_eq!(s["anchor_count"], 4);
+                    assert_eq!(s["raw_geometry_verified"], false);
+                } else {
+                    assert!(observation["observation"].get("declared_support").is_none());
+                }
+                json!({"type":"finish","receipt_id":observation["receipt_id"]})
             };
             return Ok(serde_json::to_vec(&answer).unwrap());
         }
@@ -327,4 +350,20 @@ fn strict_offline_concept_never_invokes_remote_provider_or_draft() {
     assert_eq!(h.calls, 0);
     assert_eq!(j.provider_attempts, 0);
     assert_eq!(j.mcp_tool_attempts, 1); // ask only
+}
+
+#[test]
+fn native_support_declaration_stays_nominal_in_real_mcp_agent_observation() {
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut h = Harness::new(true, 12);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    let r = j.local_result(receipt_id).unwrap();
+    assert_eq!(r["declared_support"]["raw_geometry_verified"], false);
+    assert_eq!(r["execution_authorized"], false);
+    assert_eq!(j.provider_attempts, 2);
 }

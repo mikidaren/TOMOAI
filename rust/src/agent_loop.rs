@@ -447,10 +447,26 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     .as_array()
                     .is_some_and(|a| !a.is_empty()) =>
         {
-            (
-                true,
-                json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()}),
-            )
+            let mut info = json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()});
+            if let Some(s) = v.get("declared_support") {
+                if s["schema"] != "tomoai.component-support-graph/1"
+                    || s["state"] != "declared_nominal_geometry_checked"
+                    || s["raw_geometry_verified"] != false
+                {
+                    return Err(invalid(
+                        "support planning receipt cannot claim native contact",
+                    ));
+                }
+                let anchors = s["anchors"]
+                    .as_array()
+                    .ok_or_else(|| invalid("support anchors absent"))?;
+                let relations = s["relations"]
+                    .as_array()
+                    .ok_or_else(|| invalid("support relations absent"))?;
+                info["declared_support"] = json!({"state":"declared_nominal_geometry_checked","anchor_count":anchors.len(),"relation_count":relations.len(),"raw_geometry_verified":false,
+                    "next":"cold native face-contact verification; not structural safety"});
+            }
+            (true, info)
         }
         PrepareTool::AnalyticComponentLayout
             if v["schema"] == "tomoai.component-layout-analytic-plan/1"

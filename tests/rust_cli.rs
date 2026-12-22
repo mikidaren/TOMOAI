@@ -1106,7 +1106,7 @@ fn reference_skill_selected_and_loaded_by_real_cli_and_mcp_without_authority() {
     let loaded = read(2);
     assert_eq!(loaded["descriptor"], a["skill"]);
     assert_eq!(loaded["stages"].as_array().unwrap().len(), 6);
-    assert_eq!(loaded["descriptor"]["version"], "5");
+    assert_eq!(loaded["descriptor"]["version"], "6");
     assert!(loaded["references"]
         .as_array()
         .unwrap()

@@ -233,3 +233,105 @@ fn actual_mcp_local_origin_preserves_world_bounds_and_native_occurrences() {
         assert!(result(id)["message"].as_str().unwrap().contains(expected), "{}", result(id));
     }
 }
+
+#[test]
+fn actual_mcp_checks_only_explicit_nominal_support_graphs() {
+    let k = |i: &str, p: &str| json!({"instance":i,"part":p,"repeat_index":0});
+    let edge = |a, b| json!({"kind":"vertical_bearing","support":a,"supported":b});
+    let mut r = request();
+    r["instances"][1]["origin_mm"][0] = json!(2500);
+    r["support_graph"] = json!({"schema":"tomoai.component-support-graph/1",
+        "anchors":[k("west","base"),k("east","base")],
+        "relations":[edge(k("west","base"),k("west","left")),edge(k("west","base"),k("west","right")),
+            edge(k("east","base"),k("east","left")),edge(k("east","base"),k("east","right"))]});
+    let mut perm = r.clone();
+    for key in ["anchors", "relations"] {
+        perm["support_graph"][key].as_array_mut().unwrap().reverse();
+    }
+    let mut missing_anchor = r.clone();
+    missing_anchor["support_graph"]["anchors"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let mut false_support = r.clone();
+    false_support["support_graph"]["relations"][0]["support"] = k("east", "base");
+    let mut foreign = r.clone();
+    foreign["support_graph"]["relations"][0]["supported"] = k("elsewhere", "left");
+    let mut cycle = r.clone();
+    cycle["support_graph"]["relations"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    cycle["support_graph"]["relations"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(k("west", "left"), k("west", "right")));
+    cycle["support_graph"]["relations"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(k("west", "right"), k("west", "base")));
+    let mut null = r.clone();
+    null["support_graph"] = Value::Null;
+    let mut undeclared = r.clone();
+    undeclared["instances"][1]["origin_mm"][0] = json!(2000);
+    let rows: Vec<Value> = rpc(init()
+        .into_iter()
+        .chain([
+            call(3, r),
+            call(4, perm),
+            call(5, missing_anchor),
+            call(6, false_support),
+            call(7, foreign),
+            call(8, cycle),
+            call(9, null),
+            call(10, undeclared),
+        ])
+        .collect())
+    .iter()
+    .map(|l| serde_json::from_str(l).unwrap())
+    .collect();
+    let get = |id: u64| &rows.iter().find(|r| r["id"] == id).unwrap()["result"];
+    let tool = get(2)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "tomoai_prepare_component_layout")
+        .unwrap();
+    assert_eq!(
+        tool["inputSchema"]["properties"]["support_graph"]["additionalProperties"],
+        false
+    );
+    assert!(!tool["inputSchema"]["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("support_graph")));
+    assert_eq!(get(3)["isError"], false);
+    assert_eq!(get(3)["structuredContent"], get(4)["structuredContent"]);
+    let s = &get(3)["structuredContent"]["declared_support"];
+    assert_eq!(s["state"], "declared_nominal_geometry_checked");
+    assert_eq!(s["raw_geometry_verified"], false);
+    assert_eq!(s["structural_safety_assessed"], false);
+    let rel = s["relations"].as_array().unwrap();
+    assert_eq!(rel.len(), 4);
+    assert!(rel
+        .iter()
+        .all(|r| r["nominal_area_mm2"] == "120000" && r["nominal_contact_z_mm"] == 100));
+    for (i, code) in [
+        (5, "support_anchor"),
+        (6, "support_area"),
+        (7, "support_edge"),
+        (8, "support_cycle"),
+        (9, "named support"),
+        (10, "support_undeclared_contact"),
+    ] {
+        assert_eq!(get(i)["isError"], true);
+        assert!(
+            get(i)["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(code),
+            "{:?}",
+            get(i)
+        );
+    }
+}

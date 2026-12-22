@@ -1431,6 +1431,12 @@ pub(crate) fn run_agent_draft(
         result["native_document"] = doc;
         result["actual_occurrence_bounds_checked"] = json!(placed.len());
         result["protected_voids_checked"] = json!(voids.len());
+        if candidate.get("declared_support").is_some() {
+            let graph = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            let stage = read_bounded(&checkpoint, MAX_CP)?;
+            result["native_support_contact_proof"] =
+                crate::analytic_native_runner::verify_native_support(&graph, &stage, candidate)?;
+        }
     }
     json_new(&dir.join("agent-draft-result.json"), &result)?;
     Ok(result)
