@@ -1,0 +1,13 @@
+{
+  "native_cli_sha256": "6f8d3431b7a60e986baf05c12ed23e4fb3eae99f613862b9efa2473b7f7a91d4",
+  "checkpoint_sha256": "59ebed75f79ae003affc1237c046f7680dc0cab5d9b9f248b88a4197307fbcad",
+  "actual_route": "isolated explicit checkpoint CLI and stdio MCP, no live host/write",
+  "entity_ids": [
+    "marseille-osm-concept-prism"
+  ],
+  "expected_revision": 1,
+  "outputs": {
+    "cli.json": "de39a36be2fdf74d0e3e51995e287c5ac2f8ffae363569e7c9de4afa66010544",
+    "mcp.json": "1a92fb63ddbd72c67b71b99d2fb7dce99653c977d5dfb6aa6ea37a67fe9c91dc"
+  }
+}

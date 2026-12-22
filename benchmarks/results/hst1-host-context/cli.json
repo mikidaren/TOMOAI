@@ -1,0 +1,31 @@
+{
+  "active_kernel_entity_count": 1,
+  "authoring_authorized": false,
+  "display_units": null,
+  "document_incarnation": null,
+  "geometry_units": "m",
+  "live_selection": null,
+  "max_requested_entities": 64,
+  "query_capabilities": [
+    "explicit_entity_query",
+    "kernel_history_summary"
+  ],
+  "redo_depth": 0,
+  "requested_entities": [
+    {
+      "document_object_id": null,
+      "document_visibility": null,
+      "entity_id": "marseille-osm-concept-prism",
+      "kernel_geometry_locked": false,
+      "kind": "body",
+      "layer_id": null,
+      "object_mode": null
+    }
+  ],
+  "revision": 1,
+  "schema": "tomo.host-context/1",
+  "scope": "explicit_kernel_query",
+  "source_units": null,
+  "undo_depth": 1,
+  "working_plane": null
+}
