@@ -1281,7 +1281,12 @@ pub(crate) fn run_agent_draft(
     }
     let is_layout = schema == "tomoai.component-layout-plan/1";
     let mut assembly = if is_layout {
-        if candidate["evidence"]["state"] != "explicit_concept"
+        let source = &binding["source_evidence"];
+        let valid_photo = candidate["evidence"]["state"] == "declared_only"
+            && source["state"] == "host_attached_public_photo"
+            && source["source_id"] == candidate["evidence"]["source_id"]
+            && source["encoded_sha256"] == candidate["evidence"]["sha256"];
+        if !(candidate["evidence"]["state"] == "explicit_concept" || valid_photo)
             || !candidate["document_manifest_template"]["checkpoint_sha256"].is_null()
         {
             return Err(bad("unbound concept layout receipt required"));

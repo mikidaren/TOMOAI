@@ -127,3 +127,7 @@ pub mod agent_loop;
 pub mod agent_provider;
 
 pub mod public_research_mcp;
+
+pub(crate) mod commons_image;
+
+pub mod opencode_provider;

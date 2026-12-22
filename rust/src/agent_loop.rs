@@ -70,7 +70,7 @@ impl PrepareTool {
         match self{
     Self::ReferencePlan if a["prompt"]!=original||a.get("evidence").is_some()=>Err(invalid("reference intake bound to original prompt; source evidence must be host-admitted")),
     Self::ArchitecturalAssembly if !a["claims"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|c|c["basis"]=="explicit_concept_assumption"&&c["reference"]=="agent_concept_assumption"))=>Err(invalid("agent geometry must label assumptions, never claim measured facts")),
-    Self::ComponentLayout if a["evidence"]!=json!({"kind":"explicit_concept"})=>Err(invalid("no host-admitted source binding in this planning loop")),
+    Self::ComponentLayout if a["evidence"]!=json!({"kind":"explicit_concept"}) && a["evidence"]["kind"]!="declared_photo"=>Err(invalid("unknown component evidence basis")),
     Self::ParametricWallBlueprint if a.get("overrides_mm").is_some()=>Err(invalid("only a fresh Blueprint, not approved overrides")),
     _=>Ok(())
   }
@@ -83,7 +83,51 @@ enum Decision {
     Finish { receipt_id: u32 },
     Stop { reason: StopReason },
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
+// Accept the equally unambiguous one-key envelope emitted by some models.
+// Strict JSON and the same typed Decision validator still reject all extra
+// fields, alternate tool names, duplicate keys, and execution requests.
+fn parse_decision(mut value: Value) -> Result<Decision> {
+    if !value.is_object() {
+        return Err(invalid("named agent decision required"));
+    }
+    if value.get("type").is_none() {
+        let map = value.as_object().expect("object checked");
+        let direct_tag =
+            if map.len() == 2 && map.contains_key("tool") && map.contains_key("arguments") {
+                Some("call")
+            } else if map.len() == 1 && map.contains_key("receipt_id") {
+                Some("finish")
+            } else if map.len() == 1 && map.contains_key("reason") {
+                Some("stop")
+            } else {
+                None
+            };
+        if let Some(tag) = direct_tag {
+            let mut fields = map.clone();
+            fields.insert("type".into(), json!(tag));
+            return serde_json::from_value(Value::Object(fields))
+                .map_err(|_| invalid("unknown agent action or field"));
+        }
+        if map.len() != 1 {
+            return Err(invalid("unknown agent action or field"));
+        }
+        let (tag, inner) = map.iter().next().unwrap();
+        if !matches!(tag.as_str(), "call" | "finish" | "stop") {
+            return Err(invalid("unknown agent action"));
+        }
+        let mut fields = inner
+            .as_object()
+            .ok_or_else(|| invalid("named agent action envelope"))?
+            .clone();
+        if fields.contains_key("type") {
+            return Err(invalid("duplicated action tag"));
+        }
+        fields.insert("type".into(), json!(tag));
+        value = Value::Object(fields);
+    }
+    serde_json::from_value(value).map_err(|_| invalid("unknown agent action or field"))
+}
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     NeedEvidence,
@@ -109,7 +153,7 @@ pub struct Journal {
     #[serde(skip)]
     prepared_receipt: Option<u32>,
     #[serde(skip)]
-    prepared_inputs: Vec<(u32, PrepareTool, Value)>,
+    prepared_inputs: Vec<(u32, PrepareTool, Value, Option<Value>)>,
     #[serde(skip)]
     original_prompt_sha256: Option<String>,
 }
@@ -140,10 +184,10 @@ impl Journal {
         let plan = self
             .local_result(receipt_id)
             .ok_or_else(|| fault(ErrorCode::Stale, "prepared receipt missing"))?;
-        let (_, tool, args) = self
+        let (_, tool, args, source_evidence) = self
             .prepared_inputs
             .iter()
-            .find(|(id, _, _)| *id == receipt_id)
+            .find(|(id, _, _, _)| *id == receipt_id)
             .ok_or_else(|| fault(ErrorCode::Stale, "prepared arguments missing"))?;
         let raw = bytes(args);
         let recomputed = match tool {
@@ -169,13 +213,29 @@ impl Journal {
                 "MCP plan differs from local compiler; no native invocation",
             ));
         }
-        let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256});
+        let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256,"source_evidence":source_evidence});
         crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
     }
 }
 /// Trusted host transport. An attempt count is not proof a remote model ran.
 /// Implementations must enforce byte, token and in-flight deadlines and never retry.
 pub trait LoopHost {
+    fn deadline_seconds(&self, public_research: bool) -> u64 {
+        if public_research {
+            180
+        } else {
+            90
+        }
+    }
+    fn evidence_binding(&mut self, tool: PrepareTool, args: &Value) -> Result<Option<Value>> {
+        if tool == PrepareTool::ComponentLayout && args["evidence"]["kind"] == "declared_photo" {
+            return Err(fault(
+                ErrorCode::WriteNotAuthorized,
+                "no host-approved actual image in this model turn",
+            ));
+        }
+        Ok(None)
+    }
     fn mcp(&mut self, frame: &[u8], deadline: Instant) -> Result<Option<Vec<u8>>>;
     fn allow_provider_payload(&mut self, exact: &[u8]) -> bool;
     fn infer(&mut self, exact: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>>;
@@ -278,7 +338,7 @@ fn tool(
     }
     Ok(v)
 }
-fn summarize(t: PrepareTool, v: &Value) -> Result<(bool, Value)> {
+fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Result<(bool, Value)> {
     let (candidate, info) = match t {
         PrepareTool::ReferencePlan
             if v["schema"] == "tomoai.reference-session-report/1"
@@ -306,7 +366,8 @@ fn summarize(t: PrepareTool, v: &Value) -> Result<(bool, Value)> {
         }
         PrepareTool::ComponentLayout
             if v["schema"] == "tomoai.component-layout-plan/1"
-                && v["evidence"]["state"] == "explicit_concept"
+                && (v["evidence"]["state"] == "explicit_concept"
+                    || v["evidence"]["state"] == "declared_only" && source_evidence.is_some())
                 && v["document_manifest_template"]["checkpoint_sha256"].is_null()
                 && v["native_document_written"] == false
                 && v["actual_geometry_generated"] == false
@@ -344,9 +405,10 @@ fn summarize(t: PrepareTool, v: &Value) -> Result<(bool, Value)> {
                 .take(50)
                 .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"candidate_only":true}))
                 .collect::<Vec<_>>();
+            let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             (
                 false,
-                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"image_candidates":images,"local_image":v["local_image"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
             )
         }
         _ => {
@@ -390,11 +452,10 @@ pub fn run_loop(
     }
     j.original_prompt_sha256 = Some(hash(input.as_bytes()));
     let deadline = Instant::now()
-        + Duration::from_secs(if allowed.contains(&PrepareTool::PublicResearch) {
-            180
-        } else {
-            90
-        });
+        + Duration::from_secs(
+            h.deadline_seconds(allowed.contains(&PrepareTool::PublicResearch))
+                .clamp(15, 600),
+        );
     let d = rpc(
         h,
         1,
@@ -457,8 +518,12 @@ pub fn run_loop(
         _ => return Err(invalid("unknown local ask result")),
     }
     let mut skill = Value::Null;
-    if !a["skill"].is_null() {
-        if a["skill"]["id"] != reference_skill::ID || !names.contains("tomoai_get_skill") {
+    // A host-enabled architecture agent can use the generic planning skill even
+    // when the narrow offline natural-language classifier is unrecognized.
+    if !a["skill"].is_null() || route == "unrecognized" {
+        if (!a["skill"].is_null() && a["skill"]["id"] != reference_skill::ID)
+            || !names.contains("tomoai_get_skill")
+        {
             return Err(invalid("built-in skill binding missing"));
         }
         rpc_id += 1;
@@ -480,26 +545,41 @@ pub fn run_loop(
     let offers: Vec<_> = allowed
         .iter()
         .map(|&t| {
-            let schema = items
+            let d = items
                 .iter()
                 .find(|d| d["name"] == t.name())
-                .expect("discovered")["inputSchema"]
-                .clone();
-            json!({"tool":t,"inputSchema":schema})
+                .expect("discovered");
+            json!({"tool":t,"description":d["description"],"inputSchema":d["inputSchema"]})
         })
         .collect();
     let mut tried = BTreeSet::new();
     let mut ready = BTreeSet::new();
     let mut observations = Vec::new();
     let mut correction_used = false;
+    let mut public_research_attempted = false;
+    let mut research_nudge_used = false;
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
-    for _ in 0..MAX_TURNS {
+    for turn_index in 0..MAX_TURNS {
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted);
         }
+        let skill_for_turn = if turn_index == 0 {
+            skill.clone()
+        } else {
+            json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
+        };
+        let offered = if let Some(t) = awaiting_correction {
+            offers
+                .iter()
+                .filter(|v| v["tool"] == json!(t))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            offers.clone()
+        };
         let frame = bytes(
-            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill,"offers":offers,"observations":observations,"reply_contract":{"call":{"type":"call","tool":"one offered tool","arguments":"object matching inputSchema"},"finish":{"type":"finish","receipt_id":"prepared draft receipt integer"},"stop":{"type":"stop","reason":"need_evidence|need_user_choice|unsupported"}},"scope":"Only explicit conceptual geometry. Public research offers only unverified source leads and local receipts, not proof of dimensions. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
+            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"component_layout","arguments":"use actual offered inputSchema with a named object"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":"When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts.","scope":"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts, not proof of dimensions. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
         );
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
@@ -525,10 +605,21 @@ pub fn run_loop(
         if !v.is_object() {
             return Err(invalid("named agent decision required"));
         }
-        match serde_json::from_value::<Decision>(v)
-            .map_err(|_| invalid("unknown agent action or field"))?
-        {
-            Decision::Stop { reason } => return Ok(End::Stopped { reason }),
+        match parse_decision(v)? {
+            Decision::Stop { reason } => {
+                if reason == StopReason::NeedEvidence
+                    && allowed.contains(&PrepareTool::PublicResearch)
+                    && !public_research_attempted
+                    && !research_nudge_used
+                {
+                    research_nudge_used = true;
+                    observations.push(json!({"status":"evidence_capability_available","message":"The host explicitly enabled public_research for the named goal. Attempt search or commons_images and inspect actual results before stopping for missing evidence."}));
+                    j.events
+                        .push(json!({"event":"evidence_capability_reminder"}));
+                    continue;
+                }
+                return Ok(End::Stopped { reason });
+            }
             Decision::Finish { receipt_id } => {
                 if awaiting_correction.is_some() || !ready.contains(&receipt_id) {
                     return Err(invalid("finish has no accepted prepared-draft receipt"));
@@ -547,7 +638,8 @@ pub fn run_loop(
                 if !tried.insert((t, args_sha.clone())) {
                     return Err(invalid("identical tool repetition"));
                 }
-                let invoked=t.validate(&a,input).and_then(|()|{rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
+                let mut source_binding = None;
+                let invoked=t.validate(&a,input).and_then(|()|{source_binding=h.evidence_binding(t,&a)?;if t==PrepareTool::PublicResearch{public_research_attempted=true;}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
                 let result = match invoked {
                     Ok(r) => r,
                     Err(e) if e.code == ErrorCode::InvalidIntent && !correction_used => {
@@ -559,17 +651,18 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"one_changed_request"}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"one_changed_request","previous_arguments":a}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
                     Err(e) => return Err(e),
                 };
                 awaiting_correction = None;
-                let (candidate, observation) = summarize(t, &result)?;
+                let (candidate, observation) = summarize(t, &result, source_binding.as_ref())?;
                 if candidate {
                     ready.insert(rpc_id);
-                    j.prepared_inputs.push((rpc_id, t, a.clone()));
+                    j.prepared_inputs
+                        .push((rpc_id, t, a.clone(), source_binding));
                 }
                 let digest = hash(&bytes(&result));
                 j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"sha256":digest,"native_geometry_generated":false}));
@@ -579,4 +672,31 @@ pub fn run_loop(
         }
     }
     Ok(End::BudgetExhausted)
+}
+
+#[cfg(test)]
+mod decision_tests {
+    use super::*;
+    #[test]
+    fn unambiguous_wrapper_does_not_widen_decision_authority() {
+        let wrapped = json!({"call":{"tool":"component_layout","arguments":{}}});
+        assert!(matches!(
+            parse_decision(wrapped).unwrap(),
+            Decision::Call {
+                tool: PrepareTool::ComponentLayout,
+                ..
+            }
+        ));
+        assert!(parse_decision(
+            json!({"call":{"tool":"component_layout","arguments":{}},"finish":{"receipt_id":3}})
+        )
+        .is_err());
+        assert!(parse_decision(
+            json!({"call":{"tool":"component_layout","arguments":{},"execute":true}})
+        )
+        .is_err());
+        assert!(
+            parse_decision(json!({"type":"call","tool":"raw_commands","arguments":{}})).is_err()
+        );
+    }
 }

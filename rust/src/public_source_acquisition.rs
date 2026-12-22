@@ -47,6 +47,7 @@ enum Origin {
     WorldHeritageLeCorbusier,
     ArchDaily,
     ArchDailyImages,
+    WikimediaCommonsImages,
 }
 impl Origin {
     fn host(self) -> &'static str {
@@ -62,6 +63,7 @@ impl Origin {
             Self::WorldHeritageLeCorbusier => "lecorbusier-worldheritage.org",
             Self::ArchDaily => "www.archdaily.com",
             Self::ArchDailyImages => "images.adsttc.com",
+            Self::WikimediaCommonsImages => "upload.wikimedia.org",
         }
     }
 }
@@ -105,6 +107,9 @@ struct Manifest {
     publisher_and_rights_host_declared: bool,
 }
 fn strict_url(s: &str, o: Origin) -> bool {
+    if o == Origin::WikimediaCommonsImages && crate::commons_image::canonical_upload(s) != Some(s) {
+        return false;
+    }
     if s.len() > 2048
         || !s.is_ascii()
         || s.bytes().any(|b| {
@@ -170,7 +175,8 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
         return Err(bad("named acquisition request"));
     }
     let r: Input = serde_json::from_value(v).map_err(|_| bad("invalid source acquisition"))?;
-    if r.schema != "tomoai.public-source-acquisition/1"
+    if (r.origin == Origin::WikimediaCommonsImages && !matches!(r.media, Media::Jpeg | Media::Png))
+        || r.schema != "tomoai.public-source-acquisition/1"
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
         || r.media != Media::Html && r.extraction != Extract::None
