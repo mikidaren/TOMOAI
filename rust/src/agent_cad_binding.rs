@@ -495,6 +495,26 @@ pub fn prepare_bound_dxf_wall_band(
     crate::cad_wall_band::derive(&review, pick)
 }
 
+/// Search only the freshly pinned and reconciled local review.
+pub fn prepare_bound_dxf_wall_search(
+    native_cli: &Path,
+    native_pin: &str,
+    source: &Path,
+    source_pin: &str,
+    fresh_scratch: &Path,
+    locally_approved: bool,
+) -> Result<crate::cad_wall_band::WallSearchReport> {
+    let (_, review) = prepare_bound_dxf_review_inner(
+        native_cli,
+        native_pin,
+        source,
+        source_pin,
+        fresh_scratch,
+        locally_approved,
+    )?;
+    crate::cad_wall_band::search(&review)
+}
+
 fn prepare_bound_dxf_review_inner(
     native_cli: &Path,
     native_pin: &str,
