@@ -460,3 +460,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 明示125mm概念厚度、250mm jamb/lintel边界后，`run-drawing-type-witness` 从真实源尺寸调用 TOMO3D 原生新隔离 U 型凹多边形拉伸，实际1个闭BRep 16V/24E/10F，rev1，master SHAfc6a6f22de0547ba77a2c55c45f6e049db1ce4029c1412184d3bdaead130c47e。实际 AP214/AP242 2/2 FreeCAD1.0 单一有效闭体，精确体积0.18125m³、12/12独立空域/材料探针通过；真实 native renderer 四视图，非AI效果图。
 - 独立 IfcOpenShell0.8.3 实际读取作者原 IFC4：两原门及洞口 bbox 1.00×2.15m，匹配两图注；首层0、阁楼2.736m，与图纸0.00/2.74m的原打印区间4/4一致；一处 IFC 关联门框/洞口在厚度方向 bbox 交叠为0，证明仅关系不足以证真实宿主切割，保留反例。实际门框厚度/唯一宿主/实际实例未证明，输出为一个可编辑单体类型样段不是整栋。
 - 默认 Rust306/306、all-features308/308（12/28 opt-in ignored），真实公开派生文字正控与冲突/面积/错字节负控。开发过程中监督者知道本案，非正式预注册盲测；记录真实独立验收，下一步扩大跨视图矢量定位与实际用户端流程。
+
+### 取消手填 Frame：实跑来源账本+原图→完整架空建筑概念程序
+- `prepare-evidence-reference-concept` 输入原始自然愿望、冻结真实 numeric ledger 与操作者选择的4个来源ID、原RGB与显式跨源概念策略。不接受 frame、组件表、手写角点、数值替换或任意原生命令。Rust 自动选同源相邻 envelope pair、同源17门架/34柱/8380mm、8000mm架空、18板层/56000mm露台顶；实际137180×24410，源值不量化。count/portal整除、唯一来源值、站点/层级边界、图面适用域等严拒。不证明同一测量基准及真实柱截面/横向位置。
+- 由明确版本化概念策略计算两排支撑、未知截面/横位125mm概念网格、实际18“板层”中含首平台+露台的语义假设、16个中间板均分（明确非马赛真实复式/内街、固定首尾源高）、500mm墙/650mm退玻璃/125mm玻璃、端面护角及源图两面自动像素观察。周期支持不足时仅对明确周期无证据拒绝路径转成显式 direct observation 模式，报告原因，不补低支持重复、不吞其它错误。图2两面本轮均保持真实 periodic support；最终增强门禁重算 effective session 完全一致。
+- 屋顶用实际本地 silhouette+射影 bbox 反馈概念（另留2021实采原版），不手填 family。真实输入原愿望+选源ID/实际账本+RGB，无手写 Frame/尺寸表/几何命令，实际原生跑9阶段1149 BRep、1183 revision、34新体局部刚体Move；实际497/497凹位无相交，2处 roof 投影边误差3.416/0.430px（外观拟合非实测）。master SHA60b0e733953ca500b4554b62e55987582cde7a840b4c33ac8f85daddb0eac688，2298/2298 FreeCAD1.0逐体独立有效闭体与体积/包围盒通过。实际射影显示读取Rust矩阵和原生拓扑，无原图纹理。原源选参/采样/照片版本仍各自保存，外部模型调用0，项目未写入。
+- 默认 Rust308/308、all-features310/310（12/28 opt-in ignored）；2新功能行为测试含非马赛合成正控/无源、角色摘要、禁止手写 frame 注入与显式 direct 模式。产品仍未证明自然提示可以自动获取所有资料、自动选择正确来源/历史版本或完整还原室内；操作方只选来源ID及概念模式，核心实际自动计划、验证，不把人工源检索/许可审阅假装为产品自主完成。真实桌面/真实多模态模型与正式多建筑盲测依然是门禁。
+- #42 exact-head Linux/Windows CI 全绿，squash merge 08ec066f76908c631b2424046cd768573f7acf0a。
+- 最终增强 direct/periodic 路由版本实际重复原生9阶段，1183 revision、34 Move、1149 BRep；实际 master 18,006,637 B 与先前字节完全相同（SHA60b0e733953ca500b4554b62e55987582cde7a840b4c33ac8f85daddb0eac688），两处ROI回投影和497净空结果一致。
