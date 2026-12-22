@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -90,6 +90,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[8]["name"], "tomoai_review_external_proposal");
     assert_eq!(tools[9]["name"], "tomoai_osm_site_review");
     assert_eq!(tools[10]["name"], "tomoai_review_native_evidence");
+    assert_eq!(tools[11]["name"], "tomoai_prepare_isolated_draft");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -373,4 +374,158 @@ fn review_cli_cannot_override_local_rejection_or_claim_execution() {
         serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(v["outcome"]["kind"], "local_decision_retained");
     assert_eq!(v["modelCalls"], 0);
+}
+
+fn prepare_packet(input: Value) -> Value {
+    json!({"schema":"tomoai.isolated-draft-prepare/1","destination":"new_isolated_checkpoint","input":input})
+}
+fn prepare(packet: &Value) -> Value {
+    let (code, rows) = invoke("prepare-isolated", packet.to_string().as_bytes());
+    assert_eq!(code, 0, "{rows:?}");
+    let r = &rows[0];
+    assert_eq!(r["schema"], "tomoai.isolated-draft-preparation/1");
+    for k in ["actual_geometry_generated", "execution_authorized"] {
+        assert_eq!(r[k], false);
+    }
+    for k in ["requires_user_confirmation", "requires_native_prepare"] {
+        assert_eq!(r[k], true);
+    }
+    r.clone()
+}
+fn refused_prepare(packet: &Value) {
+    let (code, rows) = invoke("prepare-isolated", packet.to_string().as_bytes());
+    assert_eq!(code, 2, "{rows:?}");
+    assert!(rows.iter().all(|v| v.get("batch").is_none()));
+}
+#[test]
+fn actual_nominal_prepare_cli_and_mcp_share_candidate() {
+    let p = prepare_packet(
+        json!({"kind":"nominal_envelope","evidence_json":include_str!("../benchmarks/wish/marseille-reference.json")}),
+    );
+    let r = prepare(&p);
+    let b = &r["batch"];
+    assert_eq!(b["expected_revision"], 0);
+    let c = &b["commands"][0];
+    assert_eq!(c["type"], "box");
+    assert_eq!(
+        [
+            c["width"].as_f64(),
+            c["depth"].as_f64(),
+            c["height"].as_f64()
+        ],
+        [Some(135.), Some(24.), Some(56.)]
+    );
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_isolated_draft","arguments":p}}),
+    ];
+    let wire = frames.iter().map(|f| format!("{f}\n")).collect::<String>();
+    let (code, rows) = invoke("mcp", wire.as_bytes());
+    assert_eq!(code, 0);
+    let value: Value =
+        serde_json::from_str(rows[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(r, value);
+}
+#[test]
+fn actual_cad_prepare_four_source_fragments_and_height() {
+    let selections = (0..4)
+        .map(|i| json!({"source_ordinal":1,"fragment_index":i}))
+        .collect::<Vec<_>>();
+    let mut p = prepare_packet(
+        json!({"kind":"cad_concept","source_utf8":include_str!("../benchmarks/wish/public-cad-followup/house-plan.dxf"),
+       "exact_report_json":include_str!("../benchmarks/wish/public-cad-followup/strict-inspect.json"),
+       "source_sha256":"ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+       "report_sha256":"94e94313d24d4e2ede2cb1097c0309c2d8fd9da2fb80d465e1636464c949a239","selections":selections,"assumed_height_mm":3000,"height_basis":"explicit_conceptual_assumption"}),
+    );
+    let r = prepare(&p);
+    let c = &r["batch"]["commands"][0];
+    assert_eq!(
+        [
+            c["width"].as_f64(),
+            c["depth"].as_f64(),
+            c["height"].as_f64()
+        ],
+        [Some(10.), Some(8.), Some(3.)]
+    );
+    p["input"]["source_sha256"] = json!("0".repeat(64));
+    refused_prepare(&p);
+}
+fn osm_prepare_packet() -> Value {
+    use tomoai_core::site_profile::{ConceptualScope, LocalGrid};
+    let receipt = json!({"schema":"tomoai.source-receipt/1","sourceId":"marseille-building-subset","publisher":"OpenStreetMap contributors","title":"Frozen derived building subset",
+        "source":{"kind":"host_local_ref","reference":"marseille-building-subset"},
+        "acquisition":{"kind":"bytes","acquiredUtc":"2026-12-21T20:19:02Z","mediaType":"application/xml","bytes":50722,"sha256":"de92a3d663553a61c3eca8e5a2473f4b1fffc76ad674e3fe8a1c3d912c4131ba","retention":"available_for_local_recheck"},
+        "rights":{"kind":"declared_license","identifier":"ODbL-1.0","basisUrl":"https://www.openstreetmap.org/copyright","attribution":"© OpenStreetMap contributors","scopeNote":"Derived subset, not whole AOI."},"claims":[]});
+    let scope = ConceptualScope {
+        grid: LocalGrid::Fine1Over1024M,
+        source_ring_count: 1,
+        reported_part_count: 0,
+        source_geometry_complete: true,
+    };
+    prepare_packet(
+        json!({"kind":"osm_concept","source_xml":include_str!("../benchmarks/wish/real-site-marseille/buildings-subset.osm"),
+        "source_receipt_json":receipt.to_string(),"projected_ring_json":include_str!("../benchmarks/wish/real-site-marseille/projected-main-ring.json"),
+        "supplied_scope":scope,"ground_assumption":"local_zero_unknown_actual_ground_and_pilotis","height_assumption":"reported_height_solid_prism_only"}),
+    )
+}
+#[test]
+fn observed_osm_source_and_projection_identity() {
+    let p = osm_prepare_packet();
+    let r = prepare(&p);
+    assert_eq!(r["proposal"]["source_identity_matched"], true);
+    assert_eq!(r["proposal"]["projection_independently_verified"], false);
+    let c = &r["batch"]["commands"][0];
+    assert_eq!(c["type"], "extrude_profile_options");
+    assert_eq!(c["profile"]["outer"].as_array().unwrap().len(), 35);
+    let mut bad = p.clone();
+    let mut report: Value =
+        serde_json::from_str(bad["input"]["projected_ring_json"].as_str().unwrap()).unwrap();
+    report["source"]["way_version"] = json!("25");
+    bad["input"]["projected_ring_json"] = json!(report.to_string());
+    refused_prepare(&bad);
+    let mut bad = p.clone();
+    bad["input"]["source_xml"] = json!("<osm version=\"0.6\"/>");
+    refused_prepare(&bad);
+    let schema = tomoai_core::isolated_draft_request::isolated_prepare_schema();
+    assert!(
+        schema["properties"]["input"]["oneOf"][2]["properties"]["supplied_scope"]["properties"]
+            ["grid"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&p["input"]["supplied_scope"]["grid"])
+    );
+}
+#[test]
+fn optimizer_without_trusted_selection_never_produces_native_batch() {
+    let e = json!({"schema":"tomoai.optimization-evidence/1","objective":"compress_span","baseline":{"source":"single_selected_column","evidence":"caller_declared","countIncludingSource":8,"axis":"positive_x","spacingMm":8000,"columnWidthMm":500},"constraints":{"minClearGapMm":5500,"maxSpanMm":null,"preserveSource":true,"preserveCount":true,"preserveColumnWidth":true,"protectUnselected":true}});
+    let p = prepare_packet(json!({"kind":"optimization","evidence_json":e.to_string()}));
+    let r = prepare(&p);
+    assert_eq!(r["state"], "optimization_intent_only");
+    assert!(r["batch"].is_null());
+}
+#[test]
+fn isolated_prepare_never_accepts_override_or_duplicate() {
+    let p = prepare_packet(
+        json!({"kind":"nominal_envelope","evidence_json":include_str!("../benchmarks/wish/marseille-reference.json")}),
+    );
+    for (k, v) in [
+        ("execution_authorized", json!(true)),
+        ("commands", json!([])),
+        ("checkpoint_path", json!("/old")),
+    ] {
+        let mut b = p.clone();
+        b[k] = v;
+        refused_prepare(&b);
+    }
+    let mut b = p.clone();
+    b["destination"] = json!("current_document");
+    refused_prepare(&b);
+    let mut b = p.clone();
+    b["input"]["kind"] = json!("arbitrary");
+    refused_prepare(&b);
+    let b = p
+        .to_string()
+        .replacen('{', "{\"destination\":\"new_isolated_checkpoint\",", 1);
+    assert_eq!(invoke("prepare-isolated", b.as_bytes()).0, 2);
 }

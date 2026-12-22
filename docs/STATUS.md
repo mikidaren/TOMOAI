@@ -355,3 +355,9 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 本仓另外复核 27/28 all-feature opt-in 真用例，全部通过：此前固定 L2 实际产品 WASM 16/16（Node 24.24.0，342.55s）；原生实际库/FreeCAD/源文件/关系档 4/4；固定 debug CLI 4/4；固定 release CLI 名义体 1/1、OSM 拓扑 1/1；绑定真实构件档案 CLI 1/1。旧固定版 OSM 全 STEP 1 项未重新执行，已由 HST5 新版真实 4/4 STEP 验证覆盖其旧阻塞，不能称旧用例通过。非当前实时桌面 WASM 证据。
 - HST1 上下文、HST2 隔离单槽原子草稿与终局、HST3 固定构件关系/原毫米洞口与柱网、HST4 真实来源局部 CAD、HST5 凸/非凸来源概念棱柱证书均已交付受限原生切片。HST3 柱网 60/60 STEP + 180 探针，窗洞及置位原档 6/6 STEP + 270 探针；窗洞冷 STEP 字节一致，原始原生档案的 14 处 signed-zero 表示不同仍明确保留。
 - **产品门禁仍未完成**：实际桌面 owner/文档 incarnation/用户选择与 CPlane、渲染可见预览和可信确认、当前项目唯一共享 head 与持久事务、完整图纸/场地及真实建筑自动复原。下一阶段优先通过真实界面柱阵列→预览→确认→一次 Undo/Redo→保存重开；不要把 CLI/MCP 只读审阅或隔离测试当成用户工程写入。见 [真实宿主接线责任](HOST-INTEGRATION-GAPS.md)。
+
+## 四类许愿式建模真实回放 · 2026-12-22
+
+- 使用冻结的公开来源与当前隔离 CLI 实跑：名义包络 135×24×56 m；实际 CC0 DXF 441 条可导入曲线（438 Line、3 Circle），67 条来源记录及 1 个会话片段被排除，严格导入拒绝；选择 A0 矩形与显式 3 m 假设产生 10×8×3 m 概念体；柱网 8 根、8→6 m 间距条件对照；OSM 35 节点已知标签高度 56 m 的单栋平底概念体。16 根柱、3 个概念体双协议合计 22 份 STEP 由 FreeCAD 1.0 实际回读为闭体。原始来源不足之处未补造。未实现完整自动检索、房间重建、任意设计优化、整区白模或真实桌面事务。
+- 新 CLI `tomoai prepare-isolated` 从 stdin 接受严格 JSON（2 MiB）；MCP `tomoai_prepare_isolated_draft` 仍遵守 64 KiB 帧预算。入口统一复用四类既有候选绑定/优化器，输出 `batch`（仅前三类、新隔离档、revision 0）或意图（优化、不造源 ID），无 CAD 调用或执行授权。OSM 实际来源字节、way 版本、节点序列、标签高度与报告必须相符；投影值本身不是独立测绘认证。
+- 入口全量默认 Rust 259 项、all-features 261 项均通过；分别 12 / 28 opt-in 忽略，未将这些用例计入本次通过数。真实样例 CLI + MCP 5 组新门禁。合入前仍需 exact-head Linux/Windows。后续：真实用户文件与桌面预览/确认接线仍是产品主要能力边界。
