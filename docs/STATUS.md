@@ -679,3 +679,4 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 03:04 本地知识 review MCP 后继独立候选全量328 PASS、23 opt-in ignored、0失败；合成卡固定库SHA、两项工具、可信本地2进程验证、跨会话/错pin拒、普通 Agent 无工具。用户链接资料库内容仍未实际取得；不声称已读真实书籍，不自行外发。待 #67 exact 双平台绿后独立发布 P8。
 - 03:05 用户改用另一协作者的共享 Drive 目录。实际只读浏览确认目录可访问，当前可见6份来源PDF，尚未出现知识卡文件；不下载原书、不擅改共享内容，不将其外发。待原创建筑知识卡逐步上传，按需导入本地 review。
 - 03:06 #67 exact CI51142684468 Linux/Windows success，已 squash f584621d3cc0955a5ab6089925e32f33a16fa449；P8以此最新主线为父，代码使用已实跑328 PASS的独立local MCP候选。
+- 03:11 #68 首次 exact CI 51144565030：Linux成功，Windows默认门因合成知识卡 fixture 被 Git 自动CRLF转换而与既有严格raw SHA不符，禁止误合。修复仅对 `benchmarks/construction-knowledge/*.jsonl` 增加 `-text` 字节保留规则（与既有研究fixture策略一致），不放松任何生产 pin 或测试固定摘要；独立Git core.autocrlf=true checkout 实际 `text: unset` 且SHA仍034da6e5…，待新head Windows CI。真实CRLF原卡可由实际字节计算并固定自己的SHA，独立本地解析/协议成功；不做生产自动改写。
