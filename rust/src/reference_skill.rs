@@ -6,10 +6,16 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const ID: &str = "reference-architecture-modeling";
-pub const VERSION: &str = "2";
+pub const VERSION: &str = "3";
 const BODY: &str = include_str!("../../skills/reference-architecture-modeling/SKILL.md");
 const REFERENCE: &str =
     include_str!("../../skills/reference-architecture-modeling/references/host-workflow.md");
+
+const WISH_BODY: &str = include_str!("../../skills/wishful-masterwork-reconstruction/SKILL.md");
+const PUBLIC_METHODS: &str =
+    include_str!("../../skills/wishful-masterwork-reconstruction/references/public-methods.md");
+const SOURCE_PACK: &str =
+    include_str!("../../skills/wishful-masterwork-reconstruction/references/source-pack.md");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,15 +44,18 @@ pub fn load_skill(id: &str) -> Result<Value> {
             "unknown built-in skill id",
         ));
     }
-    let digest = Sha256::digest(format!("{BODY}\n{REFERENCE}").as_bytes())
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect::<String>();
+    let instructions = format!("{BODY}\n{WISH_BODY}");
+    let digest = Sha256::digest(
+        format!("{instructions}\n{REFERENCE}\n{PUBLIC_METHODS}\n{SOURCE_PACK}").as_bytes(),
+    )
+    .iter()
+    .map(|x| format!("{x:02x}"))
+    .collect::<String>();
     Ok(
-        json!({"schema":"tomoai.builtin-skill/1","descriptor":descriptor(),"instructions":BODY,
-        "references":[{"name":"host-workflow.md","content":REFERENCE}],"instruction_sha256":digest,
+        json!({"schema":"tomoai.builtin-skill/1","descriptor":descriptor(),"instructions":instructions,
+        "references":[{"name":"host-workflow.md","content":REFERENCE},{"name":"public-methods.md","content":PUBLIC_METHODS},{"name":"source-pack.md","content":SOURCE_PACK}],"instruction_sha256":digest,
         "stages":[
-          {"id":"evidence_identity","gate":"source_identity_epoch_and_scope_review","implemented_local_entry":"prepare-reference-input","source_role_review":"review-acquired-reference-roles"},
+          {"id":"evidence_identity","gate":"source_identity_epoch_and_scope_review","implemented_local_entry":"prepare-reference-input","source_role_review":"review-acquired-reference-roles","input_schema":"tomoai.reference-input-bundle/2","identity_boundary":"known-other exclusion requires declared review bound to decoded pixels; unverified references remain unbound"},
           {"id":"structure","gate":"visual_mass_and_reversible_level_scheme; measured_claims_require_source_evidence","implemented_local_entry":"prepare-acquired-reference-concept","evidence_tools":["review-acquired-floor-ordinals","review-reference-structural-grid","prepare-typical-section-concept"],"representative_section_execution":"run-typical-section-concept","capability_boundary":"reported modular arithmetic and schematic interlocking section only; actual building floor positions not implemented"},
           {"id":"representative_family","gate":"parametric_unit_prototypes_variants_placements_and_protected_voids","implemented_local_entry":"prepare-source-glazing-loggia-family","parametric_blueprint_entry":"prepare-parametric-wall-blueprint","parametric_blueprint_tool":"tomoai_prepare_parametric_wall_blueprint","execution_local_entry":"run-source-glazing-loggia-family","capability_boundary":"isolated glazing family and fixed cardinal wall Blueprint; existing live associative update not implemented"},
           {"id":"native_assembly","gate":"native_closed_placed_components","implemented_local_entry":"run-acquired-reference-concept","document_assembly_entry":"run-reference-document-assembly","image_concept_entry":"run-reference-image-concept","capability_boundary":"isolated native checkpoints and verified document graph; no desktop/3dm claim"},

@@ -19,3 +19,13 @@
 | 文字尺寸 | FLC/世遗正式描述 | [World Heritage](https://lecorbusier-worldheritage.org/en/unite-habitation/) | 135×24×56m；作者文献另137.18×24.41×56m，按证据口径分别保留，不平均。 |
 
 五个新增官方研究 JPEG 独立代理实测 HTTP200、JPEG解码成功，明确 copyright Fondation Le Corbusier/ADAGP；只记录链接和SHA，原图不得当开放材料。用户两实拍排除：柏林 Corbusierhaus，近正照与 [Dom Garcia 柏林原照](https://www.flickr.com/photos/domgarcia/9652975846/) 无缩放裁剪 RGB Pearson .991；主斜照对白端、玻璃底层与[柏林区政府官方档](https://www.berlin.de/ba-charlottenburg-wilmersdorf/ueber-den-bezirk/bauwerke/wohnanlagen/artikel.1346907.php) 匹配。柏林数据不得用于马赛。用户示意模型也非最终视觉标准。具体官方真实照片在下轮重新物化后验收，尚未收官。
+
+
+## 2026-12-23 恢复后的真实马赛研究：分面规则（尚未建成）
+
+- [CCA 东立面 PH1985:0816](https://www.cca.qc.ca/en/search/details/collection/object/362222)：历史实拍，1400×1027，183541 B，SHA256 859104788f0d51d20819b515766db96f1823bebfab7d5979aaa155ec58daff20；北/西 [PH1985:0799](https://www.cca.qc.ca/en/search/details/collection/object/362203) 1400×1242，185464 B，SHA256 4ddde65af5f7a057e5c23a4b66d4ff77555c05bd57e1903ca22459b0ab1d81a0；入口门架 [PH1985:0808](https://www.cca.qc.ca/en/search/details/collection/object/362213) 1400×1335，213253 B，SHA256 f19b86003b71e6ff081ec175fd1d5437daf0052a87ae2d786813a70648a0f544。三件为历史照，© J. Paul Getty Trust，研究链接与校验值而非授权复制。
+- [Sbriglio 历史立面（印118页）](https://editionsparentheses.com/IMG/pdf/P277_CORBUSIER_UNITE_HABITATION_EXTRAITS.pdf#page=27) 自北向南，东长面读为17住宅标准结构跨→约3跨小孔核心→9住宅标准跨→约3跨南端实墙回折；西约29开口跨→约3跨南端实墙回折。两面不能镜像，商业细竖鳍约北部17跨及7/8板带。图面计数是无量纲拓扑线索，不等于实测开窗数/住户数/轴线长度。北短面盲墙与外梯、南短面深凹阳台均独立构件族。
+- [ATBAT 1953 原技术报告，印14页](https://www.usmodernist.org/LAH/LAH-1953-02-03.pdf#page=50) 明示17门架、8.38m名义轴间、约135×22m设备平台，门架两种作用类型；相邻[PILOTIS平面](https://www.usmodernist.org/LAH/LAH-1953-02-03.pdf#page=48)与[东立功能图](https://www.usmodernist.org/LAH/LAH-1953-02-03.pdf#page=49)作为分族依据。16间距合计134.08m，仅轴线范围，未经实测，勿当外皮。旧29柱未证。
+- [Wogenscky](https://doi.org/10.4995/lc.2021.16219) 典型复式围中街互嵌，3.66×4.80m为客厅玻璃参考，非所有窗或单元轴距。[法国文化部](https://pop.culture.gouv.fr/notice/merimee/PA00081373) 南端第50户 E1 单向下行；不能把典型贯通E2重复到所有端部。
+- [马赛官方世遗管理计划，印29–30页](https://plui.ampmetropole.fr/assets/documents/PLUi_CT1_T2_PatriMond_1_Marseille_LeCorbusier_PlanGestion.pdf#page=34) 原色钴蓝、天蓝、绿、朱红、赭黄/熟赭等，海侧偏蓝陆侧偏绿；退入阳台内表面而非全面板。历史重涂与复原分别记录，不能用阈值直接当RGB或逐户颜色证据。
+- 独立照片源像素校准（原图已复核15/15，尚无模型候选评分）：东照凹窗四边形 16233px，暗15.96%、彩7.38%；细栅18652px暗64.54%、彩1.04%；架空42432px暗78.17%；山墙负控47367px零暗。暗 Rec709 Y<65，彩 HSV S≥55/V≥70；外梯阴影出现大量青蓝，因此必须独立几何/材质证据，不以HSV替材质。先锁6控制点和至少2留出点，独立检查竖肋、开口、真实通透射线、端面负控。东照33条竖边梯度线索不是实物数量；模型验收尚未执行。

@@ -39,6 +39,8 @@ fn sha(b: &[u8]) -> String {
 struct Request {
     schema: String,
     prompt: String,
+    #[serde(default)]
+    fidelity_goal: Option<FidelityGoal>,
     attachments: Vec<Attachment>,
 }
 #[derive(Deserialize)]
@@ -47,6 +49,10 @@ struct Attachment {
     filename: String,
     receipt_json: String,
     requested_role: Role,
+    #[serde(default)]
+    reference_kind: Option<ReferenceKind>,
+    #[serde(default)]
+    identity_review: Option<IdentityReview>,
 }
 #[derive(Clone, Copy, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +60,36 @@ enum Role {
     TargetVisual,
     CandidateReference,
 }
+#[derive(Clone, Copy, PartialEq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferenceKind {
+    PhysicalPhoto,
+    ConceptRender,
+    Drawing,
+    Unclassified,
+}
+
+#[derive(Clone, Copy, serde::Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FidelityGoal {
+    PhotoVisualConcept,
+    DesignImageConcept,
+    MeasuredAsBuilt,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityReview {
+    verdict: IdentityVerdict,
+    decoded_rgb_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum IdentityVerdict {
+    KnownOther,
+}
+
 fn token(s: &str) -> bool {
     s.strip_suffix(".png").is_some_and(|p| {
         !p.is_empty()
@@ -114,9 +150,40 @@ pub fn prepare_reference_input(bytes: &[u8], root: &Path) -> Result<Value> {
     {
         return Err(bad("named reference input bundle"));
     }
+    let v2 = match v["schema"].as_str() {
+        Some("tomoai.reference-input-bundle/1") => false,
+        Some("tomoai.reference-input-bundle/2") => true,
+        _ => return Err(bad("unsupported reference input schema")),
+    };
+    let attachments = v["attachments"].as_array().expect("checked above");
+    if v2 {
+        if v["fidelity_goal"].as_str().is_none()
+            || attachments.iter().any(|a| {
+                a["reference_kind"].as_str().is_none()
+                    || a.get("identity_review").is_some_and(|x| !x.is_object())
+            })
+        {
+            return Err(bad(
+                "explicit fidelity goal, reference kinds and named identity review required",
+            ));
+        }
+    } else if v.get("fidelity_goal").is_some()
+        || attachments
+            .iter()
+            .any(|a| a.get("reference_kind").is_some() || a.get("identity_review").is_some())
+    {
+        return Err(bad(
+            "photo authority metadata requires reference input bundle/2",
+        ));
+    }
+    let expected_schema = if v2 {
+        "tomoai.reference-input-bundle/2"
+    } else {
+        "tomoai.reference-input-bundle/1"
+    };
     let r: Request =
         serde_json::from_value(v).map_err(|_| bad("invalid reference input bundle"))?;
-    if r.schema != "tomoai.reference-input-bundle/1"
+    if r.schema != expected_schema
         || !root.is_absolute()
         || r.attachments.is_empty()
         || r.attachments.len() > 8
@@ -157,6 +224,9 @@ pub fn prepare_reference_input(bytes: &[u8], root: &Path) -> Result<Value> {
     let mut seen_ids = BTreeSet::new();
     let mut seen_rgb = BTreeMap::new();
     let mut views = Vec::new();
+    let mut view_keys = Vec::new();
+    let mut known_other = BTreeSet::new();
+    let mut target_kind = None;
     for att in r.attachments {
         if !token(&att.filename) || !seen_names.insert(att.filename.clone()) {
             return Err(bad("attachment filename token repeated or invalid"));
@@ -174,6 +244,22 @@ pub fn prepare_reference_input(bytes: &[u8], root: &Path) -> Result<Value> {
         let (w, h, rgb) = decode(&raw)?;
         let rgb_sha = sha(&rgb);
         let duplicate_key = (w, h, rgb_sha.clone());
+        if let Some(review) = att.identity_review {
+            if review.decoded_rgb_sha256 != rgb_sha {
+                return Err(bad("identity review does not bind decoded source pixels"));
+            }
+            match review.verdict {
+                IdentityVerdict::KnownOther => {
+                    known_other.insert(duplicate_key.clone());
+                }
+            }
+        }
+        if v2 {
+            view_keys.push(duplicate_key.clone());
+            if att.requested_role == Role::TargetVisual {
+                target_kind = att.reference_kind;
+            }
+        }
         let duplicate = seen_rgb.get(&duplicate_key).cloned();
         seen_rgb
             .entry(duplicate_key)
@@ -181,14 +267,62 @@ pub fn prepare_reference_input(bytes: &[u8], root: &Path) -> Result<Value> {
         views.push(json!({"source_id":receipt.source_id,"requested_role":att.requested_role,
             "encoded_sha256":sha(&raw),"decoded_rgb_sha256":rgb_sha,"dimensions_px":[w,h],
             "duplicate_of":duplicate,"identity":"unverified","epoch":"unknown","view_binding":"unresolved",
-            "same_building_or_plane_verified":false,"semantic_measurements_verified":false,"local_only":true}));
+             "same_building_or_plane_verified":false,"semantic_measurements_verified":false,"local_only":true}));
+        if let Some(kind) = att.reference_kind {
+            views.last_mut().expect("just pushed")["reference_kind"] = json!(kind);
+        }
     }
-    Ok(
-        json!({"schema":"tomoai.reference-input-review/1","skill":descriptor(),"state":"awaiting_identity_epoch_and_view_binding",
+    let mut excluded = 0usize;
+    if v2 {
+        for (view, key) in views.iter_mut().zip(view_keys) {
+            let rejected = known_other.contains(&key);
+            if rejected && view["requested_role"] == "target_visual" {
+                return Err(Fault::new(
+                    ErrorCode::Unsupported,
+                    "selected target is bound to a known-other reference",
+                ));
+            }
+            if rejected {
+                excluded += 1;
+                view["identity"] = json!("known_other");
+                view["identity_review_basis"] =
+                    json!("declared_host_exclusion_bound_to_decoded_pixels");
+                view["view_binding"] = json!("excluded_known_other");
+            }
+            view["excluded_from_reconstruction"] = json!(rejected);
+        }
+        let compatible = match r.fidelity_goal.expect("required by v2") {
+            FidelityGoal::PhotoVisualConcept | FidelityGoal::MeasuredAsBuilt => {
+                target_kind == Some(ReferenceKind::PhysicalPhoto)
+            }
+            FidelityGoal::DesignImageConcept => matches!(
+                target_kind,
+                Some(
+                    ReferenceKind::PhysicalPhoto
+                        | ReferenceKind::ConceptRender
+                        | ReferenceKind::Drawing
+                )
+            ),
+        };
+        if !compatible {
+            return Err(Fault::new(
+                ErrorCode::Unsupported,
+                "selected reference kind cannot serve this visual target",
+            ));
+        }
+    }
+    let mut report = json!({"schema":"tomoai.reference-input-review/1","skill":descriptor(),"state":"awaiting_identity_epoch_and_view_binding",
         "prompt_sha256":sha(r.prompt.as_bytes()),"request_sha256":sha(bytes),"views":views,"unique_decoded_views":seen_rgb.len(),"raw_images_retained_local":true,"actual_model_calls":0,"actual_network_calls":0,
         "actual_geometry_generated":false,"execution_authorized":false,
-        "next_stage":"Check primary target and candidate source identity/epoch/orientation; do not fuse unresolved views. Use compatible independent landmarks and metric sources."}),
-    )
+        "next_stage":"Check primary target and candidate source identity/epoch/orientation; do not fuse unresolved views. Use compatible independent landmarks and metric sources."});
+    if let Some(goal) = r.fidelity_goal {
+        report["schema"] = json!("tomoai.reference-input-review/2");
+        report["fidelity_goal"] = json!(goal);
+        report["excluded_known_other_views"] = json!(excluded);
+        report["target_identity_verified"] = json!(false);
+        report["real_dimensions_certified"] = json!(false);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -249,6 +383,43 @@ mod tests {
         r["attachments"][2]["filename"] = json!("other.png");
         fs::write(root.join("other.png"), p).unwrap();
         assert!(prepare_reference_input(r.to_string().as_bytes(), &root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn typed_physical_target_excludes_bound_other_subject_and_duplicate() {
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-identity-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let (good, other) = (png_bytes(90), png_bytes(80));
+        let mut r = json!({"schema":"tomoai.reference-input-bundle/2","fidelity_goal":"photo_visual_concept","prompt":"根据参考图重建建筑","attachments":[att(&root,"target","target_visual",&good),att(&root,"other","candidate_reference",&other),att(&root,"reviewed","candidate_reference",&other)]});
+        for a in r["attachments"].as_array_mut().unwrap() {
+            a["reference_kind"] = json!("physical_photo");
+        }
+        r["attachments"][2]["identity_review"] =
+            json!({"verdict":"known_other","decoded_rgb_sha256":sha(&decode(&other).unwrap().2)});
+        let run = |r: &Value| prepare_reference_input(r.to_string().as_bytes(), &root);
+        let o = run(&r).unwrap();
+        assert_eq!(o["excluded_known_other_views"], 2);
+        assert_eq!(o["views"][1]["view_binding"], "excluded_known_other");
+        assert_eq!(o["target_identity_verified"], false);
+        assert_eq!(o["actual_geometry_generated"], false);
+        r["attachments"][0]["requested_role"] = json!("candidate_reference");
+        r["attachments"][1]["requested_role"] = json!("target_visual");
+        assert!(run(&r).is_err());
+        r["attachments"][0]["requested_role"] = json!("target_visual");
+        r["attachments"][1]["requested_role"] = json!("candidate_reference");
+        r["attachments"][0]["reference_kind"] = json!("concept_render");
+        assert!(run(&r).is_err());
+        r["fidelity_goal"] = json!("design_image_concept");
+        assert!(run(&r).is_ok());
+        r["attachments"][2]["identity_review"]["decoded_rgb_sha256"] = json!("0".repeat(64));
+        assert!(run(&r).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }
