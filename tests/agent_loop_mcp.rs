@@ -97,13 +97,18 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) {
+            if (28..=30).contains(&self.mode) || self.mode == 38 {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
                 }));
                 return Ok(Some(response.to_string().into_bytes()));
             }
+        }
+        if self.mode == 39 && v["params"]["name"] == "tomoai_prepare_component_layout" {
+            let mut response: Value = serde_json::from_str(&line).unwrap();
+            response["result"]["structuredContent"]["fixture_tamper"] = json!(true);
+            return Ok(Some(response.to_string().into_bytes()));
         }
         Ok(Some(line.into_bytes()))
     }
@@ -113,6 +118,50 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if (31..=40).contains(&self.mode) {
+            let advert = turn["reply_contract"]["exactly_one_json_object"][0]
+                .get("finish_if_prepared")
+                .is_some();
+            assert_eq!(advert, self.mode != 38);
+            if self.mode == 36 {
+                return Err(Fault::new(
+                    ErrorCode::Unknown,
+                    "synthetic unknown; no replay",
+                ));
+            }
+            let v = if self.calls == 2 {
+                if matches!(self.mode, 32 | 35 | 40) {
+                    json!({"type":"finish","receipt_id":turn["observations"].as_array().unwrap().last().unwrap()["receipt_id"]})
+                } else {
+                    json!({"type":"stop","reason":"unsupported"})
+                }
+            } else {
+                match self.mode {
+                    32 => {
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})
+                    }
+                    33 => {
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(2750),"finish_if_prepared":true})
+                    }
+                    34 => {
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true,"receipt_id":999})
+                    }
+                    35 => {
+                        json!({"type":"call","tool":"analytic_component_layout","arguments":off_grid_analytic(),"finish_if_prepared":true})
+                    }
+                    38 => {
+                        json!({"type":"call","tool":"public_research","arguments":{"operation":"search","query":"fixture"},"finish_if_prepared":true})
+                    }
+                    40 => {
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":false})
+                    }
+                    _ => {
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                    }
+                }
+            };
+            return Ok(v.to_string().into_bytes());
+        }
         if (25..=27).contains(&self.mode) {
             assert_eq!(turn["builtinSkill"]["projection"], "concept-decision/1");
             assert!(turn["offers"].as_array().unwrap().iter().all(|o| matches!(
@@ -747,5 +796,145 @@ fn named_assumption_selected_receipt_writes_only_isolated_native_concept() {
     assert!(j
         .execute_prepared_isolated(receipt_id, &native, &pin, &root.with_extension("forbidden"))
         .is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn off_grid_analytic() -> Value {
+    json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"unit-test-disk","evidence":{"kind":"explicit_concept"},
+    "materials":[{"key":"stone","rgb":[100,110,120]}],"prototypes":[{"key":"p","local_min_mm":[-500,-500,0],"extent_mm":[1000,1000,500],"parts":[{"key":"part","role":"wall","material":"stone","basis":"explicit_concept_assumption","photo_region_note":"fixture not observed","shape":{"kind":"disk_prism","center_mm":[0,0],"base_mm":0,"height_mm":500,"radius_mm":250},"repeats":[]}],"protected_voids":[]}],"instances":[{"key":"one","prototype":"p","group":"floor","origin_mm":[1,0,0]}]})
+}
+fn inline_selected(j: &Journal) -> bool {
+    j.events
+        .iter()
+        .any(|e| e["event"] == "same_call_prepared_receipt_selected")
+}
+#[test]
+fn inline_selected_concept_is_same_real_mcp_receipt_as_legacy_and_false_flag() {
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut results = Vec::new();
+    for mode in [31, 32, 40] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let End::PreparedDraft { receipt_id } =
+            run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap()
+        else {
+            panic!("not prepared")
+        };
+        assert_eq!(h.calls, if mode == 31 { 1 } else { 2 });
+        assert_eq!(j.mcp_tool_attempts, 3);
+        assert_eq!(inline_selected(&j), mode == 31);
+        assert!(j
+            .events
+            .iter()
+            .any(|e| e["event"] == "mcp_tool_receipt" && e["receipt_id"] == receipt_id));
+        let r = j.local_result(receipt_id).unwrap().clone();
+        assert_eq!(r["execution_authorized"], false);
+        results.push(r);
+    }
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[1], results[2]);
+    let mut h = Harness::new(true, 37);
+    h.assumption_sha = Some(fixture_sha(NAMED_SOFT));
+    let mut j = Journal::default();
+    assert!(matches!(
+        run_loop(&mut h, NAMED_SOFT, &PrepareTool::ALL, &mut j).unwrap(),
+        End::PreparedDraft { .. }
+    ));
+    assert!(inline_selected(&j));
+    assert_eq!(h.calls, 1);
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "host_admitted_assumption_preview"
+            && e["binding"]["named_reconstruction_completed"] == false));
+}
+
+#[test]
+fn inline_flag_does_not_select_refused_tampered_unknown_or_unsupported_receipts() {
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    for mode in [33, 34, 35, 36, 39] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let r = run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j);
+        assert!(!matches!(r, Ok(End::PreparedDraft { .. })), "mode {mode}");
+        assert!(!inline_selected(&j), "mode {mode}");
+        if mode == 36 || mode == 39 {
+            assert_eq!(r.err().unwrap().code, ErrorCode::Unknown);
+            assert_eq!(h.calls, 1);
+        }
+        if mode == 35 {
+            let id = j
+                .events
+                .iter()
+                .find(|e| e["event"] == "mcp_tool_receipt")
+                .and_then(|e| e["receipt_id"].as_u64())
+                .unwrap() as u32;
+            assert!(j.local_result(id).is_some());
+            let path = std::env::temp_dir().join("unselected-inline-fixture");
+            assert_eq!(
+                j.execute_prepared_isolated(id, &path, &"0".repeat(64), &path)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::WriteNotAuthorized
+            );
+        }
+    }
+    let mut h = Harness::new(true, 38);
+    let mut j = Journal::default();
+    assert!(run_loop(
+        &mut h,
+        NAMED_STRICT,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j
+    )
+    .is_err());
+    assert!(!inline_selected(&j));
+    assert_eq!(j.mcp_tool_attempts, 2);
+}
+
+#[test]
+#[ignore = "requires pinned actual TOMO3D; simulated provider 1-vs-2 decision contrast"]
+fn inline_and_legacy_selected_plans_create_identical_native_checkpoint() {
+    use sha2::{Digest, Sha256};
+    let native = std::path::PathBuf::from(std::env::var("TOMOAI_TEST_NATIVE_CLI").unwrap())
+        .canonicalize()
+        .unwrap();
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-inline-native-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut native_bytes = Vec::new();
+    for mode in [31, 32] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let End::PreparedDraft { receipt_id } =
+            run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap()
+        else {
+            panic!("missing selected receipt")
+        };
+        let path = root.join(mode.to_string());
+        let result = j
+            .execute_prepared_isolated(receipt_id, &native, &pin, &path)
+            .unwrap();
+        assert_eq!(result["state"], "isolated_native_document_verified");
+        assert_eq!(result["project_write_authorized"], false);
+        assert_eq!(h.calls, if mode == 31 { 1 } else { 2 });
+        native_bytes.push(std::fs::read(path.join("document/master.checkpoint.json")).unwrap());
+        assert!(j
+            .execute_prepared_isolated(receipt_id, &native, &pin, &root.join("forbidden"))
+            .is_err());
+        assert!(!root.join("forbidden").exists());
+    }
+    assert_eq!(native_bytes[0], native_bytes[1]);
     std::fs::remove_dir_all(root).unwrap();
 }
