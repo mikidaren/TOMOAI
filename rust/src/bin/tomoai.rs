@@ -67,6 +67,10 @@ fn main() {
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
         Some("review") => json_mode(run_model_review_request, bad_model_review_request),
+        Some("prepare-assembly") => raw_mode(
+            tomoai_core::architectural_assembly::MAX_ASSEMBLY_BYTES,
+            tomoai_core::architectural_assembly::prepare_assembly,
+        ),
         Some("prepare-isolated") => raw_mode(
             tomoai_core::isolated_draft_request::MAX_PREPARE_BYTES,
             tomoai_core::isolated_draft_request::run_isolated_draft_prepare,
