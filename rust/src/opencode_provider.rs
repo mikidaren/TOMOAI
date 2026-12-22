@@ -24,7 +24,7 @@ const FREE_MODELS: [&str; 3] = [
 ];
 const PAID_MODEL: &str = "opencode-go/deepseek-v4.1-flash";
 const MAX_EVENTS: usize = 256 * 1024;
-const TOKEN_BUDGET: u64 = 40_000;
+const TOKEN_BUDGET: u64 = 80_000;
 static PAID_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 struct PaidLease;
 impl PaidLease {
@@ -179,7 +179,7 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
                 return Err(fault(
                     ErrorCode::Unknown,
                     "unexpected tool, session or reasoning event from response carrier",
-                ))
+                ));
             }
         }
     }
@@ -225,6 +225,7 @@ pub struct OpenCodeCarrier {
     credential: Option<String>,
     allowed_public: bool,
     prefer_paid: bool,
+    paid_only: bool,
     allow_paid: bool,
     mcp: LocalAgentMcp,
     research: bool,
@@ -308,6 +309,7 @@ impl OpenCodeCarrier {
             credential: key,
             allowed_public,
             prefer_paid,
+            paid_only: false,
             allow_paid,
             mcp: LocalAgentMcp::default(),
             research: false,
@@ -320,6 +322,16 @@ impl OpenCodeCarrier {
             unavailable: std::collections::BTreeSet::new(),
             catalog: None,
         })
+    }
+    pub fn lock_paid_deepseek(&mut self) -> Result<()> {
+        if !self.allow_paid || !self.prefer_paid {
+            return Err(fault(
+                ErrorCode::InvalidIntent,
+                "paid-only requires explicit paid preference and authorization",
+            ));
+        }
+        self.paid_only = true;
+        Ok(())
     }
     pub fn enable_public_research(
         &mut self,
@@ -584,7 +596,7 @@ impl OpenCodeCarrier {
                         return Err(fault(
                             ErrorCode::InvalidIntent,
                             "unrecognized public image type",
-                        ))
+                        ));
                     }
                 };
                 if meta["encoded_sha256"] != sha
@@ -712,6 +724,29 @@ impl LoopHost for OpenCodeCarrier {
             json!({"state":"host_attached_public_photo","source_id":meta["source_id"],"encoded_sha256":meta["encoded_sha256"],"citation":meta["citation"],"rights_metadata":meta["rights_metadata"],"subject_identity_verified":false,"measurement_accuracy_verified":false,"actual_image_attachment":true}),
         ))
     }
+    fn numeric_binding(
+        &mut self,
+        t: PrepareTool,
+        b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
+        args: &Value,
+    ) -> Result<Option<Value>> {
+        if t == PrepareTool::ComponentLayout {
+            self.mcp.bind_numeric(b, args)
+        } else if b.is_some()
+            || self.mcp.has_numeric_envelope()
+                && matches!(
+                    t,
+                    PrepareTool::ArchitecturalAssembly | PrepareTool::ParametricWallBlueprint
+                )
+        {
+            Err(fault(
+                ErrorCode::InvalidIntent,
+                "only component layout supports the available numeric envelope binding",
+            ))
+        } else {
+            Ok(None)
+        }
+    }
     fn mcp(&mut self, frame: &[u8], deadline: Instant) -> Result<Option<Vec<u8>>> {
         self.mcp.exchange(frame, deadline)
     }
@@ -733,6 +768,9 @@ impl LoopHost for OpenCodeCarrier {
         }
         if self.allow_paid && !models.contains(&PAID_MODEL) {
             models.push(PAID_MODEL);
+        }
+        if self.paid_only {
+            models.retain(|m| *m == PAID_MODEL);
         }
         for m in models {
             if self.unavailable.contains(m) || !self.catalog.as_ref().is_some_and(|c| c.contains(m))

@@ -5,6 +5,7 @@
 use crate::{
     ask::{ask, AskOutcome},
     goal::{BudgetProfile, GoalKind, GoalSource},
+    goal_planner::GoalClarification,
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
 };
@@ -40,6 +41,11 @@ struct Input {
     public_subject: Option<String>,
     #[serde(default)]
     language: Option<Language>,
+    // The research session may opt in after the operator enables public
+    // research. This only permits preparing a disclosure; transport still
+    // separately requires approval of the resulting exact manifest digest.
+    #[serde(default)]
+    allow_named_public_fallback: bool,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -139,6 +145,87 @@ fn extract_subject(prompt: &str) -> Option<String> {
     }
     None
 }
+/// A narrow rescue for a named public reference wish; not a general intent
+/// reclassification, and not permission to send a prompt, private input, or URL.
+pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
+    if !matches!(
+        ask(prompt).outcome,
+        AskOutcome::GoalClarify { candidate: None, fields, .. }
+            if fields.as_slice() == [GoalClarification::GoalKind]
+    ) {
+        return None;
+    }
+    let normalized: String = prompt
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap(),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .collect();
+    let unsafe_input = Regex::new(concat!(
+        r"(?i)[/\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
+        r"这[张幅套份个栋座]|附件|随附|上传|参考图|图[0-9一二三四]|我发的|我给的|本地|现有工程|我的|我们的|",
+        r"图纸|不(?:要|得|允许|可|用)?(?:联网|上网|搜索|检索)|离线|仅本地|禁止联网|",
+        r"(?-u:\b)(?:cad|dwg|dxf|ifc|pdf|bim|osm|private|confidential|attachment|attached|upload|local|offline|my|our|client|internal|existing project)(?-u:\b)|",
+        r"\b(?:do not|don't|never|without)\s+(?:search|browse|look up|use the (?:internet|web))\b|",
+        r"(?:门牌|地址|电话|密码|密钥|令牌)|\d+\s*(?:号|室|单元)"
+    ))
+    .expect("fixed private-input guard");
+    if unsafe_input.is_match(&normalized) {
+        return None;
+    }
+    let named_architecture = Regex::new(concat!(
+        r"(?i)(?:住宅|公寓|博物馆|图书馆|美术馆|纪念馆|音乐厅|歌剧院|教堂|别墅|",
+        r"宫殿|大楼|大厦|车站|体育馆|体育场|馆|宫|塔|桥)$"
+    ))
+    .expect("fixed building-name suffix");
+    let chinese =
+        Regex::new(r"(?:做成|建成|重建为|还原为|复原为).*模型").expect("fixed modeling wish");
+    if chinese.is_match(&normalized) {
+        let name = extract_subject(&normalized)?;
+        let suffix = named_architecture.find(&name)?;
+        let prefix = name[..suffix.start()].trim();
+        if prefix.chars().count() >= 2
+            && ![
+                "这个", "这座", "这栋", "那座", "那栋", "一个", "一座", "一栋", "某座", "某栋",
+                "附近", "现有", "参考", "示例",
+            ]
+            .iter()
+            .any(|s| prefix.starts_with(s))
+            && !name.chars().any(|c| c.is_numeric())
+            && !Regex::new(r"(?:住宅|公寓|馆|院|教堂|别墅|宫|楼|厦|塔|桥)[和与或及]")
+                .expect("fixed multiple-building guard")
+                .is_match(&name)
+        {
+            return Some(name);
+        }
+    }
+    let english = Regex::new(concat!(
+        r"\b(?i:reconstruct|rebuild|model)\s+(?:(?i:the)\s+)?",
+        r"(?P<name>[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,7})",
+        r"\s+(?i:as|into|in)\s+(?:\w+\s+){0,5}(?i:model|3d)\b"
+    ))
+    .expect("fixed named English building wish");
+    let name = english.captures(&normalized)?.name("name")?.as_str();
+    let building_word = [
+        "House",
+        "Museum",
+        "Library",
+        "Gallery",
+        "Villa",
+        "Cathedral",
+        "Church",
+        "Palace",
+        "Tower",
+        "Bridge",
+        "Station",
+        "Hall",
+    ];
+    (public_label(name) && name.split_whitespace().any(|s| building_word.contains(&s)))
+        .then(|| name.to_owned())
+}
+
 fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
     let v = strict_json_bounded(bytes, MAX_DISCOVERY_INPUT)
         .map_err(|_| bad("strict discovery input"))?;
@@ -149,25 +236,37 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
     if r.schema != "tomoai.reference-public-discovery/1" {
         return Err(bad("discovery schema"));
     }
-    match ask(&r.prompt).outcome {
+    let fully_classified = matches!(
+        ask(&r.prompt).outcome,
         AskOutcome::GoalIntake { goal, .. }
             if goal.goal_kind == GoalKind::ReferenceReconstruction
                 && goal.source == GoalSource::PublicResearch
-                && goal.budget_profile != BudgetProfile::LocalOnly => {}
-        _ => {
-            return Err(bad(
-                "recognized reference goal requesting public research required",
-            ))
+                && goal.budget_profile != BudgetProfile::LocalOnly
+    );
+    let (name, basis) = if fully_classified {
+        match r.public_subject {
+            Some(s) if public_label(&s) => (s.trim().to_string(), "host_declared_public_subject"),
+            Some(_) => return Err(bad("invalid public subject")),
+            None => (
+                extract_subject(&r.prompt).ok_or_else(|| {
+                    bad("public building identity needed; do not send whole prompt")
+                })?,
+                "local_prompt_subject_hypothesis",
+            ),
         }
-    }
-    let (name, basis) = match r.public_subject {
-        Some(s) if public_label(&s) => (s.trim().to_string(), "host_declared_public_subject"),
-        Some(_) => return Err(bad("invalid public subject")),
-        None => (
-            extract_subject(&r.prompt)
-                .ok_or_else(|| bad("public building identity needed; do not send whole prompt"))?,
-            "local_prompt_subject_hypothesis",
-        ),
+    } else {
+        let name = r
+            .allow_named_public_fallback
+            .then(|| named_public_subject_fallback(&r.prompt))
+            .flatten()
+            .ok_or_else(|| bad("recognized reference goal requesting public research required"))?;
+        if r.public_subject
+            .as_deref()
+            .is_some_and(|s| s.trim() != name)
+        {
+            return Err(bad("public subject must match the original named wish"));
+        }
+        (name, "operator_enabled_named_public_subject_hypothesis")
     };
     let language = r.language.unwrap_or_else(|| {
         if name.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)) {
@@ -370,7 +469,7 @@ pub fn run_public_discovery(
         HttpAttempt::Failed(state, elapsed) => {
             return Ok(
                 json!({"schema":"tomoai.public-discovery-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
-            )
+            );
         }
     };
     let candidates = match candidate_rows(&body, &m) {
@@ -378,7 +477,7 @@ pub fn run_public_discovery(
         Err(_) => {
             return Ok(
                 json!({"schema":"tomoai.public-discovery-report/1","state":"invalid_response_no_replay","disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
-            )
+            );
         }
     };
     Ok(
@@ -555,7 +654,7 @@ pub fn run_public_source_links(
         HttpAttempt::Failed(state, e) => {
             return Ok(
                 json!({"schema":"tomoai.public-source-link-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":e,"retry_allowed":false,"execution_authorized":false}),
-            )
+            );
         }
     };
     let (links, rejected, more) = match link_rows(&body, &m) {
@@ -563,7 +662,7 @@ pub fn run_public_source_links(
         Err(_) => {
             return Ok(
                 json!({"schema":"tomoai.public-source-link-report/1","state":"invalid_response_no_replay","disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
-            )
+            );
         }
     };
     Ok(
@@ -602,6 +701,72 @@ mod tests {
             "请根据公开资料把马赛公寓建成模型，不要联网",
         ] {
             assert!(prepare_public_discovery(&req(text)).is_err(), "{text}");
+        }
+    }
+    const ORIGINAL_WISH: &str = "请帮我把乌得勒支的里特维尔德·施罗德住宅做成一个尽可能还原实物、之后还能继续修改的三维建筑模型。";
+    fn opt_in_req(prompt: &str) -> Value {
+        json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,
+            "allow_named_public_fallback":true})
+    }
+    #[test]
+    fn explicitly_enabled_named_wish_keeps_unchanged_prompt_and_minimal_disclosure() {
+        assert!(prepare_public_discovery(&req(ORIGINAL_WISH)).is_err());
+        let raw = opt_in_req(ORIGINAL_WISH).to_string();
+        let prepared = prepare_public_discovery(raw.as_bytes()).unwrap();
+        assert_eq!(
+            prepared["subject_basis"],
+            "operator_enabled_named_public_subject_hypothesis"
+        );
+        assert_eq!(
+            prepared["disclosure_manifest"]["public_query"],
+            "乌得勒支的里特维尔德·施罗德住宅"
+        );
+        assert!(!prepared["disclosure_manifest"]
+            .to_string()
+            .contains("还原实物"));
+        assert_eq!(prepared["requires_operator_disclosure_approval"], true);
+        assert_eq!(prepared["execution_authorized"], false);
+        assert_eq!(prepared["actual_network_calls"], 0);
+        assert_eq!(
+            prepare_commons_images(raw.as_bytes()).unwrap()["disclosure_manifest"]["public_query"],
+            prepared["disclosure_manifest"]["public_query"]
+        );
+        let refused =
+            run_public_discovery(raw.as_bytes(), Path::new("not-a-curl"), "invalid", "wrong")
+                .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::WriteNotAuthorized);
+        assert!(prepare_public_discovery(
+            opt_in_req("请帮我把悉尼歌剧院做成之后可以修改的建筑模型。")
+                .to_string()
+                .as_bytes()
+        )
+        .is_ok());
+    }
+    #[test]
+    fn named_wish_scope_does_not_accept_private_inputs_overrides_or_other_clarifications() {
+        let mut override_subject = opt_in_req(ORIGINAL_WISH);
+        override_subject["public_subject"] = json!("悉尼歌剧院");
+        assert!(prepare_public_discovery(override_subject.to_string().as_bytes()).is_err());
+        for prompt in [
+            "请把这栋建筑做成可编辑的建筑模型。",
+            "请帮我把我朋友的李家住宅做成可编辑的建筑模型。",
+            "请帮我把客户的示例博物馆做成可编辑的建筑模型。",
+            "请把东京国立博物馆做成可编辑的建筑模型，并使用附件。",
+            "请把东京国立博物馆做成可编辑的建筑模型，按这个CAD。",
+            "请把东京国立博物馆做成可编辑的建筑模型，按CAD图。",
+            "请把东京国立博物馆和悉尼歌剧院做成可编辑的建筑模型。",
+            "请把东京国立博物馆做成可编辑的建筑模型，参考我上传的私图。",
+            "请把东京国立博物馆做成可编辑的建筑模型，禁止联网。",
+            "请把东京国立博物馆做成可编辑的建筑模型，不可搜索。",
+            "请把东京国立博物馆做成可编辑的建筑模型，参考 ｈｔｔｐｓ：／／example.org。",
+            "请把东京国立博物馆做成可编辑的建筑模型，参考 foo.pdf。",
+            "不用问我，照这张图直接建完整三维。",
+            "告诉我这栋楼怎么走。",
+        ] {
+            assert!(
+                prepare_public_discovery(opt_in_req(prompt).to_string().as_bytes()).is_err(),
+                "{prompt}"
+            );
         }
     }
     #[test]

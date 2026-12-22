@@ -66,6 +66,7 @@ pub struct Session {
     commons_rows: BTreeMap<u64, Value>,
     commons_sha: Option<String>,
     admitted_image: Option<(Value, Value, PathBuf)>,
+    envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).expect("Value serializes")
@@ -101,8 +102,9 @@ impl Session {
         if !root.is_dir() {
             return Err(bad("operator research root not directory"));
         }
-        let base =
-            as_bytes(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":original}));
+        let base = as_bytes(
+            &json!({"schema":"tomoai.reference-public-discovery/1","prompt":original,"allow_named_public_fallback":true}),
+        );
         prepare_public_discovery(&base)?;
         Ok(Self {
             base,
@@ -122,6 +124,7 @@ impl Session {
             commons_rows: BTreeMap::new(),
             commons_sha: None,
             admitted_image: None,
+            envelope_facts: None,
         })
     }
     pub(crate) fn arm(&mut self, prompt: &str) -> Result<()> {
@@ -147,6 +150,23 @@ impl Session {
             return Err(bad("admitted photo bytes changed"));
         }
         Ok(Some((bytes, check)))
+    }
+    pub(crate) fn has_numeric_envelope(&self) -> bool {
+        self.envelope_facts.is_some()
+    }
+    pub(crate) fn bind_numeric(
+        &self,
+        b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
+        args: &Value,
+    ) -> Result<Option<Value>> {
+        match (&self.envelope_facts, b) {
+            (Some(f), Some(b)) => Ok(Some(f.bind_layout(b, args)?)),
+            (Some(_), None) => Err(bad(
+                "reported envelope facts available: use their exact role handles and actual component extents",
+            )),
+            (None, Some(_)) => Err(bad("no same-run acquired nominal envelope")),
+            (None, None) => Ok(None),
+        }
     }
     fn grant(&mut self, phase: Phase, prep: &Value) -> Result<String> {
         let sha = prep["disclosure_sha256"]
@@ -341,8 +361,39 @@ impl Session {
                 self.acquire_attempted = true;
                 let dest = self.root.join("public-research-source");
                 let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
+                if r["state"] == "source_bytes_acquired"
+                    && r["verified_http_successes"] == 1
+                    && r["disclosure_sha256"] == approved
+                    && r["extraction_state"] == "bounded_lexical_text_derived"
+                {
+                    let subject = format!("goal-{}", &self.original_sha[..16]);
+                    let matching_bytes = crate::public_source_acquisition::bounded_file(
+                        &dest.join("source.bin"),
+                        16 * 1024 * 1024,
+                    )
+                    .ok()
+                    .is_some_and(|b| {
+                        r["source_receipt"]["acquisition"]["sha256"] == crate::agent_loop::hash(&b)
+                    }) && crate::public_source_acquisition::bounded_file(
+                        &dest.join("derived-text.txt"),
+                        16 * 1024 * 1024,
+                    )
+                    .ok()
+                    .is_some_and(|b| r["derived"]["sha256"] == crate::agent_loop::hash(&b));
+                    self.envelope_facts = if matching_bytes {
+                        crate::agent_numeric_binding::EnvelopeFacts::load_acquired(
+                            &self.root,
+                            "public-research-source",
+                            &subject,
+                        )
+                        .ok()
+                    } else {
+                        None
+                    };
+                }
+                let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"lead_id":lead_id,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"lead_id":lead_id,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
                 )
             }
         }

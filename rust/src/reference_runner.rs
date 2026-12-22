@@ -698,7 +698,9 @@ fn run_compiled_reference_plan(
     let recess = verify_voids(&last, &plan)?;
     json_new(&dir.join("recess-verification.json"), &recess)?;
     if recess["possible_obstructed_recesses"] != 0 {
-        return Err(bad("protected recess possibly obstructed; preserve isolated temporary candidate, no final publication"));
+        return Err(bad(
+            "protected recess possibly obstructed; preserve isolated temporary candidate, no final publication",
+        ));
     }
     let section_verification = if let Some(zones) = plan["protected_section_voids"].as_array() {
         if zones.len() > 64 {
@@ -1378,6 +1380,27 @@ pub(crate) fn run_agent_draft(
                 return Err(bad("actual placed component overlap"));
             }
             placed.push((a, b));
+        }
+        if let Some(n) = binding["source_evidence"].get("reported_envelope") {
+            let want = triple(&n["nominal_span_mm"])?.map(|x| x / 1000.);
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for (a, b) in &placed {
+                for k in 0..3 {
+                    low[k] = low[k].min(a[k]);
+                    high[k] = high[k].max(b[k]);
+                }
+            }
+            if placed.is_empty() || (0..3).any(|k| ((high[k] - low[k]) - want[k]).abs() > 1e-9) {
+                return Err(bad(
+                    "actual native placed extents differ from selected reported nominal envelope",
+                ));
+            }
+            result["native_draft_nominal_dimensions_matched"] = json!(true);
+            result["reported_nominal_span_m"] = json!(want);
+            result["observed_native_placed_span_m"] =
+                json!([high[0] - low[0], high[1] - low[1], high[2] - low[2]]);
+            result["survey_measurement_verified"] = json!(false);
         }
         let voids = candidate["world_protected_voids"]
             .as_array()

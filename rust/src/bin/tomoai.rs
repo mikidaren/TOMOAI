@@ -54,6 +54,236 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("agent-web-test") {
+        use tomoai_core::agent_loopback::{serve, Config, Research};
+        let valid = args.len() >= 12
+            && args[1] == "--opencode"
+            && args[3] == "--opencode-sha256"
+            && args[5] == "--native-cli"
+            && args[7] == "--native-sha256"
+            && args[9] == "--root"
+            && args[11] == "--allow-paid-deepseek";
+        if !valid {
+            std::process::exit(emit(
+                &json!({"ok":false,"message":"agent-web-test --opencode ABS --opencode-sha256 SHA --native-cli ABS --native-sha256 SHA --root NEW --allow-paid-deepseek [--curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
+                2,
+            ));
+        }
+        let research = if args.len() == 12 {
+            None
+        } else if (args.len() == 17 || args.len() == 18 && args[17] == "--allow-public-images")
+            && args[12] == "--curl"
+            && args[14] == "--curl-sha256"
+            && args[16] == "--allow-public-research"
+        {
+            Some(Research {
+                curl: args[13].clone().into(),
+                curl_sha256: args[15].to_str().unwrap_or("").into(),
+                allow_public_images: args.len() == 18,
+            })
+        } else {
+            std::process::exit(emit(
+                &json!({"ok":false,"message":"invalid trusted research scope"}),
+                2,
+            ));
+        };
+        if std::env::var("TOMOAI_OPENCODE_API_KEY").map_or(true, |x| x.trim().is_empty()) {
+            std::process::exit(emit(
+                &json!({"ok":false,"message":"credential unavailable; no model call"}),
+                2,
+            ));
+        }
+        let cli = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(_) => std::process::exit(2),
+        };
+        let cfg = Config {
+            cli,
+            opencode: args[2].clone().into(),
+            opencode_sha256: args[4].to_str().unwrap_or("").into(),
+            native_cli: args[6].clone().into(),
+            native_sha256: args[8].to_str().unwrap_or("").into(),
+            root: args[10].clone().into(),
+            research,
+        };
+        if serve(cfg, io::stderr().lock()).is_err() {
+            std::process::exit(2);
+        }
+        return;
+    }
+    // These local operator-only commands are not exposed as model MCP tools.
+    if args.first().and_then(|s| s.to_str()) == Some("agent-wall-associate") {
+        use tomoai_core::associated_wall::{seal, NativeWallCli};
+        let code = if args.len() == 13
+            && args[1] == "--draft-root"
+            && args[3] == "--document-id"
+            && args[5] == "--incarnation"
+            && args[7] == "--native-cli"
+            && args[9] == "--native-sha256"
+            && args[11] == "--out"
+        {
+            let run = || -> tomoai_core::types::Result<_> {
+                use std::io::Read;
+                let root = std::path::Path::new(&args[2]);
+                let out = std::path::Path::new(&args[12]);
+                if !root.is_absolute() || !out.is_absolute() {
+                    return Err(Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "absolute isolated paths required",
+                    ));
+                }
+                let read = |n: &str, cap: usize| -> tomoai_core::types::Result<Vec<u8>> {
+                    let path = root.join(n);
+                    let meta = std::fs::symlink_metadata(&path).map_err(|_| {
+                        Fault::new(ErrorCode::InvalidIntent, "isolated draft artifact missing")
+                    })?;
+                    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > cap as u64 {
+                        return Err(Fault::new(
+                            ErrorCode::InvalidIntent,
+                            "invalid draft artifact",
+                        ));
+                    }
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(path)
+                        .and_then(|f| f.take((cap + 1) as u64).read_to_end(&mut bytes))
+                        .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "draft artifact read"))?;
+                    if bytes.len() > cap {
+                        return Err(Fault::new(ErrorCode::LimitExceeded, "draft artifact size"));
+                    }
+                    Ok(bytes)
+                };
+                let parse = |n| {
+                    tomoai_core::request::strict_json_bounded(
+                        &read(n, 4 * 1024 * 1024)?,
+                        4 * 1024 * 1024,
+                    )
+                    .map_err(|_| {
+                        Fault::new(ErrorCode::InvalidIntent, "invalid isolated draft JSON")
+                    })
+                };
+                let candidate = parse("agent-candidate.json")?;
+                let receipt = parse("agent-draft-result.json")?;
+                if receipt["state"] != "native_wall_blueprint_verified"
+                    || receipt["actual_geometry_generated"] != true
+                {
+                    return Err(Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "verified native wall draft required",
+                    ));
+                }
+                let checkpoint = read("master.checkpoint.json", 64 * 1024 * 1024)?;
+                use sha2::{Digest, Sha256};
+                let hash = |b: &[u8]| {
+                    Sha256::digest(b)
+                        .iter()
+                        .map(|x| format!("{x:02x}"))
+                        .collect::<String>()
+                };
+                let canonical = serde_json::to_vec(&candidate)
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "candidate encoding"))?;
+                if receipt["checkpoint_sha256"] != hash(&checkpoint)
+                    || receipt["binding"]["plan_sha256"] != hash(&canonical)
+                {
+                    return Err(Fault::new(
+                        ErrorCode::Stale,
+                        "draft receipt does not bind the current checkpoint and candidate",
+                    ));
+                }
+                let cp = std::str::from_utf8(&checkpoint).map_err(|_| {
+                    Fault::new(ErrorCode::InvalidIntent, "checkpoint UTF-8 required")
+                })?;
+                let native = NativeWallCli {
+                    path: args[8].clone().into(),
+                    sha256: args[10].to_str().unwrap_or("").into(),
+                };
+                seal(
+                    &candidate,
+                    &receipt["native_receipt"],
+                    cp,
+                    args[4].to_str().unwrap_or(""),
+                    args[6].to_str().unwrap_or(""),
+                    &native,
+                    out,
+                )
+            };
+            match run() {
+                Ok(c) => emit(&c, 0),
+                Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-wall-associate --draft-root ABS --document-id UUID --incarnation UUID --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-wall-advance") {
+        use tomoai_core::associated_wall::{advance, NativeWallCli, WallAction, WallArchiveClaim};
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            expected: WallArchiveClaim,
+            action: WallAction,
+        }
+        let code = if args.len() == 10
+            && args[1] == "--source"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+            && args[9] == "--confirm-isolated-successor"
+        {
+            raw_mode(16 * 1024, |b| {
+                let v = tomoai_core::request::strict_json_bounded(b, 16 * 1024)
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "invalid wall action"))?;
+                let r: Request = serde_json::from_value(v)
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "invalid wall action"))?;
+                advance(
+                    std::path::Path::new(&args[2]),
+                    &r.expected,
+                    r.action,
+                    &NativeWallCli {
+                        path: args[4].clone().into(),
+                        sha256: args[6].to_str().unwrap_or("").into(),
+                    },
+                    std::path::Path::new(&args[8]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-wall-advance --source ABS --native-cli ABS --native-sha256 SHA --out NEW --confirm-isolated-successor; stdin {expected,action}"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-inspect-cad") {
+        let code = if args.len() == 11
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--scratch"
+        {
+            let b = tomoai_core::agent_cad_binding::inspect_bound_dxf(
+                std::path::Path::new(&args[2]),
+                args[4].to_str().unwrap_or(""),
+                std::path::Path::new(&args[6]),
+                args[8].to_str().unwrap_or(""),
+                std::path::Path::new(&args[10]),
+            );
+            match b {
+                Ok(b) => emit(b.model_summary(), 0),
+                Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-inspect-cad --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --scratch NEW"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-opencode-build") {
         let c = if args.len() >= 15
             && args[1] == "--opencode"
@@ -80,6 +310,10 @@ fn main() {
                 .is_some_and(|a| a == "--prefer-paid-deepseek")
             {
                 prefer = true;
+                index += 1;
+            }
+            let paid_only = args.get(index).is_some_and(|a| a == "--paid-deepseek-only");
+            if paid_only {
                 index += 1;
             }
             let research = if (args.len() == index + 7
@@ -124,7 +358,12 @@ fn main() {
                         paid,
                         prefer,
                     )?;
-                    if let Some(i) = research {
+                    if paid_only {
+                        host.lock_paid_deepseek()?;
+                    }
+                    // Research permission is optional scope, not a reclassification of local CAD.
+                    let local_cad = matches!(tomoai_core::ask::ask(prompt).outcome,tomoai_core::ask::AskOutcome::GoalIntake{goal,..} if goal.source==tomoai_core::goal::GoalSource::LocalCad);
+                    if let Some(i) = research.filter(|_| !local_cad) {
                         host.enable_public_research(
                             prompt,
                             std::path::Path::new(&args[i + 3]),

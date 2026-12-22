@@ -14,8 +14,8 @@ use std::{
 };
 const FRAME: usize = 64 * 1024;
 const MCP_REPLY: usize = 256 * 1024;
-const REPLY: usize = 16 * 1024;
-const MAX_TURNS: usize = 8;
+const REPLY: usize = 32 * 1024;
+const MAX_TURNS: usize = 12;
 fn fault(c: ErrorCode, m: impl Into<String>) -> Fault {
     Fault::new(c, m)
 }
@@ -64,24 +64,56 @@ impl PrepareTool {
         }
     }
     fn validate(self, a: &Value, original: &str) -> Result<()> {
-        if !a.is_object() || bytes(a).len() > 12 * 1024 {
+        if !a.is_object() || bytes(a).len() > 32 * 1024 {
             return Err(invalid("bounded named tool arguments required"));
         }
-        match self{
-    Self::ReferencePlan if a["prompt"]!=original||a.get("evidence").is_some()=>Err(invalid("reference intake bound to original prompt; source evidence must be host-admitted")),
-    Self::ArchitecturalAssembly if !a["claims"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|c|c["basis"]=="explicit_concept_assumption"&&c["reference"]=="agent_concept_assumption"))=>Err(invalid("agent geometry must label assumptions, never claim measured facts")),
-    Self::ComponentLayout if a["evidence"]!=json!({"kind":"explicit_concept"}) && a["evidence"]["kind"]!="declared_photo"=>Err(invalid("unknown component evidence basis")),
-    Self::ParametricWallBlueprint if a.get("overrides_mm").is_some()=>Err(invalid("only a fresh Blueprint, not approved overrides")),
-    _=>Ok(())
-  }
+        match self {
+            Self::ReferencePlan if a["prompt"] != original || a.get("evidence").is_some() => {
+                Err(invalid(
+                    "reference intake bound to original prompt; source evidence must be host-admitted",
+                ))
+            }
+            Self::ArchitecturalAssembly
+                if !a["claims"].as_array().is_some_and(|rows| {
+                    !rows.is_empty()
+                        && rows.iter().all(|c| {
+                            c["basis"] == "explicit_concept_assumption"
+                                && c["reference"] == "agent_concept_assumption"
+                        })
+                }) =>
+            {
+                Err(invalid(
+                    "agent geometry must label assumptions, never claim measured facts",
+                ))
+            }
+            Self::ComponentLayout
+                if a["evidence"] != json!({"kind":"explicit_concept"})
+                    && a["evidence"]["kind"] != "declared_photo" =>
+            {
+                Err(invalid("unknown component evidence basis"))
+            }
+            Self::ParametricWallBlueprint if a.get("overrides_mm").is_some() => {
+                Err(invalid("only a fresh Blueprint, not approved overrides"))
+            }
+            _ => Ok(()),
+        }
     }
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Decision {
-    Call { tool: PrepareTool, arguments: Value },
-    Finish { receipt_id: u32 },
-    Stop { reason: StopReason },
+    Call {
+        tool: PrepareTool,
+        arguments: Value,
+        #[serde(default)]
+        reported_envelope: Option<crate::agent_numeric_binding::EnvelopeBinding>,
+    },
+    Finish {
+        receipt_id: u32,
+    },
+    Stop {
+        reason: StopReason,
+    },
 }
 // Accept the equally unambiguous one-key envelope emitted by some models.
 // Strict JSON and the same typed Decision validator still reject all extra
@@ -92,16 +124,19 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
     }
     if value.get("type").is_none() {
         let map = value.as_object().expect("object checked");
-        let direct_tag =
-            if map.len() == 2 && map.contains_key("tool") && map.contains_key("arguments") {
-                Some("call")
-            } else if map.len() == 1 && map.contains_key("receipt_id") {
-                Some("finish")
-            } else if map.len() == 1 && map.contains_key("reason") {
-                Some("stop")
-            } else {
-                None
-            };
+        let direct_tag = if (map.len() == 2
+            || map.len() == 3 && map.contains_key("reported_envelope"))
+            && map.contains_key("tool")
+            && map.contains_key("arguments")
+        {
+            Some("call")
+        } else if map.len() == 1 && map.contains_key("receipt_id") {
+            Some("finish")
+        } else if map.len() == 1 && map.contains_key("reason") {
+            Some("stop")
+        } else {
+            None
+        };
         if let Some(tag) = direct_tag {
             let mut fields = map.clone();
             fields.insert("type".into(), json!(tag));
@@ -119,8 +154,8 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
             .as_object()
             .ok_or_else(|| invalid("named agent action envelope"))?
             .clone();
-        if fields.contains_key("type") {
-            return Err(invalid("duplicated action tag"));
+        if fields.get("type").is_some_and(|t| t != tag) {
+            return Err(invalid("conflicting action tags"));
         }
         fields.insert("type".into(), json!(tag));
         value = Value::Object(fields);
@@ -204,7 +239,7 @@ impl Journal {
                 return Err(fault(
                     ErrorCode::Unsupported,
                     "no isolated reference plan from this stage",
-                ))
+                ));
             }
         };
         if &recomputed != plan {
@@ -212,6 +247,19 @@ impl Journal {
                 ErrorCode::Unknown,
                 "MCP plan differs from local compiler; no native invocation",
             ));
+        }
+        if let Some(n) = source_evidence
+            .as_ref()
+            .and_then(|e| e.get("reported_envelope"))
+        {
+            if n["layout_plan_sha256"] != hash(&bytes(&recomputed))
+                || n["layout_arguments_sha256"] != hash(&raw)
+            {
+                return Err(fault(
+                    ErrorCode::Stale,
+                    "numeric binding differs from same-run prepared layout",
+                ));
+            }
         }
         let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256,"source_evidence":source_evidence});
         crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
@@ -233,6 +281,17 @@ pub trait LoopHost {
                 ErrorCode::WriteNotAuthorized,
                 "no host-approved actual image in this model turn",
             ));
+        }
+        Ok(None)
+    }
+    fn numeric_binding(
+        &mut self,
+        _tool: PrepareTool,
+        b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
+        _args: &Value,
+    ) -> Result<Option<Value>> {
+        if b.is_some() {
+            return Err(invalid("no same-run numeric evidence table"));
         }
         Ok(None)
     }
@@ -367,7 +426,9 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
         PrepareTool::ComponentLayout
             if v["schema"] == "tomoai.component-layout-plan/1"
                 && (v["evidence"]["state"] == "explicit_concept"
-                    || v["evidence"]["state"] == "declared_only" && source_evidence.is_some())
+                    || v["evidence"]["state"] == "declared_only"
+                        && source_evidence
+                            .is_some_and(|e| e["state"] == "host_attached_public_photo"))
                 && v["document_manifest_template"]["checkpoint_sha256"].is_null()
                 && v["native_document_written"] == false
                 && v["actual_geometry_generated"] == false
@@ -408,14 +469,14 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             (
                 false,
-                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"image_candidates":images,"local_image":v["local_image"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
             )
         }
         _ => {
             return Err(fault(
                 ErrorCode::Unknown,
                 "unexpected trusted tool receipt schema or state",
-            ))
+            ));
         }
     };
     if v["execution_authorized"] != false {
@@ -510,17 +571,32 @@ pub fn run_loop(
     j.events
         .push(json!({"event":"local_route","result_sha256":hash(&bytes(&a)),"route":route}));
     j.local_results.push((0, a.clone()));
+    let named_public_clarification = route == "goal_clarify"
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && a["outcome"]["fields"] == json!(["goal_kind"])
+        && a["outcome"]["candidate"].is_null()
+        && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
+    // Without a trusted original CAD artifact, a concept draft is not a CAD reconstruction.
+    if route == "goal_intake" && a["outcome"]["goal"]["source"] == "local_cad" {
+        j.events.push(
+            json!({"event":"local_cad_host_binding_required","native_geometry_generated":false}),
+        );
+        return Ok(End::Stopped {
+            reason: StopReason::NeedEvidence,
+        });
+    }
     match route {
         "goal_intake" | "unrecognized" => {}
+        "goal_clarify" if named_public_clarification => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
-            return Ok(End::LocalOnly)
+            return Ok(End::LocalOnly);
         }
         _ => return Err(invalid("unknown local ask result")),
     }
     let mut skill = Value::Null;
     // A host-enabled architecture agent can use the generic planning skill even
     // when the narrow offline natural-language classifier is unrecognized.
-    if !a["skill"].is_null() || route == "unrecognized" {
+    if !a["skill"].is_null() || route == "unrecognized" || named_public_clarification {
         if (!a["skill"].is_null() && a["skill"]["id"] != reference_skill::ID)
             || !names.contains("tomoai_get_skill")
         {
@@ -555,9 +631,25 @@ pub fn run_loop(
     let mut tried = BTreeSet::new();
     let mut ready = BTreeSet::new();
     let mut observations = Vec::new();
-    let mut correction_used = false;
-    let mut public_research_attempted = false;
-    let mut research_nudge_used = false;
+    let mut corrections_used = 0u8;
+    let public_required = allowed.contains(&PrepareTool::PublicResearch)
+        && (route == "goal_intake" || named_public_clarification);
+    let mut source_acquired = false;
+    let mut photo_acquired = false;
+    let mut last_prepared_tool = None;
+    let photo_required = public_required
+        && (named_public_clarification
+            || input.contains("真实照片")
+            || input.contains("参考照片")
+            || input.to_ascii_lowercase().contains("photo"));
+    let mut source_gate_reminded = false;
+    let mut photo_gate_reminded = false;
+
+    let mut research_nudges = BTreeSet::<&'static str>::new();
+    let mut research_operations = BTreeSet::<String>::new();
+    let mut search_candidates = false;
+    let mut image_candidates = false;
+    let mut source_leads = false;
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
     for turn_index in 0..MAX_TURNS {
@@ -569,17 +661,26 @@ pub fn run_loop(
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let offered = if let Some(t) = awaiting_correction {
+        let offered = if public_required && (!source_acquired || photo_required && !photo_acquired)
+        {
             offers
                 .iter()
-                .filter(|v| v["tool"] == json!(t))
+                .filter(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else if let Some(t) = awaiting_correction.or(last_prepared_tool) {
+            offers
+                .iter()
+                .filter(|v| {
+                    v["tool"] == json!(t) || v["tool"] == json!(PrepareTool::PublicResearch)
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         } else {
             offers.clone()
         };
         let frame = bytes(
-            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"component_layout","arguments":"use actual offered inputSchema with a named object"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":"When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts.","scope":"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts, not proof of dimensions. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
+            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":"When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts.","scope":"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
         );
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
@@ -605,18 +706,73 @@ pub fn run_loop(
         if !v.is_object() {
             return Err(invalid("named agent decision required"));
         }
-        match parse_decision(v)? {
+        let decision = match parse_decision(v) {
+            Ok(d) => d,
+            Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < 3 => {
+                corrections_used += 1;
+                observations.push(json!({"status":"rejected_decision_shape","message":"Return one object using exactly one action tag and only the current offered tool schema fields; omit unrelated explanation.","remaining_corrections":3-corrections_used}));
+                j.events
+                    .push(json!({"event":"decision_shape_correction_requested","code":e.code}));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        match decision {
             Decision::Stop { reason } => {
                 if reason == StopReason::NeedEvidence
-                    && allowed.contains(&PrepareTool::PublicResearch)
-                    && !public_research_attempted
-                    && !research_nudge_used
+                    && public_required
+                    && (!source_acquired || photo_required && !photo_acquired)
                 {
-                    research_nudge_used = true;
-                    observations.push(json!({"status":"evidence_capability_available","message":"The host explicitly enabled public_research for the named goal. Attempt search or commons_images and inspect actual results before stopping for missing evidence."}));
-                    j.events
-                        .push(json!({"event":"evidence_capability_reminder"}));
-                    continue;
+                    // Offer an untried, actual scoped evidence route; never replay an unknown request.
+                    let next = if !research_operations.contains("search")
+                        && !research_operations.contains("commons_images")
+                    {
+                        Some((
+                            "first_search",
+                            "Try the scoped public search or Commons image search first.",
+                        ))
+                    } else if photo_required && !research_operations.contains("commons_images") {
+                        Some((
+                            "commons_search",
+                            "The named physical building still needs a photograph. Try the unattempted Commons image search.",
+                        ))
+                    } else if image_candidates
+                        && !research_operations.contains("acquire_commons_image")
+                    {
+                        Some((
+                            "acquire_image",
+                            "Inspect the actual returned image candidate IDs and try an eligible image; do not invent IDs.",
+                        ))
+                    } else if search_candidates && !research_operations.contains("source_links") {
+                        Some((
+                            "source_links",
+                            "Inspect the actual search page candidates and request source links for a matching page.",
+                        ))
+                    } else if source_leads && !research_operations.contains("acquire") {
+                        Some((
+                            "acquire_source",
+                            "Consider the actual source lead IDs for local acquisition; do not invent a URL.",
+                        ))
+                    } else if !research_operations.contains("commons_images") {
+                        Some((
+                            "commons_search",
+                            "Try the unattempted Commons image search as an independent source route.",
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some((route, message)) = next.filter(|(route, _)| {
+                        research_nudges.len() < 3 && !research_nudges.contains(route)
+                    }) {
+                        research_nudges.insert(route);
+                        observations.push(
+                            json!({"status":"evidence_capability_available","message":message}),
+                        );
+                        j.events.push(
+                            json!({"event":"evidence_capability_reminder","next_route":route}),
+                        );
+                        continue;
+                    }
                 }
                 return Ok(End::Stopped { reason });
             }
@@ -630,20 +786,65 @@ pub fn run_loop(
             Decision::Call {
                 tool: t,
                 arguments: a,
+                reported_envelope,
             } => {
-                if !allowed.contains(&t) || awaiting_correction.is_some_and(|x| x != t) {
+                let draft_tool = matches!(
+                    t,
+                    PrepareTool::ArchitecturalAssembly
+                        | PrepareTool::ComponentLayout
+                        | PrepareTool::ParametricWallBlueprint
+                );
+                if public_required && !source_acquired && draft_tool {
+                    if source_gate_reminded {
+                        return Ok(End::Stopped {
+                            reason: StopReason::NeedEvidence,
+                        });
+                    }
+                    source_gate_reminded = true;
+                    observations.push(json!({"status":"source_required_before_draft","message":"This named public building request requires actual source bytes. Search scoped public sources, then acquire a returned source or admitted image before drafting geometry."}));
+                    j.events.push(json!({"event":"source_gate_reminder"}));
+                    continue;
+                }
+                if photo_required
+                    && draft_tool
+                    && !(photo_acquired
+                        && t == PrepareTool::ComponentLayout
+                        && a["evidence"]["kind"] == "declared_photo")
+                {
+                    if photo_gate_reminded {
+                        return Ok(End::Stopped {
+                            reason: StopReason::NeedEvidence,
+                        });
+                    }
+                    photo_gate_reminded = true;
+                    observations.push(json!({"status":"actual_photo_required","message":"Use public_research commons_images and acquire an admitted image first. Then propose component_layout with the exact attached image source_id and encoded_sha256 as declared_photo, not measured facts."}));
+                    j.events.push(json!({"event":"photo_gate_reminder"}));
+                    continue;
+                }
+                if !allowed.contains(&t)
+                    || awaiting_correction.is_some_and(|x| x != t)
+                        && t != PrepareTool::PublicResearch
+                {
                     return Err(invalid("unoffered tool or wrong correction target"));
                 }
                 let args_sha = hash(&bytes(&a));
-                if !tried.insert((t, args_sha.clone())) {
+                let request_sha = hash(&bytes(
+                    &json!({"args":a,"reported_envelope":reported_envelope}),
+                ));
+                if !tried.insert((t, request_sha)) {
                     return Err(invalid("identical tool repetition"));
                 }
                 let mut source_binding = None;
-                let invoked=t.validate(&a,input).and_then(|()|{source_binding=h.evidence_binding(t,&a)?;if t==PrepareTool::PublicResearch{public_research_attempted=true;}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
+                let invoked=t.validate(&a,input).and_then(|()|{source_binding=h.evidence_binding(t,&a)?;
+                    if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
+                        if let Some(v)=source_binding.as_mut(){v["reported_envelope"]=n;}
+                        else{source_binding=Some(json!({"state":"reported_nominal_envelope","reported_envelope":n}));}
+                    }
+                    if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
                 let result = match invoked {
                     Ok(r) => r,
-                    Err(e) if e.code == ErrorCode::InvalidIntent && !correction_used => {
-                        correction_used = true;
+                    Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < 3 => {
+                        corrections_used += 1;
                         awaiting_correction = Some(t);
                         let msg: String = e
                             .message
@@ -651,7 +852,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"one_changed_request","previous_arguments":a}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":3-corrections_used,"previous_arguments":a}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -659,7 +860,43 @@ pub fn run_loop(
                 };
                 awaiting_correction = None;
                 let (candidate, observation) = summarize(t, &result, source_binding.as_ref())?;
+                if t == PrepareTool::PublicResearch {
+                    let r = &result["receipt"];
+                    let op = result["operation"].as_str().unwrap_or("unknown");
+                    if op == "search" {
+                        search_candidates = observation["candidates"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty());
+                    }
+                    if op == "source_links" {
+                        source_leads = observation["leads"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty());
+                    }
+                    if op == "commons_images" {
+                        image_candidates = observation["image_candidates"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
+                    }
+                    j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
+                    if r["state"] == "source_bytes_acquired" && r["verified_http_successes"] == 1 {
+                        source_acquired = true;
+                        // A newly acquired source changes the evidence snapshot. Previously prepared plans cannot finish.
+                        ready.clear();
+                        last_prepared_tool = None;
+                        j.events
+                            .push(json!({"event":"prepared_receipts_invalidated_by_new_evidence"}));
+                    }
+                    if result["operation"] == "acquire_commons_image"
+                        && result["local_image"].is_object()
+                        && r["verified_http_successes"] == 1
+                    {
+                        source_acquired = true;
+                        photo_acquired = true;
+                    }
+                }
                 if candidate {
+                    last_prepared_tool = Some(t);
                     ready.insert(rpc_id);
                     j.prepared_inputs
                         .push((rpc_id, t, a.clone(), source_binding));
@@ -680,6 +917,14 @@ mod decision_tests {
     #[test]
     fn unambiguous_wrapper_does_not_widen_decision_authority() {
         let wrapped = json!({"call":{"tool":"component_layout","arguments":{}}});
+        assert!(parse_decision(
+            json!({"call":{"type":"call","tool":"component_layout","arguments":{}}})
+        )
+        .is_ok());
+        assert!(parse_decision(
+            json!({"call":{"type":"finish","tool":"component_layout","arguments":{}}})
+        )
+        .is_err());
         assert!(matches!(
             parse_decision(wrapped).unwrap(),
             Decision::Call {

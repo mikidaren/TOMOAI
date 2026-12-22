@@ -474,6 +474,28 @@ impl LocalAgentMcp {
             research: Some(session),
         })
     }
+    pub(crate) fn has_numeric_envelope(&self) -> bool {
+        self.0
+            .research
+            .as_ref()
+            .is_some_and(|s| s.has_numeric_envelope())
+    }
+    pub(crate) fn bind_numeric(
+        &self,
+        b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
+        args: &Value,
+    ) -> crate::types::Result<Option<Value>> {
+        if let Some(s) = &self.0.research {
+            s.bind_numeric(b, args)
+        } else if b.is_some() {
+            Err(crate::types::Fault::new(
+                crate::types::ErrorCode::InvalidIntent,
+                "no active public research scope",
+            ))
+        } else {
+            Ok(None)
+        }
+    }
     pub(crate) fn admitted_public_image(&self) -> crate::types::Result<Option<(Vec<u8>, Value)>> {
         if let Some(s) = &self.0.research {
             s.admitted_image()

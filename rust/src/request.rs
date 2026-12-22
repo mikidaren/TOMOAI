@@ -76,7 +76,8 @@ impl<'de> Visitor<'de> for StrictValue {
 pub fn strict_json(bytes: &[u8]) -> std::result::Result<Value, serde_json::Error> {
     strict_json_bounded(bytes, MAX_INPUT_BYTES)
 }
-pub(crate) fn strict_json_bounded(
+/// Strict JSON at an explicit host-owned byte cap; duplicate keys and depth remain checked.
+pub fn strict_json_bounded(
     bytes: &[u8],
     max_bytes: usize,
 ) -> std::result::Result<Value, serde_json::Error> {
@@ -124,7 +125,10 @@ pub fn refuse(code: ErrorCode, message: impl Into<String>) -> Envelope {
     }
 }
 pub fn bad_request() -> Envelope {
-    refuse(ErrorCode::InvalidIntent, "请输入一条不超过 64 KiB 的严格 UTF-8 JSON 请求，包含 input、capability 和 snapshot，且无重复或未知字段。")
+    refuse(
+        ErrorCode::InvalidIntent,
+        "请输入一条不超过 64 KiB 的严格 UTF-8 JSON 请求，包含 input、capability 和 snapshot，且无重复或未知字段。",
+    )
 }
 fn exact_keys(value: &Value, keys: &[&str]) -> bool {
     value
@@ -358,7 +362,7 @@ pub fn run_opening_request(value: Value) -> (OpeningEnvelope, i32) {
                             None,
                         ),
                         0,
-                    )
+                    );
                 }
             }
         }
@@ -469,7 +473,7 @@ pub fn run_model_review_request(value: Value) -> (Value, i32) {
                 return (
                     serde_json::json!({"kind":"refuse","code":"invalid_intent"}),
                     2,
-                )
+                );
             }
         };
         if allowed.contains(&op) {
