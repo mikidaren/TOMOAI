@@ -91,14 +91,29 @@ pub enum AskOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct AskResponse {
     pub outcome: AskOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill: Option<crate::reference_skill::SkillDescriptor>,
     pub model_calls: u8,
     pub network_calls: u8,
     pub host_calls: u8,
     pub write_attempted: bool,
 }
 fn response(outcome: AskOutcome) -> AskResponse {
+    let skill = match &outcome {
+        AskOutcome::GoalIntake { goal, .. }
+            if goal.goal_kind == GoalKind::ReferenceReconstruction =>
+        {
+            Some(crate::reference_skill::descriptor())
+        }
+        AskOutcome::GoalClarify {
+            candidate: Some(GoalKind::ReferenceReconstruction),
+            ..
+        } => Some(crate::reference_skill::descriptor()),
+        _ => None,
+    };
     AskResponse {
         outcome,
+        skill,
         model_calls: 0,
         network_calls: 0,
         host_calls: 0,

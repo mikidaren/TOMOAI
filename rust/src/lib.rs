@@ -87,3 +87,7 @@ pub mod acquired_reference_concept;
 pub mod reference_role_selection;
 
 pub mod reference_image_roi;
+
+pub mod reference_skill;
+
+pub mod reference_input;

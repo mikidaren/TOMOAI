@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 17);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -95,6 +95,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
     assert_eq!(tools[14]["name"], "tomoai_review_facade");
     assert_eq!(tools[15]["name"], "tomoai_plan_reference_session");
+    assert_eq!(tools[16]["name"], "tomoai_get_skill");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1055,4 +1056,48 @@ fn operator_native_runner_wrong_pin_never_creates_output() {
     assert!(!dir.exists());
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["ok"], false);
+}
+
+#[test]
+fn reference_skill_selected_and_loaded_by_real_cli_and_mcp_without_authority() {
+    let p = "根据这三张参考图把参考建筑建成可编辑的模型，并尽可能还原立面和架空层。";
+    let (code, out) = invoke("ask", p.as_bytes());
+    assert_eq!(code, 0);
+    let a = &out[0];
+    assert_eq!(a["skill"]["id"], "reference-architecture-modeling");
+    assert_eq!(a["skill"]["executionAuthorized"], false);
+    assert_eq!(a["modelCalls"], 0);
+    for p in [
+        "把选中的柱沿X轴移动2米",
+        "从OSM下载数据给这个场地做白模",
+        "解释一下这张照片",
+    ] {
+        let (code, out) = invoke("ask", p.as_bytes());
+        assert_eq!(code, 0);
+        assert!(out[0].get("skill").is_none(), "{p}: {:?}", out[0]);
+    }
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_ask","arguments":{"input":p}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_get_skill","arguments":{"id":a["skill"]["id"]}}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tomoai_get_skill","arguments":{"id":"third-party-arbitrary-skill"}}}),
+        json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"tomoai_get_skill","arguments":{"id":"reference-architecture-modeling","executionAuthorized":true}}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (_, out) = invoke("mcp", data.as_bytes());
+    let read = |i: usize| {
+        serde_json::from_str::<Value>(out[i]["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap()
+    };
+    let asked = read(1);
+    assert_eq!(asked["skill"], a["skill"]);
+    let loaded = read(2);
+    assert_eq!(loaded["descriptor"], a["skill"]);
+    assert_eq!(loaded["stages"].as_array().unwrap().len(), 6);
+    assert_eq!(loaded["execution_authorized"], false);
+    assert_eq!(loaded["actual_model_calls"], 0);
+    for i in [3, 4] {
+        assert!(out[i]["result"]["isError"] == true || out[i]["error"].is_object());
+    }
 }

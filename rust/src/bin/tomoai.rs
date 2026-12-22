@@ -54,6 +54,36 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-reference-input") {
+        let c = if args.len() == 3 && args[1] == "--attachment-root" {
+            raw_mode(tomoai_core::reference_input::MAX_INPUT, |b| {
+                tomoai_core::reference_input::prepare_reference_input(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-reference-input --attachment-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("skill") {
+        let c = if args.len() == 2 {
+            match tomoai_core::reference_skill::load_skill(args[1].to_str().unwrap_or("")) {
+                Ok(v) => emit(&v, 0),
+                Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"skill reference-architecture-modeling"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("review-acquired-image-roi") {
         let c = if args.len() == 3 && args[1] == "--source-dir" {
             raw_mode(tomoai_core::reference_image_roi::MAX_ROI_INPUT, |b| {

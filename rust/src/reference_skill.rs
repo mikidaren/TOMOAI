@@ -1,0 +1,57 @@
+//! Built-in, bounded skill discovery. Neither third-party text nor a model
+//! reply can add a skill or grant tool / geometry execution authority.
+use crate::types::{ErrorCode, Fault, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+pub const ID: &str = "reference-architecture-modeling";
+pub const VERSION: &str = "1";
+const BODY: &str = include_str!("../../skills/reference-architecture-modeling/SKILL.md");
+const REFERENCE: &str =
+    include_str!("../../skills/reference-architecture-modeling/references/host-workflow.md");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillDescriptor {
+    pub id: &'static str,
+    pub version: &'static str,
+    pub load_tool: &'static str,
+    pub authority: &'static str,
+    pub provider_call_authorized: bool,
+    pub execution_authorized: bool,
+}
+pub fn descriptor() -> SkillDescriptor {
+    SkillDescriptor {
+        id: ID,
+        version: VERSION,
+        load_tool: "tomoai_get_skill",
+        authority: "planning_and_review_only",
+        provider_call_authorized: false,
+        execution_authorized: false,
+    }
+}
+pub fn load_skill(id: &str) -> Result<Value> {
+    if id != ID {
+        return Err(Fault::new(
+            ErrorCode::InvalidIntent,
+            "unknown built-in skill id",
+        ));
+    }
+    let digest = Sha256::digest(format!("{BODY}\n{REFERENCE}").as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<String>();
+    Ok(
+        json!({"schema":"tomoai.builtin-skill/1","descriptor":descriptor(),"instructions":BODY,
+        "references":[{"name":"host-workflow.md","content":REFERENCE}],"instruction_sha256":digest,
+        "stages":[
+          {"id":"evidence_identity","gate":"source_identity_epoch_and_scope_review","implemented_local_entry":"prepare-reference-input","source_role_review":"review-acquired-reference-roles"},
+          {"id":"structure","gate":"source_bound_level_scheme_and_axes","implemented_local_entry":"prepare-acquired-reference-concept","capability_boundary":"uniform_slab_pilotis_concept_only; actual sectional topology not implemented"},
+          {"id":"representative_family","gate":"editable_hosted_parts_and_protected_voids","capability_boundary":"generic complete source-bound family synthesis not implemented"},
+          {"id":"native_assembly","gate":"native_closed_placed_components","implemented_local_entry":"run-acquired-reference-concept","capability_boundary":"isolated_native_only"},
+          {"id":"visual_comparison","gate":"independent_applicable_view_and_metric_residuals","implemented_local_entry":"review-acquired-reference-details","capability_boundary":"unclassified_pixel_evidence; comprehensive geometric similarity not implemented"},
+          {"id":"bounded_repair","gate":"improvement_without_regression","capability_boundary":"multi-family automated repair not implemented"}
+        ],"actual_model_calls":0,"actual_network_calls":0,"actual_geometry_generated":false,"execution_authorized":false}),
+    )
+}
