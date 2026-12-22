@@ -12,3 +12,5 @@ benchmarks/results/** -text
 benchmarks/construction-knowledge/*.jsonl -text
 # Actual native review fixture triple is independently byte-addressed.
 tests/fixtures/attributed-review/** -text
+# Independent wall-band native review source and receipts are byte-pinned.
+tests/fixtures/cad-wall-band/** -text

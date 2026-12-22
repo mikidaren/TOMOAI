@@ -31,6 +31,7 @@ pub mod cad_reference_request;
 pub mod cad_reviewed_evidence;
 pub mod cad_source_audit;
 pub mod cad_user_review;
+pub mod cad_wall_band;
 pub mod concept_export_plan;
 pub mod delivery_request;
 pub mod delivery_status;
