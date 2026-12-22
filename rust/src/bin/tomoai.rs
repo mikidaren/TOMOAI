@@ -54,6 +54,39 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("review-acquired-image-roi") {
+        let c = if args.len() == 3 && args[1] == "--source-dir" {
+            raw_mode(tomoai_core::reference_image_roi::MAX_ROI_INPUT, |b| {
+                tomoai_core::reference_image_roi::review_acquired_image_roi(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-acquired-image-roi --source-dir ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("derive-acquired-image-roi") {
+        let c = if args.len() == 5 && args[1] == "--source-dir" && args[3] == "--out" {
+            raw_mode(tomoai_core::reference_image_roi::MAX_ROI_INPUT, |b| {
+                tomoai_core::reference_image_roi::derive_acquired_image_roi(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"derive-acquired-image-roi --source-dir ABS --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("review-acquired-reference-roles") {
         let c = if args.len() == 3 && args[1] == "--source-root" {
             raw_mode(256 * 1024, |b| {

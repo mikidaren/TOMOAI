@@ -482,3 +482,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `review-acquired-reference-details` 从原始附件复算既有两面候选区域，直接在原始像素的投影内做横向双侧对比的两尺度采样。门槛≥8×8原始像素，距边至少2源像素、≥5沿线采样位、两尺度≥62%支持；多峰、边界截断、重复推断、采样不足各自单列。报告 pane ID、原图像素尺度、稳定采样区间/坐标、支持数，不声称栏杆或窗中梃，不通过放大插值创造细节。
 - 实跑图2：长面425处，394原像素不足、25无稳定线索、6个未分类横向线索；短面72处，68不足、4无稳定线索。总 462/497 无足够原图分辨率，不为它们自动填窗型。证据层不修改候选 assembly（真实合成回归比较完整结构相等），没有新增几何/外部模型调用。下一波采用独立可复核高分来源、无损ROI裁剪、近面投影，严守建筑照片著作权、来源-only与原始哈希。
 - #44 exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51074404157) Linux/Windows 2/2 green，squash-merge d295e1a705f3550e54da67d388f9cdcab407f12e；源树逐字节验同。本阶段默认 Rust321/321、all-features323/323（12/28 opt-in ignored），4新增行为测试，包含一组部分来源矛盾、原图细线 vs 台阶/多峰/重复和完整 assembly 不变回归。
+
+### 官方高分摄影 → 原始解码像素 ROI → 不依赖米制尺寸的立面线证据
+- #45 exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51075920593) Linux/Windows 2项绿，squash-merge 6d874c4204997a9dd3a242fa64d9ff9ceeae4228，树一致。
+- 扩展固定公开源准入 World Heritage Le Corbusier 官方域与 JPEG 类型（显式审批、无重定向、4MiB、仅原件）。本波实际四张公开官网发布像素、HTTP200，全部与独立代理分别读取所得 SHA 一致：总景1486×1000 444156B 0bef2a99…；东立面750×1000 214767B 415f7291…；基金会架空柱/立面1333×2000 536189B 8f0aa0cc…；窄端楼梯645×1000 215094B 476a36ee…。官网图片均无已核实拍摄日期，不把上传时间当拍摄时间；仅东立面由官网明确方位。图源 [世界遗产官网](https://lecorbusier-worldheritage.org/unite-habitation/) 与 [基金会版权](https://www.fondationlecorbusier.fr/droits-auteur/)；摄影及建筑权利均未获开放再发布许可，只本地研究及来源引用，不提交原照片或受保护衍生图。
+- 新 `derive-acquired-image-roi`：Rust jpeg-decoder 0.3.2 platform_independent（构建关闭默认并行/SIMD差异），读取已验证原JPEG原件（≤8MP、≤4096边长、RGB24），仅复制解码像素矩形，PNG0.18.1无额外采样压缩输出，登记父子 SHA、原始像素坐标与明确“不应用 EXIF 旋转”；并非传感器原始像素。5块真实 ROI（长面、东面、全景、架空柱、窄端楼梯）独立 Pillow PNG读回血 SHA 5/5 一致。ROI 选择是操作者提供像素范围，不冒称自动识别/几何定位。
+- `review-acquired-image-roi` 复验原件、重解码并裁剪，宿主仅提供估计的图面四角与像素阈值，绝不提供米制尺寸、虚构墙深或调用CAD。两处真实高分立面，局部对比模式东面44候选/11个颜色区域、40无稳定窗内横线/4像素不足；架空柱照长面12候选、10不足/2无稳定横线；显式另测绝对阈值东面48/12色区域，长面9，均无稳定窗内横线，不把高分本身等于识别正确。原先小图同规则仍仅6个未分类线索。
+- 新独立 **plane edge evidence** 不依赖暗孔分割；沿估计图面两轴逐原像素检验正负梯度共识，明确原始投影线与支持数。真实东面25竖/23横候选、最强竖77.1%/横84.4%；基金会长面11竖/9横、最强竖100%/横84.4%。两图共68个未分类边线候选（不是68条真实构件，不自动外推）；保留方向/跨遮挡歧义。实际没有新的 BRep；既有模型不变。需区分重复网格、窗/阳台框、遮阳、栏杆，绑定跨视点同一构件和合法来源度量后，才生成新精确可编辑构件。
+- 默认 Rust324/324、all-features326/326（12/28 opt-in ignored）；3新增行为测试包含独立程序编码的 JPEG 色块实解、源篡改/ROI越界和不覆盖、PNG准确像素回读、无米制像素审核、两向梯度阶跃与平坦负控。旧默认 facade API 仍全量回归。exact-head CI 待发布。

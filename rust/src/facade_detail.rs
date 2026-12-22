@@ -257,3 +257,154 @@ mod tests {
         );
     }
 }
+
+/// Independent straight edge support along an estimated image plane. Pixel
+/// gradients at +/-1.5 original px, signed support ensures a random texture
+/// is not counted as a coherent edge. The output is lexical image evidence,
+/// not topology, depth, confirmed grids, or a part classification.
+pub(super) fn plane_edges(rgb: &[u8], dim: [usize; 2], m: &[f64; 8]) -> serde_json::Value {
+    use serde_json::json;
+    let [w, h] = dim;
+    if w < 2 || h < 2 || w.checked_mul(h).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
+        return json!({"state":"invalid_raster","axes":[]});
+    }
+    let mut axes = Vec::new();
+    for axis in ["vertical", "horizontal"] {
+        let vertical = axis == "vertical";
+        let ends = |t: f64| {
+            if vertical {
+                at(m, t, 0.05).zip(at(m, t, 0.95))
+            } else {
+                at(m, 0.05, t).zip(at(m, 0.95, t))
+            }
+        };
+        let Some((p, q)) = ends(0.5) else {
+            axes.push(json!({"direction":axis,"state":"indeterminate_projection","candidates":[]}));
+            continue;
+        };
+        let Some((lo, hi)) = (if vertical {
+            at(m, 0., 0.5).zip(at(m, 1., 0.5))
+        } else {
+            at(m, 0.5, 0.).zip(at(m, 0.5, 1.))
+        }) else {
+            axes.push(json!({"direction":axis,"state":"indeterminate_projection","candidates":[]}));
+            continue;
+        };
+        let n = (distance(p, q).floor() as usize).min(96);
+        let steps = (distance(lo, hi).floor() as usize).min(1024);
+        if n < 24 || steps < 20 {
+            axes.push(
+                json!({"direction":axis,"state":"insufficient_source_pixels","candidates":[]}),
+            );
+            continue;
+        }
+        let mut candidates = Vec::new();
+        let mut active: Option<(usize, usize, usize, i32, [usize; 3])> = None;
+        let t = |i: usize| i as f64 / steps as f64;
+        let finish = |a: (usize, usize, usize, i32, [usize; 3])| {
+            let (first, last, best, polarity, counts) = a;
+            json!({"fraction_interval":[t(first),t(last)],"best_fraction":t(best),"signed_polarity":polarity,
+                "support_positive_negative_total":counts,"probe_carrier_source_px":ends(t(best)).map(|(a,b)|[a,b])})
+        };
+        for i in 1..steps {
+            let score = ends(t(i)).and_then(|(a, b)| {
+                let len = distance(a, b);
+                if len < 24. {
+                    return None;
+                }
+                let normal = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+                let count = n.min(len.floor() as usize);
+                if count < 24 {
+                    return None;
+                }
+                let mut pos = 0;
+                let mut neg = 0;
+                for j in 0..count {
+                    let s = j as f64 / (count - 1) as f64;
+                    let p = [a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1])];
+                    let left = luma(rgb, dim, [p[0] - 1.5 * normal[0], p[1] - 1.5 * normal[1]])?;
+                    let right = luma(rgb, dim, [p[0] + 1.5 * normal[0], p[1] + 1.5 * normal[1]])?;
+                    if right - left >= 20. {
+                        pos += 1;
+                    } else if left - right >= 20. {
+                        neg += 1;
+                    }
+                }
+                let major = pos.max(neg);
+                if major * 100 < 35 * count || major * 100 < 75 * (pos + neg) {
+                    return None;
+                }
+                Some((if pos >= neg { 1 } else { -1 }, [pos, neg, count]))
+            });
+            if let Some((polarity, counts)) = score {
+                if let Some((first, last, best, old, prior)) = active.take() {
+                    if old == polarity && i == last + 1 {
+                        let stronger = counts[0].max(counts[1]) * prior[2]
+                            > prior[0].max(prior[1]) * counts[2];
+                        active = Some((
+                            first,
+                            i,
+                            if stronger { i } else { best },
+                            old,
+                            if stronger { counts } else { prior },
+                        ));
+                    } else {
+                        candidates.push(finish((first, last, best, old, prior)));
+                        active = Some((i, i, i, polarity, counts));
+                    }
+                } else {
+                    active = Some((i, i, i, polarity, counts));
+                }
+            } else if let Some(a) = active.take() {
+                candidates.push(finish(a));
+            }
+            if candidates.len() > 64 {
+                break;
+            }
+        }
+        if let Some(a) = active.take() {
+            candidates.push(finish(a));
+        }
+        let state = if candidates.len() > 64 {
+            candidates.clear();
+            "too_many_candidates"
+        } else {
+            "pixel_gradient_support_only"
+        };
+        axes.push(
+            json!({"direction":axis,"state":state,"candidates":candidates,"fraction_steps":steps}),
+        );
+    }
+    json!({"schema":"tomoai.facade-plane-edge-evidence/1","axes":axes,"not_semantic_or_metric_grid":true,"can_generate_geometry":false})
+}
+
+#[cfg(test)]
+mod plane_edge_tests {
+    use super::*;
+    #[test]
+    fn signed_plane_edge_support_recovers_steps_not_flat_field() {
+        let (w, h) = (128, 96);
+        let m = [127., 0., 0., 0., 95., 0., 0., 0.];
+        let mut rgb = vec![40u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let c = 40 + if x >= 64 { 70 } else { 0 } + if y >= 48 { 70 } else { 0 };
+                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].fill(c);
+            }
+        }
+        let r = plane_edges(&rgb, [w, h], &m);
+        let axes = r["axes"].as_array().unwrap();
+        for a in axes {
+            let lines = a["candidates"].as_array().unwrap();
+            assert_eq!(lines.len(), 1, "{a}");
+            let p = lines[0]["best_fraction"].as_f64().unwrap();
+            assert!((p - 0.5).abs() < 0.025);
+        }
+        let r = plane_edges(&vec![100; w * h * 3], [w, h], &m);
+        assert!(r["axes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["candidates"].as_array().unwrap().is_empty()));
+    }
+}

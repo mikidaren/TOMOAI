@@ -85,3 +85,5 @@ pub mod reference_source_variant;
 pub mod acquired_reference_concept;
 
 pub mod reference_role_selection;
+
+pub mod reference_image_roi;
