@@ -517,6 +517,27 @@ pub fn run_visual_roof_variant(
     report["visual_roof_variant"] = audit;
     Ok(report)
 }
+pub fn run_evidence_reference_concept(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let concept = crate::evidence_reference_concept::prepare_evidence_concept(bytes)?;
+    let effective = concept["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("evidence-derived session input"))?;
+    let mut report =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = concept.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(&output.join("evidence-derived-concept-audit.json"), &audit)?;
+    report["evidence_derived_concept"] = audit;
+    Ok(report)
+}
 fn run_reference_with_placement(
     bytes: &[u8],
     native: &Path,
