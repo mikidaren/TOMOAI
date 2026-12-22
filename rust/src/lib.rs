@@ -38,6 +38,7 @@ pub mod model_review;
 pub mod move_contract;
 pub mod move_planner;
 pub mod move_semantics;
+pub mod native_component_review;
 pub mod opening_contract;
 pub mod opening_evidence;
 pub mod opening_native_review;

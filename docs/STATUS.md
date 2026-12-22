@@ -281,3 +281,23 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
   and Windows green. Native reviewed source-bundle #874 awaits its exact
   Windows gate. Native relationship and actual desktop adapter remain
   distinct work.
+
+## HST3 · Authored isolated component archive identity review (2026-12-22)
+
+- TOMO3D [#875](https://github.com/mikidaren/OpenRhino-RS/pull/875) Ready
+  at exact head e677599; local Rust 3346 tests passed. Native isolated
+  archive keeps explicit authored wall opening and 5×3 native copied
+  column-grid relations, stable 16 bodies, one native edit per movement,
+  cold undo/redo; independently verified 60/60 column STEP cases, 180/180
+  probes, plus two original wall native archive reconstructions (90 probes).
+  Wall STEP remains a separate exact-exchange follow-up. Windows CI pending.
+- [Actual status witness](../benchmarks/results/hst3-component-review/README.md)
+  distinguishes the pinned raw report from a bound actual archive. Default
+  tests validate the actual 16-body report; opt-in actual archive binds
+  owner UUIDs, active kernel IDs, the two wall faces/rims and 15 grid cells.
+  Both targeted tests 1/1 passed, default full 250/250, all-feature 252/252;
+  opt-ins 11/27 respectively.
+- The review is source/archive identity consistency only. No live
+  selection, shared authoritative head, request deduplication, independent
+  geometry replay or automatic editor permission is implied. Future action
+  requires actual native prepare and trusted owner confirmation.
