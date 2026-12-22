@@ -375,3 +375,136 @@ fn actual_authority_catalog_through_bound_mcp() {
         "actual public catalog body not admitted"
     );
 }
+
+#[test]
+fn unknown_catalog_registry_lead_is_refused_before_any_transport() {
+    let root = std::env::temp_dir();
+    let session = Session::bind(
+        PROMPT,
+        root.join("nonexistent-registry-carrier"),
+        "0".repeat(64),
+        root,
+        Box::new(Deny),
+    )
+    .unwrap();
+    let mut s = LocalAgentMcp::with_public_research(session);
+    boot(&mut s);
+    exchange(&mut s, call(2, "tomoai_ask", json!({"input":PROMPT}))).unwrap();
+    let r = exchange(
+        &mut s,
+        call(
+            3,
+            TOOL,
+            json!({"operation":"fetch_catalog_record","lead_id":1}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(r["result"]["structuredContent"]["code"], "invalid_intent");
+    let r = exchange(
+        &mut s,
+        call(
+            4,
+            TOOL,
+            json!({"operation":"fetch_catalog_record","lead_id":1,"property":"965"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(r["result"]["structuredContent"]["code"], "invalid_intent");
+}
+
+#[test]
+#[ignore = "actual approved public catalog and fixed official registry record; distinct no-retry requests"]
+fn actual_catalog_lead_to_fixed_official_record_is_not_identity() {
+    use sha2::{Digest, Sha256};
+    let curl = PathBuf::from(std::env::var("TOMOAI_TEST_PUBLIC_CURL").expect("curl path"));
+    let root = PathBuf::from(
+        std::env::var("TOMOAI_TEST_CATALOG_REGISTRY_ROOT").expect("fresh local artifact root"),
+    );
+    let prompt = "请根据公开资料把Rietveld Schröder House建成可编辑建筑模型。";
+    let pin = Sha256::digest(std::fs::read(&curl).unwrap())
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect();
+    let session = Session::bind(
+        prompt,
+        curl,
+        pin,
+        root.clone(),
+        Box::new(tomoai_core::public_research_mcp::CatalogPublicAuthority),
+    )
+    .unwrap();
+    let mut s = LocalAgentMcp::with_public_research(session);
+    boot(&mut s);
+    exchange(&mut s, call(2, "tomoai_ask", json!({"input":prompt}))).unwrap();
+    let catalog = exchange(
+        &mut s,
+        call(
+            3,
+            TOOL,
+            json!({"operation":"discover_authority","provider":"unesco"}),
+        ),
+    )
+    .unwrap();
+    let r = &catalog["result"]["structuredContent"];
+    println!(
+        "actual catalog state: {}",
+        json!({"state":r["state"],"candidates":r["registry_leads"],"response_sha256":r["catalog_report"]["response_sha256"]})
+    );
+    let leads = r["registry_leads"]
+        .as_array()
+        .expect("actual current catalog leads");
+    let lead = leads
+        .iter()
+        .find(|x| x["property"] == "965")
+        .expect("actual returned matching registry candidate")["lead_id"]
+        .as_u64()
+        .unwrap();
+    let actual = exchange(
+        &mut s,
+        call(
+            4,
+            TOOL,
+            json!({"operation":"fetch_catalog_record","lead_id":lead}),
+        ),
+    )
+    .unwrap();
+    let r = &actual["result"]["structuredContent"];
+    println!(
+        "actual official registry receipt: {}",
+        json!({"state":r["state"],"http_status":r["http_status"],"response_sha256":r["response_sha256"],"transport_attempts":r["transport_attempts"],"identity_verified":r["identity_verified"],"record":r["official_registry_record"]})
+    );
+    assert_eq!(
+        r["state"], "official_record_retrieved",
+        "actual registry failed; no replay"
+    );
+    assert_eq!(r["transport_attempts"], 1);
+    let report = &r["official_registry_record"];
+    assert_eq!(report["official_property_id"], "965");
+    assert!(report["selected_component_id"].is_null());
+    for k in [
+        "identity_verified",
+        "rights_verified",
+        "measurement_verified",
+        "source_material_acquired",
+        "execution_authorized",
+    ] {
+        assert_eq!(report[k], false);
+    }
+    let raw = std::fs::read(root.join("official-unesco-registry-965.json")).unwrap();
+    let sha: String = Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(r["response_sha256"], sha);
+    assert_eq!(report["source_receipt"]["acquisition"]["sha256"], sha);
+    let dup = exchange(
+        &mut s,
+        call(
+            5,
+            TOOL,
+            json!({"operation":"fetch_catalog_record","lead_id":lead}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(dup["result"]["isError"], true);
+}

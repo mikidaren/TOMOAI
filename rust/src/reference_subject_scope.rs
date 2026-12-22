@@ -103,36 +103,20 @@ fn valid_component(s: &str, property: &str) -> bool {
         && suffix.bytes().all(|b| b.is_ascii_digit())
         && suffix != "000"
 }
-pub(crate) fn bind_unesco_subject(
-    wiki: WikiSubject<'_>,
-    goal_sha: &str,
+#[derive(Debug)]
+pub(crate) struct OfficialUnescoRecord {
+    pub(crate) uuid: String,
+    pub(crate) year: u16,
+    pub(crate) countries: Vec<String>,
+    pub(crate) entries: Vec<Value>,
+    row: Value,
+}
+pub(crate) fn parse_unesco_record(
     property: &str,
-    component: Option<&str>,
     receipt: &SourceReceipt,
     raw: &[u8],
-) -> Result<SubjectScope> {
+) -> Result<OfficialUnescoRecord> {
     let url = unesco_record_url(property)?;
-    if !wiki.is_building
-        || !wiki.qid.strip_prefix('Q').is_some_and(decimal)
-        || wiki.wikidata_revision == 0
-        || !sha(goal_sha)
-        || !sha(wiki.candidate_report_sha256)
-        || !(1..=12).contains(&wiki.name_aliases.len())
-        || wiki.name_aliases.iter().any(|s| !marker(s, 256))
-        || component.is_some_and(|c| !valid_component(c, property))
-    {
-        return Err(bad(
-            "building candidate, official subject or ledger identity invalid",
-        ));
-    }
-    let claims = wiki.unesco_claims.iter().copied().collect::<BTreeSet<_>>();
-    if claims.len() != 1
-        || !claims
-            .iter()
-            .any(|&c| c == property || Some(c) == component)
-    {
-        return Err(bad("missing or conflicting Wikidata UNESCO index"));
-    }
     if raw.len() > MAX_RECORD
         || !matches!(&receipt.source,SourceLocation::PublicHttps{url:u}if u==&url)
         || !matches!(&receipt.acquisition,AcquisitionReceipt::Bytes{media_type,..}if media_type=="application/json")
@@ -209,6 +193,75 @@ pub(crate) fn bind_unesco_subject(
             ));
         }
     }
+    Ok(OfficialUnescoRecord {
+        uuid: uuid.into(),
+        year,
+        countries,
+        entries: entries.to_vec(),
+        row: row.clone(),
+    })
+}
+pub(crate) fn official_registry_candidate(
+    property: &str,
+    receipt: &SourceReceipt,
+    raw: &[u8],
+) -> Result<Value> {
+    let r = parse_unesco_record(property, receipt, raw)?;
+    let singleton = r.entries.len() == 1 && r.entries[0]["ref"] == property;
+    let titles = [
+        "name_en", "name_fr", "name_es", "name_ru", "name_ar", "name_zh",
+    ]
+    .into_iter()
+    .filter_map(|k| r.row[k].as_str())
+    .filter(|v| marker(v, 512))
+    .collect::<Vec<_>>();
+    Ok(
+        serde_json::json!({"schema":"tomoai.official-registry-record/1","state":"official_record_retrieved",
+        "registry":"unesco_whc001","official_property_id":property,"official_uuid":r.uuid,
+        "inscription_year":r.year,"country_codes":r.countries,"titles":titles,
+        "scope":if singleton {"property_singleton_candidate"}else{"parent_property"},
+        "component_count":r.entries.len(),"selected_component_id":null,
+        "registry_bytes_read":true,"identity_verified":false,"rights_verified":false,
+        "measurement_verified":false,"source_material_acquired":false,"execution_authorized":false,
+        "source_receipt":receipt}),
+    )
+}
+pub(crate) fn bind_unesco_subject(
+    wiki: WikiSubject<'_>,
+    goal_sha: &str,
+    property: &str,
+    component: Option<&str>,
+    receipt: &SourceReceipt,
+    raw: &[u8],
+) -> Result<SubjectScope> {
+    if !wiki.is_building
+        || !wiki.qid.strip_prefix('Q').is_some_and(decimal)
+        || wiki.wikidata_revision == 0
+        || !sha(goal_sha)
+        || !sha(wiki.candidate_report_sha256)
+        || !(1..=12).contains(&wiki.name_aliases.len())
+        || wiki.name_aliases.iter().any(|s| !marker(s, 256))
+        || component.is_some_and(|c| !valid_component(c, property))
+    {
+        return Err(bad(
+            "building candidate, official subject or ledger identity invalid",
+        ));
+    }
+    let claims = wiki.unesco_claims.iter().copied().collect::<BTreeSet<_>>();
+    if claims.len() != 1
+        || !claims
+            .iter()
+            .any(|&c| c == property || Some(c) == component)
+    {
+        return Err(bad("missing or conflicting Wikidata UNESCO index"));
+    }
+    let OfficialUnescoRecord {
+        uuid,
+        year,
+        countries,
+        entries,
+        row,
+    } = parse_unesco_record(property, receipt, raw)?;
     let exact = component.unwrap_or(property);
     if component.is_none() && (entries.len() != 1 || entries[0]["ref"] != property) {
         return Err(bad(
@@ -368,6 +421,35 @@ mod tests {
             .collect::<Vec<_>>();
         serde_json::to_vec(&json!({"total_count":1,"results":[{"id_no":id,"uuid":"518092a5-4ae1-572f-982d-1b95cca62e3e","name_en":name,"date_inscribed":"2000","date_end":null,"category_id":1,"iso_codes":["NL"],"components_count":parts.len(),"components_list":serde_json::to_string(&entries).unwrap()}]})).unwrap()
     }
+    #[test]
+    fn official_catalog_record_never_selects_component_or_confers_identity() {
+        let b = row(
+            "120",
+            "Shared site",
+            &[("first", "120-001"), ("second", "120-002")],
+        );
+        let r = receipt("120", &b);
+        let got = official_registry_candidate("120", &r, &b).unwrap();
+        assert_eq!(got["scope"], "parent_property");
+        assert_eq!(got["component_count"], 2);
+        assert!(got["selected_component_id"].is_null());
+        for key in [
+            "identity_verified",
+            "rights_verified",
+            "measurement_verified",
+            "source_material_acquired",
+            "execution_authorized",
+        ] {
+            assert_eq!(got[key], false);
+        }
+        assert!(official_registry_candidate("121", &r, &b).is_err());
+        let single = row("120", "One site", &[("One site", "120")]);
+        assert_eq!(
+            official_registry_candidate("120", &receipt("120", &single), &single).unwrap()["scope"],
+            "property_singleton_candidate"
+        );
+    }
+
     #[test]
     fn official_singleton_corroborates_exact_cross_language_alias_not_measurement() {
         let b = row(

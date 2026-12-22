@@ -30,6 +30,7 @@ pub enum Phase {
     Identity,
     OfficialIdentity,
     AuthorityCatalog,
+    CatalogOfficialRecord,
     IdentityMedia,
     IdentitySummary,
     Links,
@@ -47,6 +48,9 @@ enum Action {
     Search,
     DiscoverAuthority {
         provider: crate::reference_authority_catalog::Provider,
+    },
+    FetchCatalogRecord {
+        lead_id: u16,
     },
     SourceLinks {
         page_id: u64,
@@ -69,8 +73,107 @@ enum Action {
     },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
+#[derive(Debug)]
+struct CatalogLedger {
+    goal_sha: String,
+    disclosure_sha: String,
+    response_sha: String,
+    rows: BTreeMap<u16, String>,
+}
+impl CatalogLedger {
+    fn admit(
+        goal_sha: &str,
+        disclosure_sha: &str,
+        r: &crate::reference_authority_catalog::CatalogReport,
+    ) -> Option<Self> {
+        use crate::reference_authority_catalog::{CatalogId, CatalogState, Provider};
+        if r.provider != Provider::Unesco || r.state != CatalogState::Leads || r.http_status != 200
+        {
+            return None;
+        }
+        let mut rows = BTreeMap::new();
+        for (i, c) in r.candidates.iter().enumerate() {
+            let CatalogId::UnescoProperty { property } = &c.id else {
+                return None;
+            };
+            crate::reference_subject_scope::unesco_record_url(property).ok()?;
+            rows.insert(u16::try_from(i + 1).ok()?, property.clone());
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        Some(Self {
+            goal_sha: goal_sha.into(),
+            disclosure_sha: disclosure_sha.into(),
+            response_sha: r.response_sha256.clone()?,
+            rows,
+        })
+    }
+    fn property(&self, goal: &str, lead: u16) -> Result<&str> {
+        if self.goal_sha != goal {
+            return Err(bad("stale catalog goal"));
+        }
+        self.rows
+            .get(&lead)
+            .map(String::as_str)
+            .ok_or_else(|| bad("unknown current catalog lead"))
+    }
+    fn leads(&self) -> Vec<Value> {
+        self.rows
+            .iter()
+            .map(|(id, p)| json!({"lead_id":id,"property":p,"candidate_only":true}))
+            .collect()
+    }
+}
+#[derive(Clone)]
+struct OfficialRaw {
+    receipt: crate::source_receipt::SourceReceipt,
+    raw: Vec<u8>,
+    fetched_disclosure_sha: String,
+}
+#[derive(Clone)]
+enum RegistryMemo {
+    Consumed {
+        state: &'static str,
+        http_status: Option<u16>,
+        observed_bytes: Option<usize>,
+        response_sha: Option<String>,
+    },
+    Ready(OfficialRaw),
+}
+#[derive(Default)]
+struct RegistryCache {
+    by_url: BTreeMap<String, RegistryMemo>,
+}
+impl RegistryCache {
+    fn get_or_fetch(
+        &mut self,
+        url: String,
+        fetch: impl FnOnce() -> Result<RegistryMemo>,
+    ) -> Result<(RegistryMemo, bool)> {
+        if let Some(m) = self.by_url.get(&url) {
+            return Ok((m.clone(), true));
+        }
+        if self.by_url.len() >= 2 {
+            return Err(bad("official registry canonical request budget"));
+        }
+        self.by_url.insert(
+            url.clone(),
+            RegistryMemo::Consumed {
+                state: "registry_attempted",
+                http_status: None,
+                observed_bytes: None,
+                response_sha: None,
+            },
+        );
+        let m = fetch()?;
+        self.by_url.insert(url, m.clone());
+        Ok((m, false))
+    }
+}
+
 pub struct Session {
     base: Vec<u8>,
     original_sha: String,
@@ -81,6 +184,9 @@ pub struct Session {
     authority: Box<dyn ResearchAuthority>,
     search_attempted: bool,
     catalog_attempted: BTreeSet<crate::reference_authority_catalog::Provider>,
+    catalog_ledger: Option<CatalogLedger>,
+    catalog_registry_attempted: bool,
+    registry_cache: RegistryCache,
     links_attempted: bool,
     acquire_attempted: bool,
     search_report: Option<Value>,
@@ -145,6 +251,9 @@ impl Session {
             authority,
             search_attempted: false,
             catalog_attempted: BTreeSet::new(),
+            catalog_ledger: None,
+            catalog_registry_attempted: false,
+            registry_cache: RegistryCache::default(),
             links_attempted: false,
             acquire_attempted: false,
             search_report: None,
@@ -212,6 +321,127 @@ impl Session {
         }
         Ok(sha.to_owned())
     }
+
+    /// Shared canonical official-record acquisition. A new action name cannot
+    /// retry an already attempted endpoint, nor re-label its fetch provenance.
+    fn registry_artifact(
+        &mut self,
+        property: &str,
+        approved: &str,
+        catalog_route: bool,
+        deadline: Instant,
+    ) -> Result<(RegistryMemo, bool)> {
+        use crate::reference_identity::IdentityTransportFailure as F;
+        use crate::source_receipt::{
+            AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
+        };
+        use std::io::Write;
+        let url = crate::reference_subject_scope::unesco_record_url(property)?;
+        let curl = &self.curl;
+        let pin = &self.curl_sha;
+        let root = &self.root;
+        self.registry_cache.get_or_fetch(url.clone(), || {
+            let mut carrier =
+                crate::reference_identity_transport::PinnedIdentityTransport::new(curl, pin)
+                    .map_err(|_| bad("official registry carrier unavailable; request consumed"))?;
+            let response = carrier.unesco_record(
+                property,
+                deadline.min(Instant::now() + Duration::from_secs(15)),
+            );
+            let memo = match response {
+                Err(e) => RegistryMemo::Consumed {
+                    state: match e {
+                        F::Timeout => "timeout",
+                        F::TooLarge => "too_large",
+                        F::Unavailable => "transport_unavailable",
+                    },
+                    http_status: None,
+                    observed_bytes: None,
+                    response_sha: None,
+                },
+                Ok(r) if r.http_status != 200 => RegistryMemo::Consumed {
+                    state: match r.http_status {
+                        429 => "rate_limited",
+                        503 => "service_unavailable",
+                        _ => "registry_http_rejected",
+                    },
+                    http_status: Some(r.http_status),
+                    observed_bytes: Some(r.body.len()),
+                    response_sha: Some(crate::agent_loop::hash(&r.body)),
+                },
+                Ok(r) => {
+                    let raw = r.body;
+                    let source_id = if catalog_route {
+                        format!("official-unesco-registry-{property}")
+                    } else {
+                        "official-unesco-registry".into()
+                    };
+                    let receipt = SourceReceipt {
+                        schema: "tomoai.source-receipt/1".into(),
+                        source_id: source_id.clone(),
+                        publisher: "UNESCO".into(),
+                        title: "Official registry response".into(),
+                        source: SourceLocation::PublicHttps { url: url.clone() },
+                        acquisition: AcquisitionReceipt::Bytes {
+                            acquired_utc: crate::public_source_acquisition::utc_date(
+                                std::time::SystemTime::now(),
+                            )?,
+                            media_type: "application/json".into(),
+                            bytes: raw.len() as u64,
+                            sha256: crate::agent_loop::hash(&raw),
+                            retention: Retention::AvailableForLocalRecheck,
+                        },
+                        rights: RightsStatement::Unknown,
+                        claims: vec![],
+                    };
+                    if crate::reference_subject_scope::parse_unesco_record(property, &receipt, &raw)
+                        .is_err()
+                    {
+                        RegistryMemo::Consumed {
+                            state: "registry_record_invalid",
+                            http_status: Some(200),
+                            observed_bytes: Some(raw.len()),
+                            response_sha: Some(crate::agent_loop::hash(&raw)),
+                        }
+                    } else {
+                        let stem = if catalog_route {
+                            source_id.as_str()
+                        } else {
+                            "official-registry"
+                        };
+                        let path = root.join(format!("{stem}.json"));
+                        fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(path)
+                            .and_then(|mut f| {
+                                f.write_all(&raw)?;
+                                f.sync_all()
+                            })
+                            .map_err(|_| bad("fresh registry artifact required"))?;
+                        let receipt_path = root.join(format!("{stem}-receipt.json"));
+                        fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(receipt_path)
+                            .and_then(|mut f| {
+                                f.write_all(&as_bytes(
+                                    &serde_json::to_value(&receipt).expect("receipt serializes"),
+                                ))?;
+                                f.sync_all()
+                            })
+                            .map_err(|_| bad("fresh registry receipt required"))?;
+                        RegistryMemo::Ready(OfficialRaw {
+                            receipt,
+                            raw,
+                            fetched_disclosure_sha: approved.into(),
+                        })
+                    }
+                }
+            };
+            Ok(memo)
+        })
+    }
     pub fn call(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
         if !self.armed {
             return Err(denied("public research not bound to user goal"));
@@ -224,6 +454,7 @@ impl Session {
         let fields = match v["operation"].as_str() {
             Some("search") => &["operation"][..],
             Some("discover_authority") => &["operation", "provider"][..],
+            Some("fetch_catalog_record") => &["operation", "lead_id"][..],
             Some("source_links")
             | Some("verify_registry")
             | Some("identity_media")
@@ -277,12 +508,16 @@ impl Session {
                     deadline.min(Instant::now() + Duration::from_secs(catalog::TIMEOUT_SECONDS)),
                 );
                 let report = match result {
-                    Ok(response) => serde_json::to_value(catalog::parse_catalog(
-                        &request,
-                        response.http_status,
-                        &response.body,
-                    ))
-                    .map_err(|_| bad("catalog report serialization"))?,
+                    Ok(response) => {
+                        let parsed =
+                            catalog::parse_catalog(&request, response.http_status, &response.body);
+                        if provider == catalog::Provider::Unesco {
+                            self.catalog_ledger =
+                                CatalogLedger::admit(&self.original_sha, &approval, &parsed);
+                        }
+                        serde_json::to_value(parsed)
+                            .map_err(|_| bad("catalog report serialization"))?
+                    }
                     Err(e) => json!({
                         "schema":"tomoai.reference-authority-catalog/1","provider":provider,
                         "state":match e { Fail::Timeout=>"timeout", Fail::TooLarge=>"too_large", Fail::Unavailable=>"transport_unavailable" },
@@ -293,10 +528,62 @@ impl Session {
                 };
                 Ok(json!({"schema":"tomoai.public-research-tool-receipt/1",
                     "operation":"discover_authority","state":report["state"],
-                    "catalog_report":report,"disclosure_sha256":approval,
+                    "catalog_report":report,"registry_leads":if provider==catalog::Provider::Unesco{self.catalog_ledger.as_ref().map(|l|l.leads()).unwrap_or_default()}else{vec![]},"disclosure_sha256":approval,
                     "transport_attempts":1,"retry_allowed":false,
                     "metadata_untrusted":true,"execution_authorized":false,
                     "source_bytes_acquired":false}))
+            }
+            Action::FetchCatalogRecord { lead_id } => {
+                if self.catalog_registry_attempted {
+                    return Err(bad("selected catalog registry already consumed"));
+                }
+                let l = self
+                    .catalog_ledger
+                    .as_ref()
+                    .ok_or_else(|| bad("same-run UNESCO catalog leads required"))?;
+                let property = l.property(&self.original_sha, lead_id)?.to_owned();
+                let url = crate::reference_subject_scope::unesco_record_url(&property)?;
+                let manifest = json!({"schema":"tomoai.catalog-registry-disclosure/1",
+                    "original_goal_sha256":self.original_sha,"lead_id":lead_id,
+                    "catalog_disclosure_sha256":l.disclosure_sha,"catalog_response_sha256":l.response_sha,
+                    "endpoint":url,"max_response_bytes":256*1024,"timeout_seconds":15,"candidate_only":true});
+                let prep = json!({"disclosure_manifest":manifest,"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest))});
+                let seconds = if self.registry_cache.by_url.contains_key(&url) {
+                    0
+                } else {
+                    15
+                };
+                ensure_time(deadline, seconds)?;
+                let approved = self.grant(Phase::CatalogOfficialRecord, &prep)?;
+                ensure_time(deadline, seconds)?;
+                self.catalog_registry_attempted = true;
+                let (memo, reused) =
+                    self.registry_artifact(&property, &approved, true, deadline)?;
+                match memo {
+                    RegistryMemo::Consumed {
+                        state,
+                        http_status,
+                        observed_bytes,
+                        response_sha,
+                    } => Ok(
+                        json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"fetch_catalog_record","state":state,"http_status":http_status,
+                        "response_bytes":observed_bytes,"response_sha256":response_sha,"transport_attempts":u8::from(!reused),"reused":reused,"retry_allowed":false,"identity_verified":false,"execution_authorized":false}),
+                    ),
+                    RegistryMemo::Ready(raw) => {
+                        let record = crate::reference_subject_scope::official_registry_candidate(
+                            &property,
+                            &raw.receipt,
+                            &raw.raw,
+                        )?;
+                        Ok(
+                            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"fetch_catalog_record","state":"official_record_retrieved",
+                            "official_registry_record":record,"http_status":200,"response_sha256":crate::agent_loop::hash(&raw.raw),
+                            "fetch_disclosure_sha256":raw.fetched_disclosure_sha,"use_disclosure_sha256":approved,
+                            "transport_attempts":u8::from(!reused),"reused":reused,"retry_allowed":false,"identity_verified":false,
+                            "source_material_acquired":false,"execution_authorized":false}),
+                        )
+                    }
+                }
             }
             Action::Search => {
                 if self.search_attempted {
@@ -434,9 +721,6 @@ impl Session {
             }
             Action::VerifyRegistry { page_id } => {
                 use crate::reference_identity::{IdentityKind, RegistryKind};
-                use crate::source_receipt::{
-                    AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
-                };
                 if self.registry_attempted {
                     return Err(bad("official registry lookup already consumed"));
                 }
@@ -478,67 +762,37 @@ impl Session {
                 let url = crate::reference_subject_scope::unesco_record_url(property)?;
                 let manifest = json!({"schema":"tomoai.official-identity-disclosure/1","candidate_report_sha256":report_sha,"original_goal_sha256":self.original_sha,"page_id":page_id,"endpoint":url,"max_response_bytes":256*1024,"timeout_seconds":15});
                 let prep = json!({"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest)),"disclosure_manifest":manifest});
-                let _approved = self.grant(Phase::OfficialIdentity, &prep)?;
-                ensure_time(deadline, 15)?;
-                self.registry_attempted = true;
-                let mut carrier =
-                    crate::reference_identity_transport::PinnedIdentityTransport::new(
-                        &self.curl,
-                        &self.curl_sha,
-                    )
-                    .map_err(|_| bad("official registry carrier unavailable"))?;
-                let response = carrier.unesco_record(property, deadline).map_err(|_| {
-                    Fault::new(
-                        ErrorCode::Unknown,
-                        "official registry request failed or unknown; no replay",
-                    )
-                })?;
-                if response.http_status != 200 {
-                    return Ok(
-                        json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":"registry_http_rejected","http_status":response.http_status,"execution_authorized":false}),
-                    );
-                }
-                let raw = response.body;
-                let receipt = SourceReceipt {
-                    schema: "tomoai.source-receipt/1".into(),
-                    source_id: "official-unesco-registry".into(),
-                    publisher: "UNESCO".into(),
-                    title: "Official registry response".into(),
-                    source: SourceLocation::PublicHttps { url },
-                    acquisition: AcquisitionReceipt::Bytes {
-                        acquired_utc: crate::public_source_acquisition::utc_date(
-                            std::time::SystemTime::now(),
-                        )?,
-                        media_type: "application/json".into(),
-                        bytes: raw.len() as u64,
-                        sha256: crate::agent_loop::hash(&raw),
-                        retention: Retention::AvailableForLocalRecheck,
-                    },
-                    rights: RightsStatement::Unknown,
-                    claims: vec![],
+                let seconds = if self.registry_cache.by_url.contains_key(&url) {
+                    0
+                } else {
+                    15
                 };
-                use std::io::Write;
-                let path = self.root.join("official-registry.json");
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path)
-                    .and_then(|mut f| {
-                        f.write_all(&raw)?;
-                        f.sync_all()
-                    })
-                    .map_err(|_| bad("fresh local registry artifact required"))?;
-                let receipt_path = self.root.join("official-registry-receipt.json");
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(receipt_path)
-                    .and_then(|mut f| {
-                        f.write_all(&as_bytes(
-                            &serde_json::to_value(&receipt).expect("receipt serializes"),
-                        ))
-                    })
-                    .map_err(|_| bad("fresh registry receipt required"))?;
+                ensure_time(deadline, seconds)?;
+                let approved = self.grant(Phase::OfficialIdentity, &prep)?;
+                ensure_time(deadline, seconds)?;
+                self.registry_attempted = true;
+                let (memo, reused) =
+                    self.registry_artifact(property, &approved, false, deadline)?;
+                let RegistryMemo::Ready(OfficialRaw {
+                    receipt,
+                    raw,
+                    fetched_disclosure_sha,
+                }) = memo
+                else {
+                    let RegistryMemo::Consumed {
+                        state,
+                        http_status,
+                        observed_bytes,
+                        response_sha,
+                    } = memo
+                    else {
+                        unreachable!()
+                    };
+                    return Ok(
+                        json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":state,"http_status":http_status,
+                        "response_bytes":observed_bytes,"response_sha256":response_sha,"transport_attempts":u8::from(!reused),"reused":reused,"retry_allowed":false,"execution_authorized":false}),
+                    );
+                };
                 self.subject_scope = crate::reference_subject_scope::bind_identity_candidate(
                     &candidate,
                     &report_sha,
@@ -554,7 +808,7 @@ impl Session {
                     .as_ref()
                     .map(|s| json!({"scope":s,"scope_sha256":s.fingerprint()}));
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":if scope.is_some(){"official_subject_scope_bound"}else{"official_subject_scope_unresolved"},"http_status":200,"response_sha256":crate::agent_loop::hash(&raw),"subject_scope":scope,"execution_authorized":false,"measurement_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":if scope.is_some(){"official_subject_scope_bound"}else{"official_subject_scope_unresolved"},"http_status":200,"response_sha256":crate::agent_loop::hash(&raw),"subject_scope":scope,"fetch_disclosure_sha256":fetched_disclosure_sha,"use_disclosure_sha256":approved,"transport_attempts":u8::from(!reused),"reused":reused,"retry_allowed":false,"execution_authorized":false,"measurement_verified":false}),
                 )
             }
             Action::SourceLinks { page_id } => {
@@ -802,5 +1056,230 @@ impl ResearchAuthority for CatalogPublicAuthority {
         Some(
             json!({"schema":"tomoai.public-source-acquisition/1","origin":origin,"url":url,"source_id":id,"publisher":host,"title":"Public link candidate (identity not verified)","media":media,"extraction":if media=="html" {"paragraphs_and_headings"}else{"none"},"rights":{"kind":"unknown"}}),
         )
+    }
+}
+
+#[cfg(test)]
+mod official_registry_tests {
+    use super::*;
+    use crate::source_receipt::{
+        AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
+    };
+    #[test]
+    fn same_run_catalog_ledger_only_admits_typed_unesco_leads() {
+        use crate::reference_authority_catalog::{parse_catalog, CatalogRequest, Provider};
+        let r = CatalogRequest::new(Provider::Unesco, "Shared site", None).unwrap();
+        let raw = as_bytes(&json!({"total_count":2,"results":[
+         {"id_no":"120","name_en":"Shared site","iso_codes":["NL"],"components_count":2,"category_id":1,"date_end":null},
+         {"id_no":"121","name_en":"Shared site","iso_codes":["BE"],"components_count":1,"category_id":1,"date_end":null}
+        ]}));
+        let report = parse_catalog(&r, 200, &raw);
+        let l = CatalogLedger::admit(&"1".repeat(64), &"2".repeat(64), &report).unwrap();
+        assert_eq!(l.property(&"1".repeat(64), 1).unwrap(), "120");
+        assert_eq!(l.property(&"1".repeat(64), 2).unwrap(), "121");
+        assert!(l.property(&"1".repeat(64), 3).is_err());
+        assert!(l.property(&"3".repeat(64), 1).is_err());
+        assert!(CatalogLedger::admit(
+            &"1".repeat(64),
+            &"2".repeat(64),
+            &parse_catalog(&r, 503, b"unavailable")
+        )
+        .is_none());
+        let c = CatalogRequest::new(Provider::Crossref, "Shared site", None).unwrap();
+        let raw = as_bytes(
+            &json!({"status":"ok","message-type":"work-list","message":{"total-results":1,"items":[{"DOI":"10.1234/work","title":["Shared site"]}]}}),
+        );
+        assert!(CatalogLedger::admit(
+            &"1".repeat(64),
+            &"2".repeat(64),
+            &parse_catalog(&c, 200, &raw)
+        )
+        .is_none());
+    }
+    #[test]
+    fn canonical_record_once_reuses_actual_bytes_and_consumes_failed_request() {
+        let property = "120";
+        let url = crate::reference_subject_scope::unesco_record_url(property).unwrap();
+        let entries = json!([{"name":"One site","ref":"120","latitude":50.0,"longitude":2.0}]);
+        let raw = as_bytes(
+            &json!({"total_count":1,"results":[{"id_no":"120","uuid":"518092a5-4ae1-572f-982d-1b95cca62e3e","name_en":"One site","date_inscribed":"2000","date_end":null,"category_id":1,"iso_codes":["NL"],"components_count":1,"components_list":entries.to_string()}]}),
+        );
+        let receipt = SourceReceipt {
+            schema: "tomoai.source-receipt/1".into(),
+            source_id: "official-unesco".into(),
+            publisher: "UNESCO".into(),
+            title: "Synthetic registry response".into(),
+            source: SourceLocation::PublicHttps { url: url.clone() },
+            acquisition: AcquisitionReceipt::Bytes {
+                acquired_utc: "2026-12-22".into(),
+                media_type: "application/json".into(),
+                bytes: raw.len() as u64,
+                sha256: crate::agent_loop::hash(&raw),
+                retention: Retention::AvailableForLocalRecheck,
+            },
+            rights: RightsStatement::Unknown,
+            claims: vec![],
+        };
+        assert!(
+            crate::reference_subject_scope::parse_unesco_record(property, &receipt, &raw).is_ok()
+        );
+        let mut cache = RegistryCache::default();
+        let (first, reused) = cache
+            .get_or_fetch(url.clone(), || {
+                Ok(RegistryMemo::Ready(OfficialRaw {
+                    receipt: receipt.clone(),
+                    raw: raw.clone(),
+                    fetched_disclosure_sha: "4".repeat(64),
+                }))
+            })
+            .unwrap();
+        assert!(!reused);
+        assert!(matches!(first, RegistryMemo::Ready(_)));
+        let (second, reused) = cache
+            .get_or_fetch(url, || panic!("same canonical record must not fetch twice"))
+            .unwrap();
+        assert!(reused);
+        let RegistryMemo::Ready(m) = second else {
+            panic!("lost receipt");
+        };
+        assert_eq!(m.raw, raw);
+        assert_eq!(m.fetched_disclosure_sha, "4".repeat(64));
+        let url2 = crate::reference_subject_scope::unesco_record_url("121").unwrap();
+
+        assert!(cache
+            .get_or_fetch(url2.clone(), || Err(bad("local setup failed; no replay")))
+            .is_err());
+        let (failed, reused) = cache
+            .get_or_fetch(url2, || panic!("consumed attempt must never retry"))
+            .unwrap();
+        assert!(reused);
+        assert!(matches!(
+            failed,
+            RegistryMemo::Consumed {
+                state: "registry_attempted",
+                ..
+            }
+        ));
+        let url3 = crate::reference_subject_scope::unesco_record_url("122").unwrap();
+        assert!(cache
+            .get_or_fetch(url3, || panic!("registry canonical key cap"))
+            .is_err());
+    }
+}
+
+#[cfg(test)]
+mod a2_p10_budget {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct Count(Arc<AtomicUsize>, bool);
+    impl ResearchAuthority for Count {
+        fn permit(&mut self, _: Phase, _: &Value) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            self.1
+        }
+        fn bind_source(&mut self, _: &str, _: &str) -> Option<Value> {
+            None
+        }
+    }
+
+    #[test]
+    fn no_transport_window_does_not_spend_approval_action_or_cache() {
+        let root = std::env::temp_dir();
+        let prompt = "请根据公开资料把Sydney Opera House建成可编辑建筑，保留可见壳体";
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut s = Session::bind(
+            prompt,
+            root.join("nonexistent-a2-p10-carrier"),
+            "0".repeat(64),
+            root,
+            Box::new(Count(count.clone(), true)),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        s.catalog_ledger = Some(CatalogLedger {
+            goal_sha: s.original_sha.clone(),
+            disclosure_sha: "1".repeat(64),
+            response_sha: "2".repeat(64),
+            rows: BTreeMap::from([(1, "965".into())]),
+        });
+        let result = s.call(
+            br#"{"operation":"fetch_catalog_record","lead_id":1}"#,
+            Instant::now() + Duration::from_secs(1),
+        );
+        assert_eq!(result.unwrap_err().code, ErrorCode::LimitExceeded);
+        assert_eq!(
+            (
+                count.load(Ordering::SeqCst),
+                s.catalog_registry_attempted,
+                s.registry_cache.by_url.len()
+            ),
+            (0, false, 0)
+        );
+    }
+    #[test]
+    fn cached_non_http_result_uses_short_window_but_requires_fresh_grant() {
+        let root = std::env::temp_dir();
+        let prompt = "请根据公开资料把Sydney Opera House建成可编辑建筑，保留可见壳体";
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut s = Session::bind(
+            prompt,
+            root.join("nonexistent-a2-p10-carrier"),
+            "0".repeat(64),
+            root,
+            Box::new(Count(count.clone(), false)),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        s.catalog_ledger = Some(CatalogLedger {
+            goal_sha: s.original_sha.clone(),
+            disclosure_sha: "1".repeat(64),
+            response_sha: "2".repeat(64),
+            rows: BTreeMap::from([(1, "965".into())]),
+        });
+        let url = crate::reference_subject_scope::unesco_record_url("965").unwrap();
+        s.registry_cache.by_url.insert(
+            url,
+            RegistryMemo::Consumed {
+                state: "transport_unavailable",
+                http_status: None,
+                observed_bytes: None,
+                response_sha: None,
+            },
+        );
+        let action = br#"{"operation":"fetch_catalog_record","lead_id":1}"#;
+        assert_eq!(
+            s.call(action, Instant::now() + Duration::from_secs(3))
+                .unwrap_err()
+                .code,
+            ErrorCode::WriteNotAuthorized
+        );
+        assert_eq!(
+            (
+                count.load(Ordering::SeqCst),
+                s.catalog_registry_attempted,
+                s.registry_cache.by_url.len()
+            ),
+            (1, false, 1)
+        );
+        s.authority = Box::new(Count(count.clone(), true));
+        let got = s
+            .call(action, Instant::now() + Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(got["transport_attempts"], 0);
+        assert_eq!(got["reused"], true);
+        assert_eq!(got["state"], "transport_unavailable");
+        assert!(got["http_status"].is_null());
+        assert_eq!(
+            (
+                count.load(Ordering::SeqCst),
+                s.catalog_registry_attempted,
+                s.registry_cache.by_url.len()
+            ),
+            (2, true, 1)
+        );
     }
 }
