@@ -515,6 +515,26 @@ pub fn prepare_bound_dxf_wall_search(
     crate::cad_wall_band::search(&review)
 }
 
+/// Look for source-bound window-like plan symbols in the freshly bound local review.
+pub fn prepare_bound_dxf_window_search(
+    native_cli: &Path,
+    native_pin: &str,
+    source: &Path,
+    source_pin: &str,
+    fresh_scratch: &Path,
+    locally_approved: bool,
+) -> Result<crate::cad_wall_band::WindowSearchReport> {
+    let (_, review) = prepare_bound_dxf_review_inner(
+        native_cli,
+        native_pin,
+        source,
+        source_pin,
+        fresh_scratch,
+        locally_approved,
+    )?;
+    crate::cad_wall_band::windows(&review)
+}
+
 fn prepare_bound_dxf_review_inner(
     native_cli: &Path,
     native_pin: &str,
