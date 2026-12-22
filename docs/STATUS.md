@@ -649,3 +649,12 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 下一候选：真实 Commons 按同实体 category 返回8个候选文件ID，但 imageinfo timeout，0可用；公开二手导言真实HTTP200旧版本许可未放行，新版许可解析离线3/3，完整公网复验前置 P31 超时，未通过。不将二手描述冒充实测图纸。知识卡本地严格校验3/3，真实书籍尚未收到。独立 CAD attributed INSERT 候选与原生毫米证据设计继续，保持旧 strict 拒收。
 - 02:11 独立真实 CLI 知识卡 13/13（binary SHA `26e0fe2e14381ce4f52d855ec23fd481904f8150a783a12c2b7477d138864518`）；4正向/9负向，精确 1.25in=31750μm、2/5in=10160μm、3/8..7/8=9525..22225μm，错SHA/重复卡/无页/错误换算/伪造verified均 typed 拒收。仅合成测试卡，不代表核实书稿或承载安全。0 provider calls、0 data egress、execution_authorized=false。
 - 02:13 下一候选全量 `cargo test --locked --all-features --lib --tests` 311 PASS（256 lib + 55 integration），22 opt-in ignored，0失败。知识卡独立13进程复跑通过，脚本及原创合成样本纳入 benchmarks，不引入真实书稿。#904 exact-head Windows CI 51129813056 success（Rust及Tauri成功，与路径无关的前端/WASM门禁由既有CI scope跳过，不声称本次实际WASM重跑），已 squash `0a0481a5ad185330c2167aab2936fba174f918a6`；继续独立 annular render。
+
+## 2026-12-23 02:20 新盲测纠错，待下一轮验证
+
+- TOMOAI #64 Ready 初始 head `c85cac24dd67278c43fba550612d9e2fb373f606`，CI 51133099311 尚未完整结束。发现 secondary description concept 授权词误判（例如「不要概念模型」）和 tool advertised 与 allowed 区分缺口，先修严格明确概念、分离 primary/secondary 来源位与实际提供的工具名单再重新验证，同一PR不可用旧head绿灯。此修正定向 2/2；全量在途。
+- TOMO3D #906 Ready `71b603ea372feddcf3e3ec597f004528d99315f1`，仅2个纯Rust CLI display文件、真实 mikidaren author，rebase后本地3365/3365；实际原C2 5实例原档SHA不变，iso SHA `6e0ae55ec7ba82f5b12e10fd2eb07263a9c32a92448508705cdebd85888b6629`，repeat一致；4view SHA `31e1c21d8c9d8101978a2a8af0e905620c2fc1f5dd4953846e70e5d419c925d0`；1μm显示预算拒收且无文件。等待exact Windows CI。
+- C3 新自然提示（两层社区阅览室，门洞/窗/楼板/组，自选概念尺寸，不联网）实际4 DeepSeek replies，32836报告tokens，终态need_evidence，0 geometry。独立审查原句/4个carrier/4个reply SHA一致；实际 local ask 错路由 DesignOptimization（'便于继续调整'误当当前优化），reference_plan首个真实MCP拒（不是ReferenceReconstruction），随后模型自填 evidence 两次被前置拒、同工具纠错锁未允许改建模工具。最终停止，没有任何draft/native；五项空间验收未运行。先修纯概念语义与工具scope，不放松 source/geometry 守门，不推给用户补资料。
+- 真实 exav DXF 原件2/2（新reviewed-only路径）已验证：旧442精确曲线prefix不变；新323源记录/495曲线（7门42、7轴圈、标高4），67遗漏仍显式，原strict仍Incomplete(67)，真实镜像/归属/负控通过。CLI审阅包接入待完成，尚未交付给TOMOAI；原始 ELLIPSE 冷导入限制仍在。
+- 知识卡后续 runtime 查阅要单独用户授权 exact摘要和接收方，不用公开 prompt 开关替代；先查本地来源并保留未经内容/版权验证，不把典型尺寸当实测。支承关系将从模型真参数声明、真实冷档/FaceId核验，原C1独立81关系不是Agent声明，nominal-only不能冒充 exact raw contact。
+- 修正后 `cargo test --locked --all-features --lib --tests` 312 PASS、0失败、22 opt-in ignored；包含中英文明确概念/否定/条件/歧义回归。此项仅修 secondary 授权与 offered scope，C3 的首次设计语义独立修复/重新付费盲测尚未完成。
