@@ -437,3 +437,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 下轮：真实 source search → 来源取得 → 语义对齐 → 选参候选的一条宿主会话，验证未见真实建筑/图纸，并继续优化外观还原和屋面年代对齐；当前用户只输入愿望后自主认知全部布局仍未完成。
 - #38 exact-head Linux/Windows green，squash merge 334d21dfbaf49f50bcd03693e5a0ca6a43da4789；真实公共检索载体已合入。
 - 同一 source-selected 原始请求第二次实际完整原生运行，11/11阶段、34 Move、1395 revision，全体 master 21,265,771 B 与第一次逐字节相同（SHA8ac41d2bde8f2ea094c4db04b0b3d9db96210c28a81fa4f5792b7f5db3d24903）。来源复核链与原主档均保留。
+
+### 图2参考照片屋顶与2021高程版本分离
+- #39 exact-head Linux/Windows CI 全绿，squash merge 42dcbbf40e30a603b44ad63dac7fcd69e8d8f63d。源选参1361体原档保持。
+- 独立只读 GDAL3.10.3/PROJ 核查三实际 IGN TIFF 同 587×596、Lambert93 相同网格/仿射参数、全349852像元 MNS−MNT 与 MNH 差≤3.815e−6m；10715有效局部采样重算0差异。TIFF垂直基准未内嵌，法国大陆 IGN69 据[产品说明](https://geoservices.ign.fr/sites/default/files/2023-10/DC_LiDAR_HD_1-0_PTS.pdf#page=16)。最高82.375对屋样本中位64.630即17.745m；≥17m连续226局部格/224源像元，不是孤点，未知用途，不能因照片不同删原数据。历史56m资料含露台标高含义；图2日期未知，不能断言后加建。
+- `review-local-roof-silhouette` 真实用同一自动双面屋脊、左右背景中位色、横向窄线过滤、阈值+基线扰动稳定性、与基线连通、逆平面投影，提取 above-ridge 可见凸体。真实图2恰2组、60细像素未成体；实际镜像回变换 bbox 一致。可见像素高区间约14.48–18.48 / 20.63–24.63 px；投影区间只是一种局部图面估计，不能认证物理深度/位置/高度或完整屋面，原图私有不入仓。
+- `prepare-reference-roof-variant` / `run-reference-visual-roof-variant` 从已冻结采样屋顶候选分离图2概念版，明确4m进深、3.5m退线及面内投影高度代理（再加假设女儿墙）的矩形体；无混用、无覆写旧2021原档，未知背部不捏造。真实重新生成1149原生体/1183revision/34 Move；对实际旧原生档逐体 SHA 比对，**1147非屋顶原生 archive 逐字节全同**，仅在新分支+2概念屋顶体，旧214源采样体仍在原模型。497凹位实际 world bounds 全清，2298/2298 AP214/AP242 FreeCAD1.0 独立有效闭体体积/bounds，master SHA0482a331b3b38fb2915bf3c8ba07e304c8d5cb86372731f46a3e622ac04319b2。用户图2时代、屋顶用途、隐藏构造均未认证；源选择和所有未知仍标明。
+- 独立显示试验从实际 native 档六自动像素角和声明外壳世界坐标拟合射影投影视图，最大拟合残差0.166px；只作可视对齐（不是独立建筑准确度或物理相机认证），默认 native geometry 不变。下一步由 Rust 实现相机投影/真实原生回投影检查，及未见公开图纸的独立验收。
+- 默认 Rust 302/302、all-features 304/304（12/28 opt-in ignored），3新行为测试通过；第一次完整测试因本地构建缓存满失败，清理仅本任务派生构建产物后再次实跑全绿。真实模型调用0；视觉为 Rust 本地像素分析。

@@ -418,6 +418,27 @@ pub fn run_source_selected_variant(
     report["source_selected_variant"] = audit;
     Ok(report)
 }
+pub fn run_visual_roof_variant(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let variant = crate::reference_roof_variant::prepare_roof_variant(bytes)?;
+    let effective = variant["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("effective visual roof input"))?;
+    let mut report =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = variant.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(&output.join("visual-roof-variant-audit.json"), &audit)?;
+    report["visual_roof_variant"] = audit;
+    Ok(report)
+}
 fn run_reference_with_placement(
     bytes: &[u8],
     native: &Path,
