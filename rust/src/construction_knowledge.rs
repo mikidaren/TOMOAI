@@ -1,4 +1,6 @@
 //! Local construction-reference summaries only. Neither retrieval nor a citation grants execution.
+#[path = "construction_knowledge_local_review.rs"]
+pub mod local_review;
 use crate::{
     agent_loop::hash,
     request::strict_json_bounded_depth,
@@ -67,6 +69,9 @@ enum Rights {
     OpenLicenseOriginalSummary,
     PublicDomainOriginalSummary,
     PermissionOriginalSummary,
+    // Deliberately not accepted or emitted by the formal serde codec.
+    #[serde(skip)]
+    LocalReviewUnknown,
 }
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -165,7 +170,7 @@ fn fraction(s: &str) -> Option<(i128, i128)> {
     Some((sg * unsigned(s)?, 1))
 }
 impl Quantity {
-    fn valid(&self) -> bool {
+    fn valid_profile(&self, local_review: bool) -> bool {
         match self {
             Self::Unspecified { reason } => txt(reason, 180),
             Self::Value {
@@ -176,7 +181,9 @@ impl Quantity {
                 ..
             } => {
                 (canonical[0] <= canonical[1])
-                    && (*basis != Basis::TypicalRange || canonical[0] < canonical[1])
+                    && (local_review
+                        || *basis != Basis::TypicalRange
+                        || canonical[0] < canonical[1])
                     && original.iter().zip(canonical.iter()).all(|(s, n)| {
                         n.unsigned_abs() <= 1_000_000_000_000
                             && fraction(s).is_some_and(|(a, b)| {
@@ -285,6 +292,12 @@ impl KnowledgeCard {
     pub fn id(&self) -> &str {
         &self.card_id
     }
+    /// Exact component-role key, not a normalized search term or an inferred role.
+    pub(crate) fn has_component_role(&self, key: &str) -> bool {
+        self.components
+            .iter()
+            .any(|component| component.role == key)
+    }
 }
 fn citation(s: &str) -> bool {
     if !txt(s, 320)
@@ -353,7 +366,10 @@ fn locator(s: &str, max: usize) -> bool {
                 | "实际印刷页码"
         )
 }
-fn source_ok(s: &Source) -> bool {
+fn source_ok(s: &Source, local_review: bool) -> bool {
+    if local_review != matches!(s.rights_status, Rights::LocalReviewUnknown) {
+        return false;
+    }
     text_rows(&s.authors, 1, 8, 100)
         && txt(&s.book_title, 200)
         && locator(&s.edition, 64)
@@ -365,14 +381,18 @@ fn source_ok(s: &Source) -> bool {
         && s.pdf_page_index.is_none_or(|i| i < 100_000)
         && s.pdf_sha256.as_deref().is_none_or(sha)
         && s.figure_detail_id.as_ref().is_none_or(|v| txt(v, 64))
-        && s.citation.as_deref().is_none_or(citation)
+        && if local_review {
+            s.citation.as_deref().is_some_and(|s| txt(s, 320))
+        } else {
+            s.citation.as_deref().is_none_or(citation)
+        }
 }
-fn params(xs: &[Parameter]) -> bool {
+fn params(xs: &[Parameter], local_review: bool) -> bool {
     let mut keys = BTreeSet::new();
     xs.len() <= 16
         && xs
             .iter()
-            .all(|p| id(&p.key) && keys.insert(&p.key) && p.quantity.valid())
+            .all(|p| id(&p.key) && keys.insert(&p.key) && p.quantity.valid_profile(local_review))
 }
 fn named_array(v: &Value, key: &str) -> bool {
     v[key]
@@ -409,18 +429,21 @@ struct Indexed {
     assembly: String,
 }
 fn validate(c: KnowledgeCard) -> Result<Indexed> {
+    validate_profile(c, false)
+}
+fn validate_profile(c: KnowledgeCard, local_review: bool) -> Result<Indexed> {
     let assembly = term(&c.assembly_type).ok_or_else(|| bad("invalid assembly type"))?;
     let tags = terms(&c.tags, 1, 16)?;
     if !id(&c.card_id)
         || !txt(&c.title, 128)
-        || !source_ok(&c.source)
+        || !source_ok(&c.source, local_review)
         || !text_rows(&c.limitations, 1, 8, 256)
     {
         return Err(bad("invalid card identity, source locator or limitations"));
     }
     let a = &c.application;
     if !text_rows(&a.typologies, 1, 8, 80)
-        || !text_rows(&a.materials, 1, 8, 80)
+        || !text_rows(&a.materials, if local_review { 0 } else { 1 }, 8, 80)
         || !txt(&a.orientation, 100)
         || !text_rows(&a.conditions, 1, 8, 180)
         || !text_rows(&a.exclusions, 1, 8, 180)
@@ -438,7 +461,7 @@ fn validate(c: KnowledgeCard) -> Result<Indexed> {
             || !roles.insert(c.role.clone())
             || !txt(&c.material, 96)
             || !txt(&c.profile, 96)
-            || !params(&c.parameters)
+            || !params(&c.parameters, local_review)
         {
             return Err(bad(
                 "duplicate component, invalid material/profile or quantity",
@@ -457,7 +480,9 @@ fn validate(c: KnowledgeCard) -> Result<Indexed> {
             || r.alternate_set.as_ref().is_some_and(|v| !id(v))
             || r.normal
                 .is_some_and(|p| p.iter().map(|x| u16::from(x.unsigned_abs())).sum::<u16>() != 1)
-            || r.gap_or_offset.as_ref().is_some_and(|q| !q.valid())
+            || r.gap_or_offset
+                .as_ref()
+                .is_some_and(|q| !q.valid_profile(local_review))
         {
             return Err(bad(
                 "invalid directed relation, scope, tolerance or duplicate",
@@ -474,7 +499,7 @@ fn validate(c: KnowledgeCard) -> Result<Indexed> {
         || !text_rows(&s.inspection_views, 1, 8, 96)
         || v.probes.is_empty()
         || v.probes.len() > 12
-        || !params(&v.geometric_limits)
+        || !params(&v.geometric_limits, local_review)
         || !text_rows(&v.qualified_review, 1, 8, 180)
     {
         return Err(bad(
@@ -827,6 +852,54 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
             + "\n"
+    }
+    #[test]
+    fn local_book_page_cards_remain_outside_formal_library() {
+        let mut x = fixture("local-test", "D7", json!(["dry"]));
+        x["source"].as_object_mut().unwrap().remove("rights_status");
+        x["source"]["citation"] = json!("Synthetic handwritten locator, printed page 17");
+        x["verification"]["geometric_limits"] =
+            json!(["Keep dimensional review separate from site conditions"]);
+        x["application"]["materials"] = json!([]);
+        let q = &mut x["components"][1]["parameters"][0]["quantity"];
+        q["original"] = json!(["1/8", "1/8"]);
+        q["canonical"] = json!([3175, 3175]);
+        let raw = lines(&[x.clone()]);
+        let reviewed =
+            json!(local_review::review_local_cards(raw.as_bytes(), &hash(raw.as_bytes())).unwrap());
+        assert_eq!(reviewed["cards"], 1);
+        assert_eq!(reviewed["degenerate_typical_range_lines"], json!([1]));
+        assert_eq!(reviewed["application_material_unspecified_cards"], 1);
+        assert_eq!(reviewed["formal_library_admitted"], false);
+        assert_eq!(reviewed["model_egress_authorized"], false);
+        assert!(reviewed.get("citation").is_none());
+        assert!(KnowledgeIndex::ingest_jsonl(raw.as_bytes()).is_err());
+        assert!(local_review::review_local_cards(raw.as_bytes(), &"0".repeat(64)).is_err());
+        let mut damaged = x;
+        damaged["components"][1]["parameters"][0]["quantity"]["canonical"][1] = json!(3176);
+        let damaged = lines(&[damaged]);
+        assert!(
+            local_review::review_local_cards(damaged.as_bytes(), &hash(damaged.as_bytes()))
+                .is_err()
+        );
+    }
+    #[test]
+    #[ignore = "operator-selected local original, not a committed fixture"]
+    fn local_dot3_real_cards_accept_only_quarantined_review() {
+        let raw = std::fs::read(std::env::var_os("TOMOAI_DOT3_LOCAL_JSONL").unwrap()).unwrap();
+        let pin = "112b159fd42f13d7c5ac8de0ad5b63edafd00de963330c7ff9cd4886058aeb8a";
+        let r = json!(local_review::review_local_cards(&raw, pin).unwrap());
+        assert_eq!(r["cards"], 28);
+        assert_eq!(r["books"], 1);
+        assert_eq!(r["components"], 74);
+        assert_eq!(r["relations"], 42);
+        assert_eq!(r["exact_value_quantities"], 21);
+        assert_eq!(r["unspecified_quantities"], 40);
+        assert_eq!(r["textual_page_citations"], 28);
+        assert_eq!(r["textual_verification_notes"], 28);
+        assert_eq!(r["application_material_unspecified_cards"], 14);
+        assert_eq!(r["degenerate_typical_range_lines"], json!([1, 18]));
+        assert!(KnowledgeIndex::ingest_jsonl(&raw).is_err());
     }
     fn query(t: &str) -> Lookup {
         Lookup {

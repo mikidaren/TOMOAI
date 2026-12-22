@@ -134,6 +134,25 @@ fn main() {
             }
         }
     }
+    if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review-local") {
+        let code = if args.len() == 3 && args[1] == "--sha256" {
+            raw_mode(
+                tomoai_core::construction_knowledge::MAX_LIBRARY_BYTES,
+                |raw| {
+                    tomoai_core::construction_knowledge::local_review::review_local_cards(
+                        raw,
+                        args[2].to_str().unwrap_or(""),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"construction-knowledge-review-local --sha256 SHA ; original unverified local JSONL stdin, no active import or model egress"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review") {
         let code = if args.len() == 1 {
             raw_mode(
