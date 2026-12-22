@@ -74,8 +74,14 @@ impl<'de> Visitor<'de> for StrictValue {
     }
 }
 pub fn strict_json(bytes: &[u8]) -> std::result::Result<Value, serde_json::Error> {
+    strict_json_bounded(bytes, MAX_INPUT_BYTES)
+}
+pub(crate) fn strict_json_bounded(
+    bytes: &[u8],
+    max_bytes: usize,
+) -> std::result::Result<Value, serde_json::Error> {
     let mut d = serde_json::Deserializer::from_slice(bytes);
-    if bytes.len() > MAX_INPUT_BYTES {
+    if bytes.len() > max_bytes {
         return Err(de::Error::custom("byte budget"));
     }
     let value = StrictValue(0).deserialize(&mut d)?;
