@@ -10,6 +10,9 @@ use crate::{
 use serde::Serialize;
 use serde_json::{json, Value};
 
+#[path = "reference_review_webp.rs"]
+mod review_webp;
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceViewRole {
@@ -28,6 +31,11 @@ pub enum ReferenceViewCue {
     CircularMass,
     SteppedSilhouette,
     ContrastingPanels,
+    FlatRoofProjection,
+    PrimaryColorAccents,
+    ExteriorBalcony,
+    TwoStoreyVolume,
+    HorizontalBandWindows,
 }
 
 /// This is an explicit host assertion based on human/authorized operator review.
@@ -64,9 +72,6 @@ fn is_sha(s: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 pub(super) fn explicit_source_concept(input: &str) -> bool {
-    if !explicit_concept_output(input) {
-        return false;
-    }
     let s: String = input
         .chars()
         .map(|c| match c as u32 {
@@ -83,11 +88,18 @@ pub(super) fn explicit_source_concept(input: &str) -> bool {
         .filter(|t| {
             !matches!(
                 *t,
-                "不要求1:1" | "不要求一比一" | "not a 1:1 reconstruction"
+                "不要求1:1"
+                    | "不需要1:1"
+                    | "不要求一比一"
+                    | "not a 1:1 reconstruction"
+                    | "no need for a 1:1 reconstruction"
             )
         })
         .collect::<Vec<_>>()
-        .join(" ");
+        .join("。");
+    if !explicit_concept_output(&s) {
+        return false;
+    }
     static HARD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     !HARD.get_or_init(||regex::Regex::new(
         r"1\s*:\s*1|一比一|按现状|按实物|原貌|以实物为准|施工级|可施工|精确(?:尺寸|复原|还原|重建)|实际尺寸|真实尺寸|测绘|实测|竣工|不要简化|不要(?:[^。]{0,5})概念|\b(?:as[- ]built|survey[- ]grade|exact (?:dimensions|reconstruction|replica)|construction[- ]ready)\b"
@@ -115,7 +127,7 @@ impl ReferenceObservationAdmission {
         let scope = subject.fingerprint();
         if subject.original_goal_sha256() != prompt_sha
             || reviewed.subject_scope_sha256 != scope
-            || !(1..=5).contains(&reviewed.cues.len())
+            || !(1..=8).contains(&reviewed.cues.len())
             || reviewed.image_bytes.len() > 4 * 1024 * 1024
             || verify_supplied_bytes(reviewed.source, Some(reviewed.image_bytes))?
                 != ByteCheck::ByteIdentityMatches
@@ -132,7 +144,14 @@ impl ReferenceObservationAdmission {
             AcquisitionReceipt::Bytes { media_type, .. } if media_type == "image/jpeg" => {
                 crate::reference_image_roi::decoded_jpeg(reviewed.image_bytes)?
             }
-            _ => return Err(invalid("review requires PNG or JPEG bytes")),
+            AcquisitionReceipt::Bytes { media_type, .. } if media_type == "image/webp" => {
+                review_webp::decoded_webp(reviewed.image_bytes)?
+            }
+            _ => {
+                return Err(invalid(
+                    "review requires PNG, JPEG or bounded static opaque WebP bytes",
+                ))
+            }
         };
         let asset_sha = hash(reviewed.image_bytes);
         let (method, perception) = match reviewed.observation {
@@ -182,6 +201,10 @@ impl ReferenceObservationAdmission {
     }
     pub(super) fn matches(&self, prompt_sha: &str, current: Option<(&str, u64)>) -> bool {
         self.prompt_sha == prompt_sha && current == Some((self.run_sha.as_str(), self.epoch))
+    }
+    /// Sanitized host-only review projection; does not authorize inference.
+    pub(crate) fn operator_projection(&self) -> &Value {
+        &self.provider_projection
     }
     pub(super) fn projection(&self) -> &Value {
         &self.provider_projection
@@ -323,6 +346,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn standalone_no_one_to_one_is_not_a_hard_requirement() {
+        assert!(explicit_source_concept(
+            "请查公开资料重建参考建筑。请做一个可编辑的概念模型。不要求1:1。"
+        ));
+        assert!(!explicit_source_concept(
+            "请做一个可编辑的概念模型。不要求1:1。但是必须精确尺寸。"
+        ));
+        assert!(!explicit_source_concept("不要概念，只要求1:1。"));
+    }
     #[test]
     fn actual_local_mcp_opens_only_same_run_reviewed_concept_branch() {
         let mut h = host(Some(fixture(PROMPT, PROMPT, false).unwrap()));

@@ -1435,7 +1435,8 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
     static NEGATIVE: OnceLock<regex::Regex> = OnceLock::new();
     static ACCEPT: OnceLock<regex::Regex> = OnceLock::new();
-    let text: String = input
+    let scoped = crate::goal_planner::without_precision_waivers(input);
+    let text: String = scoped
         .chars()
         .map(|c| match c as u32 {
             0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),

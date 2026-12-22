@@ -1,4 +1,5 @@
 mod knowledge_import_cli;
+mod opencode_reference_cli;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -720,6 +721,20 @@ fn main() {
                 &json!({"ok":false,"message":"agent-inspect-cad --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --scratch NEW"}),
                 2,
             )
+        };
+        std::process::exit(code);
+    }
+    let reference_command = args.first().and_then(|s| s.to_str());
+    if matches!(
+        reference_command,
+        Some("agent-opencode-reference-review" | "agent-opencode-reference-build")
+    ) {
+        let code = match opencode_reference_cli::run(
+            &args,
+            reference_command == Some("agent-opencode-reference-build"),
+        ) {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         };
         std::process::exit(code);
     }

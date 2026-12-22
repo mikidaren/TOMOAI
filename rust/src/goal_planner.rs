@@ -105,6 +105,27 @@ fn normalize(s: &str) -> String {
         })
         .collect()
 }
+/// Remove only complete, explicit waivers of a precision obligation for the
+/// scope conflict check. Never erase a hard requirement in another clause.
+pub(crate) fn without_precision_waivers(input: &str) -> String {
+    normalize(input)
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .map(str::trim)
+        .filter(|c| {
+            !matches!(
+                *c,
+                "不要求1:1"
+                    | "不需要1:1"
+                    | "不要求一比一"
+                    | "不需要测绘级精度"
+                    | "不用精确复原"
+                    | "no need for a 1:1 reconstruction"
+                    | "not a 1:1 reconstruction"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("。")
+}
 fn forbidden(s: &str) -> bool {
     // Explicit preservation wishes are *not* forbidden verbs. Remove only
     // narrowly recognized negative instructions for original/project data
@@ -185,8 +206,9 @@ pub fn plan_goal(input: &str) -> GoalPlan {
             "同时要求离线与公开检索，请明确使用哪种资料范围；未启动网络。",
         );
     }
-    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&s)
-        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&s) {
+    let scope_intent = without_precision_waivers(original);
+    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&scope_intent)
+        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&scope_intent) {
         return clarify(None, vec![GoalClarification::EvidenceScope], "概念草案与现状精确还原有冲突，请明确成果要求。");
     }
     let explicit_concept = crate::agent_loop::explicit_concept_output(original);
@@ -417,6 +439,14 @@ mod tests {
         ] {
             expect_intake(s, GoalKind::SiteMassing, GoalSource::OpenStreetMap);
         }
+    }
+    #[test]
+    fn standalone_precision_waiver_does_not_force_named_concept_clarification() {
+        expect_intake("请查公开资料重建施罗德住宅（Rietveld Schröder House）。请做一个可编辑的概念模型。只建公开外观。不要求1:1。", GoalKind::ReferenceReconstruction, GoalSource::PublicResearch);
+        expect_clarify(
+            "请查公开资料重建参考建筑。请做一个可编辑的概念模型。不要求1:1。但是必须按现状一比一。",
+            GoalClarification::EvidenceScope,
+        );
     }
     #[test]
     fn goal_intake_clarifies_evidence_and_priorities() {

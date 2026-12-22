@@ -17,6 +17,19 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[path = "opencode_reference_operator.rs"]
+mod reference_operator;
+pub use reference_operator::{review_local_reference, LocalReviewedReference};
+struct ActiveReviewedReference {
+    pending: Option<crate::agent_loop::ReferenceObservationAdmission>,
+    prompt_sha: String,
+    projection: Value,
+    run_sha: String,
+    review_digest: String,
+    model: &'static str,
+    approved_frame: Option<String>,
+}
+
 const FREE_MODELS: [&str; 3] = [
     "opencode/deepseek-v4.1-flash-free",
     "opencode-go/iceman-contributor-free",
@@ -463,6 +476,7 @@ pub struct OpenCodeCarrier {
     research: bool,
     allow_public_images: bool,
     assumption_preview_sha: Option<String>,
+    reviewed_reference: Option<ActiveReviewedReference>,
     last_image: Option<Value>,
     receipts: Vec<Value>,
     selected: Option<&'static str>,
@@ -548,6 +562,7 @@ impl OpenCodeCarrier {
             research: false,
             allow_public_images: false,
             assumption_preview_sha: None,
+            reviewed_reference: None,
             last_image: None,
             receipts: Vec::new(),
             selected: None,
@@ -599,6 +614,50 @@ impl OpenCodeCarrier {
     pub fn enable_isolated_assumption_preview(&mut self, prompt: &str) {
         self.assumption_preview_sha = Some(hash(prompt.as_bytes()));
     }
+    /// Separate exact local review receipt approval, for this carrier only and
+    /// one reviewed run. No private or public image attachment is enabled here.
+    pub fn run_reviewed_reference(
+        &mut self,
+        review: LocalReviewedReference,
+        approved_sha: &str,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+    ) -> Result<Value> {
+        if !self.allowed_public
+            || self.credential.is_none()
+            || self.research
+            || self.allow_public_images
+            || self.allow_paid
+            || self.prefer_paid
+            || self.paid_only
+            || self.reviewed_reference.is_some()
+            || self.assumption_preview_sha.is_some()
+            || self.selected.is_some()
+            || !self.receipts.is_empty()
+            || review.review_digest != approved_sha
+            || !native.is_absolute()
+            || pin_file(native)? != pin
+            || !out.is_absolute()
+            || out.exists()
+        {
+            return Err(fault(ErrorCode::WriteNotAuthorized,"exact local review, fresh free-only carrier and pinned isolated native output required"));
+        }
+        let projection = review.admission.operator_projection().clone();
+        let prompt = review.prompt;
+        self.reviewed_reference = Some(ActiveReviewedReference {
+            pending: Some(review.admission),
+            prompt_sha: hash(prompt.as_bytes()),
+            projection,
+            run_sha: review.run_sha,
+            review_digest: review.review_digest,
+            model: review.model,
+            approved_frame: None,
+        });
+        let result = self.run(&prompt, Some((native, pin, out)));
+        self.reviewed_reference = None;
+        Ok(result)
+    }
     pub fn run(&mut self, prompt: &str, isolated: Option<(&Path, &str, &Path)>) -> Value {
         let expected = hash(prompt.as_bytes());
         self.assumption_preview_sha = self
@@ -626,7 +685,11 @@ impl OpenCodeCarrier {
                 .any(|event| event["event"] == "host_admitted_assumption_preview");
 
         let mut native = match (isolated, id) {
-            (Some((n, p, o)), Some(id)) => match j.execute_prepared_isolated(id, n, p, o) {
+            (Some((n, p, o)), Some(id)) => match if let Some(review) = &self.reviewed_reference {
+                j.execute_observed_prepared_isolated(id, &review.run_sha, 1, n, p, o)
+            } else {
+                j.execute_prepared_isolated(id, n, p, o)
+            } {
                 Ok(v) => v,
                 Err(e) => {
                     json!({"state":"isolated_execution_refused_or_failed","fault":e,"verified_native_draft_available":false,"isolated_partial_artifacts_may_exist":o.exists()})
@@ -641,12 +704,19 @@ impl OpenCodeCarrier {
             native["measurement_verified"] = json!(false);
             native["source_material_used"] = json!(false);
         }
+        let review = self.reviewed_reference.as_ref();
+        if review.is_some() && native["actual_geometry_generated"] == true {
+            native["draft_scope"] = json!("source_informed_editable_concept");
+            native["named_reconstruction_completed"] = json!(false);
+            native["measurement_verified"] = json!(false);
+            native["actual_image_attachment"] = json!(false);
+        }
         let generated = if native["isolated_partial_artifacts_may_exist"] == true {
             Value::Null
         } else {
             json!(native["actual_geometry_generated"] == true)
         };
-        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"draft_scope":if assumption_preview {Some("isolated_assumption_preview")}else{None},"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
+        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"draft_scope":if assumption_preview {Some("isolated_assumption_preview")}else if review.is_some() {Some("source_informed_editable_concept")}else{None},"reviewed_reference":review.map(|r|json!({"review_sha256":r.review_digest,"fixed_free_model":r.model,"external_images_sent":false,"fallback_allowed":false})),"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
     }
     fn base_command(&self) -> Result<Command> {
         let token = self.credential.as_deref().ok_or_else(|| {
@@ -937,6 +1007,35 @@ impl OpenCodeCarrier {
     }
 }
 impl LoopHost for OpenCodeCarrier {
+    fn take_reference_observation(
+        &mut self,
+    ) -> Option<crate::agent_loop::ReferenceObservationAdmission> {
+        self.reviewed_reference.as_mut()?.pending.take()
+    }
+    fn reference_observation_context(&self) -> Option<(&str, u64)> {
+        self.reviewed_reference
+            .as_ref()
+            .map(|r| (r.run_sha.as_str(), 1))
+    }
+    fn allow_reference_observation_payload(&mut self, exact: &[u8]) -> bool {
+        let Some(r) = self.reviewed_reference.as_mut() else {
+            return false;
+        };
+        r.approved_frame = None;
+        let Ok(v) = crate::request::strict_json_bounded_depth(exact, 64 * 1024, 32) else {
+            return false;
+        };
+        if v["reference_observation"] != r.projection
+            || !v["original"]
+                .as_str()
+                .is_some_and(|s| hash(s.as_bytes()) == r.prompt_sha)
+            || v.get("approved_public_image").is_some()
+        {
+            return false;
+        }
+        r.approved_frame = Some(hash(exact));
+        true
+    }
     fn allows_isolated_assumption_preview(&self, prompt_sha: &str) -> bool {
         self.assumption_preview_sha.as_deref() == Some(prompt_sha)
     }
@@ -1002,6 +1101,33 @@ impl LoopHost for OpenCodeCarrier {
         self.allowed_public && self.credential.is_some() && self.total_tokens < TOKEN_BUDGET
     }
     fn infer(&mut self, frame: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>> {
+        if let Some(review) = self.reviewed_reference.as_mut() {
+            if review.approved_frame.take().as_deref() != Some(hash(frame).as_str())
+                || self.allow_public_images
+                || self.allow_paid
+                || self.research
+            {
+                return Err(fault(
+                    ErrorCode::WriteNotAuthorized,
+                    "reviewed planning frame not approved",
+                ));
+            }
+            let model = review.model;
+            self.prime_catalog(deadline)?;
+            if !self.catalog.as_ref().is_some_and(|c| c.contains(model)) {
+                return Err(fault(
+                    ErrorCode::Unsupported,
+                    "approved exact free model unavailable; no fallback",
+                ));
+            }
+            return match self.one(model, frame, deadline, max_reply)? {
+                Parsed::Decision(reply, _) => Ok(reply),
+                Parsed::Refused(_) => Err(fault(
+                    ErrorCode::Unsupported,
+                    "approved exact free model refused; no fallback",
+                )),
+            };
+        }
         self.prime_catalog(deadline)?;
         let mut models = Vec::new();
         if let Some(x) = self.selected {

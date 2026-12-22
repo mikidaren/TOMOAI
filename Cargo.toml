@@ -19,6 +19,7 @@ sha2 = "0.11.3"
 quick-xml = "0.42.0"
 png = "=0.18.1"
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
+image-webp = "=0.2.5"
 
 [features]
 # Opt-in isolated product-WASM test bridge; absent from production default.
