@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const ID: &str = "reference-architecture-modeling";
-pub const VERSION: &str = "1";
+pub const VERSION: &str = "2";
 const BODY: &str = include_str!("../../skills/reference-architecture-modeling/SKILL.md");
 const REFERENCE: &str =
     include_str!("../../skills/reference-architecture-modeling/references/host-workflow.md");
@@ -47,10 +47,10 @@ pub fn load_skill(id: &str) -> Result<Value> {
         "references":[{"name":"host-workflow.md","content":REFERENCE}],"instruction_sha256":digest,
         "stages":[
           {"id":"evidence_identity","gate":"source_identity_epoch_and_scope_review","implemented_local_entry":"prepare-reference-input","source_role_review":"review-acquired-reference-roles"},
-          {"id":"structure","gate":"source_bound_level_scheme_and_axes","implemented_local_entry":"prepare-acquired-reference-concept","evidence_tools":["review-acquired-floor-ordinals","review-reference-structural-grid","prepare-typical-section-concept"],"representative_section_execution":"run-typical-section-concept","capability_boundary":"reported modular arithmetic and schematic interlocking section only; actual building floor positions not implemented"},
-          {"id":"representative_family","gate":"editable_hosted_parts_and_protected_voids","implemented_local_entry":"prepare-source-glazing-loggia-family","execution_local_entry":"run-source-glazing-loggia-family","capability_boundary":"isolated reported glazing rectangular loggia concept only; actual bay binding not implemented"},
-          {"id":"native_assembly","gate":"native_closed_placed_components","implemented_local_entry":"run-acquired-reference-concept","capability_boundary":"isolated_native_only"},
-          {"id":"visual_comparison","gate":"independent_applicable_view_and_metric_residuals","implemented_local_entry":"review-acquired-reference-details","comparison_local_entry":"compare-reference-views","capability_boundary":"unclassified pixel evidence / same approximate view local edge diagnostics; semantic equivalence not implemented"},
+          {"id":"structure","gate":"visual_mass_and_reversible_level_scheme; measured_claims_require_source_evidence","implemented_local_entry":"prepare-acquired-reference-concept","evidence_tools":["review-acquired-floor-ordinals","review-reference-structural-grid","prepare-typical-section-concept"],"representative_section_execution":"run-typical-section-concept","capability_boundary":"reported modular arithmetic and schematic interlocking section only; actual building floor positions not implemented"},
+          {"id":"representative_family","gate":"parametric_unit_prototypes_variants_placements_and_protected_voids","implemented_local_entry":"prepare-source-glazing-loggia-family","parametric_blueprint_entry":"prepare-parametric-wall-blueprint","parametric_blueprint_tool":"tomoai_prepare_parametric_wall_blueprint","execution_local_entry":"run-source-glazing-loggia-family","capability_boundary":"isolated glazing family and fixed cardinal wall Blueprint; existing live associative update not implemented"},
+          {"id":"native_assembly","gate":"native_closed_placed_components","implemented_local_entry":"run-acquired-reference-concept","document_assembly_entry":"run-reference-document-assembly","image_concept_entry":"run-reference-image-concept","capability_boundary":"isolated native checkpoints and verified document graph; no desktop/3dm claim"},
+          {"id":"visual_comparison","gate":"independent_view_geometry_color_variable_openings_and_public_band_residuals","implemented_local_entry":"review-acquired-reference-details","comparison_local_entry":"compare-reference-views","capability_boundary":"unclassified pixel evidence / same approximate view local edge diagnostics; separate material/type/semantic checks required and not yet automated"},
           {"id":"bounded_repair","gate":"improvement_without_regression","implemented_local_entry":"prepare-reference-grid-concept-repair","execution_local_entry":"run-reference-grid-concept-repair","optional_depth_candidate":["prepare-reference-depth-concept","run-reference-depth-concept"],"capability_boundary":"bounded grid/depth candidate and local pixel acceptance gate; general multi-family repair and independent visual equivalence not implemented"}
         ],"actual_model_calls":0,"actual_network_calls":0,"actual_geometry_generated":false,"execution_authorized":false}),
     )

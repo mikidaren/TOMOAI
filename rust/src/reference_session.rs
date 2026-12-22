@@ -65,6 +65,7 @@ struct Frame {
     roof_thickness_mm: i64,
     slab_elevations_mm: Vec<i64>,
     slab_thickness_mm: i64,
+    section_stack: Option<crate::reference_section_stack::SectionStack>,
     parapet_height_mm: i64,
     parapet_thickness_mm: i64,
     supports: Supports,
@@ -182,6 +183,28 @@ fn plan_frame(f: &Frame, front_inset: i64, end_inset: i64) -> Result<Value> {
         [f.length_mm, f.depth_mm, f.platform_thickness_mm],
         &f.claim_refs,
     ));
+    let section = if let Some(g) = &f.section_stack {
+        if !f.slab_elevations_mm.is_empty() {
+            return Err(bad(
+                "legacy uniform slabs cannot coexist with section stack",
+            ));
+        }
+        let (parts, zones, audit) = crate::reference_section_stack::compile(
+            g,
+            f.origin_mm,
+            f.length_mm,
+            f.depth_mm,
+            front_inset,
+            end_inset,
+            f.platform_z_mm + f.platform_thickness_mm,
+            f.roof_z_mm,
+            &f.claim_refs,
+        )?;
+        families.extend(parts);
+        Some((zones, audit))
+    } else {
+        None
+    };
     for (n, &height) in f.slab_elevations_mm.iter().enumerate() {
         families.push(shape(
             &format!("slab-{n:03}"),
@@ -229,7 +252,12 @@ fn plan_frame(f: &Frame, front_inset: i64, end_inset: i64) -> Result<Value> {
         families.push(shape(key, "roof", origin, s, &f.claim_refs));
     }
     let req = json!({"schema":"tomoai.arch-assembly/2","coordinate_policy":"integer_mm_to_binary64_m","destination":"new_isolated_checkpoint","claims":f.claims,"families":families});
-    prepare_assembly(req.to_string().as_bytes())
+    let mut plan = prepare_assembly(req.to_string().as_bytes())?;
+    if let Some((zones, audit)) = section {
+        plan["section_voids"] = json!(zones);
+        plan["section_stack_audit"] = audit;
+    }
+    Ok(plan)
 }
 /// Only internal reviewed plan output reaches this concatenation. It may
 /// contain only create-Box/create-Extrude; no external command wire accepted.
@@ -573,12 +601,15 @@ pub fn plan_reference_session(bytes: &[u8]) -> Result<Value> {
         return Err(bad("roof alignment without source grid"));
     }
     let batches=cmds.chunks(BATCH_CAP).enumerate().map(|(i,c)|json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":i*BATCH_CAP,"commands":c})).collect::<Vec<_>>();
-    Ok(
-        json!({"schema":"tomoai.reference-session-report/1","state":"partial_isolated_plan","subject":e.subject,"prompt":r.prompt,"input_sha256":digest(bytes),
+    let mut report = json!({"schema":"tomoai.reference-session-report/1","state":"partial_isolated_plan","subject":e.subject,"prompt":r.prompt,"input_sha256":digest(bytes),
  "stage_reports":{"frame_components":frame["component_count"],"frame_claims":frame["claims"],"facades":reports,"roof":roof_state},"recess_protection_mm":{"front":front_inset,"end":end_inset},
  "components":components,"batches":batches,"protected_voids":protected_voids,"component_count":cmds.len(),"missing":["trusted automatic source search/provider","image plane calibration authenticity","observed structural layout","interior and unobserved facade","independent native readback","live desktop confirmation"],
- "model_calls":0,"network_calls":0,"execution_authorized":false,"actual_geometry_generated":false,"multi_batch_atomic":false}),
-    )
+ "model_calls":0,"network_calls":0,"execution_authorized":false,"actual_geometry_generated":false,"multi_batch_atomic":false});
+    if frame["section_voids"].is_array() {
+        report["protected_section_voids"] = frame["section_voids"].clone();
+        report["stage_reports"]["section_stack"] = frame["section_stack_audit"].clone();
+    }
+    Ok(report)
 }
 
 fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value, Value)> {
@@ -766,10 +797,23 @@ pub fn reference_session_schema() -> Value {
         json!({"id":{"type":"string"},"basis":{"enum":["reported","reference_image_estimate","explicit_concept_assumption"]},"reference":{"type":"string"},"statement":{"type":"string"}}),
         &[],
     );
+    let pair = json!({"type":"array","minItems":2,"maxItems":2,"items":positive});
+    let stack = closed(
+        json!({
+            "policy":{"const":"typical_three_level_axis_spine_concept_unknown_service_band"},
+            "period_mm":positive,"clear_mm":positive,"internal_mm":positive,"fire_mm":positive,
+            "ideal_length_mm":positive,"ideal_depth_mm":positive,
+            "lower_slab_start_mm":positive,"upper_slab_stop_mm":positive,
+            "corridor_edges_mm":pair,"corridor_partition_mm":positive,
+            "lower_cycles":{"type":"integer","minimum":1,"maximum":12},
+            "upper_cycles":{"type":"integer","minimum":1,"maximum":12}
+        }),
+        &[],
+    );
     let frame = closed(
         json!({"origin_mm":xyz,"length_mm":positive,"depth_mm":positive,"platform_z_mm":pos,"platform_thickness_mm":positive,"roof_z_mm":pos,"roof_thickness_mm":positive,"slab_elevations_mm":{"type":"array","maxItems":128,"items":pos},"slab_thickness_mm":positive,"parapet_height_mm":positive,"parapet_thickness_mm":positive,
-        "supports":support,"claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"claim_refs":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"}}}),
-        &[],
+        "section_stack":stack,"supports":support,"claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"claim_refs":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"}}}),
+        &["section_stack"],
     );
     let evidence = closed(
         json!({"subject":{"type":"string"},"frame":frame,"facades":{"type":"array","maxItems":2,"items":crate::facade_observation::facade_schema()},
