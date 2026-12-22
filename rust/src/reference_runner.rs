@@ -1002,3 +1002,118 @@ pub fn run_reference_depth_concept(
     report["depth_concept"] = audit;
     Ok(report)
 }
+
+/// Isolated source-derived typical-section concept. Component envelopes are
+/// exact individual boxes, not actual material layers or a complete dwelling.
+pub fn run_typical_section(
+    bytes: &[u8],
+    root: &Path,
+    diagram: &Path,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let r = crate::reference_typical_section::prepare_typical_section(bytes, root, diagram)?;
+    if r["state"] != "representative_section_concept_prepared" {
+        return Err(bad("section topology evidence required for concept"));
+    }
+    let plan = &r["assembly"];
+    let batches = plan["batches"]
+        .as_array()
+        .filter(|b| b.len() == 1)
+        .ok_or_else(|| bad("section concept batch"))?;
+    let cmds = batches[0]["commands"]
+        .as_array()
+        .filter(|c| c.len() == 7)
+        .ok_or_else(|| bad("section concept body count"))?;
+    if !native.is_absolute()
+        || !output.is_absolute()
+        || expected_sha.len() != 64
+        || !expected_sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(bad("absolute native/output and exact pin required"));
+    }
+    let native = fs::canonicalize(native).map_err(|_| bad("native executable unavailable"))?;
+    if digest_file(&native, 256 * 1024 * 1024)? != expected_sha {
+        return Err(bad("native executable pin mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("fresh representative section output required"))?;
+    let p = fs::canonicalize(output).map_err(|_| bad("section output root"))?;
+    json_new(&p.join("section-review.json"), &r)?;
+    json_new(&p.join("plan.json"), plan)?;
+    let batch = p.join("stage-000.batch.json");
+    json_new(&batch, &batches[0])?;
+    let next = p.join("stage-000.checkpoint.json");
+    let receipt = execute_stage(&native, &p, &batch, None, &next, 0)?;
+    if receipt["ok"] != true
+        || receipt["revision"] != 7
+        || receipt["body_count"] != 7
+        || receipt["command_count"] != 7
+        || receipt["curve_count"] != 0
+        || receipt["point_count"] != 0
+    {
+        return Err(bad("native section concept receipt mismatch"));
+    }
+    let (sha, observed, bounds) = archive(&next, 7)?;
+    if observed.len() != cmds.len() {
+        return Err(bad("section archive count"));
+    }
+    for cmd in cmds {
+        let id = cmd["id"].as_str().ok_or_else(|| bad("section body ID"))?;
+        let a = bounds
+            .get(id)
+            .ok_or_else(|| bad("section native ID mismatch"))?;
+        let b = command_bbox(cmd)?;
+        if (0..3).any(|i| (a.0[i] - b.0[i]).abs() > 1e-9 || (a.1[i] - b.1[i]).abs() > 1e-9) {
+            return Err(bad("section world bounds mismatch"));
+        }
+    }
+    let positive_overlap = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| {
+        (0..3).all(|i| a.1[i].min(b.1[i]) - a.0[i].max(b.0[i]) > 1e-9)
+    };
+    let bs: Vec<_> = bounds.values().collect();
+    for (i, a) in bs.iter().enumerate() {
+        for b in bs.iter().skip(i + 1) {
+            if positive_overlap(a, b) {
+                return Err(bad("section envelope material overlap"));
+            }
+        }
+    }
+    let zones = r["protected_voids"]
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .ok_or_else(|| bad("section void zones"))?;
+    let mut verified = Vec::new();
+    for z in zones {
+        let as_m = |k: &str| -> Result<[f64; 3]> {
+            let a = z[k]
+                .as_array()
+                .filter(|v| v.len() == 3)
+                .ok_or_else(|| bad("section void bounds"))?;
+            let mut b = [0.; 3];
+            for (i, v) in a.iter().enumerate() {
+                b[i] = v.as_i64().ok_or_else(|| bad("void integer coordinate"))? as f64 / 1000.;
+            }
+            Ok(b)
+        };
+        let a = (as_m("lo_mm")?, as_m("hi_mm")?);
+        if (0..3).any(|i| a.1[i] <= a.0[i]) || bs.iter().any(|b| positive_overlap(&a, b)) {
+            return Err(bad("actual section protected void occupied"));
+        }
+        verified
+            .push(json!({"id":z["id"],"world_bounds_m":[a.0,a.1],"clear_by_disjoint_bounds":true}));
+    }
+    fs::rename(&next, p.join("master.checkpoint.json"))
+        .map_err(|_| bad("section master archive"))?;
+    let report = json!({"schema":"tomoai.typical-section-native/1","state":"isolated_section_concept_created",
+        "actual_geometry_generated":true,"component_count":7,"native_revision":7,"checkpoint_sha256":sha,
+        "actual_native_body_archive_sha256":observed,"actual_native_bounds_m":bounds,
+        "actual_clear_zones":verified,"positive_material_overlap_pairs":0,"native_cli_sha256":expected_sha,
+        "source_design":r["source_design"],"diagram_proportions":r["topology_diagram"],
+        "independent_step_readback_measured":false,"not_actual_typical_apartment_survey_or_building":true,
+        "execution_authorized":false,"project_write_authorized":false,"actual_model_calls":0,"actual_network_calls":0});
+    json_new(&p.join("run-report.json"), &report)?;
+    Ok(report)
+}

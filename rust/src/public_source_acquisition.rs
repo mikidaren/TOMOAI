@@ -22,7 +22,7 @@ use std::{
 };
 pub const MAX_ACQUISITION_INPUT: usize = 32 * 1024;
 const MAX_HTML: usize = 2 * 1024 * 1024;
-const MAX_PDF: usize = 8 * 1024 * 1024;
+const MAX_PDF: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_JPEG: usize = 4 * 1024 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -42,6 +42,7 @@ enum Origin {
     Zenodo,
     LibraryOfCongress,
     UpvRepository,
+    UpvEditorial,
     FrenchCultureRegistry,
     WorldHeritageLeCorbusier,
 }
@@ -54,6 +55,7 @@ impl Origin {
             Self::Zenodo => "zenodo.org",
             Self::LibraryOfCongress => "blogs.loc.gov",
             Self::UpvRepository => "riunet.upv.es",
+            Self::UpvEditorial => "gdocu.upv.es",
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
             Self::WorldHeritageLeCorbusier => "lecorbusier-worldheritage.org",
         }
@@ -123,7 +125,10 @@ fn strict_url(s: &str, o: Origin) -> bool {
     let (plain, query) = path
         .split_once('?')
         .map_or((path, None), |(a, b)| (a, Some(b)));
-    if query.is_some() && !(o == Origin::Zenodo && query == Some("download=1")) {
+    if query.is_some()
+        && !(o == Origin::Zenodo && query == Some("download=1"))
+        && !(o == Origin::UpvEditorial && query == Some("guest=true"))
+    {
         return false;
     }
     if plain.split('/').any(|p| p == "." || p == "..") {
@@ -604,6 +609,20 @@ mod tests {
     use super::*;
     fn request() -> Value {
         json!({"schema":"tomoai.public-source-acquisition/1","origin":"library_of_congress","url":"https://blogs.loc.gov/law/2019/01/test/","source_id":"test-source","publisher":"Fixture","title":"Fixture","media":"html","extraction":"paragraphs","rights":{"kind":"unknown"}})
+    }
+    #[test]
+    fn bounded_public_editorial_pdf_scope_is_strict() {
+        let mut q = request();
+        q["origin"] = json!("upv_editorial");
+        q["media"] = json!("pdf");
+        q["extraction"] = json!("none");
+        q["url"] = json!("https://gdocu.upv.es/public/study.pdf?guest=true");
+        let out = prepare_source_acquisition(q.to_string().as_bytes()).unwrap();
+        assert_eq!(out["disclosure_manifest"]["max_bytes"], 16 * 1024 * 1024);
+        q["url"] = json!("https://gdocu.upv.es/public/study.pdf?guest=true&other=1");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
+        q["url"] = json!("https://unapproved.invalid/study.pdf?guest=true");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
     }
     #[test]
     fn fixed_catalog_blocks_other_destinations_queries_and_redirect_like_paths() {
