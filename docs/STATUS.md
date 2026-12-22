@@ -262,3 +262,22 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
   this checkpoint. HST4 native v2 is still local; do not advertise release
   until its exact-head CI passes. Persistent semantic components and live
   host confirmation remain distinct work.
+
+## HST2 · Actual isolated durable status review (2026-12-22)
+
+- TOMO3D [#873](https://github.com/mikidaren/OpenRhino-RS/pull/873) merged
+  `266635c` after 3337 local Rust passes, exact-head Windows CI success,
+  shared native/WASM byte parity and independent FreeCAD STEP readback.
+  Isolated local immutable slot only; no active project or power-loss claim.
+- [Native status evidence](../benchmarks/results/hst2-native-status/README.md)
+  records the actual one-edit wall/window/slab terminal and a real
+  marker-only status query. The separate actual process interruption also
+  returned the identical unknown status. Frozen default tests validate raw
+  byte linkage, history prefixes, changed IDs, protected native peer and
+  no retry on unknown. Display guidance is query-only, inspect isolated
+  artifact, or inspect refusal; no automatic replay or live authority.
+- Default Rust 249/249, all-features 251/251; opt-ins 10/26 separately.
+  Prior HST4 TOMOAI consumer #23 merged `f074f577` with exact-head Linux
+  and Windows green. Native reviewed source-bundle #874 awaits its exact
+  Windows gate. Native relationship and actual desktop adapter remain
+  distinct work.

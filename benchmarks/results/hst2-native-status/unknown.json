@@ -1,0 +1,6 @@
+{
+  "reason": "started without terminal; never replay",
+  "retry_allowed": false,
+  "schema": "tomo.cli.durable-request-terminal/1",
+  "status": "unknown"
+}

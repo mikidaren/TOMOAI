@@ -31,6 +31,7 @@ pub mod cad_user_review;
 pub mod concept_export_plan;
 pub mod delivery_request;
 pub mod delivery_status;
+pub mod durable_native_review;
 pub mod edit_intent;
 pub mod goal_workflow;
 pub mod model_review;
