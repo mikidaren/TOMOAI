@@ -93,7 +93,14 @@ fn json_new(p: &Path, v: &Value) -> Result<()> {
         &serde_json::to_vec(v).map_err(|_| bad("invalid result serialization"))?,
     )
 }
-fn archive(p: &Path, rev: usize) -> Result<(String, BTreeMap<String, String>)> {
+fn archive(
+    p: &Path,
+    rev: usize,
+) -> Result<(
+    String,
+    BTreeMap<String, String>,
+    BTreeMap<String, ([f64; 3], [f64; 3])>,
+)> {
     let b = read_bounded(p, MAX_CP)?;
     let cp: Value = serde_json::from_slice(&b).map_err(|_| bad("bad native checkpoint JSON"))?;
     if cp["schema"] != "tomo.session-history/1" || cp["revision"].as_u64() != Some(rev as u64) {
@@ -106,6 +113,7 @@ fn archive(p: &Path, rev: usize) -> Result<(String, BTreeMap<String, String>)> {
         .as_array()
         .ok_or_else(|| bad("native snapshots absent"))?;
     let mut observed = BTreeMap::new();
+    let mut bounds = BTreeMap::new();
     for row in current {
         let i = row
             .as_u64()
@@ -135,6 +143,7 @@ fn archive(p: &Path, rev: usize) -> Result<(String, BTreeMap<String, String>)> {
         let id = body["id"]
             .as_str()
             .ok_or_else(|| bad("native body id missing"))?;
+        bounds.insert(id.to_owned(), bbox(&body)?);
         if observed
             .insert(id.to_owned(), digest(text.as_bytes()))
             .is_some()
@@ -142,7 +151,7 @@ fn archive(p: &Path, rev: usize) -> Result<(String, BTreeMap<String, String>)> {
             return Err(bad("duplicated live body"));
         }
     }
-    Ok((digest(&b), observed))
+    Ok((digest(&b), observed, bounds))
 }
 fn xyz(v: &Value) -> Result<[f64; 3]> {
     let f = |k: &str| {
@@ -188,6 +197,75 @@ fn bbox(body: &Value) -> Result<([f64; 3], [f64; 3])> {
     }
     if (0..3).any(|i| !(hi[i] > lo[i])) {
         return Err(bad("collapsed world bound"));
+    }
+    Ok((lo, hi))
+}
+/// Convert a declared cardinal support into local geometry + same-batch
+/// rigid placement. Only freshly created IDs are moved. Never round source
+/// coordinates to a different grid, never retry a failed legacy operation.
+fn local_stage_commands(cmds: &[Value], enabled: bool) -> Result<(Vec<Value>, usize)> {
+    let mut result = Vec::new();
+    let mut moves = 0;
+    for c in cmds {
+        if enabled && c["type"] == "extrude_profile_options" {
+            let id = c["id"].as_str().ok_or_else(|| bad("support ID"))?;
+            let o = xyz(&c["profile"]["frame"]["origin"])?;
+            if c["profile"]["frame"]["x_axis"] != json!({"x":1.,"y":0.,"z":0.})
+                || c["profile"]["frame"]["y_axis"] != json!({"x":0.,"y":0.,"z":1.})
+                || c["direction"] != json!({"x":0.,"y":-1.,"z":0.})
+            {
+                return Err(bad("only exact cardinal support placement admitted"));
+            }
+            let mut local = c.clone();
+            local["profile"]["frame"]["origin"] = json!({"x":0.,"y":0.,"z":0.});
+            result.push(local);
+            if o.iter().any(|v| *v != 0.) {
+                result.push(json!({"type":"move","body":id,"world_displacement":{"x":o[0],"y":o[1],"z":o[2]}}));
+                moves += 1;
+            }
+        } else {
+            result.push(c.clone());
+        }
+    }
+    if result.len() > 256 {
+        return Err(bad("local placement command budget"));
+    }
+    Ok((result, moves))
+}
+fn command_bbox(c: &Value) -> Result<([f64; 3], [f64; 3])> {
+    if c["type"] == "box" {
+        let o = xyz(&c["placement"]["origin"])?;
+        let d = [
+            c["width"].as_f64().ok_or_else(|| bad("width"))?,
+            c["depth"].as_f64().ok_or_else(|| bad("depth"))?,
+            c["height"].as_f64().ok_or_else(|| bad("height"))?,
+        ];
+        return Ok((o, [o[0] + d[0], o[1] + d[1], o[2] + d[2]]));
+    }
+    if c["type"] != "extrude_profile_options" {
+        return Err(bad("unsupported support command bounds"));
+    }
+    let o = xyz(&c["profile"]["frame"]["origin"])?;
+    let extrusion = c["distance"].as_f64().ok_or_else(|| bad("distance"))?;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for edge in c["profile"]["outer"]
+        .as_array()
+        .ok_or_else(|| bad("profile edges"))?
+    {
+        let p = &edge["start"];
+        let x = p[0].as_f64().ok_or_else(|| bad("profile x"))?;
+        let z = p[1].as_f64().ok_or_else(|| bad("profile z"))?;
+        for y in [o[1], o[1] - extrusion] {
+            let a = [o[0] + x, y, o[2] + z];
+            for i in 0..3 {
+                lo[i] = lo[i].min(a[i]);
+                hi[i] = hi[i].max(a[i]);
+            }
+        }
+    }
+    if (0..3).any(|i| !lo[i].is_finite() || !hi[i].is_finite() || lo[i] >= hi[i]) {
+        return Err(bad("profile bounds"));
     }
     Ok((lo, hi))
 }
@@ -317,6 +395,36 @@ pub fn run_reference_isolated(
     expected_sha: &str,
     output: &Path,
 ) -> Result<Value> {
+    run_reference_with_placement(bytes, native, expected_sha, output, false)
+}
+pub fn run_source_selected_variant(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let variant = crate::reference_source_variant::prepare_source_variant(bytes)?;
+    let effective = variant["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("effective reference input"))?;
+    let mut report =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = variant.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(&output.join("source-selected-variant-audit.json"), &audit)?;
+    report["source_selected_variant"] = audit;
+    Ok(report)
+}
+fn run_reference_with_placement(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+    local_placement: bool,
+) -> Result<Value> {
     let plan = plan_reference_session(bytes)?;
     if plan["state"] != "partial_isolated_plan" {
         return Err(bad(
@@ -345,6 +453,8 @@ pub fn run_reference_isolated(
     let mut expected = BTreeSet::new();
     let mut old = BTreeMap::new();
     let mut receipts = Vec::new();
+    let mut native_revision = 0usize;
+    let mut total_moves = 0usize;
     let batches = plan["batches"]
         .as_array()
         .ok_or_else(|| bad("internal plan missing batches"))?;
@@ -366,8 +476,14 @@ pub fn run_reference_isolated(
                 return Err(bad("internal create scope mismatch"));
             }
         }
+        let (actual_commands, moves) = local_stage_commands(cmds, local_placement)?;
+        let actual_count = actual_commands.len();
+        let prior_native = native_revision;
+        native_revision += actual_count;
+        total_moves += moves;
+        let actual_batch = json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":prior_native,"commands":actual_commands});
         let batch = dir.join(format!("stage-{i:03}.batch.json"));
-        json_new(&batch, b)?;
+        json_new(&batch, if local_placement { &actual_batch } else { b })?;
         let next = dir.join(format!("stage-{i:03}.checkpoint.json"));
         // Check exact executable pin at each launch; no executable selection from
         // untrusted source/model output. Actual host owner still controls consent.
@@ -376,10 +492,10 @@ pub fn run_reference_isolated(
         }
         let o = execute_stage(&native, &dir, &batch, prev.as_deref(), &next, i)?;
         if o["ok"] != true
-            || o["base_revision"].as_u64() != Some(prior as u64)
-            || o["revision"].as_u64() != Some(expected.len() as u64)
+            || o["base_revision"].as_u64() != Some(prior_native as u64)
+            || o["revision"].as_u64() != Some(native_revision as u64)
             || o["body_count"].as_u64() != Some(expected.len() as u64)
-            || o["changed_count"].as_u64() != Some(cmds.len() as u64)
+            || o["changed_count"].as_u64() != Some(actual_count as u64)
             || o["curve_count"] != 0
             || o["point_count"] != 0
         {
@@ -387,13 +503,27 @@ pub fn run_reference_isolated(
                 "native count/revision receipt mismatch; no final draft",
             ));
         }
-        let (sha, live) = archive(&next, expected.len())?;
+        let (sha, live, bounds) = archive(&next, native_revision)?;
         if live.keys().cloned().collect::<BTreeSet<_>>() != expected
             || old.iter().any(|(id, hash)| live.get(id) != Some(hash))
         {
             return Err(bad("native IDs or protected source bodies changed"));
         }
-        let receipt = json!({"stage":i,"revision":expected.len(),"body_count":live.len(),"prior_archives_unchanged":old.len(),"checkpoint_sha256":sha,"checkpoint_file":next.file_name().and_then(|x|x.to_str())});
+        if local_placement {
+            for c in cmds {
+                let id = c["id"].as_str().ok_or_else(|| bad("missing new id"))?;
+                let actual = bounds.get(id).ok_or_else(|| bad("missing new bounds"))?;
+                let want = command_bbox(c)?;
+                if (0..3).any(|i| {
+                    (actual.0[i] - want.0[i]).abs() > 1e-9 || (actual.1[i] - want.1[i]).abs() > 1e-9
+                }) {
+                    return Err(bad(
+                        "local placement actual bounds differ; no final publication",
+                    ));
+                }
+            }
+        }
+        let receipt = json!({"stage":i,"revision":native_revision,"native_command_count":actual_count,"local_placement_moves":moves,"body_count":live.len(),"prior_archives_unchanged":old.len(),"checkpoint_sha256":sha,"checkpoint_file":next.file_name().and_then(|x|x.to_str())});
         json_new(&dir.join(format!("stage-{i:03}.verified.json")), &receipt)?;
         receipts.push(receipt);
         old = live;
@@ -419,9 +549,35 @@ pub fn run_reference_isolated(
     fs::rename(&last, &final_path).map_err(|_| bad("cannot publish isolated draft"))?;
     let sha = receipts.last().unwrap()["checkpoint_sha256"].clone();
     let report = json!({"schema":"tomoai.reference-run/1","state":"isolated_native_archive_created","checkpoint":"master.checkpoint.json","checkpoint_sha256":sha,
- "component_count":expected.len(),"recess_verification":recess,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
+ "component_count":expected.len(),"native_revision":native_revision,"local_placement_moves":total_moves,"local_placement_bounds_checked":local_placement,"recess_verification":recess,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
  "actual_geometry_generated":true,"observed_native_archive_topology":true,"independent_step_readback_measured":false,
  "project_write_authorized":false,"live_desktop_verified":false,"model_calls":0,"network_calls":0,"multi_batch_atomic":false});
     json_new(&dir.join("run-report.json"), &report)?;
     Ok(report)
+}
+#[cfg(test)]
+mod source_variant_tests {
+    use super::*;
+    #[test]
+    fn only_fresh_local_support_is_moved_and_original_target_remains() {
+        let c = json!({"type":"extrude_profile_options","id":"support","profile":{"frame":{"origin":{"x":125.7,"y":7.,"z":0.},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":0.,"z":1.}},"outer":[{"start":[0.625,0.]},{"start":[2.375,0.]},{"start":[3.,8.]},{"start":[0.,8.]}]},"direction":{"x":0.,"y":-1.,"z":0.},"distance":2.625});
+        let cmds = [c.clone()];
+        let (out, moves) = local_stage_commands(&cmds, true).unwrap();
+        assert_eq!(moves, 1);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0]["profile"]["frame"]["origin"],
+            json!({"x":0.,"y":0.,"z":0.})
+        );
+        assert_eq!(
+            out[1],
+            json!({"type":"move","body":"support","world_displacement":{"x":125.7,"y":7.,"z":0.}})
+        );
+        assert_eq!(
+            command_bbox(&c).unwrap(),
+            ([125.7, 4.375, 0.], [128.7, 7., 8.])
+        );
+        assert_eq!(local_stage_commands(&cmds, false).unwrap().0, cmds);
+        assert_eq!(cmds[0], c);
+    }
 }
