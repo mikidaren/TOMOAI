@@ -105,3 +105,11 @@ pub mod reference_depth_concept;
 pub mod reference_visual_qa;
 
 pub mod reference_typical_section;
+
+mod reference_section_stack;
+
+pub mod reference_section_stack_variant;
+
+pub mod reference_document_assembly;
+
+pub mod parametric_wall_blueprint;

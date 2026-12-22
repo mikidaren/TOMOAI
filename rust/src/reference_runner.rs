@@ -475,6 +475,16 @@ pub fn run_reference_isolated(
 ) -> Result<Value> {
     run_reference_with_placement(bytes, native, expected_sha, output, false)
 }
+/// Visual-only concept from explicit host image planes and adjustable
+/// geometry assumptions, without the source-paper prerequisite.
+pub fn run_reference_image_concept(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    out: &Path,
+) -> Result<Value> {
+    run_reference_with_placement(bytes, native, expected_sha, out, true)
+}
 pub fn run_source_selected_variant(
     bytes: &[u8],
     native: &Path,
@@ -661,6 +671,32 @@ fn run_reference_with_placement(
     if recess["possible_obstructed_recesses"] != 0 {
         return Err(bad("protected recess possibly obstructed; preserve isolated temporary candidate, no final publication"));
     }
+    let section_verification = if let Some(zones) = plan["protected_section_voids"].as_array() {
+        if zones.len() > 64 {
+            return Err(bad("section void budget"));
+        }
+        let (_, _, bounds) = archive(&last, native_revision)?;
+        let mut clear = Vec::new();
+        for z in zones {
+            let lo = triple(&z["min_m"])?;
+            let hi = triple(&z["max_m"])?;
+            if (0..3).any(|i| hi[i] <= lo[i])
+                || bounds
+                    .values()
+                    .any(|(a, b)| (0..3).all(|i| hi[i].min(b[i]) - lo[i].max(a[i]) > 1e-8))
+            {
+                return Err(bad(
+                    "concept section protected void possibly obstructed; no final publication",
+                ));
+            }
+            clear.push(json!({"id":z["id"],"world_bounds_m":[lo,hi],"clear_by_disjoint_actual_bounds":true}));
+        }
+        let v = json!({"verified_clear_section_zones":clear,"count":clear.len(),"actual_building_circulation_not_verified":true});
+        json_new(&dir.join("section-void-verification.json"), &v)?;
+        Some(v)
+    } else {
+        None
+    };
     let roof_projection = verify_projected_roof(&last, &plan)?;
     if let Some(v) = &roof_projection {
         json_new(&dir.join("roof-projection-verification.json"), v)?;
@@ -672,10 +708,13 @@ fn run_reference_with_placement(
     }
     fs::rename(&last, &final_path).map_err(|_| bad("cannot publish isolated draft"))?;
     let sha = receipts.last().unwrap()["checkpoint_sha256"].clone();
-    let report = json!({"schema":"tomoai.reference-run/1","state":"isolated_native_archive_created","checkpoint":"master.checkpoint.json","checkpoint_sha256":sha,
+    let mut report = json!({"schema":"tomoai.reference-run/1","state":"isolated_native_archive_created","checkpoint":"master.checkpoint.json","checkpoint_sha256":sha,
  "component_count":expected.len(),"native_revision":native_revision,"local_placement_moves":total_moves,"local_placement_bounds_checked":local_placement,"recess_verification":recess,"roof_projection_verification":roof_projection,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
  "actual_geometry_generated":true,"observed_native_archive_topology":true,"independent_step_readback_measured":false,
  "project_write_authorized":false,"live_desktop_verified":false,"model_calls":0,"network_calls":0,"multi_batch_atomic":false});
+    if let Some(v) = section_verification {
+        report["section_void_verification"] = v;
+    }
     json_new(&dir.join("run-report.json"), &report)?;
     Ok(report)
 }
@@ -1115,5 +1154,75 @@ pub fn run_typical_section(
         "independent_step_readback_measured":false,"not_actual_typical_apartment_survey_or_building":true,
         "execution_authorized":false,"project_write_authorized":false,"actual_model_calls":0,"actual_network_calls":0});
     json_new(&p.join("run-report.json"), &report)?;
+    Ok(report)
+}
+
+pub fn run_section_stack_variant(
+    bytes: &[u8],
+    source_root: &Path,
+    target: &Path,
+    photo: &Path,
+    section_root: &Path,
+    diagram: &Path,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let q = crate::reference_section_stack_variant::prepare_section_stack_variant(
+        bytes,
+        source_root,
+        target,
+        photo,
+        section_root,
+        diagram,
+    )?;
+    let effective = q["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("section concept session missing"))?;
+    let mut out =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = q.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(&output.join("section-stack-audit.json"), &audit)?;
+    out["section_stack_variant"] = audit;
+    Ok(out)
+}
+
+pub(crate) fn run_document_assembly(
+    bytes: &[u8],
+    checkpoint: &Path,
+    native: &Path,
+    expected_sha: &str,
+    out: &Path,
+) -> Result<Value> {
+    if !checkpoint.is_absolute()
+        || !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || !native.is_file()
+        || digest_file(native, 1024 * 1024 * 1024)? != expected_sha
+    {
+        return Err(bad("absolute checkpoint/pinned native/new output required"));
+    }
+    let source = read_bounded(checkpoint, MAX_CP)?;
+    let plan = crate::reference_document_assembly::prepare(bytes, &source)?;
+    fs::create_dir(out).map_err(|_| bad("cannot create new isolated document directory"))?;
+    let copied = out.join("source.checkpoint.json");
+    write_new(&copied, &source)?;
+    json_new(&out.join("document-plan.json"), &plan)?;
+    let batch = out.join("document.batch.json");
+    json_new(&batch, &plan["batch"])?;
+    let next = out.join("master.checkpoint.json");
+    let native_receipt = execute_stage(native, out, &batch, Some(&copied), &next, 0)?;
+    let after = read_bounded(&next, MAX_CP)?;
+    let mut report = crate::reference_document_assembly::verify(&plan, &source, &after)?;
+    report["native_receipt"] = native_receipt;
+    report["native_cli_sha256"] = json!(expected_sha);
+    report["actual_native_document_written"] = json!(true);
+    report["project_write_authorized"] = json!(false);
+    json_new(&out.join("document-readback.json"), &report)?;
     Ok(report)
 }

@@ -54,6 +54,94 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-document-assembly") {
+        let c = if args.len() == 9
+            && args[1] == "--checkpoint"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+        {
+            raw_mode(tomoai_core::reference_document_assembly::MAX_INPUT, |b| {
+                tomoai_core::reference_document_assembly::run(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-document-assembly --checkpoint ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-reference-section-stack") {
+        let c = if args.len() == 11
+            && args[1] == "--source-root"
+            && args[3] == "--image"
+            && args[5] == "--public-photo-dir"
+            && args[7] == "--section-root"
+            && args[9] == "--diagram-dir"
+        {
+            raw_mode(
+                tomoai_core::reference_section_stack_variant::MAX_INPUT,
+                |b| {
+                    tomoai_core::reference_section_stack_variant::prepare_section_stack_variant(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        std::path::Path::new(&args[4]),
+                        std::path::Path::new(&args[6]),
+                        std::path::Path::new(&args[8]),
+                        std::path::Path::new(&args[10]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-reference-section-stack --source-root ABS --image ABS --public-photo-dir ABS --section-root ABS --diagram-dir ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-section-stack") {
+        let c = if args.len() == 17
+            && args[1] == "--source-root"
+            && args[3] == "--image"
+            && args[5] == "--public-photo-dir"
+            && args[7] == "--section-root"
+            && args[9] == "--diagram-dir"
+            && args[11] == "--native-cli"
+            && args[13] == "--native-sha256"
+            && args[15] == "--out"
+        {
+            raw_mode(
+                tomoai_core::reference_section_stack_variant::MAX_INPUT,
+                |b| {
+                    tomoai_core::reference_runner::run_section_stack_variant(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        std::path::Path::new(&args[4]),
+                        std::path::Path::new(&args[6]),
+                        std::path::Path::new(&args[8]),
+                        std::path::Path::new(&args[10]),
+                        std::path::Path::new(&args[12]),
+                        args[14].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[16]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-section-stack --source-root ABS --image ABS --public-photo-dir ABS --section-root ABS --diagram-dir ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("prepare-typical-section-concept") {
         let c = if args.len() == 5 && args[1] == "--source-root" && args[3] == "--diagram-dir" {
             raw_mode(tomoai_core::reference_typical_section::MAX_INPUT, |b| {
@@ -682,6 +770,31 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-image-concept") {
+        let c = if args.len() == 7
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+        {
+            raw_mode(
+                tomoai_core::reference_session::MAX_REFERENCE_SESSION_BYTES,
+                |b| {
+                    tomoai_core::reference_runner::run_reference_image_concept(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[6]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-image-concept --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-isolated") {
         let c = if args.len() == 7
             && args[1] == "--native-cli"
@@ -769,6 +882,10 @@ fn main() {
         Some("prepare-evidence-reference-concept") => raw_mode(
             tomoai_core::evidence_reference_concept::MAX_EVIDENCE_CONCEPT_BYTES,
             tomoai_core::evidence_reference_concept::prepare_evidence_concept,
+        ),
+        Some("prepare-parametric-wall-blueprint") => raw_mode(
+            tomoai_core::parametric_wall_blueprint::MAX_INPUT,
+            tomoai_core::parametric_wall_blueprint::prepare,
         ),
         Some("prepare-public-source-acquisition") => raw_mode(
             tomoai_core::public_source_acquisition::MAX_ACQUISITION_INPUT,

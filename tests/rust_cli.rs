@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -95,7 +95,11 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
     assert_eq!(tools[14]["name"], "tomoai_review_facade");
     assert_eq!(tools[15]["name"], "tomoai_plan_reference_session");
-    assert_eq!(tools[16]["name"], "tomoai_get_skill");
+    assert_eq!(
+        tools[16]["name"],
+        "tomoai_prepare_parametric_wall_blueprint"
+    );
+    assert_eq!(tools[17]["name"], "tomoai_get_skill");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1209,4 +1213,33 @@ fn explicit_tall_band_detail_keeps_pixels_and_builds_three_open_slot_parts_per_o
     q["facade"]["visual_detail_concept"]["parapet_depth_mm"] = json!(800);
     let (code, _) = invoke("review-facade", q.to_string().as_bytes());
     assert_ne!(code, 0);
+}
+
+#[test]
+fn real_parametric_wall_cli_and_mcp_share_editable_graph_and_strict_override() {
+    let request = json!({"schema":"tomoai.parametric-wall-blueprint/1","name":"room","thickness_controls":[{"key":"wall","min_mm":100,"max_mm":400}],"walls":[{"key":"north","start_mm":[0,0],"end_mm":[6000,0],"base_mm":0,"height_mm":3000,"thickness_key":"wall","levels_mm":[0,3300]}]});
+    let (code, out) = invoke(
+        "prepare-parametric-wall-blueprint",
+        request.to_string().as_bytes(),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(
+        out[0]["wall_bindings"][0]["symmetric_offset_each_side_mm"],
+        120.
+    );
+    assert_eq!(out[0]["actual_geometry_generated"], false);
+    let mut bad = request.clone();
+    bad["overrides_mm"] = json!({"wall":999});
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_parametric_wall_blueprint","arguments":request}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_prepare_parametric_wall_blueprint","arguments":bad}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (_, mcp) = invoke("mcp", data.as_bytes());
+    let graph: Value =
+        serde_json::from_str(mcp[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(graph, out[0]);
+    assert!(mcp[2]["result"]["isError"] == true || mcp[2]["error"].is_object());
 }

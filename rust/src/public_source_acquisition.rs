@@ -45,6 +45,8 @@ enum Origin {
     UpvEditorial,
     FrenchCultureRegistry,
     WorldHeritageLeCorbusier,
+    ArchDaily,
+    ArchDailyImages,
 }
 impl Origin {
     fn host(self) -> &'static str {
@@ -58,6 +60,8 @@ impl Origin {
             Self::UpvEditorial => "gdocu.upv.es",
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
             Self::WorldHeritageLeCorbusier => "lecorbusier-worldheritage.org",
+            Self::ArchDaily => "www.archdaily.com",
+            Self::ArchDailyImages => "images.adsttc.com",
         }
     }
 }
@@ -67,6 +71,7 @@ enum Media {
     Html,
     Pdf,
     Jpeg,
+    Png,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +133,10 @@ fn strict_url(s: &str, o: Origin) -> bool {
     if query.is_some()
         && !(o == Origin::Zenodo && query == Some("download=1"))
         && !(o == Origin::UpvEditorial && query == Some("guest=true"))
+        && !(o == Origin::ArchDailyImages
+            && query.is_some_and(|q| {
+                !q.is_empty() && q.len() <= 12 && q.bytes().all(|c| c.is_ascii_digit())
+            }))
     {
         return false;
     }
@@ -165,6 +174,8 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
         || r.media != Media::Html && r.extraction != Extract::None
+        || (r.origin == Origin::ArchDaily && r.media != Media::Html)
+        || (r.origin == Origin::ArchDailyImages && !matches!(r.media, Media::Jpeg | Media::Png))
     {
         return Err(bad(
             "URL not in approved public source origin or unsupported extraction",
@@ -196,7 +207,7 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
         max_bytes: match r.media {
             Media::Html => MAX_HTML,
             Media::Pdf => MAX_PDF,
-            Media::Jpeg => MAX_JPEG,
+            Media::Jpeg | Media::Png => MAX_JPEG,
         },
         timeout_seconds: 60,
         extraction: r.extraction,
@@ -514,6 +525,11 @@ pub fn run_source_acquisition(
         || match r.media {
             Media::Html => media != "text/html",
             Media::Pdf => media != "application/pdf" || !body.starts_with(b"%PDF-"),
+            Media::Png => {
+                media != "image/png"
+                    || !body.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || !body.ends_with(b"IEND\xaeB\x60\x82")
+            }
             Media::Jpeg => {
                 media != "image/jpeg"
                     || !body.starts_with(&[0xff, 0xd8])
@@ -597,7 +613,7 @@ pub fn run_source_acquisition(
         }
     } else if r.media == Media::Pdf {
         extraction_state = "needs_approved_local_pdf_extraction"
-    } else if r.media == Media::Jpeg {
+    } else if matches!(r.media, Media::Jpeg | Media::Png) {
         extraction_state = "needs_bounded_local_image_decode"
     }
     let report = json!({"schema":"tomoai.public-source-acquisition-report/1","state":"source_bytes_acquired","disclosure_sha256":d,"source_receipt":receipt,"raw_file":"source.bin","derived":derived,"extraction_state":extraction_state,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"elapsed_ms":t.elapsed().as_millis(),"source_authority_and_rights_not_verified":true,"no_recursive_fetch":true,"actual_model_calls":0,"execution_authorized":false,"retry_allowed":false});
@@ -651,6 +667,26 @@ mod tests {
                 "{url}"
             );
         }
+    }
+    #[test]
+    fn bounded_architecture_gallery_and_image_hosts_are_distinct() {
+        let mut q = request();
+        q["origin"] = json!("arch_daily");
+        q["url"] = json!("https://www.archdaily.com/85971/ad-classics");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_ok());
+        q["origin"] = json!("arch_daily_images");
+        q["url"] = json!("https://images.adsttc.com/media/images/example.jpg");
+        q["media"] = json!("jpeg");
+        q["extraction"] = json!("none");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_ok());
+        q["url"] = json!("https://images.adsttc.com/media/images/example.png");
+        q["media"] = json!("png");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_ok());
+        q["url"] = json!("https://images.adsttc.com.evil.test/media/example.png");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
+        q["url"] = json!("https://www.archdaily.com/85971/plan");
+        q["origin"] = json!("arch_daily");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
     }
     #[test]
     fn visible_lexical_paragraphs_skip_scripts_comments_and_decode_entities() {

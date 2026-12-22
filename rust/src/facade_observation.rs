@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+#[path = "facade_columns.rs"]
+mod columns;
 #[path = "facade_detail.rs"]
 mod detail;
 pub const MAX_FACADE_BYTES: usize = 2 * 1024 * 1024;
@@ -33,6 +35,14 @@ struct Request {
     #[serde(default)]
     include_repeated_hypotheses: bool,
     min_region_pixels: usize,
+    column_observation: Option<ColumnObservation>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ColumnObservation {
+    policy: String,
+    rows_px: [usize; 2],
+    columns_px: Vec<[usize; 3]>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -458,6 +468,12 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
         )
         || !(20..=120).contains(&r.dark_luma_max)
         || r.local_contrast_min.is_some_and(|v| !(5..=40).contains(&v))
+        || r.column_observation.as_ref().is_some_and(|c| {
+            c.policy != "independent_dark_column_runs_visual_concept"
+                || r.periodic_grid
+                || r.local_contrast_min.is_some()
+                || r.include_repeated_hypotheses
+        })
         || (r.periodic_grid && r.local_contrast_min.is_some())
         || (r.include_repeated_hypotheses && !r.periodic_grid)
         || !(4..=1000).contains(&r.min_region_pixels)
@@ -509,6 +525,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
     let mut mask = Vec::with_capacity(pixels);
     let mut colors = Vec::with_capacity(pixels);
     let mut luminance = Vec::with_capacity(pixels);
+    let mut source_idx = Vec::with_capacity(pixels);
     for row in 0..h {
         for col in 0..w {
             let (u, v) = ((col as f64 + 0.5) / w as f64, (row as f64 + 0.5) / h as f64);
@@ -525,6 +542,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
             let chroma = color(rgb);
             colors.push(chroma);
             luminance.push(lum);
+            source_idx.push((i / 3) as u32);
             mask.push(lum < u32::from(r.dark_luma_max) || chroma.is_some());
         }
     }
@@ -616,6 +634,41 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
             }
         }
         grid_summary = Some(summary);
+    }
+    if let Some(c) = &r.column_observation {
+        let rects = columns::observe_dark_column_rects(
+            &luminance,
+            &source_idx,
+            r.width as u32,
+            w,
+            h,
+            c.rows_px,
+            &c.columns_px,
+            u32::from(r.dark_luma_max),
+        )
+        .map_err(bad)?;
+        covered.fill(false);
+        regions.clear();
+        for rect in rects {
+            let [l, t, rr, b] = rect;
+            let mut dark = 0;
+            for y in t..b {
+                for x in l..rr {
+                    if std::mem::replace(&mut covered[y * w + x], true) {
+                        return Err(bad("column openings overlap"));
+                    }
+                    if luminance[y * w + x] < u32::from(r.dark_luma_max) {
+                        dark += 1;
+                    }
+                }
+            }
+            regions.push(Region {
+                rect,
+                pixels: dark,
+                color: None,
+                repeated_inferred: false,
+            });
+        }
     }
     let opaque = (0..pixels).filter(|&ix| !covered[ix]).collect::<Vec<_>>();
     let rect = rectangles(&opaque, w);
@@ -801,6 +854,9 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
  "calibration":r.calibration,"dark_luma_max":r.dark_luma_max,"local_contrast_min":r.local_contrast_min,"periodic_grid_summary":grid_summary,"include_repeated_hypotheses":r.include_repeated_hypotheses,"omitted_repeated_regions":omitted_repeated_regions,"candidate_region_count":regions.len(),"observed_region_count":regions.iter().filter(|x|!x.repeated_inferred).count(),"rejected_region_count":refused,"candidate_opening_pixels":holes,"opaque_rectangles":rect.len(),"opaque_pixels":opaque.len(),"regions":regions,"color_regions":color_regions,
  "assembly":assembly,"assembly_state":if pixel_only{"evidence_only_pixel_scope"}else if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
  "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true});
+    if let Some(c) = &r.column_observation {
+        report["column_observation"] = json!({"policy":c.policy,"rows_px":c.rows_px,"columns_px":c.columns_px,"count":regions.len(),"threshold":r.dark_luma_max,"sensitivity_thresholds":[r.dark_luma_max-6,r.dark_luma_max+3],"all_regions_pixel_supported":true,"metric_width_height_not_certified":true});
+    }
     if !detail_rows.is_empty() {
         report["concept_detail_rows"] = json!(detail_rows);
     }
@@ -850,11 +906,12 @@ pub fn facade_schema() -> Value {
         &["horizontal_concept_mapping", "visual_detail_concept"],
     );
     closed(
-        json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"}}),
+        json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"},"column_observation":closed(json!({"policy":{"const":"independent_dark_column_runs_visual_concept"},"rows_px":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0,"maximum":512}},"columns_px":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":1024}}}}),&[])}),
         &[
             "local_contrast_min",
             "periodic_grid",
             "include_repeated_hypotheses",
+            "column_observation",
         ],
     )
 }
