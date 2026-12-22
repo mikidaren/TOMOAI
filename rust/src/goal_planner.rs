@@ -142,7 +142,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let mass =
         re!(r"白[模膜]|体量|场地建模|(?-u:\b)(?:massing|white\s+model|site\s+model)(?-u:\b)")
             .is_match(&s);
-    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&s);
+    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&s);
     let ref_subject=re!(r"参考建筑|地标|著名建筑|历史建筑|(?-u:\b)(?:reference\s+building|landmark|historic\s+building)(?-u:\b)").is_match(&s);
     let generic_ref_subject =
         re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
