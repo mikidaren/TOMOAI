@@ -74,6 +74,8 @@ pub mod local_facade_planes;
 pub mod local_roof_silhouette;
 pub mod public_source_acquisition;
 pub mod reference_camera;
+pub mod reference_identity;
+pub mod reference_identity_transport;
 pub mod reference_numeric_ledger;
 pub mod reference_perception_host;
 pub mod reference_provider;
@@ -81,6 +83,7 @@ pub mod reference_public_discovery;
 pub mod reference_roof_fit;
 pub mod reference_roof_variant;
 pub mod reference_source_variant;
+pub mod reference_subject_scope;
 
 pub mod acquired_reference_concept;
 
@@ -120,13 +123,16 @@ pub mod simple_box_intent;
 
 pub mod desktop_plan;
 
+pub mod analytic_native_runner;
 pub mod component_layout;
+pub mod component_layout_analytic;
 
 pub mod agent_cad_binding;
 pub mod agent_loop;
 pub mod agent_loopback;
 pub mod agent_numeric_binding;
 pub mod associated_wall;
+pub mod wall_ui_session;
 
 pub mod agent_provider;
 

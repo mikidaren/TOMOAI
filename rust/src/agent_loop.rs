@@ -37,20 +37,23 @@ pub enum PrepareTool {
     ReferencePlan,
     ArchitecturalAssembly,
     ComponentLayout,
+    AnalyticComponentLayout,
     ParametricWallBlueprint,
     PublicResearch,
 }
 impl PrepareTool {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
     ];
-    pub const WITH_PUBLIC_RESEARCH: [Self; 5] = [
+    pub const WITH_PUBLIC_RESEARCH: [Self; 6] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
         Self::PublicResearch,
     ];
@@ -59,6 +62,7 @@ impl PrepareTool {
             Self::ReferencePlan => "tomoai_plan_reference_session",
             Self::ArchitecturalAssembly => "tomoai_prepare_architectural_assembly",
             Self::ComponentLayout => "tomoai_prepare_component_layout",
+            Self::AnalyticComponentLayout => "tomoai_prepare_analytic_component_layout",
             Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
             Self::PublicResearch => crate::public_research_mcp::TOOL,
         }
@@ -86,7 +90,7 @@ impl PrepareTool {
                     "agent geometry must label assumptions, never claim measured facts",
                 ))
             }
-            Self::ComponentLayout
+            Self::ComponentLayout | Self::AnalyticComponentLayout
                 if a["evidence"] != json!({"kind":"explicit_concept"})
                     && a["evidence"]["kind"] != "declared_photo" =>
             {
@@ -229,6 +233,9 @@ impl Journal {
             PrepareTool::ComponentLayout => {
                 crate::component_layout::prepare_component_layout(&raw)?
             }
+            PrepareTool::AnalyticComponentLayout => {
+                crate::component_layout_analytic::prepare_analytic_component_layout(&raw)?
+            }
             PrepareTool::ArchitecturalAssembly => {
                 crate::architectural_assembly::prepare_assembly(&raw)?
             }
@@ -276,7 +283,11 @@ pub trait LoopHost {
         }
     }
     fn evidence_binding(&mut self, tool: PrepareTool, args: &Value) -> Result<Option<Value>> {
-        if tool == PrepareTool::ComponentLayout && args["evidence"]["kind"] == "declared_photo" {
+        if matches!(
+            tool,
+            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+        ) && args["evidence"]["kind"] == "declared_photo"
+        {
             return Err(fault(
                 ErrorCode::WriteNotAuthorized,
                 "no host-approved actual image in this model turn",
@@ -441,6 +452,28 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()}),
             )
         }
+        PrepareTool::AnalyticComponentLayout
+            if v["schema"] == "tomoai.component-layout-analytic-plan/1"
+                && (v["evidence"]["state"] == "explicit_concept"
+                    || v["evidence"]["state"] == "declared_only"
+                        && source_evidence
+                            .is_some_and(|e| e["state"] == "host_attached_public_photo"))
+                && v["document_manifest_template"]["checkpoint_sha256"].is_null()
+                && v["native_document_written"] == false
+                && v["actual_geometry_generated"] == false
+                && v["native_bodies"].as_array().is_some_and(|x| !x.is_empty()) =>
+        {
+            match crate::analytic_native_runner::preflight_analytic_plan(v) {
+                Ok(()) => (
+                    true,
+                    json!({"state":"analytic_layout_draft_prepared","world_part_count":v["world_components"].as_array().map(Vec::len),"declared_void_count":v["world_protected_voids"].as_array().map(Vec::len),"scope":"vertical_analytic_prisms","native_grid_mm":125}),
+                ),
+                Err(e) => (
+                    false,
+                    json!({"state":"layout_valid_but_native_unsupported","native_grid_mm":125,"code":e.code,"message":e.message,"no_rounding":true,"next":"If concept dimensions are free, revise the geometry using the supported exact grid. Never change user-fixed dimensions without clarification."}),
+                ),
+            }
+        }
         PrepareTool::ParametricWallBlueprint
             if v["schema"] == "tomoai.parametric-wall-blueprint-plan/1"
                 && v["native_bake_plan"]["expected_revision"] == 0
@@ -469,7 +502,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             (
                 false,
-                json!({"state":state,"operation":v["operation"],"candidates":candidates,"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
             )
         }
         _ => {
@@ -792,6 +825,7 @@ pub fn run_loop(
                     t,
                     PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ComponentLayout
+                        | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
                 );
                 if public_required && !source_acquired && draft_tool {
@@ -808,7 +842,10 @@ pub fn run_loop(
                 if photo_required
                     && draft_tool
                     && !(photo_acquired
-                        && t == PrepareTool::ComponentLayout
+                        && matches!(
+                            t,
+                            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                        )
                         && a["evidence"]["kind"] == "declared_photo")
                 {
                     if photo_gate_reminded {
@@ -832,6 +869,12 @@ pub fn run_loop(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
                 ));
                 if !tried.insert((t, request_sha)) {
+                    if corrections_used < 3 {
+                        corrections_used += 1;
+                        observations.push(json!({"status":"identical_tool_repetition_not_executed","tool":t,"message":"This exact request already has an observed receipt or refusal. Use its observations and select a different available action; no replay.","remaining_corrections":3-corrections_used}));
+                        j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
+                        continue;
+                    }
                     return Err(invalid("identical tool repetition"));
                 }
                 let mut source_binding = None;
@@ -878,7 +921,7 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
                     }
-                    j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
+                    j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
                     if r["state"] == "source_bytes_acquired" && r["verified_http_successes"] == 1 {
                         source_acquired = true;
                         // A newly acquired source changes the evidence snapshot. Previously prepared plans cannot finish.

@@ -150,7 +150,11 @@ impl EnvelopeFacts {
             ));
         }
         let bytes = serde_json::to_vec(args).map_err(|_| bad("layout arguments encoding"))?;
-        let plan = prepare_component_layout(&bytes)?;
+        let plan = if args["schema"] == "tomoai.component-layout/2" {
+            crate::component_layout_analytic::prepare_analytic_component_layout(&bytes)?
+        } else {
+            prepare_component_layout(&bytes)?
+        };
         let rows = plan["world_components"]
             .as_array()
             .filter(|r| (1..=1024).contains(&r.len()))

@@ -1281,6 +1281,9 @@ pub(crate) fn run_agent_draft(
     if schema == "tomoai.parametric-wall-blueprint-plan/1" {
         return run_agent_wall(candidate, binding, native, expected_sha, output);
     }
+    if schema == "tomoai.component-layout-analytic-plan/1" {
+        return run_agent_analytic_layout(candidate, binding, native, expected_sha, output);
+    }
     let is_layout = schema == "tomoai.component-layout-plan/1";
     let mut assembly = if is_layout {
         let source = &binding["source_evidence"];
@@ -1430,6 +1433,59 @@ pub(crate) fn run_agent_draft(
         result["protected_voids_checked"] = json!(voids.len());
     }
     json_new(&dir.join("agent-draft-result.json"), &result)?;
+    Ok(result)
+}
+
+fn run_agent_analytic_layout(
+    candidate: &Value,
+    binding: &Value,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    use crate::analytic_native_runner::{
+        preflight_analytic_plan, run_analytic_native, verify_analytic_occurrences, AnalyticBody,
+    };
+    let source = &binding["source_evidence"];
+    let photo = candidate["evidence"]["state"] == "declared_only"
+        && source["state"] == "host_attached_public_photo"
+        && source["source_id"] == candidate["evidence"]["source_id"]
+        && source["encoded_sha256"] == candidate["evidence"]["sha256"];
+    if !(candidate["evidence"]["state"] == "explicit_concept" || photo)
+        || candidate["document_manifest_template"]["checkpoint_sha256"] != Value::Null
+        || candidate["actual_geometry_generated"] != false
+    {
+        return Err(bad("unbound analytic draft"));
+    }
+    preflight_analytic_plan(candidate)?;
+    let bodies: Vec<AnalyticBody> = serde_json::from_value(candidate["native_bodies"].clone())
+        .map_err(|_| bad("analytic bodies"))?;
+    fs::create_dir(out).map_err(|_| bad("fresh analytic draft directory required"))?;
+    json_new(&out.join("agent-candidate.json"), candidate)?;
+    json_new(&out.join("agent-binding.json"), binding)?;
+    let dir = out.join("geometry");
+    let stage = run_analytic_native(&bodies, native, pin, &dir)?;
+    let checkpoint = dir.join("master.checkpoint.json");
+    let source_bytes = read_bounded(&checkpoint, MAX_CP)?;
+    let mut manifest = candidate["document_manifest_template"].clone();
+    manifest["checkpoint_sha256"] = json!(digest(&source_bytes));
+    let native_doc = run_document_assembly(
+        &serde_json::to_vec(&manifest).map_err(|_| bad("analytic manifest encoding"))?,
+        &checkpoint,
+        native,
+        pin,
+        &out.join("document"),
+    )?;
+    let final_bytes = read_bounded(&out.join("document/master.checkpoint.json"), MAX_CP)?;
+    let proof = verify_analytic_occurrences(&final_bytes, &source_bytes, candidate)?;
+    let mut result = json!({"schema":"tomoai.agent-isolated-draft/1","state":"isolated_native_document_verified","binding":binding,"geometry":stage,"native_document":native_doc,"analytic_occurrence_proof":proof,"actual_occurrence_bounds_checked":proof["verified_world_component_count"],"protected_voids_checked":proof["verified_clear_declared_void_count"],"actual_geometry_generated":true,"project_write_authorized":false,"live_desktop_verified":false,"independent_step_readback_measured":false});
+    if let Some(n) = source.get("reported_envelope") {
+        // All placed analytic shapes have been independently matched exactly to the same compiled plan.
+        result["reported_nominal_span_mm"] = n["nominal_span_mm"].clone();
+        result["native_draft_nominal_dimensions_matched"] = json!(true);
+        result["survey_measurement_verified"] = json!(false);
+    }
+    json_new(&out.join("agent-draft-result.json"), &result)?;
     Ok(result)
 }
 
