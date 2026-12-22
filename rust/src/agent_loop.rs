@@ -12,6 +12,12 @@ use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
+#[path = "agent_local_cad_operator.rs"]
+mod local_cad_operator;
+pub use local_cad_operator::{
+    run_local_cad_operator, LocalCadOperatorPaths, MAX_LOCAL_CAD_OPERATOR_INPUT,
+};
+
 const FRAME: usize = 64 * 1024;
 const MCP_REPLY: usize = 256 * 1024;
 const REPLY: usize = 32 * 1024;
@@ -204,6 +210,7 @@ pub enum End {
     LocalOnly,
     ProviderNotAuthorized,
     PreparedDraft { receipt_id: u32 },
+    LocalCadDraft { receipt: Value },
     Stopped { reason: StopReason },
     BudgetExhausted,
 }
@@ -298,6 +305,10 @@ pub trait LoopHost {
     /// Trusted same-request host capability. The model cannot propose or grant it.
     fn allows_isolated_assumption_preview(&self, _prompt_sha: &str) -> bool {
         false
+    }
+    /// Trusted local operator only. Never dispatched through MCP or a model decision.
+    fn execute_local_cad_draft(&mut self, _exact_goal_sha: &str) -> Result<Option<Value>> {
+        Ok(None)
     }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         if public_research {
@@ -651,6 +662,26 @@ pub fn run_loop(
     j.events
         .push(json!({"event":"local_route","result_sha256":hash(&bytes(&a)),"route":route}));
     j.local_results.push((0, a.clone()));
+    let local_cad = route == "goal_intake"
+        && a["outcome"]["goal"]["goalKind"] == "cad_reconstruction"
+        && a["outcome"]["goal"]["source"] == "local_cad";
+    if local_cad {
+        let goal_sha = hash(input.as_bytes());
+        if let Some(receipt) = h.execute_local_cad_draft(&goal_sha)? {
+            if receipt["schema"] != "tomoai.cad-wall-isolated-execution/1"
+                || receipt["state"] != "cold_exact_three_piece_verified"
+                || receipt["project_write_authorized"] != false
+                || receipt["existing_project_written"] != false
+            {
+                return Err(invalid("unexpected local CAD execution receipt"));
+            }
+            j.events
+                .push(json!({"event":"local_cad_isolated_draft_verified",
+                "original_prompt_sha256":goal_sha,"receipt_sha256":hash(&bytes(&receipt)),
+                "provider_payload_created":false,"existing_project_written":false}));
+            return Ok(End::LocalCadDraft { receipt });
+        }
+    }
     let explicitly_offline = crate::goal_planner::explicitly_offline(input);
     if crate::goal_planner::strict_offline(input) {
         j.events.push(json!({"event":"strict_offline_remote_provider_not_invoked","native_geometry_generated":false}));
@@ -690,7 +721,7 @@ pub fn run_loop(
             .push(json!({"event":"host_admitted_assumption_preview","binding":binding}));
     }
     // Without a trusted original CAD artifact, a concept draft is not a CAD reconstruction.
-    if route == "goal_intake" && a["outcome"]["goal"]["source"] == "local_cad" {
+    if local_cad {
         j.events.push(
             json!({"event":"local_cad_host_binding_required","native_geometry_generated":false}),
         );

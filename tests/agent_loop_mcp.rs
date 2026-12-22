@@ -17,6 +17,8 @@ struct Harness {
     calls: u8,
     consent: bool,
     mode: u8,
+    local_cad: Option<(String, Value)>,
+    local_cad_calls: usize,
     catalog: Option<Value>,
     concept_measurement: Option<(usize, usize)>,
     assumption_sha: Option<String>,
@@ -38,6 +40,8 @@ impl Harness {
             calls: 0,
             consent,
             mode,
+            local_cad: None,
+            local_cad_calls: 0,
             catalog: None,
             concept_measurement: None,
             assumption_sha: None,
@@ -55,6 +59,18 @@ fn generated_args(z: i64) -> Value {
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
 }
 impl LoopHost for Harness {
+    fn execute_local_cad_draft(&mut self, sha: &str) -> Result<Option<Value>> {
+        self.local_cad_calls += 1;
+        match self.local_cad.take() {
+            Some((expected, receipt)) if expected == sha => Ok(Some(receipt)),
+            Some(_) => Err(Fault::new(
+                ErrorCode::Stale,
+                "synthetic mismatched CAD goal",
+            )),
+            None => Ok(None),
+        }
+    }
+
     fn allows_isolated_assumption_preview(&self, goal_sha: &str) -> bool {
         self.assumption_sha.as_deref() == Some(goal_sha)
     }
@@ -937,4 +953,65 @@ fn inline_and_legacy_selected_plans_create_identical_native_checkpoint() {
     }
     assert_eq!(native_bytes[0], native_bytes[1]);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn real_mcp_local_cad_intake_is_local_only_and_requires_a_matching_host() {
+    let cad = "我给你一份CAD，帮我把这套CAD建模建出来。";
+    let receipt = json!({"schema":"tomoai.cad-wall-isolated-execution/1",
+        "state":"cold_exact_three_piece_verified","project_write_authorized":false,
+        "existing_project_written":false});
+    let mut h = Harness::new(true, 0);
+    h.local_cad = Some((fixture_sha(cad), receipt.clone()));
+    let mut j = Journal::default();
+    let End::LocalCadDraft { receipt: observed } =
+        run_loop(&mut h, cad, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("trusted mocked CAD hook was not reached");
+    };
+    assert_eq!(observed, receipt);
+    assert_eq!(
+        (
+            h.calls,
+            h.local_cad_calls,
+            j.provider_attempts,
+            j.mcp_tool_attempts
+        ),
+        (0, 1, 0, 1)
+    );
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "local_cad_isolated_draft_verified"
+            && e["provider_payload_created"] == false));
+    assert!(h.local_cad.is_none());
+    let mut j = Journal::default();
+    let mut h = Harness::new(true, 0);
+    assert!(matches!(
+        run_loop(&mut h, cad, &PrepareTool::ALL, &mut j).unwrap(),
+        End::Stopped {
+            reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+        }
+    ));
+    assert_eq!((h.calls, h.local_cad_calls, j.provider_attempts), (0, 1, 0));
+    let mut j = Journal::default();
+    let mut h = Harness::new(true, 0);
+    h.local_cad = Some((fixture_sha("another prompt"), receipt.clone()));
+    assert_eq!(
+        run_loop(&mut h, cad, &PrepareTool::ALL, &mut j)
+            .err()
+            .unwrap()
+            .code,
+        ErrorCode::Stale
+    );
+    assert_eq!((h.calls, h.local_cad_calls, j.provider_attempts), (0, 1, 0));
+    let noncad = "请做一个可编辑的概念模型。禁止联网。";
+    let mut j = Journal::default();
+    let mut h = Harness::new(true, 0);
+    h.local_cad = Some((fixture_sha(noncad), receipt));
+    assert!(matches!(
+        run_loop(&mut h, noncad, &PrepareTool::ALL, &mut j).unwrap(),
+        End::LocalOnly
+    ));
+    assert_eq!((h.calls, h.local_cad_calls, j.provider_attempts), (0, 0, 0));
 }
