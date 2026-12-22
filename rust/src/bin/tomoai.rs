@@ -452,6 +452,34 @@ fn main() {
         };
         std::process::exit(code);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-prepare-cad-wall-draft") {
+        let code = if args.len() == 12
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--scratch"
+            && args[11] == "--confirm-local-cad-review"
+        {
+            raw_mode(tomoai_core::cad_wall_draft::MAX_INPUT, |raw| {
+                tomoai_core::cad_wall_draft::prepare_pinned(
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[10]),
+                    true,
+                    raw,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-prepare-cad-wall-draft --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --scratch NEW --confirm-local-cad-review; stdin named pick, explicit dimensions with basis, and slider range"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-review-cad-wall-band") {
         let code = if args.len() == 12
             && args[1] == "--native-cli"
