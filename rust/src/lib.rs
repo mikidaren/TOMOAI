@@ -67,3 +67,6 @@ pub mod facade_observation;
 pub mod reference_session;
 
 pub mod reference_runner;
+
+pub mod reference_perception_host;
+pub mod reference_provider;

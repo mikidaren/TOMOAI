@@ -1,5 +1,5 @@
 //! Bounded rectified reference-image observation and isolated candidate.
-//! A manually declared planar calibration is not calibrated photography.
+//! A supplied planar calibration estimate is not calibrated photography.
 //! Dark or saturated image regions are visual hypotheses, not verified windows.
 use crate::{
     architectural_assembly::prepare_assembly,
@@ -397,7 +397,10 @@ pub fn review_facade(bytes: &[u8]) -> Result<Value> {
         || !(16..=1024).contains(&w)
         || !(16..=512).contains(&h)
         || pixels > 300_000
-        || c.basis != "manual_image_plane_estimate"
+        || !matches!(
+            c.basis.as_str(),
+            "manual_image_plane_estimate" | "provider_image_plane_estimate"
+        )
         || !(20..=120).contains(&r.dark_luma_max)
         || r.local_contrast_min.is_some_and(|v| !(5..=40).contains(&v))
         || (r.periodic_grid && r.local_contrast_min.is_some())
@@ -668,7 +671,7 @@ pub fn facade_schema() -> Value {
     let positive = json!({"type":"integer","minimum":1,"maximum":1000000});
     let corners = json!({"type":"array","minItems":4,"maxItems":4,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}});
     let calibration = closed(
-        json!({"corners_px":corners,"rectified_width":{"type":"integer","minimum":16,"maximum":1024},"rectified_height":{"type":"integer","minimum":16,"maximum":512},"basis":{"const":"manual_image_plane_estimate"}}),
+        json!({"corners_px":corners,"rectified_width":{"type":"integer","minimum":16,"maximum":1024},"rectified_height":{"type":"integer","minimum":16,"maximum":512},"basis":{"enum":["manual_image_plane_estimate","provider_image_plane_estimate"]}}),
         &[],
     );
     let facade = closed(
