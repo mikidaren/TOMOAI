@@ -27,3 +27,16 @@ bundle and separate raw reports via TOMOAI_HST4_PROOF, TOMOAI_HST4_SOURCE
 and TOMOAI_HST4_AUDIT:
 `cargo test --locked --offline cad_reviewed_evidence -- --ignored`.
 Missing actual inputs fail these opt-in tests, not silently pass.
+
+Follow-up source verification: the Rust consumer also indexes the physical
+ENTITIES/BLOCKS declarations from the unchanged original UTF-8 bytes. Each
+admitted fragment's physical line, kind, canonical handle, model-space
+root, ordered INSERT target/containing block and inherited layer-0 effective
+layer must match the actual raw source, independently of supplied exact
+report row IDs. Each explicitly listed excluded block's physical declaration
+set must also match the raw block. The actual sample retains 441 matches
+(291 model-space roots, 150 nested occurrences), 111 physical declarations
+in 17 reported excluded blocks. This is **not** a claim that every omitted
+source record was independently decoded geometrically or that the list of
+excluded blocks covers an arbitrary entire drawing. Source geometry remains
+native-kernel owned and typed annotation semantics remain uncertified.

@@ -2,7 +2,7 @@
 //! The supported packet is a fresh reviewed line/circle session, not a CAD
 //! decoder or producer authentication service.
 use crate::{
-    cad_source_audit::bind_cad_source_audit,
+    cad_source_audit::{bind_cad_source_audit, RawOccurrenceIndex},
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
 };
@@ -165,6 +165,8 @@ pub struct ReviewedDxfBinding {
     pub write_authorized: bool,
     pub producer_authenticated: bool,
     pub excluded_block_contents_independently_verified: bool,
+    pub raw_occurrence_identity_verified: bool,
+    pub reported_excluded_block_declarations_verified: bool,
     pub scope: &'static str,
 }
 pub fn bind_reviewed_dxf_evidence(
@@ -190,6 +192,7 @@ pub fn bind_reviewed_dxf_evidence(
     }
     let verified =
         bind_cad_source_audit(source, exact, audit, pins.source, pins.exact, pins.audit)?;
+    let raw = RawOccurrenceIndex::read(source)?;
     let b = read(bundle)?;
     let e = read(exact)?;
     let a = read(audit)?;
@@ -261,6 +264,7 @@ pub fn bind_reviewed_dxf_evidence(
         {
             return Err(bad());
         }
+        raw.verify_excluded(text(&x["block"])?, arr(&x["records"])?)?;
         for d in arr(&x["records"])? {
             if !obj(d, &["line", "kind", "handle"])
                 || num(&d["line"])? == 0
@@ -403,6 +407,7 @@ pub fn bind_reviewed_dxf_evidence(
             return Err(bad());
         }
         let s = source_row(source_rows, k.0)?;
+        raw.verify_occurrence(s, source_rows)?;
         if s["disposition"] != "accepted"
             || l["physical_line"] != s["line"]
             || l["handle"] != s["handle"]
@@ -470,6 +475,8 @@ pub fn bind_reviewed_dxf_evidence(
         write_authorized: false,
         producer_authenticated: false,
         excluded_block_contents_independently_verified: false,
+        raw_occurrence_identity_verified: true,
+        reported_excluded_block_declarations_verified: true,
         scope: "pinned_source_and_reports_reviewed_native_line_circle_binding_only",
     })
 }
@@ -525,6 +532,51 @@ mod tests {
             (67, 1)
         );
         assert!(!binding.complete_drawing && !binding.write_authorized);
+        assert!(
+            binding.raw_occurrence_identity_verified
+                && binding.reported_excluded_block_declarations_verified
+        );
+        let mut report = read(EXACT).unwrap();
+        let mut changed = bundle.clone();
+        assert_eq!(report["report"]["source_records"][0]["handle"], "A0");
+        report["report"]["source_records"][0]["handle"] = json!("FFFF");
+        changed["source_records"][0]["handle"] = json!("FFFF");
+        for l in changed["source_bindings"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter(|l| l["source_record"] == 1)
+        {
+            l["handle"] = json!("FFFF");
+        }
+        let report_bytes = serde_json::to_vec(&report).unwrap();
+        let changed_bytes = serde_json::to_vec(&changed).unwrap();
+        // Both supplied reports can describe the same wrong raw identity;
+        // only the original physical source is authoritative for this join.
+        assert!(bind_reviewed_dxf_evidence(
+            SOURCE,
+            &report_bytes,
+            AUDIT,
+            &changed_bytes,
+            ReviewedPins {
+                source: S,
+                exact: &digest(&report_bytes),
+                audit: A,
+                bundle: &digest(&changed_bytes)
+            }
+        )
+        .is_err());
+        let mut excluded = bundle.clone();
+        excluded["excluded_blocks"][0]["records"] = json!([]);
+        let excluded_bytes = serde_json::to_vec(&excluded).unwrap();
+        assert!(bind_reviewed_dxf_evidence(
+            SOURCE,
+            EXACT,
+            AUDIT,
+            &excluded_bytes,
+            pins(&digest(&excluded_bytes))
+        )
+        .is_err());
         // Independently preserved raw geometry cannot be dropped while
         // retaining a superficially complete set of source IDs.
         bundle["source_bindings"].as_array_mut().unwrap().pop();

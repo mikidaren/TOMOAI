@@ -301,3 +301,26 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
   selection, shared authoritative head, request deduplication, independent
   geometry replay or automatic editor permission is implied. Future action
   requires actual native prepare and trusted owner confirmation.
+
+## HST4 · Raw occurrence ancestry and physical block evidence (2026-12-22)
+
+- Native v2 source evidence [TOMO3D #874](https://github.com/mikidaren/OpenRhino-RS/pull/874)
+  merged `57e33d2`, exact-head Windows CI green, 3342 local Rust pass,
+  four native/WASM source packets byte-identical. TOMOAI source review #23
+  merged `f074f577`.
+- Independent Rust source scan now verifies the actual physical line,
+  handle, source kind, model-space root, every ordered INSERT target and
+  containing raw BLOCK, and effective layer including inherited layer 0.
+  All 441 native admitted fragment bindings match the real frozen source.
+  Each explicitly reported excluded block also matches its physical
+  declaration set (111 rows across 17 blocks); no independent geometric
+  certification or arbitrary whole-drawing completeness claim.
+- Frozen default test rejects source identity forgery even when both
+  supplied reports are consistently repinned and rejects a removed excluded
+  block declaration set. Actual supplied native fixture opt-ins 2/2;
+  full default 250/250, all-feature 252/252; opt-ins 11/27 separate.
+- HST3 native relation review TOMOAI #25 merged `07ff3c47`, Linux and
+  Windows exact-head CI green; native #875 remains pending at checkpoint.
+  [Research note 007](../论文/007-建筑意图事务的分层证据与跨格式一致性.md)
+  records measured engineering failure modes and initial primary-source
+  literature, explicitly not a proven academic gap.

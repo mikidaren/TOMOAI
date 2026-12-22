@@ -9,7 +9,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 fn bad() -> Fault {
     Fault::new(
@@ -164,6 +164,222 @@ impl<'a> Record<'a> {
             return Err(bad());
         }
         Ok(value)
+    }
+}
+/// Independently bind exact-report occurrence rows to actual physical DXF
+/// declarations. This only checks identity, block ancestry, and effective
+/// layer; never re-derives native projected geometry or licensing permission.
+struct RawOccurrence<'a> {
+    record: Record<'a>,
+    block: Option<&'a str>,
+    model_root: bool,
+}
+pub(crate) struct RawOccurrenceIndex<'a> {
+    by_line: BTreeMap<usize, RawOccurrence<'a>>,
+    blocks: BTreeMap<String, BTreeSet<usize>>,
+}
+fn plain_name(s: &str) -> Result<&str> {
+    let s = s.trim();
+    if s.is_empty() || s.contains(r"\U+") {
+        return Err(bad());
+    }
+    Ok(s)
+}
+impl<'a> RawOccurrenceIndex<'a> {
+    pub(crate) fn read(source: &'a [u8]) -> Result<Self> {
+        if source.is_empty() || source.len() > 2 * 1024 * 1024 {
+            return Err(bad());
+        }
+        let text = std::str::from_utf8(source).map_err(|_| bad())?;
+        let lines: Vec<_> = text.lines().collect();
+        if lines.len() % 2 != 0 {
+            return Err(bad());
+        }
+        let mut index = Self {
+            by_line: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+        };
+        let mut section = "";
+        let mut block = None;
+        let mut j = 0usize;
+        while j + 1 < lines.len() {
+            let code = lines[j].trim().parse::<i32>().map_err(|_| bad())?;
+            if code != 0 {
+                j += 2;
+                continue;
+            }
+            let line = j + 1;
+            let record = physical_record(&lines, line)?;
+            let next = record.next_line.checked_sub(1).ok_or_else(bad)?;
+            if next <= j {
+                return Err(bad());
+            }
+            match record.kind {
+                "SECTION" => {
+                    if !section.is_empty() || block.is_some() {
+                        return Err(bad());
+                    }
+                    // HEADER's variables can contain additional group 2
+                    // strings before the next group 0, so use the actual
+                    // leading SECTION declaration rather than a generic row.
+                    if lines.get(j + 2).is_none_or(|v| v.trim() != "2") {
+                        return Err(bad());
+                    }
+                    section = plain_name(lines.get(j + 3).ok_or_else(bad)?)?;
+                }
+                "ENDSEC" => {
+                    if block.is_some() || section.is_empty() {
+                        return Err(bad());
+                    }
+                    section = "";
+                }
+                "BLOCK" if section == "BLOCKS" => {
+                    if block.is_some() {
+                        return Err(bad());
+                    }
+                    let name = plain_name(record.one(2)?.ok_or_else(bad)?)?;
+                    if index
+                        .blocks
+                        .insert(name.to_ascii_uppercase(), BTreeSet::new())
+                        .is_some()
+                    {
+                        return Err(bad());
+                    }
+                    block = Some(name);
+                }
+                "ENDBLK" if section == "BLOCKS" => {
+                    if block.take().is_none() {
+                        return Err(bad());
+                    }
+                }
+                _ if section == "ENTITIES" || section == "BLOCKS" => {
+                    if section == "BLOCKS" {
+                        let name = block.ok_or_else(bad)?;
+                        index
+                            .blocks
+                            .get_mut(&name.to_ascii_uppercase())
+                            .ok_or_else(bad)?
+                            .insert(line);
+                    }
+                    let model_root = section == "ENTITIES" && model_scope(&record)?;
+                    if index
+                        .by_line
+                        .insert(
+                            line,
+                            RawOccurrence {
+                                record,
+                                block,
+                                model_root,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err(bad());
+                    }
+                }
+                _ => {}
+            }
+            j = next;
+        }
+        if !section.is_empty() || block.is_some() {
+            return Err(bad());
+        }
+        Ok(index)
+    }
+    fn row(&self, line: usize, kind: &str, handle: &Value) -> Result<&RawOccurrence<'a>> {
+        let raw = self.by_line.get(&line).ok_or_else(bad)?;
+        if raw.record.kind != kind {
+            return Err(bad());
+        }
+        match raw.record.one(5)? {
+            Some(h) if handle.as_str() == Some(canon(h.trim())?.as_str()) => {}
+            None if handle.is_null() => {}
+            _ => return Err(bad()),
+        }
+        Ok(raw)
+    }
+    pub(crate) fn verify_occurrence(&self, source: &Value, rows: &[Value]) -> Result<()> {
+        let path = source["occurrence_path"].as_array().ok_or_else(bad)?;
+        if path.len() > 64 {
+            return Err(bad());
+        }
+        let mut expected_block: Option<&str> = None;
+        let mut inherited_layer = "0";
+        let mut visited = BTreeSet::new();
+        for (i, value) in path
+            .iter()
+            .chain(std::iter::once(&source["ordinal"]))
+            .enumerate()
+        {
+            let ordinal = count(value)?;
+            let r = rows
+                .get(ordinal.checked_sub(1).ok_or_else(bad)?)
+                .ok_or_else(bad)?;
+            if count(&r["ordinal"])? != ordinal {
+                return Err(bad());
+            }
+            let raw = self.row(count(&r["line"])?, val(&r["kind"])?, &r["handle"])?;
+            if i == 0 {
+                if !raw.model_root || raw.block.is_some() {
+                    return Err(bad());
+                }
+            } else if !raw
+                .block
+                .zip(expected_block)
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                || raw.model_root
+                || !model_scope(&raw.record)?
+            {
+                return Err(bad());
+            }
+            let authored = plain_name(raw.record.one(8)?.unwrap_or("0"))?;
+            let effective = if authored == "0" {
+                inherited_layer
+            } else {
+                authored
+            };
+            if val(&r["layer"])? != effective {
+                return Err(bad());
+            }
+            if i < path.len() {
+                if raw.record.kind != "INSERT" || r["disposition"] != "expanded" {
+                    return Err(bad());
+                }
+                let target = plain_name(raw.record.one(2)?.ok_or_else(bad)?)?;
+                if !self.blocks.contains_key(&target.to_ascii_uppercase())
+                    || !visited.insert(target.to_ascii_uppercase())
+                {
+                    return Err(bad());
+                }
+                expected_block = Some(target);
+                inherited_layer = effective;
+            }
+        }
+        Ok(())
+    }
+    /// Exact physical declaration coverage for each explicitly reported
+    /// excluded block, not verification that the exclusion list is complete.
+    pub(crate) fn verify_excluded(&self, block: &str, decls: &[Value]) -> Result<()> {
+        let expected = self
+            .blocks
+            .get(&block.to_ascii_uppercase())
+            .ok_or_else(bad)?;
+        let mut seen = BTreeSet::new();
+        for d in decls {
+            let line = count(&d["line"])?;
+            let row = self.row(line, val(&d["kind"])?, &d["handle"])?;
+            if !row
+                .block
+                .is_some_and(|name| name.eq_ignore_ascii_case(block))
+                || !seen.insert(line)
+            {
+                return Err(bad());
+            }
+        }
+        if &seen != expected {
+            return Err(bad());
+        }
+        Ok(())
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
