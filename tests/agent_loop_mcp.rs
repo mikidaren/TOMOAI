@@ -75,7 +75,7 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if matches!(self.mode, 4 | 5 | 12 | 13 | 14) {
+        if matches!(self.mode, 4 | 5 | 12 | 13 | 14 | 15) {
             assert_eq!(turn["localRoute"], "concept_draft_intake");
             assert_eq!(
                 turn["original"],
@@ -160,7 +160,7 @@ impl LoopHost for Harness {
             }
             let answer = if self.calls == 1 {
                 let mut a = generated_args(3000);
-                if self.mode == 12 {
+                if self.mode == 12 || self.mode == 15 {
                     let leaf = |i: &str, p: &str| json!({"instance":i,"part":p,"repeat_index":0});
                     let mut anchors = Vec::new();
                     let mut relations = Vec::new();
@@ -171,16 +171,29 @@ impl LoopHost for Harness {
                         }
                     }
                     a["support_graph"] = json!({"schema":"tomoai.component-support-graph/1","anchors":anchors,"relations":relations});
+                    if self.mode == 15 {
+                        a["instances"][1]["origin_mm"] = json!([3000, 0, 0]);
+                        a["support_graph"]["schema"] = json!("tomoai.component-support-graph/2");
+                        a["support_graph"]["lateral_contacts"] = json!([
+                            {"axis":"x","a":leaf("a","right"),"b":leaf("b","left")},
+                            {"axis":"x","a":leaf("a","lintel"),"b":leaf("b","lintel")}
+                        ]);
+                    }
                 }
                 json!({"type":"call","tool":"component_layout","arguments":a})
             } else {
                 let observation = turn["observations"].as_array().unwrap().last().unwrap();
-                if self.mode == 12 {
+                if self.mode == 12 || self.mode == 15 {
                     let s = &observation["observation"]["declared_support"];
                     assert_eq!(s["state"], "declared_nominal_geometry_checked");
                     assert_eq!(s["relation_count"], 4);
                     assert_eq!(s["anchor_count"], 4);
                     assert_eq!(s["raw_geometry_verified"], false);
+                    if self.mode == 15 {
+                        assert_eq!(s["lateral_contact_count"], 2);
+                    } else {
+                        assert!(s.get("lateral_contact_count").is_none());
+                    }
                 } else {
                     assert!(observation["observation"].get("declared_support").is_none());
                 }
@@ -488,4 +501,24 @@ fn bounded_concept_revision_and_unknown_receipt_do_not_authorize_execution() {
             .code,
         ErrorCode::WriteNotAuthorized
     );
+}
+
+#[test]
+fn declared_lateral_contacts_are_not_bearing_in_actual_agent_mcp_observation() {
+    let prompt = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut h = Harness::new(true, 15);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    let r = j.local_result(receipt_id).unwrap();
+    let support = &r["declared_support"];
+    assert_eq!(support["schema"], "tomoai.component-support-graph/2");
+    assert_eq!(support["relations"].as_array().unwrap().len(), 4);
+    assert_eq!(support["lateral_contacts"].as_array().unwrap().len(), 2);
+    assert_eq!(support["raw_geometry_verified"], false);
+    assert_eq!(r["execution_authorized"], false);
+    assert_eq!(j.provider_attempts, 2);
 }

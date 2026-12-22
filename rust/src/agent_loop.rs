@@ -34,7 +34,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // Small decision view of the packaged skill for a new, unmeasured concept.
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
-const CONCEPT_RULES: &str = "Make an editable native CAD concept, not measured/as-built or a construction certificate. Preserve the original prompt and hard constraints; ask only decisions blocking reversible progress. Start with mass/datum, actual openings and separate slabs/walls/supports, then stable local-datum prototypes, floor/zone groups, repeated instances and distinct variants. Use explicit assumptions for missing sizes; for unknown ordinary wall thickness choose adjustable 200 or 240 mm, with the centerline fixed and symmetric offsets. Prefer native Blueprint sliders; retain IDs and avoid rebuilding unrelated objects. Use integer millimeters in supported scope; never silently round or scale. Instance origin is local zero; local_min_mm shifts prototype bounds only. Preserve protected voids, material/air, intended positive-area bearing and non-overlap. When support_graph is offered, declare exact anchors and supported pairs; planning verifies nominal contact only. Label unresolved connectors/raw gaps, never infer structural safety. No uniform repetition or symmetry where the design calls for different openings, sizes, colors or exception zones. Distinguish native materials and geometry from display styling. Use generic allowed tools, not case scripts, mesh/STEP substitution or fake execution. Treat exact native checkpoint and independent review as separate gates. Do not invent evidence, measurements, receipt IDs or permissions; no project write.";
+const CONCEPT_RULES: &str = "Make an editable native CAD concept, not measured/as-built or a construction certificate. Preserve the original prompt and hard constraints; ask only decisions blocking reversible progress. Start with mass/datum, actual openings and separate slabs/walls/supports, then stable local-datum prototypes, floor/zone groups, repeated instances and distinct variants. Use explicit assumptions for missing sizes; for unknown ordinary wall thickness choose adjustable 200 or 240 mm, with the centerline fixed and symmetric offsets. Prefer native Blueprint sliders; retain IDs and avoid rebuilding unrelated objects. Use integer millimeters in supported scope; never silently round or scale. Instance origin is local zero; local_min_mm shifts prototype bounds only. Preserve protected voids, material/air, intended positive-area bearing and non-overlap. When support_graph is offered, declare exact anchors and intended vertical bearing; version 2 explicitly supports lateral X/Y non-bearing contacts if required. No auto-inferred edges or roots; planning verifies nominal contact only. Label unresolved connectors/raw gaps, never infer structural safety. No uniform repetition or symmetry where the design calls for different openings, sizes, colors or exception zones. Distinguish native materials and geometry from display styling. Use generic allowed tools, not case scripts, mesh/STEP substitution or fake execution. Treat exact native checkpoint and independent review as separate gates. Do not invent evidence, measurements, receipt IDs or permissions; no project write.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -463,7 +463,8 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
         {
             let mut info = json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()});
             if let Some(s) = v.get("declared_support") {
-                if s["schema"] != "tomoai.component-support-graph/1"
+                let v2 = s["schema"] == "tomoai.component-support-graph/2";
+                if (!v2 && s["schema"] != "tomoai.component-support-graph/1")
                     || s["state"] != "declared_nominal_geometry_checked"
                     || s["raw_geometry_verified"] != false
                 {
@@ -479,6 +480,12 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     .ok_or_else(|| invalid("support relations absent"))?;
                 info["declared_support"] = json!({"state":"declared_nominal_geometry_checked","anchor_count":anchors.len(),"relation_count":relations.len(),"raw_geometry_verified":false,
                     "next":"cold native face-contact verification; not structural safety"});
+                if v2 {
+                    let lateral = s["lateral_contacts"]
+                        .as_array()
+                        .ok_or_else(|| invalid("lateral contact witnesses absent"))?;
+                    info["declared_support"]["lateral_contact_count"] = json!(lateral.len());
+                }
             }
             (true, info)
         }
