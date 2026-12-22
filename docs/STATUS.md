@@ -583,3 +583,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 断线前实际在隔离本地完成新物理照片输入/分区门、三个通用原型（高凹格、叠低槽、浅色细鳍），纠正先前栏杆24对相交后80原生闭体，3160对零正体积交叠，160/160 FreeCAD AP214/AP242；80原体持久5 Block定义、6实例、1 Group、7材质，SHA 5b62473e339ad82c36236f466ccba4d307c91a245e6e40b751ef627936c9eb9e，359/361本地测试。**工作机重连后还原为旧快照，未推的本地树/文件暂不可见**，不把上述试验冒称当前仓库已交付；重做源码需重新实跑精确门禁。照片原型本身非完整马赛（以错图通用验证），不会收录正式案例。
 - 通用CAD侧（非AI）同样有待恢复的本地工作：OpenRhino-RS e76cf7a 基线新增局部矩形墙两认证支持面同步改厚（受限无洞/偶数mm）、1..64 distinct bodies同一history、preview+revision/lock、cold check及CLI kernel wall-thickness，计划DTO含 body/axis/negative_face/positive_face/center_local_mm/from_mm/to_mm；实际同一四墙 checkpoint 两北墙240→200、rev1→2，undo→3 redo→4，拓扑ID/placement/另2墙原始档不变，pure Rust workspace exclude desktop 3365/3365绿（desktop glib缺失；CLI负控修正本体面ID相同的错误构造后绿）。最新 main c20c4ad 的变更在desktop/WASM，无本补丁文件冲突，本地成功rebase；之后执行器断开，还未推任何TOMO3D PR、未验最新全量/Windows CI或WASM接线。下轮从最近实际主线重做通用原子编辑而不是往TOMO3D塞AI逻辑。
 - 旧桌面AI可安全移除入口，用户明确授权；先核与其他DOT的UI所有权和正常CAD行为，保留通用preview/commit/session/Blueprint。未在本轮修改desktop或WASM。下一轮优先恢复上述通用内核和物理照片输入/prototype，正确马赛数据物化及主照片模型；不要把示意全楼、色块或STEP成功当最终相似。来源图权利未明不公开原始字节；外部模型0；案例库等用户确认。
+
+
+## 2026-12-23 00:11 恢复进展（UTC+08）
+
+- #57 exact head aefe7383，Rust CI 51102629545 Linux/Windows均success，已squash合入 cb62e69。云机恢复，15份资料复核15/15；私库普通git clone拒绝凭据交互，因此通过 GitHub 授权文件读取复原 Rust 测试快照。全仓集成测试不等同该快照。
+- 复建 reference_input v2：显式照片/示意/图纸和保真目标；仅允许已绑定像素哈希的人工负向错楼判断，同栅格副本一并排除；未分类身份仍未知，未测绘不认证尺寸。v1合同保留。旧 Skill 主ID保持兼容，v3实际加载新独立许愿式研究包和两个方法参考（规划/审查，无执行权）。本地已跑定向2/2、Rust lib all-features 228/228（4 ignored），未宣称整个私库所有 integration tests。
+- 六个历史代理全复用，型号未能重新核实：通用墙厚、照片身份、资料研究、独立照片验收、旧AI迁移、通用构件原型分别交代码或可复核审查；不冒认原生建模已完成。新增真实马赛分面/结构/颜色证据与历史照片索引；不归入正式example。
+- TOMO3D 最新基线 f2cf6cf：恢复通用墙厚两支持面原子批的代码，cargo check --locked -p tomo-cli已通过；实际进程测试和全量CI仍待。旧桌面入口尚未撤除，独立PR先与前端边界对齐。下一步真实参数图→同文档事务→照片可复查模型，案例入库仍需用户确认。
+
+- 恢复后实际 TOMOAI CLI 对三张官方JPEG的本地RGB PNG衍生件完成3份字节/像素审查；状态仍 awaiting_identity_epoch_and_view_binding，target_identity_verified=false，execution_authorized=false。实际 skill CLI 返回 version3、3个参考，指令SHA 14230bdd47ac4c77d5f7df0f8c97b879fa2cd6979cb19b48656ede040e4bba7c。TOMO3D 实际 wall_thickness CLI 1/1（两墙200↔240、相邻档字节不变、冷Undo/Redo、迟到无效/重复/过期/输出已有拒收），当前全仓门禁在跑。
