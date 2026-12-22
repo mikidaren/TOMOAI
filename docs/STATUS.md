@@ -452,3 +452,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `prepare-reference-roof-variant` 可选显式 projective_fit=true；冻结4m进深/3.5m退线假设，仅对两 roof 概念体的沿面位置、宽度、高度做有界毫米坐标优化，使用投影凸包与可见屋脊裁剪后的 bbox，保留原视觉版和当代采样版；不能适配目标则拒绝，不静默换深度。实际两处目标像素 bbox 最大边误差由23.01→3.618px、27.25→0.430px。
 - 实际原生两次完整生成1149体/1183 revision/34 Move，主档同字节 SHA69a92b231fe3d5b9fa4c35617eb59e58bd33f20672e6cbc0ef5d9aba88a3b090；1147非屋顶原生档案逐体字节同此前视觉版，497 凹位实际全清。第二次 runner 从真实原生 roof 体世界 bounds 回投影，实际误差3.618/0.430px并吻合计划。实际2298/2298 AP214/AP242 FreeCAD1.0 独立有效闭体与体积/bounds通过。显示预览直接用 Rust 实际射影矩阵和原生 BRep，无贴参考图；几何目标是概念外观，不认证屋顶真实位置、深度、高度、年代或用途。
 - 默认304/304、all-features306/306（12/28 opt-in ignored），2个新增真实行为测试包含独立已知投影及留出点、退化拒收、独立解析 bbox 优化且不修改深度。真实外部模型/实时桌面仍0；下一阶段优先未见公开图纸的实际来源推导/独立 IFC 读回，及立面退深可视证据改良。
+
+### 真实非马赛公开图纸 → 原生门洞类型局部证据试验
+- #41 exact-head Linux/Windows green 合入 b7050c1a10a44f795db4412ca48ea2e9edc9c4af；参考图三维回投影验证已合入。
+- 真实 CC BY4.0 Òscar Selfa Barraca Valencian建筑类型教育图纸（不是单栋实测），0400剖面、0500门窗/平面实际完整PDF原始哈希分别 a11a446a…、366af23a…；0500首次下载超时，明确再次领取后哈希吻合；pdftotext 25.03.0 外部布局派生，不把PDF直接内核读入。许可来源及派生text fixture/原件哈希入 benchmarks/wish/barraca-drawing-annotations。独立作者 IFC4 1,584,183B SHA b6f8828e… 仅供验收端，规划输入绝无 IFC、ID、尺寸答案或关系断言。
+- `review-drawing-annotations` 从实际布局文本的字节span/列关联，Rust 自动识别两个重复视图的3个层位（首层0、阁楼2740、基础−240mm），保留打印精度区间；识别两处实际连续尺寸堆叠1000×2150mm，词法对应首层平面，非唯一门ID/实际宿主。来源不一致、面积、错字节拒收。不要求用户手写开口尺寸。
+- 明示125mm概念厚度、250mm jamb/lintel边界后，`run-drawing-type-witness` 从真实源尺寸调用 TOMO3D 原生新隔离 U 型凹多边形拉伸，实际1个闭BRep 16V/24E/10F，rev1，master SHAfc6a6f22de0547ba77a2c55c45f6e049db1ce4029c1412184d3bdaead130c47e。实际 AP214/AP242 2/2 FreeCAD1.0 单一有效闭体，精确体积0.18125m³、12/12独立空域/材料探针通过；真实 native renderer 四视图，非AI效果图。
+- 独立 IfcOpenShell0.8.3 实际读取作者原 IFC4：两原门及洞口 bbox 1.00×2.15m，匹配两图注；首层0、阁楼2.736m，与图纸0.00/2.74m的原打印区间4/4一致；一处 IFC 关联门框/洞口在厚度方向 bbox 交叠为0，证明仅关系不足以证真实宿主切割，保留反例。实际门框厚度/唯一宿主/实际实例未证明，输出为一个可编辑单体类型样段不是整栋。
+- 默认 Rust306/306、all-features308/308（12/28 opt-in ignored），真实公开派生文字正控与冲突/面积/错字节负控。开发过程中监督者知道本案，非正式预注册盲测；记录真实独立验收，下一步扩大跨视图矢量定位与实际用户端流程。

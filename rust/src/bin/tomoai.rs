@@ -112,6 +112,33 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("run-drawing-type-witness") {
+        let c = if args.len() == 7
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+        {
+            raw_mode(
+                tomoai_core::drawing_annotation::MAX_DRAWING_ANNOTATION_BYTES,
+                |b| {
+                    tomoai_core::reference_runner::run_drawing_type_witness(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                        })?,
+                        std::path::Path::new(&args[6]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-drawing-type-witness --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-visual-roof-variant") {
         let c = if args.len() == 7
             && args[1] == "--native-cli"
@@ -245,6 +272,10 @@ fn main() {
         Some("review-reference-camera") => raw_mode(
             tomoai_core::reference_session::MAX_REFERENCE_SESSION_BYTES,
             tomoai_core::reference_camera::review_reference_camera,
+        ),
+        Some("review-drawing-annotations") => raw_mode(
+            tomoai_core::drawing_annotation::MAX_DRAWING_ANNOTATION_BYTES,
+            tomoai_core::drawing_annotation::review_drawing_annotations,
         ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,

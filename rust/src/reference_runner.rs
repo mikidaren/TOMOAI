@@ -684,3 +684,109 @@ mod source_variant_tests {
         assert_eq!(cmds[0], c);
     }
 }
+
+/// Separate operator-only partial CAD drawing witness. No actual host or
+/// opening ID is inferred from lexical tags; only a new conceptual type.
+pub fn run_drawing_type_witness(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let review = crate::drawing_annotation::review_drawing_annotations(bytes)?;
+    let batch = &review["candidate_native_batch"];
+    let witness = &review["type_witness"];
+    if !batch.is_object() || !witness.is_object() {
+        return Err(bad("explicit drawing type witness absent"));
+    }
+    if !native.is_absolute()
+        || !output.is_absolute()
+        || expected_sha.len() != 64
+        || !expected_sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(bad(
+            "operator absolute native/output paths and exact binary SHA required",
+        ));
+    }
+    let native = fs::canonicalize(native).map_err(|_| bad("native path unavailable"))?;
+    if digest_file(&native, 256 * 1024 * 1024)? != expected_sha {
+        return Err(bad("pinned native binary mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("new isolated drawing destination required"))?;
+    let dir = fs::canonicalize(output).map_err(|_| bad("isolated drawing directory"))?;
+    json_new(&dir.join("annotation-review.json"), &review)?;
+    let batch_path = dir.join("stage-000.batch.json");
+    json_new(&batch_path, batch)?;
+    let tmp = dir.join("stage-000.checkpoint.json");
+    let o = execute_stage(&native, &dir, &batch_path, None, &tmp, 0)?;
+    if o["ok"] != true
+        || o["base_revision"] != 0
+        || o["revision"] != 1
+        || o["body_count"] != 1
+        || o["command_count"] != 1
+        || o["curve_count"] != 0
+        || o["point_count"] != 0
+    {
+        return Err(bad("drawing type native receipt mismatch"));
+    }
+    let b = read_bounded(&tmp, MAX_CP)?;
+    let cp: Value = serde_json::from_slice(&b).map_err(|_| bad("drawing type checkpoint"))?;
+    if cp["schema"] != "tomo.session-history/1" || cp["revision"] != 1 {
+        return Err(bad("drawing type cold read mismatch"));
+    }
+    let current = cp["current"]
+        .as_array()
+        .filter(|a| a.len() == 1)
+        .ok_or_else(|| bad("drawing type current body count"))?;
+    let ix = current[0]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("drawing type index"))?;
+    let body: Value = serde_json::from_str(
+        cp["snapshots"]
+            .as_array()
+            .and_then(|a| a.get(ix))
+            .and_then(|v| v["archive"].as_str())
+            .ok_or_else(|| bad("drawing type body absent"))?,
+    )
+    .map_err(|_| bad("drawing body archive"))?;
+    if body["schema"] != "tomo.brep/2"
+        || body["id"] != "drawing-door-type-witness"
+        || body["shells"]
+            .as_array()
+            .is_none_or(|s| s.len() != 1 || s[0]["kind"] != "outer")
+        || body["vertices"].as_array().is_none_or(|a| a.len() != 16)
+        || body["edges"].as_array().is_none_or(|a| a.len() != 24)
+        || body["faces"]
+            .as_array()
+            .is_none_or(|a| a.len() != 10 || a.iter().any(|f| f["surface"]["kind"] != "plane"))
+    {
+        return Err(bad("unexpected exact U-profile native topology"));
+    }
+    let (lo, hi) = bbox(&body)?;
+    let ground = witness["ground_level_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("ground level"))? as f64
+        / 1000.;
+    let size = witness["concept_body_size_mm"]
+        .as_array()
+        .filter(|v| v.len() == 3)
+        .ok_or_else(|| bad("type bounds"))?;
+    let dims = [
+        size[0].as_i64().ok_or_else(|| bad("width"))? as f64 / 1000.,
+        size[1].as_i64().ok_or_else(|| bad("depth"))? as f64 / 1000.,
+        size[2].as_i64().ok_or_else(|| bad("height"))? as f64 / 1000.,
+    ];
+    let ideal_lo = [0., 0., ground];
+    let ideal_hi = [dims[0], dims[1], ground + dims[2]];
+    if (0..3).any(|i| (lo[i] - ideal_lo[i]).abs() > 1e-9 || (hi[i] - ideal_hi[i]).abs() > 1e-9) {
+        return Err(bad("actual drawing type bounds differ"));
+    }
+    fs::rename(&tmp, dir.join("master.checkpoint.json"))
+        .map_err(|_| bad("drawing type final archive"))?;
+    let report = json!({"schema":"tomoai.drawing-type-native-witness/1","state":"isolated_concept_type_created","component_count":1,"checkpoint_sha256":digest(&b),"checkpoint":"master.checkpoint.json","native_cli_sha256":expected_sha,"native_revision":1,"world_bounds_m":[lo,hi],"observed_body_topology":{"vertices":16,"edges":24,"faces":10},"type_witness":witness,"independent_step_and_void_readback_measured":false,"actual_host_wall_reconstructed":false,"actual_instance_bound":false,"project_write_authorized":false,"model_calls":0,"network_calls":0});
+    json_new(&dir.join("run-report.json"), &report)?;
+    Ok(report)
+}

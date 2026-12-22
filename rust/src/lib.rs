@@ -68,6 +68,7 @@ pub mod reference_session;
 
 pub mod reference_runner;
 
+pub mod drawing_annotation;
 pub mod local_facade_planes;
 pub mod local_roof_silhouette;
 pub mod reference_camera;
