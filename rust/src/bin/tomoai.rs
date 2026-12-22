@@ -513,6 +513,46 @@ fn main() {
         };
         std::process::exit(code);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-resize-isolated-cad-wall") {
+        let code = if args.len() == 18
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--previous"
+            && args[11] == "--previous-sha256"
+            && args[13] == "--to-mm"
+            && args[15] == "--out"
+            && args[17] == "--confirm-isolated-rebake"
+        {
+            raw_mode(tomoai_core::cad_wall_draft::MAX_INPUT, |raw| {
+                let mm = args[14]
+                    .to_str()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .ok_or_else(|| {
+                        Fault::new(ErrorCode::InvalidIntent, "integer thickness in mm required")
+                    })?;
+                tomoai_core::cad_wall_execute::execute_thickness_successor(
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[10]),
+                    args[12].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[16]),
+                    mm,
+                    true,
+                    raw,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-resize-isolated-cad-wall --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --previous ABS --previous-sha256 SHA --to-mm INT --out NEW --confirm-isolated-rebake; stdin byte-identical original CAD wall request"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-execute-cad-wall-draft") {
         let code = if args.len() == 12
             && args[1] == "--native-cli"
