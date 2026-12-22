@@ -582,7 +582,9 @@ impl OpenCodeCarrier {
             "TOMOAI bounded decision",
         ]);
         let mut attached = None;
-        let mut payload = strict_json_bounded(frame, 64 * 1024)
+        // Locally generated MCP schema envelopes are deeper than external request data.
+        // Provider decisions still use the external depth-16 strict parser.
+        let mut payload = crate::request::strict_json_bounded_depth(frame, 64 * 1024, 32)
             .map_err(|_| fault(ErrorCode::InvalidIntent, "agent frame JSON"))?;
         self.last_image = None;
         if self.allow_public_images {
@@ -703,7 +705,11 @@ impl LoopHost for OpenCodeCarrier {
         420
     }
     fn evidence_binding(&mut self, t: PrepareTool, args: &Value) -> Result<Option<Value>> {
-        if t != PrepareTool::ComponentLayout || args["evidence"]["kind"] != "declared_photo" {
+        if !matches!(
+            t,
+            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+        ) || args["evidence"]["kind"] != "declared_photo"
+        {
             return Ok(None);
         }
         let meta = self.last_image.as_ref().ok_or_else(|| {
@@ -730,7 +736,10 @@ impl LoopHost for OpenCodeCarrier {
         b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
         args: &Value,
     ) -> Result<Option<Value>> {
-        if t == PrepareTool::ComponentLayout {
+        if matches!(
+            t,
+            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+        ) {
             self.mcp.bind_numeric(b, args)
         } else if b.is_some()
             || self.mcp.has_numeric_envelope()
@@ -820,5 +829,17 @@ mod tests {
         drop(c);
         drop(d);
         assert_eq!(PAID_IN_FLIGHT.load(Ordering::SeqCst), 0);
+    }
+    #[test]
+    fn generated_analytic_schema_frame_uses_internal_depth_not_external_decision_budget() {
+        let frame = json!({"schema":"tomoai.agent-turn/1","original":"concept test","offers":[{"tool":"analytic_component_layout","inputSchema":crate::component_layout_analytic::analytic_layout_schema()}]});
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        let parsed = crate::request::strict_json_bounded_depth(&bytes, 64 * 1024, 32).unwrap();
+        assert_eq!(parsed, frame);
+        // External untrusted decisions are still independently strictly parsed at their own cap.
+        assert!(
+            crate::request::strict_json_bounded(br#"{"type":"stop","type":"finish"}"#, 1024)
+                .is_err()
+        );
     }
 }

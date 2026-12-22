@@ -1,0 +1,1014 @@
+//! Isolated native authoring and archive certificate for bounded vertical analytic solids.
+//! No geometry kernel, mesh, STEP carrier or caller-provided commands.
+use crate::{
+    agent_loop::hash,
+    request::strict_json_bounded_depth,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    f64::consts::{PI, TAU},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const CP_MAX: usize = 64 * 1024 * 1024;
+type V3 = [f64; 3];
+const O: V3 = [0., 0., 0.];
+const X: V3 = [1., 0., 0.];
+const Y: V3 = [0., 1., 0.];
+const Z: V3 = [0., 0., 1.];
+const NY: V3 = [0., -1., 0.];
+const NZ: V3 = [0., 0., -1.];
+
+pub use crate::component_layout_analytic::AnalyticShape;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyticBody {
+    pub id: String,
+    pub shape: AnalyticShape,
+}
+
+fn fail(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn unknown(s: &str) -> Fault {
+    Fault::new(ErrorCode::Unknown, s)
+}
+fn need(ok: bool, s: &str) -> Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(fail(s))
+    }
+}
+fn xy(v: &Value) -> Result<V3> {
+    Ok([num(&v["x"])?, num(&v["y"])?, num(&v["z"])?])
+}
+fn num(v: &Value) -> Result<f64> {
+    v.as_f64()
+        .filter(|x| x.is_finite())
+        .ok_or_else(|| fail("missing analytic scalar"))
+}
+fn vec(v: V3) -> Value {
+    json!({"x":v[0],"y":v[1],"z":v[2]})
+}
+fn frame(origin: V3) -> Value {
+    json!({"origin":vec(origin),"x_axis":vec(X),"y_axis":vec(Y),"normal":vec(Z)})
+}
+fn is_frame(v: &Value, o: V3, y: V3, n: V3) -> Result<bool> {
+    Ok(xy(&v["origin"])? == o
+        && xy(&v["x_axis"])? == X
+        && xy(&v["y_axis"])? == y
+        && xy(&v["normal"])? == n)
+}
+fn arr(v: &Value) -> Result<&[Value]> {
+    v.as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| fail("missing topology array"))
+}
+fn st(v: &Value) -> Result<&str> {
+    v.as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fail("missing topology ID"))
+}
+fn range(v: &Value, a: f64, b: f64) -> bool {
+    v["min"].as_f64() == Some(a) && v["max"].as_f64() == Some(b)
+}
+fn id_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|x| x.is_ascii_alphanumeric() || matches!(x, b':' | b'-' | b'_' | b'.'))
+}
+fn scalar(mm: i64) -> Result<f64> {
+    if mm.unsigned_abs() > 1_000_000_000 || mm % 125 != 0 {
+        Err(Fault::new(
+            ErrorCode::Unsupported,
+            "analytic native placement requires exactly representable 125 mm grid",
+        ))
+    } else {
+        Ok(mm as f64 / 1000.)
+    }
+}
+fn m3(mm: [i64; 3]) -> Result<V3> {
+    Ok([scalar(mm[0])?, scalar(mm[1])?, scalar(mm[2])?])
+}
+fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
+    let (o, d, r) = match s {
+        AnalyticShape::RectPrism { origin_mm, size_mm } => (m3(origin_mm)?, m3(size_mm)?, [0., 0.]),
+        AnalyticShape::DiskPrism {
+            center_mm: [x, y],
+            base_mm,
+            height_mm,
+            radius_mm,
+        } => (
+            m3([x, y, base_mm])?,
+            [0., 0., scalar(height_mm)?],
+            [0., scalar(radius_mm)?],
+        ),
+        AnalyticShape::RingPrism {
+            center_mm: [x, y],
+            base_mm,
+            height_mm,
+            inner_radius_mm,
+            outer_radius_mm,
+        } => (
+            m3([x, y, base_mm])?,
+            [0., 0., scalar(height_mm)?],
+            [scalar(inner_radius_mm)?, scalar(outer_radius_mm)?],
+        ),
+    };
+    let ok = match s {
+        AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
+        AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
+        AnalyticShape::RingPrism { .. } => d[2] > 0. && 0. < r[0] && r[0] < r[1],
+    };
+    need(ok, "invalid analytic prism dimensions")?;
+    Ok((o, d, r))
+}
+fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
+    need(id_ok(&b.id), "invalid analytic body ID")?;
+    let (o, d, [r, rr]) = dimensions(b.shape)?;
+    let id = &b.id;
+    let arc =
+        |rad| json!([{"kind":"arc","center":[0,0],"radius":rad,"start_angle":0,"sweep_angle":TAU}]);
+    let mut out = vec![match b.shape {
+        AnalyticShape::RectPrism { .. } => {
+            json!({"type":"box","id":id,"placement":frame(o),"width":d[0],"depth":d[1],"height":d[2]})
+        }
+        AnalyticShape::DiskPrism { .. } => {
+            json!({"type":"cylinder","id":id,"placement":frame(o),"radius":rr,"height":d[2]})
+        }
+        AnalyticShape::RingPrism { .. } => {
+            json!({"type":"extrude_profile_options","id":id,"profile":{
+   "frame":frame(O),"outer":arc(rr),"holes":[arc(r)]},"direction":vec(Z),"distance":d[2],"both_sides":false})
+        }
+    }];
+    if matches!(b.shape, AnalyticShape::RingPrism { .. }) && o != O {
+        out.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
+    }
+    Ok(out)
+}
+fn table<'a>(v: &'a Value, count: usize) -> Result<BTreeMap<&'a str, &'a Value>> {
+    let mut m = BTreeMap::new();
+    for e in arr(v)? {
+        need(
+            m.insert(st(&e["id"])?, e).is_none(),
+            "duplicate topology ID",
+        )?;
+    }
+    need(m.len() == count, "unexpected analytic topology cardinality")?;
+    Ok(m)
+}
+type Refs<'a> = BTreeMap<&'a str, &'a Value>;
+fn lookup<'a>(t: &Refs<'a>, id: &str) -> Result<&'a Value> {
+    t.get(id)
+        .copied()
+        .ok_or_else(|| fail("dangling topology reference"))
+}
+struct Topo<'a> {
+    v: Refs<'a>,
+    e: Refs<'a>,
+    f: Refs<'a>,
+    l: Refs<'a>,
+    c: Refs<'a>,
+}
+fn loops_of(f: &Value) -> Result<Vec<&str>> {
+    let mut q = vec![st(&f["outer_loop"])?];
+    for l in arr(&f["inner_loops"])? {
+        q.push(st(l)?);
+    }
+    Ok(q)
+}
+fn ends<'a>(edge: &'a Value, co: &Value) -> Result<[&'a str; 2]> {
+    let a = st(&edge["start"])?;
+    let b = st(&edge["end"])?;
+    match co["orientation"].as_str() {
+        Some("forward") => Ok([a, b]),
+        Some("reversed") => Ok([b, a]),
+        _ => Err(fail("bad coedge direction")),
+    }
+}
+fn topo(b: &Value, counts: [usize; 5]) -> Result<Topo<'_>> {
+    let [v, e, f, l, c] = counts;
+    let t = Topo {
+        v: table(&b["vertices"], v)?,
+        e: table(&b["edges"], e)?,
+        f: table(&b["faces"], f)?,
+        l: table(&b["loops"], l)?,
+        c: table(&b["coedges"], c)?,
+    };
+    let shell = arr(&b["shells"])?;
+    need(
+        shell.len() == 1 && shell[0]["kind"] == "outer",
+        "not one outer shell",
+    )?;
+    let ids = arr(&shell[0]["faces"])?
+        .iter()
+        .map(st)
+        .collect::<Result<BTreeSet<_>>>()?;
+    need(
+        ids.len() == f
+            && arr(&shell[0]["faces"])?.len() == f
+            && ids.iter().copied().eq(t.f.keys().copied()),
+        "shell face coverage",
+    )?;
+    let mut ls = BTreeSet::new();
+    let mut cs = BTreeSet::new();
+    let mut vs = BTreeSet::new();
+    let mut es = BTreeMap::new();
+    for f in t.f.values() {
+        for id in loops_of(f)? {
+            need(ls.insert(id), "multiply owned loop")?;
+            let ring = arr(&lookup(&t.l, id)?["coedges"])?;
+            need(!ring.is_empty(), "empty loop")?;
+            let mut first = None;
+            let mut previous = None;
+            for x in ring {
+                let id = st(x)?;
+                need(cs.insert(id), "multiply owned coedge")?;
+                let co = lookup(&t.c, id)?;
+                let edge_id = st(&co["edge"])?;
+                let ed = lookup(&t.e, edge_id)?;
+                let twin_id = st(&co["twin"])?;
+                let twin = lookup(&t.c, twin_id)?;
+                need(
+                    twin_id != id
+                        && twin["twin"] == id
+                        && twin["edge"] == edge_id
+                        && twin["orientation"] != co["orientation"],
+                    "invalid opposite twin",
+                )?;
+                need(
+                    matches!(co["pcurve"]["kind"].as_str(), Some("line" | "arc")),
+                    "nonanalytic pcurve",
+                )?;
+                let [a, b] = ends(ed, co)?;
+                lookup(&t.v, a)?;
+                lookup(&t.v, b)?;
+                vs.insert(a);
+                vs.insert(b);
+                if let Some(p) = previous {
+                    need(p == a, "broken loop chain")?;
+                }
+                first.get_or_insert(a);
+                previous = Some(b);
+                *es.entry(edge_id).or_insert(0) += 1;
+            }
+            need(first == previous, "not a closed loop")?;
+        }
+    }
+    need(
+        ls.len() == l
+            && cs.len() == c
+            && vs.len() == v
+            && es.len() == e
+            && es.values().all(|&n| n == 2),
+        "incomplete topology ownership",
+    )?;
+    Ok(t)
+}
+fn masters<'a>(t: &Topo<'a>, lid: &str) -> Result<Vec<&'a Value>> {
+    arr(&lookup(&t.l, lid)?["coedges"])?
+        .iter()
+        .map(|i| {
+            let c = lookup(&t.c, st(i)?)?;
+            lookup(&t.e, st(&c["edge"])?)
+        })
+        .collect()
+}
+fn cap(t: &Topo<'_>, face: &Value, z: f64, r: f64, rr: f64, h: f64) -> Result<()> {
+    let s = &face["surface"];
+    need(
+        is_frame(&s["frame"], [0., 0., z], Y, Z)?
+            && (z == 0. || z == h)
+            && face["orientation"] == if z == 0. { "reversed" } else { "forward" },
+        "cap frame/orientation",
+    )?;
+    let loops = loops_of(face)?;
+    need(
+        loops.len() == if r == 0. { 1 } else { 2 },
+        "cap inner loop count",
+    )?;
+    for (i, l) in loops.iter().enumerate() {
+        let radius = if i == 0 { rr } else { r };
+        let edges = masters(t, l)?;
+        need(
+            range(&face["domain"]["u"], -rr, rr) && range(&face["domain"]["v"], -rr, rr),
+            "cap support domain mismatch",
+        )?;
+        for (co_id, e) in arr(&lookup(&t.l, l)?["coedges"])?.iter().zip(&edges) {
+            let co = lookup(&t.c, st(co_id)?)?;
+            let pc = &co["pcurve"];
+            let reversed = if i == 0 { z == 0. } else { z != 0. };
+            let uv = arr(&pc["center"])?;
+            let domain = &e["domain"];
+            let master_span = [num(&domain["min"])?, num(&domain["max"])?];
+            let [lo, hi] = if i == 0 {
+                master_span
+            } else {
+                [-master_span[1], -master_span[0]]
+            };
+            need(
+                pc["kind"] == "arc"
+                    && num(&pc["radius"])? == radius
+                    && uv.len() == 2
+                    && num(&uv[0])? == 0.
+                    && num(&uv[1])? == 0.
+                    && pc["reversed"].as_bool() == Some(reversed)
+                    && range(&pc["angles"], lo, hi)
+                    && co["orientation"] == if z == 0. { "reversed" } else { "forward" },
+                "cap pcurve is not the owned oriented circle trace",
+            )?;
+        }
+        if r == 0. {
+            need(edges.len() == 1, "cylinder rim coverage")?;
+            let e = edges[0];
+            let a = &e["curve"];
+            need(
+                a["kind"] == "circle"
+                    && num(&a["radius"])? == radius
+                    && is_frame(&a["frame"], [0., 0., z], Y, Z)?
+                    && range(&e["domain"], 0., TAU)
+                    && e["start"] == e["end"],
+                "invalid circle rim",
+            )?;
+        } else {
+            need(edges.len() == 2, "annulus rim coverage")?;
+            let mut halves = [false; 2];
+            let (y, n, spans) = if i == 0 {
+                (Y, Z, [[0., PI], [PI, TAU]])
+            } else {
+                (NY, NZ, [[-TAU, -PI], [-PI, 0.]])
+            };
+            for e in edges {
+                let a = &e["curve"];
+                need(
+                    a["kind"] == "arc"
+                        && num(&a["radius"])? == radius
+                        && is_frame(&a["frame"], [0., 0., z], y, n)?
+                        && a["angles"] == e["domain"],
+                    "invalid cap arc",
+                )?;
+                let j = spans
+                    .iter()
+                    .position(|x| range(&a["angles"], x[0], x[1]))
+                    .ok_or_else(|| fail("noncanonical rim half"))?;
+                need(!halves[j], "duplicate rim half")?;
+                halves[j] = true;
+            }
+        }
+    }
+    Ok(())
+}
+fn prove_round(t: &Topo<'_>, h: f64, r: f64, rr: f64) -> Result<()> {
+    let mut caps = [false; 2];
+    let mut strips = BTreeSet::new();
+    for f in t.f.values() {
+        let s = &f["surface"];
+        match s["kind"].as_str() {
+            Some("plane") => {
+                let z = xy(&s["frame"]["origin"])?[2];
+                let i = usize::from(z != 0.);
+                need(!caps[i], "duplicate horizontal cap")?;
+                caps[i] = true;
+                cap(t, f, z, r, rr, h)?;
+            }
+            Some("cylinder") if r == 0. => {
+                need(
+                    is_frame(&s["frame"], O, Y, Z)?
+                        && num(&s["radius"])? == rr
+                        && f["orientation"] == "forward"
+                        && range(&f["domain"]["u"], 0., TAU)
+                        && range(&f["domain"]["v"], 0., h),
+                    "invalid cylinder support",
+                )?;
+                let ls = loops_of(f)?;
+                need(ls.len() == 1, "cylinder side loop")?;
+                let edges = masters(t, ls[0])?;
+                need(
+                    edges.len() == 4
+                        && edges
+                            .iter()
+                            .filter(|e| e["curve"]["kind"] == "circle")
+                            .count()
+                            == 2
+                        && edges
+                            .iter()
+                            .filter(|e| e["curve"]["kind"] == "line")
+                            .count()
+                            == 2,
+                    "cylinder seam/rim ownership",
+                )?;
+                need(strips.insert((0, 0)), "duplicate cylinder support")?;
+            }
+            Some("extruded_surface") if r > 0. => {
+                let a = &s["profile"];
+                let rad = num(&a["radius"])?;
+                let inner = rad == r;
+                need(
+                    (inner || rad == rr)
+                        && a["kind"] == "arc"
+                        && f["orientation"] == "forward"
+                        && xy(&s["displacement"])? == [0., 0., h]
+                        && range(&f["domain"]["v"], 0., 1.)
+                        && a["angles"] == f["domain"]["u"],
+                    "not an axial circular band",
+                )?;
+                let (y, n, angles) = if inner {
+                    (NY, NZ, [[-TAU, -PI], [-PI, 0.]])
+                } else {
+                    (Y, Z, [[0., PI], [PI, TAU]])
+                };
+                need(is_frame(&a["frame"], O, y, n)?, "band radial orientation")?;
+                let half = angles
+                    .iter()
+                    .position(|x| range(&a["angles"], x[0], x[1]))
+                    .ok_or_else(|| fail("noncanonical band half"))?;
+                let ls = loops_of(f)?;
+                need(ls.len() == 1, "band side loop")?;
+                let edges = masters(t, ls[0])?;
+                need(
+                    edges.len() == 4
+                        && edges
+                            .iter()
+                            .filter(|e| e["curve"]["kind"] == "line")
+                            .count()
+                            == 2
+                        && edges
+                            .iter()
+                            .filter(|e| {
+                                e["curve"]["kind"] == "arc"
+                                    && e["curve"]["radius"].as_f64() == Some(rad)
+                            })
+                            .count()
+                            == 2,
+                    "band rail/rim coverage",
+                )?;
+                need(
+                    strips.insert((usize::from(inner), half)),
+                    "duplicate band support",
+                )?;
+            }
+            _ => return Err(fail("unexpected analytic support")),
+        }
+    }
+    need(
+        caps == [true, true] && strips.len() == if r == 0. { 1 } else { 4 },
+        "incomplete round solid",
+    )
+}
+fn prove_rect(t: &Topo<'_>, d: V3) -> Result<()> {
+    let mut corners = BTreeSet::new();
+    for v in t.v.values() {
+        let p = xy(&v["position"])?;
+        let mut i = 0;
+        for n in 0..3 {
+            if p[n] == d[n] {
+                i |= 1 << n;
+            } else {
+                need(p[n] == 0., "box corner")?;
+            }
+        }
+        need(corners.insert(i), "repeated box corner")?;
+    }
+    let mut sides = BTreeSet::new();
+    for f in t.f.values() {
+        let s = &f["surface"];
+        let n = xy(&s["frame"]["normal"])?;
+        let o = xy(&s["frame"]["origin"])?;
+        let axis = (0..3)
+            .find(|&k| n[k].abs() == 1.)
+            .ok_or_else(|| fail("box support axis"))?;
+        let hi = n[axis] > 0.;
+        need(
+            s["kind"] == "plane"
+                && f["orientation"] == "forward"
+                && n.iter().enumerate().all(|(i, &x)| i == axis || x == 0.)
+                && o[axis] == if hi { d[axis] } else { 0. },
+            "box plane/orientation",
+        )?;
+        let ls = loops_of(f)?;
+        need(ls.len() == 1, "box face loop")?;
+        let edges = masters(t, ls[0])?;
+        need(edges.len() == 4, "box face edge count")?;
+        for e in edges {
+            need(e["curve"]["kind"] == "line", "box straight edge required")?;
+            let points = [
+                xy(&lookup(&t.v, st(&e["start"])?)?["position"])?,
+                xy(&lookup(&t.v, st(&e["end"])?)?["position"])?,
+            ];
+            need(
+                points.iter().all(|p| p[axis] == o[axis])
+                    && points[0]
+                        .iter()
+                        .zip(points[1])
+                        .filter(|(a, b)| **a != *b)
+                        .count()
+                        == 1
+                    && xy(&e["curve"]["start"])? == points[0]
+                    && xy(&e["curve"]["end"])? == points[1],
+                "box support edge",
+            )?;
+        }
+        need(sides.insert((axis, hi)), "duplicate box support")?;
+    }
+    need(sides.len() == 6, "incomplete box supports")
+}
+
+/// Prove native body-local surfaces, cap domains and topology against one
+/// authorised shape. Supports only archives made by this bounded compiler.
+pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Value> {
+    let b = strict_json_bounded_depth(bytes, 1024 * 1024, 24)
+        .map_err(|_| fail("invalid native BRep archive"))?;
+    let (o, d, [r, rr]) = dimensions(expected.shape)?;
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], o, Y, Z)?,
+        "native BRep identity/placement differs",
+    )?;
+    let counts = match expected.shape {
+        AnalyticShape::RectPrism { .. } => [8, 12, 6, 6, 24],
+        AnalyticShape::DiskPrism { .. } => [2, 3, 3, 3, 6],
+        AnalyticShape::RingPrism { .. } => [8, 12, 6, 8, 24],
+    };
+    let t = topo(&b, counts)?;
+    if rr == 0. {
+        prove_rect(&t, d)?
+    } else {
+        prove_round(&t, d[2], r, rr)?;
+    }
+    // All solid measures are exact rational coefficients; π is symbolic.
+    let (numerator, pi) = match expected.shape {
+        AnalyticShape::RectPrism {
+            size_mm: [a, b, h], ..
+        } => (i128::from(a) * i128::from(b) * i128::from(h), false),
+        AnalyticShape::DiskPrism {
+            radius_mm,
+            height_mm,
+            ..
+        } => (i128::from(radius_mm).pow(2) * i128::from(height_mm), true),
+        AnalyticShape::RingPrism {
+            inner_radius_mm,
+            outer_radius_mm,
+            height_mm,
+            ..
+        } => (
+            (i128::from(outer_radius_mm).pow(2) - i128::from(inner_radius_mm).pow(2))
+                * i128::from(height_mm),
+            true,
+        ),
+    };
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),
+ "vertices":counts[0],"edges":counts[1],"faces":counts[2],
+ "volume_m3":{"numerator":numerator.to_string(),"denominator":"1000000000","times_pi":pi}}),
+    )
+}
+
+/// Certify the current bodies in a raw, independently reopened checkpoint.
+/// Does not automatically admit document graph occurrences as root entities.
+pub fn verify_analytic_checkpoint(bytes: &[u8], bodies: &[AnalyticBody]) -> Result<Vec<Value>> {
+    let cp = strict_json_bounded_depth(bytes, CP_MAX, 32)
+        .map_err(|_| fail("invalid native checkpoint"))?;
+    need(
+        matches!(
+            cp["schema"].as_str(),
+            Some(
+                "tomo.session-history/1"
+                    | "tomo.session-history/2"
+                    | "tomo.session-history/3"
+                    | "tomo.session-history/4"
+            )
+        ),
+        "unknown native history schema",
+    )?;
+    let current = arr(&cp["current"])?;
+    let snapshots = arr(&cp["snapshots"])?;
+    need(
+        current.len() == bodies.len() && !bodies.is_empty() && bodies.len() <= 256,
+        "unexpected native root count",
+    )?;
+    let mut want = BTreeMap::new();
+    for body in bodies {
+        need(
+            want.insert(body.id.as_str(), body).is_none(),
+            "duplicate expected body",
+        )?;
+    }
+    let mut result = Vec::new();
+    for index in current {
+        let row = index
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|i| snapshots.get(i))
+            .ok_or_else(|| fail("invalid native snapshot index"))?;
+        need(row["kind"] == "body", "nonbody in analytic checkpoint")?;
+        let raw = st(&row["archive"])?;
+        let b = strict_json_bounded_depth(raw.as_bytes(), 1024 * 1024, 24)
+            .map_err(|_| fail("invalid native archive index"))?;
+        let expected = want
+            .remove(st(&b["id"])?)
+            .ok_or_else(|| fail("unexpected or repeated native body"))?;
+        result.push(certify_analytic_body(raw.as_bytes(), expected)?);
+    }
+    need(want.is_empty(), "missing expected analytic body")?;
+    Ok(result)
+}
+
+/// Host preflight for the analytic document arm. Call before creating any
+/// graph output; never round a staged occurrence onto the native grid.
+pub fn preflight_analytic_occurrence_placement(plan: &Value) -> Result<()> {
+    need(
+        plan["schema"] == "tomoai.component-layout-analytic-plan/1",
+        "expected typed analytic layout plan",
+    )?;
+    for p in arr(&plan["document_manifest_template"]["prototypes"])? {
+        for i in arr(&p["instances"])? {
+            let mm: [i64; 3] = serde_json::from_value(i["translation_mm"].clone())
+                .map_err(|_| fail("invalid analytic occurrence placement"))?;
+            m3(mm)?;
+        }
+    }
+    Ok(())
+}
+
+/// Preflight both staged definition commands and actual occurrence translations before any output.
+pub fn preflight_analytic_plan(plan: &Value) -> Result<()> {
+    preflight_analytic_occurrence_placement(plan)?;
+    let bodies: Vec<AnalyticBody> = serde_json::from_value(plan["native_bodies"].clone())
+        .map_err(|_| fail("invalid analytic body list"))?;
+    need(
+        !bodies.is_empty() && bodies.len() <= 256,
+        "analytic body limit",
+    )?;
+    let mut ids = BTreeSet::new();
+    let mut count = 0;
+    for b in &bodies {
+        need(ids.insert(&b.id), "duplicate analytic body")?;
+        count += authored_commands(b)?.len();
+    }
+    need(count <= 256, "native command limit including placements")
+}
+/// Cold-read readback for one isolated graph generated from the exact staged
+/// analytic layout. Protected voids remain declared non-geometry constraints.
+/// A returned report is not live-project authority or a quantity takeoff.
+pub fn verify_analytic_occurrences(
+    graph_cp: &[u8],
+    stage_cp: &[u8],
+    plan: &Value,
+) -> Result<Value> {
+    use crate::component_layout_analytic::{shapes_overlap, translate_shape};
+    need(
+        plan["schema"] == "tomoai.component-layout-analytic-plan/1"
+            && plan["execution_authorized"] == false,
+        "expected unexecuted analytic layout plan",
+    )?;
+    preflight_analytic_occurrence_placement(plan)?;
+    let bodies: Vec<AnalyticBody> = serde_json::from_value(plan["native_bodies"].clone())
+        .map_err(|_| fail("bad analytic definition seed list"))?;
+    let certificates = verify_analytic_checkpoint(stage_cp, &bodies)?;
+    let mut manifest = plan["document_manifest_template"].clone();
+    need(
+        manifest["checkpoint_sha256"].is_null(),
+        "prebound analytic document manifest",
+    )?;
+    manifest["checkpoint_sha256"] = json!(hash(stage_cp));
+    let doc_plan = crate::reference_document_assembly::prepare(
+        &serde_json::to_vec(&manifest).map_err(|_| fail("manifest cannot encode"))?,
+        stage_cp,
+    )?;
+    let structural = crate::reference_document_assembly::verify(&doc_plan, stage_cp, graph_cp)?;
+    let doc = strict_json_bounded_depth(graph_cp, CP_MAX, 32)
+        .map_err(|_| fail("invalid cold analytic document"))?;
+    let cursor = doc["cursor"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| fail("invalid analytic graph cursor"))?;
+    let graph = arr(&doc["edits"])?
+        .get(..cursor)
+        .ok_or_else(|| fail("cursor outside analytic history"))?
+        .iter()
+        .rev()
+        .find_map(|e| e.get("document"))
+        .ok_or_else(|| fail("analytic document absent"))?;
+    need(
+        graph["schema"] == "tomo.document-graph/1"
+            && graph["unit_system"] == 4
+            && num(&graph["metres_per_unit"])? == 1.
+            && arr(&doc["current"])?.is_empty(),
+        "unexpected document units or loose roots",
+    )?;
+    let seeds: BTreeMap<_, _> = bodies.iter().map(|b| (b.id.as_str(), b)).collect();
+    let proofs: BTreeMap<_, _> = certificates
+        .iter()
+        .map(|row| Ok((st(&row["id"])?, st(&row["archive_sha256"])?)))
+        .collect::<Result<_>>()?;
+    let objects = table(&graph["objects"], bodies.len())?;
+    let defs = table(&graph["definitions"], arr(&manifest["prototypes"])?.len())?;
+    let materials = table(&graph["materials"], arr(&manifest["materials"])?.len())?;
+    let groups = table(&graph["groups"], arr(&manifest["groups"])?.len())?;
+    let mut instance_groups = BTreeMap::new();
+    for g in groups.values() {
+        for member in arr(&g["members"])? {
+            need(
+                instance_groups
+                    .insert(st(member)?, st(&g["name"])?)
+                    .is_none(),
+                "analytic occurrence belongs to multiple groups",
+            )?;
+        }
+    }
+    let mut want = BTreeMap::new();
+    for row in arr(&plan["world_components"])? {
+        need(want.len() < 1024, "analytic occurrence witness limit")?;
+        let key = (st(&row["instance"])?, st(&row["definition_body"])?);
+        need(
+            want.insert(key, row).is_none(),
+            "repeated analytic world witness",
+        )?;
+    }
+    let mut world = Vec::<AnalyticShape>::new();
+    let mut rows = Vec::new();
+    let mut admitted_instances = BTreeSet::new();
+    for instance in arr(&graph["instances"])? {
+        let iid = st(&instance["id"])?;
+        let iname = st(&instance["name"])?;
+        need(
+            admitted_instances.insert(iname)
+                && instance["owner"]["kind"] == "model"
+                && instance["mode"] == "normal",
+            "duplicate or unsupported native occurrence",
+        )?;
+        let group = instance_groups
+            .remove(iid)
+            .ok_or_else(|| fail("ungrouped native occurrence"))?;
+        let def = lookup(&defs, st(&instance["definition"])?)?;
+        let delta = exact_metre_translation(instance)?;
+        for member in arr(&def["members"])? {
+            let obj = lookup(&objects, st(member)?)?;
+            let er = &obj["geometry"]["entity"];
+            need(
+                obj["geometry"]["kind"] == "definition_entity"
+                    && er["kind"] == "body"
+                    && obj["owner"]["kind"] == "definition"
+                    && obj["owner"]["id"] == def["id"]
+                    && obj["material_source"] == "object",
+                "invalid definition object ownership/material",
+            )?;
+            let bid = st(&obj["name"])?;
+            let seed = seeds
+                .get(bid)
+                .ok_or_else(|| fail("unexpected native definition body"))?;
+            let raw = st(&er["archive"])?;
+            need(
+                proofs.get(bid).is_some_and(|&p| hash(raw.as_bytes()) == p),
+                "actual definition geometry differs from certified staged archive",
+            )?;
+            let w = want
+                .remove(&(iname, bid))
+                .ok_or_else(|| fail("unexpected native placed body"))?;
+            let shape = translate_shape(seed.shape, delta)?;
+            let expected: AnalyticShape = serde_json::from_value(w["shape"].clone())
+                .map_err(|_| fail("invalid world footprint witness"))?;
+            need(
+                shape == expected && w["group"] == group,
+                "native world footprint or group differs from plan",
+            )?;
+            for &prior in &world {
+                need(
+                    !shapes_overlap(shape, prior)?,
+                    "native world material overlap",
+                )?;
+            }
+            let mat = lookup(&materials, st(&obj["material"])?)?;
+            world.push(shape);
+            rows.push(json!({"instance":iname,"definition_body":bid,"group":group,
+                "material":st(&mat["name"])?,"translation_mm":delta,"shape":shape}));
+        }
+    }
+    need(
+        want.is_empty() && instance_groups.is_empty() && !world.is_empty(),
+        "incomplete analytic instance footprint coverage",
+    )?;
+    let voids = arr(&plan["world_protected_voids"])?;
+    need(voids.len() <= 1024, "analytic protected void witness limit")?;
+    let mut void_ids = BTreeSet::new();
+    for row in voids {
+        let instance = st(&row["instance"])?;
+        let index = row["void_index"]
+            .as_u64()
+            .ok_or_else(|| fail("void witness ID absent"))?;
+        need(
+            admitted_instances.contains(instance) && void_ids.insert((instance, index)),
+            "unknown or duplicate declared clear volume",
+        )?;
+        let shape: AnalyticShape = serde_json::from_value(row["shape"].clone())
+            .map_err(|_| fail("invalid declared clear volume"))?;
+        for &solid in &world {
+            need(
+                !shapes_overlap(solid, shape)?,
+                "native occurrence intrudes protected void",
+            )?;
+        }
+    }
+    rows.sort_by(|a, b| {
+        (a["instance"].as_str(), a["definition_body"].as_str())
+            .cmp(&(b["instance"].as_str(), b["definition_body"].as_str()))
+    });
+    Ok(json!({
+        "schema":"tomoai.analytic-native-occurrence-proof/1",
+        "checkpoint_sha256":hash(graph_cp),"seed_checkpoint_sha256":hash(stage_cp),
+        "native_graph":structural,"actual_world_components":rows,
+        "verified_world_component_count":world.len(),"verified_clear_declared_void_count":voids.len(),
+        "positive_material_overlap_count":0,"protected_void_intrusion_count":0,
+        "footprint_method":"exact_integer_positive_volume",
+        "native_occurrence_takeoff_supported":false,
+        "project_write_authorized":false,"survey_verified":false
+    }))
+}
+
+/// Our graph contract uses only pure translation and compares both native
+/// and metre lifts. Multiplication by eight exactly tests the 1/8 metre grid.
+fn exact_metre_translation(instance: &Value) -> Result<[i64; 3]> {
+    let matrix = arr(&instance["metre_transform"])?;
+    let native = arr(&instance["native_transform"])?;
+    need(
+        matrix.len() == 4 && native.len() == 4,
+        "bad native occurrence transform",
+    )?;
+    let mut world = [0_i64; 3];
+    for (i, (a, b)) in matrix.iter().zip(native).enumerate() {
+        let a = arr(a)?;
+        let b = arr(b)?;
+        need(
+            a.len() == 4 && b.len() == 4,
+            "bad native occurrence matrix row",
+        )?;
+        for j in 0..4 {
+            let x = num(&a[j])?;
+            need(x == num(&b[j])?, "native and metre translation disagree")?;
+            if i < 3 && j == 3 {
+                let q = x * 8.;
+                need(
+                    q.fract() == 0. && q.abs() <= 8_000_000.,
+                    "uncertified metre occurrence grid",
+                )?;
+                world[i] = (q as i64) * 125;
+            } else {
+                need(
+                    x == if i == j { 1. } else { 0. },
+                    "only native rigid translation admitted",
+                )?;
+            }
+        }
+    }
+    Ok(world)
+}
+
+fn read_bounded(p: &Path, max: usize) -> Result<Vec<u8>> {
+    let f = File::open(p).map_err(|_| unknown("native artifact unavailable"))?;
+    let mut b = Vec::new();
+    f.take((max + 1) as u64)
+        .read_to_end(&mut b)
+        .map_err(|_| unknown("native artifact read failed"))?;
+    if b.len() > max {
+        return Err(Fault::new(
+            ErrorCode::LimitExceeded,
+            "native artifact exceeds budget",
+        ));
+    }
+    Ok(b)
+}
+fn bin_sha(p: &Path) -> Result<String> {
+    let mut f = File::open(p).map_err(|_| unknown("native binary unavailable"))?;
+    let n = f
+        .metadata()
+        .map_err(|_| unknown("native metadata unavailable"))?
+        .len();
+    need(n > 0 && n <= 256 * 1024 * 1024, "native binary size")?;
+    let mut h = Sha256::new();
+    let mut sum = 0;
+    let mut buf = [0; 64 * 1024];
+    loop {
+        let k = f
+            .read(&mut buf)
+            .map_err(|_| unknown("native binary read failed"))?;
+        if k == 0 {
+            break;
+        }
+        sum += k as u64;
+        need(sum <= n, "native binary changed while hashing")?;
+        h.update(&buf[..k]);
+    }
+    need(sum == n, "native binary changed while hashing")?;
+    Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect())
+}
+fn fresh(p: &Path) -> Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
+        .map_err(|_| unknown("could not create fresh native artifact"))
+}
+pub fn run_analytic_native(
+    bodies: &[AnalyticBody],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    need(
+        native.is_absolute()
+            && out.is_absolute()
+            && !out.exists()
+            && pin.len() == 64
+            && bin_sha(native)? == pin,
+        "absolute pinned native binary and new output required",
+    )?;
+    need(
+        !bodies.is_empty() && bodies.len() <= 256,
+        "analytic body limit",
+    )?;
+    let mut ids = BTreeSet::new();
+    let mut commands = Vec::new();
+    for b in bodies {
+        need(ids.insert(&b.id), "duplicate native ID")?;
+        commands.extend(authored_commands(b)?);
+    }
+    need(
+        commands.len() <= 256,
+        "native command limit including placements",
+    )?;
+    fs::create_dir(out).map_err(|_| unknown("fresh output directory required"))?;
+    let batch = out.join("analytic.batch.json");
+    let checkpoint = out.join("master.checkpoint.json");
+    let mut f = fresh(&batch)?;
+    writeln!(
+        f,
+        "{}",
+        json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands})
+    )
+    .map_err(|_| unknown("native batch write failed"))?;
+    f.sync_all()
+        .map_err(|_| unknown("native batch sync failed"))?;
+    let log = out.join("native-receipt.json");
+    let mut child = Command::new(native)
+        .args(["kernel", "apply", "--commands"])
+        .arg(&batch)
+        .arg("--checkpoint-out")
+        .arg(&checkpoint)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(fresh(&log)?))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| unknown("native subprocess unavailable"))?;
+    let until = Instant::now() + Duration::from_secs(120);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(unknown("native result unavailable; no replay"));
+            }
+        }
+    };
+    need(status.success(), "native analytic batch refused")?;
+    let report = strict_json_bounded_depth(&read_bounded(&log, 65536)?, 65536, 16)
+        .map_err(|_| unknown("native apply receipt invalid"))?;
+    let revision = commands.len() as u64;
+    need(
+        report["ok"] == true
+            && report["base_revision"] == 0
+            && report["revision"] == revision
+            && report["body_count"] == bodies.len() as u64,
+        "native apply receipt does not match expected effects",
+    )?;
+    let bytes = read_bounded(&checkpoint, CP_MAX)?;
+    let cp = strict_json_bounded_depth(&bytes, CP_MAX, 32)
+        .map_err(|_| unknown("cold native readback failed"))?;
+    need(
+        cp["revision"] == revision && cp["cursor"] == revision,
+        "cold native history marker mismatch",
+    )?;
+    let actual = verify_analytic_checkpoint(&bytes, bodies)?;
+    Ok(
+        json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":hash(&bytes),
+ "native_revision":revision,"actual_solids":actual,"actual_geometry_generated":true,"project_write_authorized":false,
+ "verification_scope":"isolated_native_body_archives","model_calls":0}),
+    )
+}
+
+#[cfg(test)]
+#[path = "analytic_native_runner_tests.rs"]
+mod tests;

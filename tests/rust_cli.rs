@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 21);
+    assert_eq!(tools.len(), 22);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -103,6 +103,10 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     );
     assert_eq!(tools[19]["name"], "tomoai_prepare_component_layout");
     assert_eq!(tools[20]["name"], "tomoai_get_skill");
+    assert_eq!(
+        tools[21]["name"],
+        "tomoai_prepare_analytic_component_layout"
+    );
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1102,6 +1106,21 @@ fn reference_skill_selected_and_loaded_by_real_cli_and_mcp_without_authority() {
     let loaded = read(2);
     assert_eq!(loaded["descriptor"], a["skill"]);
     assert_eq!(loaded["stages"].as_array().unwrap().len(), 6);
+    assert_eq!(loaded["descriptor"]["version"], "5");
+    assert!(loaded["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["name"] == "construction-knowledge-schema.md"));
+    assert_eq!(
+        loaded["stages"][3]["detail_skill"],
+        "architectural-detail-modeling"
+    );
+    assert!(loaded["stages"][3]["detail_validation_required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k == "actual_support_and_contact"));
     assert_eq!(loaded["execution_authorized"], false);
     assert_eq!(loaded["actual_model_calls"], 0);
     for i in [3, 4] {

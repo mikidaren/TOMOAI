@@ -506,3 +506,65 @@ fn published_agent_wall_cli_seals_same_bake_and_confirms_one_edit() {
     assert_eq!(fs::read(&predecessor).unwrap(), before_bytes);
     assert_eq!(fs::read(&cp_path).unwrap(), cp_bytes);
 }
+
+#[test]
+#[ignore = "requires pinned native #895"]
+fn host_preview_confirm_one_pointer_without_rebuilding_or_replaying() {
+    use tomoai_core::wall_ui_session::WallUiSession;
+    let t = Temp::new();
+    let (c, r, src, n) = setup(&t);
+    let seed = t.file("ui-seed.json");
+    let a = seal(&c, &r, &src, DOCUMENT, INCARNATION, &n, &seed).unwrap();
+    let host =
+        WallUiSession::new(&t.file("ui-head"), &seed, a.clone(), n.clone(), [1; 16]).unwrap();
+    let other = WallUiSession::new(&t.file("ui-other"), &seed, a.clone(), n, [2; 16]).unwrap();
+    let base = host.active_archive().unwrap();
+    assert!(host.preview(&a, action(241)).is_err());
+    let p = host.preview(&a, action(240)).unwrap();
+    assert_eq!(host.active_archive().unwrap(), base);
+    assert!(host.preview(&a, action(220)).is_err());
+    assert!(other.commit(&p.ticket, &a, true).is_err());
+    assert!(host.commit(&p.ticket, &a, false).is_err());
+    let candidate = host.preview_archive(&p.ticket, &a).unwrap();
+    let results = std::thread::scope(|s| {
+        let x = s.spawn(|| host.commit(&p.ticket, &a, true));
+        let y = s.spawn(|| host.commit(&p.ticket, &a, true));
+        [x.join().unwrap(), y.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let b = host.active().unwrap();
+    assert_eq!(b, p.successor);
+    assert_eq!(host.active_archive().unwrap(), candidate);
+    assert_eq!(b.document_id, a.document_id);
+    assert_eq!(b.incarnation, a.incarnation);
+    assert_eq!(b.model_calls, 0);
+    assert!(host.preview(&a, action(220)).is_err());
+    let xb: Value = serde_json::from_slice(&base).unwrap();
+    let yb: Value = serde_json::from_slice(&candidate).unwrap();
+    let x = cp(&xb);
+    let y = cp(&yb);
+    assert_eq!(
+        body_raw(&x, "wall-east-level-00"),
+        body_raw(&y, "wall-east-level-00")
+    );
+    let u = host.preview(&b, WallAction::Undo).unwrap();
+    let u = host.commit(&u.ticket, &b, true).unwrap();
+    let ub: Value = serde_json::from_slice(&host.active_archive().unwrap()).unwrap();
+    let rd = host.preview(&u, WallAction::Redo).unwrap();
+    let r = host.commit(&rd.ticket, &u, true).unwrap();
+    let rb: Value = serde_json::from_slice(&host.active_archive().unwrap()).unwrap();
+    for k in [
+        "wall-north-level-00",
+        "wall-north-level-01",
+        "wall-east-level-00",
+    ] {
+        assert_eq!(body_raw(&cp(&ub), k), body_raw(&x, k));
+        assert_eq!(body_raw(&cp(&rb), k), body_raw(&y, k));
+    }
+    let canceled = host.preview(&r, action(220)).unwrap();
+    host.cancel(&canceled.ticket, &r).unwrap();
+    assert!(host.commit(&canceled.ticket, &r, true).is_err());
+    assert_eq!(host.active().unwrap(), r);
+    assert_eq!(other.active_archive().unwrap(), base);
+    assert_eq!(fs::read(seed).unwrap(), base);
+}

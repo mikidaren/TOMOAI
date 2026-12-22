@@ -1,0 +1,628 @@
+//! These independently specified geometry cases test exact planning, not a real native run.
+use serde_json::{json, Value};
+use tomoai_core::{
+    component_layout_analytic::{analytic_layout_schema, prepare_analytic_component_layout},
+    types::{ErrorCode, Fault},
+};
+
+fn rect(o: [i64; 3], s: [i64; 3]) -> Value {
+    json!({"kind":"rect_prism","origin_mm":o,"size_mm":s})
+}
+fn disk(c: [i64; 2], z: i64, h: i64, r: i64) -> Value {
+    json!({"kind":"disk_prism","center_mm":c,"base_mm":z,"height_mm":h,"radius_mm":r})
+}
+fn ring(c: [i64; 2], z: i64, h: i64, inner: i64, outer: i64) -> Value {
+    json!({"kind":"ring_prism","center_mm":c,"base_mm":z,"height_mm":h,"inner_radius_mm":inner,"outer_radius_mm":outer})
+}
+fn part(key: &str, shape: Value) -> Value {
+    json!({"key":key,"role":"wall","material":"brick","basis":"explicit_concept_assumption","photo_region_note":"Unit-test geometry, not observed.","shape":shape,"repeats":[]})
+}
+fn req(parts: Vec<Value>, voids: Vec<Value>) -> Value {
+    json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"two-forms","evidence":{"kind":"explicit_concept"},"materials":[{"key":"brick","rgb":[1,2,3]}],
+        "prototypes":[{"key":"module","local_min_mm":[-1000,-1000,-1000],"extent_mm":[4000,4000,5000],"parts":parts,"protected_voids":voids}],
+        "instances":[{"key":"one","prototype":"module","group":"floor","origin_mm":[-1000,2000,1000]}]})
+}
+fn plan(v: &Value) -> Result<Value, Fault> {
+    prepare_analytic_component_layout(v.to_string().as_bytes())
+}
+fn no_way(v: &Value, substring: &str) {
+    let e = plan(v).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidIntent);
+    assert!(e.message.contains(substring), "{}", e.message);
+}
+fn touches(a: Value, b: Value) {
+    assert!(plan(&req(
+        vec![part("a", a.clone()), part("b", b.clone())],
+        vec![]
+    ))
+    .is_ok());
+    for (solid, void) in [(a.clone(), b.clone()), (b, a)] {
+        assert!(plan(&req(vec![part("a", solid)], vec![void])).is_ok());
+    }
+}
+fn penetrates(a: Value, b: Value) {
+    for (a, b) in [(a.clone(), b.clone()), (b, a)] {
+        no_way(
+            &req(vec![part("a", a.clone()), part("b", b.clone())], vec![]),
+            "positive volume overlap",
+        );
+        no_way(
+            &req(vec![part("a", a)], vec![b]),
+            "protected void intrusion",
+        );
+    }
+}
+
+#[test]
+fn circle_pairs_use_strict_squared_external_and_internal_distances() {
+    // 300-400-500 diagonal or 299-400 just inside, neither is an AABB test.
+    touches(disk([0, 0], 0, 500, 250), disk([300, 400], 0, 500, 250));
+    penetrates(disk([0, 0], 0, 500, 250), disk([299, 400], 0, 500, 250));
+    // At inner radius 750, a 250 disk centered at distance 500 just fits.
+    touches(
+        ring([0, 0], 0, 500, 750, 1000),
+        disk([300, 400], 0, 500, 250),
+    );
+    penetrates(
+        ring([0, 0], 0, 500, 750, 1000),
+        disk([301, 400], 0, 500, 250),
+    );
+    // The bands share a boundary circle but no interior; then overlap by 1 mm.
+    touches(
+        ring([0, 0], 0, 500, 250, 500),
+        ring([0, 0], 0, 500, 500, 750),
+    );
+    penetrates(
+        ring([0, 0], 0, 500, 250, 500),
+        ring([0, 0], 0, 500, 499, 750),
+    );
+    // The smaller ring hides completely inside the other ring's hole.
+    touches(
+        ring([0, 0], 0, 500, 750, 1000),
+        ring([300, 400], 0, 500, 100, 250),
+    );
+    penetrates(
+        ring([0, 0], 0, 500, 750, 1000),
+        ring([301, 400], 0, 500, 100, 250),
+    );
+}
+
+#[test]
+fn rectangle_uses_closest_and_farthest_distance_z_must_overlap() {
+    touches(
+        disk([0, 0], 0, 500, 500),
+        rect([300, 400, 0], [150, 150, 500]),
+    );
+    penetrates(
+        disk([0, 0], 0, 500, 500),
+        rect([299, 400, 0], [150, 150, 500]),
+    );
+    // All rectangle corners are within/across the inner circle, a different extremum.
+    touches(
+        ring([0, 0], 0, 500, 500, 800),
+        rect([0, 0, 0], [300, 400, 500]),
+    );
+    penetrates(
+        ring([0, 0], 0, 500, 500, 800),
+        rect([0, 0, 0], [301, 400, 500]),
+    );
+    touches(
+        ring([0, 0], 0, 500, 250, 800),
+        rect([300, 300, 500], [150, 150, 500]),
+    );
+    penetrates(
+        ring([0, 0], 0, 500, 250, 800),
+        rect([300, 300, 499], [150, 150, 500]),
+    );
+    touches(
+        rect([0, 0, 0], [500, 1000, 500]),
+        rect([500, 0, 0], [500, 500, 500]),
+    );
+    penetrates(
+        rect([0, 0, 0], [500, 1000, 500]),
+        rect([499, 0, 0], [500, 500, 500]),
+    );
+}
+
+#[test]
+fn staged_analytic_native_inputs_world_shapes_and_groups_are_deterministic() {
+    let mut request = req(
+        vec![
+            part("ann", ring([0, 0], 0, 500, 500, 750)),
+            part("disk", disk([0, 0], 0, 500, 250)),
+        ],
+        vec![ring([0, 0], 0, 500, 250, 500)],
+    );
+    let mut second = request["prototypes"][0].clone();
+    second["key"] = json!("z-peer");
+    second["local_min_mm"] = json!([-250, -250, 0]);
+    second["extent_mm"] = json!([500, 500, 500]);
+    second["parts"] = json!([part("pad", rect([-250, -250, 0], [500, 500, 500]))]);
+    second["protected_voids"] = json!([]);
+    request["prototypes"].as_array_mut().unwrap().push(second);
+    request["instances"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"key":"two","prototype":"z-peer","group":"floor","origin_mm":[3000,0,0]}));
+    let result = plan(&request).unwrap();
+    assert_eq!(
+        result["native_bodies"][0]["shape"],
+        ring([1000, 1000], 1000, 500, 500, 750)
+    );
+    assert_eq!(
+        result["native_bodies"][1]["shape"],
+        disk([1000, 1000], 1000, 500, 250)
+    );
+    assert_eq!(
+        result["native_bodies"][2]["shape"],
+        rect([4000, 0, 0], [500, 500, 500])
+    );
+    assert_eq!(
+        result["world_components"][0]["shape"],
+        ring([-1000, 2000], 1000, 500, 500, 750)
+    );
+    assert_eq!(
+        result["world_components"][0]["bounds_mm"],
+        json!({"min_mm":[-1750,1250,1000],"max_mm":[-250,2750,1500]})
+    );
+    assert_eq!(
+        result["world_protected_voids"][0]["shape"],
+        ring([-1000, 2000], 1000, 500, 250, 500)
+    );
+    assert_eq!(
+        result["world_components"][2]["shape"],
+        rect([2750, -250, 0], [500, 500, 500])
+    );
+    let doc = &result["document_manifest_template"];
+    assert_eq!(
+        doc["prototypes"][0]["instances"][0]["translation_mm"],
+        json!([-2000, 1000, 0])
+    );
+    assert_eq!(
+        doc["prototypes"][1]["instances"][0]["translation_mm"],
+        json!([-1250, -250, 0])
+    );
+    assert_eq!(doc["groups"][0]["members"], json!(["one", "two"]));
+    assert!(doc["checkpoint_sha256"].is_null());
+    for flag in [
+        "survey_verified",
+        "actual_geometry_generated",
+        "execution_authorized",
+        "native_document_written",
+    ] {
+        assert_eq!(result[flag], false);
+    }
+    request["prototypes"][0]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    request["prototypes"].as_array_mut().unwrap().reverse();
+    request["instances"].as_array_mut().unwrap().reverse();
+    assert_eq!(plan(&request).unwrap().to_string(), result.to_string());
+}
+
+#[test]
+fn repeated_radius_bounds_and_world_instance_faults_are_actionable() {
+    let mut r = req(vec![part("round", disk([0, 0], 0, 500, 250))], vec![]);
+    r["prototypes"][0]["parts"][0]["repeats"] = json!([{"axis":0,"count":2,"pitch_mm":2750}]);
+    assert!(plan(&r).is_ok()); // second circle touches x=3000 at its circumference.
+    r["prototypes"][0]["parts"][0]["repeats"][0]["pitch_mm"] = json!(2751);
+    no_way(&r, "part 'round' repeat 1: axis x actual [2501, 3001]");
+    r["prototypes"][0]["parts"][0]["repeats"] = json!([]);
+    r["instances"][0]["origin_mm"][0] = json!(999999800);
+    no_way(&r,"instance 'one' prototype 'module' part 'round' repeat 0: axis x actual [999999550, 1000000050]");
+}
+
+#[test]
+fn invalid_or_unknown_shape_is_not_flattened_or_inferred() {
+    let r = req(vec![part("ring", ring([0, 0], 0, 500, 250, 500))], vec![]);
+    let proto = &analytic_layout_schema()["properties"]["prototypes"]["items"];
+    assert!(proto["properties"]["local_min_mm"].is_object());
+    assert!(!proto["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("local_min_mm")));
+    let mut a = r.clone();
+    a["prototypes"][0]["local_min_mm"] = Value::Null;
+    no_way(&a, "invalid analytic component layout fields");
+    for shape in [
+        ring([0, 0], 0, 500, 0, 500),
+        ring([0, 0], 0, 500, 500, 500),
+        disk([0, 0], 0, 0, 500),
+        disk([i64::MIN, 0], 0, 500, 500),
+        json!({"kind":"generic_torus"}),
+        json!({"kind":"disk_prism","center_mm":[0,0],"base_mm":0,"height_mm":500}),
+        json!({"kind":"disk_prism","center_mm":[0.5,0],"base_mm":0,"height_mm":500,"radius_mm":500}),
+    ] {
+        let mut a = r.clone();
+        a["prototypes"][0]["parts"][0]["shape"] = shape;
+        assert!(plan(&a).is_err());
+    }
+    let mut a = r.clone();
+    a["schema"] = json!("tomoai.component-layout/1");
+    no_way(&a, "unsupported analytic layout schema");
+    let mut a = r.clone();
+    a["prototypes"][0]["parts"][0]["basis"] = json!("reference_image_estimate");
+    no_way(&a, "invalid material, basis");
+    let mut raw = r.to_string();
+    raw.insert_str(1, "\"units\":\"mm\",");
+    assert!(prepare_analytic_component_layout(raw.as_bytes()).is_err());
+}
+
+// The following transport/host integration uses a fixture-authored provider decision.
+// It does not measure live provider inference or autonomous building reconstruction.
+mod transport {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+        path::PathBuf,
+        process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+    use tomoai_core::{
+        agent_loop::{run_loop, End, Journal, LoopHost, PrepareTool},
+        types::Result,
+    };
+
+    const TOOL: &str = "tomoai_prepare_analytic_component_layout";
+    const PROMPT: &str = "给个圆环墙和柱子的试验组合，中间保持透空。";
+    const A: &str = "p6-radial-annulus-000-000-000";
+    const D: &str = "p6-radial-post-000-000-000";
+    const R: &str = "p6-spacer-pier-000-000-000";
+
+    fn mixed(offset: i64) -> Value {
+        json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"mixed-aperture","evidence":{"kind":"explicit_concept"},"materials":[{"key":"brick","rgb":[1,2,3]}],
+        "prototypes":[
+            {"key":"radial","local_min_mm":[-2250,-2250,-125],"extent_mm":[4500,4500,3750],"parts":[part("annulus",ring([0,0],250,3000,1500,2000)),part("post",disk([0,0],0,2000,500))],"protected_voids":[ring([0,0],500,1250,750,1250)]},
+            {"key":"spacer","local_min_mm":[-250,-500,0],"extent_mm":[1250,1000,1625],"parts":[part("pier",rect([-250,-500,0],[1000,1000,1500]))],"protected_voids":[]}
+        ],
+        "instances":[
+            {"key":"ring-unit","prototype":"radial","group":"annulus-group","origin_mm":[10000,-7500,500]},
+            {"key":"pier-unit","prototype":"spacer","group":"spacer-group","origin_mm":[12750+offset,-7500,500]}
+        ]})
+    }
+
+    struct Harness {
+        child: Child,
+        stdin: ChildStdin,
+        stdout: BufReader<ChildStdout>,
+        offset: i64,
+        turns: usize,
+        last_receipt: Option<u32>,
+    }
+    impl Harness {
+        fn new(offset: i64) -> Self {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+                .arg("mcp")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdin = child.stdin.take().unwrap();
+            let stdout = BufReader::new(child.stdout.take().unwrap());
+            Self {
+                child,
+                stdin,
+                stdout,
+                offset,
+                turns: 0,
+                last_receipt: None,
+            }
+        }
+        fn frame(&mut self, raw: Value) -> Option<Value> {
+            let buf = self
+                .mcp(raw.to_string().as_bytes(), Instant::now())
+                .unwrap()?;
+            Some(serde_json::from_slice(&buf).unwrap())
+        }
+        fn direct(&mut self, id: u32, args: Value) -> Value {
+            self.frame(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":TOOL,"arguments":args}})).unwrap()
+        }
+    }
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    impl LoopHost for Harness {
+        fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
+            self.stdin.write_all(frame).unwrap();
+            self.stdin.write_all(b"\n").unwrap();
+            self.stdin.flush().unwrap();
+            let req: Value = serde_json::from_slice(frame).unwrap();
+            if req.get("id").is_none() {
+                return Ok(None);
+            }
+            let mut line = String::new();
+            assert!(self.stdout.read_line(&mut line).unwrap() > 0);
+            Ok(Some(line.into_bytes()))
+        }
+        fn allow_provider_payload(&mut self, _: &[u8]) -> bool {
+            true
+        }
+        fn infer(&mut self, raw: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
+            let turn: Value = serde_json::from_slice(raw).unwrap();
+            assert_eq!(turn["original"], PROMPT);
+            assert!(turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["tool"] == "analytic_component_layout"));
+            self.turns += 1;
+            let answer = match self.turns {
+                1 => {
+                    json!({"type":"call","tool":"analytic_component_layout","arguments":mixed(self.offset)})
+                }
+                2 => {
+                    let last = turn["observations"].as_array().unwrap().last().unwrap();
+                    self.last_receipt = Some(last["receipt_id"].as_u64().unwrap() as u32);
+                    if self.offset == 0 {
+                        assert_eq!(
+                            last["observation"]["state"],
+                            "analytic_layout_draft_prepared"
+                        );
+                    } else {
+                        assert_eq!(
+                            last["observation"]["state"],
+                            "layout_valid_but_native_unsupported"
+                        );
+                        assert_eq!(last["observation"]["native_grid_mm"], 125);
+                        assert_eq!(last["observation"]["no_rounding"], true);
+                    }
+                    // Even the genuine MCP receipt id cannot finish a non-executable plan.
+                    json!({"type":"finish","receipt_id":last["receipt_id"]})
+                }
+                _ => panic!("fixture must not be retried"),
+            };
+            Ok(serde_json::to_vec(&answer).unwrap())
+        }
+    }
+
+    #[test]
+    fn actual_analytic_mcp_catalog_and_dispatch_mixed_case() {
+        let mut h = Harness::new(0);
+        assert_eq!(h.frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"analytic-aperture","version":"1"}}})).unwrap()["result"]["protocolVersion"],"2025-11-25");
+        assert!(h
+            .frame(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .is_none());
+        let catalog = h
+            .frame(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
+            .unwrap();
+        assert!(catalog["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == TOOL));
+        let regular = h.direct(3, mixed(0));
+        let off_grid = h.direct(4, mixed(1));
+        let mut intrusion = mixed(0);
+        intrusion["prototypes"][0]["protected_voids"][0]["inner_radius_mm"] = json!(499);
+        let refused = h.direct(5, intrusion);
+        assert_eq!(regular["result"]["isError"], false);
+        assert_eq!(off_grid["result"]["isError"], false);
+        let (a, b) = (
+            &regular["result"]["structuredContent"],
+            &off_grid["result"]["structuredContent"],
+        );
+        assert_eq!(a["native_bodies"], b["native_bodies"]);
+        assert_eq!(
+            b["document_manifest_template"]["prototypes"][1]["instances"][0]["translation_mm"],
+            json!([8001, -8000, 500])
+        );
+        assert_eq!(
+            a["world_protected_voids"][0]["shape"],
+            ring([10000, -7500], 1000, 1250, 750, 1250)
+        );
+        assert_eq!(a["execution_authorized"], false);
+        assert_eq!(refused["result"]["isError"], true);
+        assert!(refused["result"]["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("protected void intrusion"));
+    }
+
+    #[test]
+    fn off_grid_mcp_observation_cannot_finish_or_create_output() {
+        let mut h = Harness::new(1);
+        let mut journal = Journal::default();
+        let fault = run_loop(
+            &mut h,
+            PROMPT,
+            &[PrepareTool::AnalyticComponentLayout],
+            &mut journal,
+        )
+        .err()
+        .expect("the observed MCP receipt must not confer finish authority");
+        assert_eq!(fault.code, ErrorCode::InvalidIntent);
+        assert!(fault.message.contains("no accepted prepared-draft receipt"));
+        assert_eq!(h.turns, 2);
+        let id = h.last_receipt.unwrap();
+        let layout = journal
+            .local_result(id)
+            .expect("exact planning receipt is retained");
+        assert_eq!(
+            layout["document_manifest_template"]["prototypes"][1]["instances"][0]["translation_mm"],
+            json!([8001, -8000, 500])
+        );
+        let grid_fault =
+            tomoai_core::analytic_native_runner::preflight_analytic_plan(layout).unwrap_err();
+        assert_eq!(grid_fault.code, ErrorCode::Unsupported);
+        assert!(grid_fault.message.contains("125 mm grid"));
+
+        let absent = std::env::temp_dir().join(format!(
+            "tomoai-p4-refused-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(!absent.exists());
+        let native_unreachable = absent.join("native-must-not-be-invoked");
+        let execution = journal
+            .execute_prepared_isolated(id, &native_unreachable, &"0".repeat(64), &absent)
+            .unwrap_err();
+        assert_eq!(execution.code, ErrorCode::WriteNotAuthorized);
+        assert!(!absent.exists());
+    }
+
+    fn prepare() -> (Journal, u32) {
+        let mut h = Harness::new(0);
+        let mut journal = Journal::default();
+        let End::PreparedDraft { receipt_id } = run_loop(
+            &mut h,
+            PROMPT,
+            &[PrepareTool::AnalyticComponentLayout],
+            &mut journal,
+        )
+        .unwrap() else {
+            panic!("fixture did not complete planning")
+        };
+        assert_eq!(h.turns, 2);
+        assert_eq!(journal.provider_attempts, 2); // Simulated calls only.
+        assert_eq!(journal.mcp_tool_attempts, 3);
+        assert_eq!(
+            journal.local_result(receipt_id).unwrap()["actual_geometry_generated"],
+            false
+        );
+        (journal, receipt_id)
+    }
+
+    fn read(path: &std::path::Path) -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+    fn hash(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires pinned external TOMO3D; the provider is simulated, not live"]
+    fn fixture_decision_real_mcp_and_native_mixed_aperture_document() {
+        let native = PathBuf::from(
+            std::env::var_os("TOMOAI_ANALYTIC_NATIVE").expect("absolute pinned TOMO3D path"),
+        );
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").expect("explicit TOMO3D SHA256");
+        assert_eq!(hash(&fs::read(&native).unwrap()), pin);
+        let output = std::env::temp_dir().join(format!(
+            "tomoai-p4-mixed-aperture-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (mut j, id) = prepare();
+        let result = j
+            .execute_prepared_isolated(id, &native, &pin, &output)
+            .unwrap();
+        assert_eq!(result["state"], "isolated_native_document_verified");
+        assert_eq!(result["binding"]["receipt_id"], id);
+        assert_eq!(result["actual_geometry_generated"], true);
+        assert_eq!(result["actual_occurrence_bounds_checked"], 3);
+        assert_eq!(result["protected_voids_checked"], 1);
+        assert_eq!(result["project_write_authorized"], false);
+        assert_eq!(result["live_desktop_verified"], false);
+        assert_eq!(result["independent_step_readback_measured"], false);
+
+        let stage = output.join("geometry/master.checkpoint.json");
+        let graph = output.join("document/master.checkpoint.json");
+        assert_eq!(
+            hash(&fs::read(&stage).unwrap()),
+            result["geometry"]["checkpoint_sha256"]
+        );
+        assert_eq!(
+            hash(&fs::read(&graph).unwrap()),
+            result["native_document"]["native_checkpoint_sha256"]
+        );
+        let source = read(&stage);
+        let actual = read(&graph);
+        assert_eq!(source["current"].as_array().unwrap().len(), 3);
+        assert!(actual["current"].as_array().unwrap().is_empty());
+        let raw: std::collections::BTreeMap<String, String> = source["current"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                let s = source["snapshots"][i.as_u64().unwrap() as usize]["archive"]
+                    .as_str()
+                    .unwrap();
+                let v: Value = serde_json::from_str(s).unwrap();
+                (v["id"].as_str().unwrap().to_owned(), s.to_owned())
+            })
+            .collect();
+        let doc = &actual["edits"].as_array().unwrap().last().unwrap()["document"];
+        for (key, n) in [
+            ("definitions", 2),
+            ("instances", 2),
+            ("groups", 2),
+            ("objects", 3),
+            ("materials", 1),
+        ] {
+            assert_eq!(doc[key].as_array().unwrap().len(), n);
+        }
+        let world = result["analytic_occurrence_proof"]["actual_world_components"]
+            .as_array()
+            .unwrap();
+        let w = |id: &str| world.iter().find(|x| x["definition_body"] == id).unwrap();
+        assert_eq!(w(A)["translation_mm"], json!([7750, -9750, 375]));
+        assert_eq!(w(R)["translation_mm"], json!([8000, -8000, 500]));
+        assert_eq!(w(A)["shape"], ring([10000, -7500], 750, 3000, 1500, 2000));
+        assert_eq!(w(D)["shape"], disk([10000, -7500], 500, 2000, 500));
+        assert_eq!(w(R)["shape"], rect([12500, -8000, 500], [1000, 1000, 1500]));
+        for x in doc["objects"].as_array().unwrap() {
+            let id = x["name"].as_str().unwrap();
+            assert_eq!(x["geometry"]["entity"]["archive"], raw[id]);
+            assert_eq!(x["material_source"], "object");
+        }
+        let annulus: Value = serde_json::from_str(&raw[A]).unwrap();
+        let faces = annulus["faces"].as_array().unwrap();
+        assert_eq!(
+            faces
+                .iter()
+                .filter(|f| f["surface"]["kind"] == "plane"
+                    && f["inner_loops"].as_array().unwrap().len() == 1)
+                .count(),
+            2
+        );
+        assert_eq!(
+            faces
+                .iter()
+                .filter(|f| f["surface"]["kind"] == "extruded_surface")
+                .count(),
+            4
+        );
+        let post: Value = serde_json::from_str(&raw[D]).unwrap();
+        assert_eq!(
+            post["faces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f["surface"]["kind"] == "cylinder")
+                .count(),
+            1
+        );
+        let pier: Value = serde_json::from_str(&raw[R]).unwrap();
+        assert!(pier["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["surface"]["kind"] == "plane"));
+        assert_eq!(
+            result["analytic_occurrence_proof"]["native_occurrence_takeoff_supported"],
+            false
+        );
+
+        let replay = output.with_extension("replay");
+        assert!(j
+            .execute_prepared_isolated(id, &native, &pin, &replay)
+            .is_err());
+        assert!(!replay.exists());
+        println!("Native stage and graph witnesses: {}", output.display());
+    }
+}

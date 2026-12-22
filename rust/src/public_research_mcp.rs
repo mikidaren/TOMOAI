@@ -27,6 +27,8 @@ fn denied(s: &str) -> Fault {
 #[derive(Clone, Copy)]
 pub enum Phase {
     Search,
+    Identity,
+    OfficialIdentity,
     Links,
     Acquire,
     CommonsImages,
@@ -41,12 +43,13 @@ pub trait ResearchAuthority {
 enum Action {
     Search,
     SourceLinks { page_id: u64 },
+    VerifyRegistry { page_id: u64 },
     Acquire { lead_id: u16 },
     CommonsImages,
     AcquireCommonsImage { page_id: u64 },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
 pub struct Session {
     base: Vec<u8>,
@@ -60,6 +63,9 @@ pub struct Session {
     links_attempted: bool,
     acquire_attempted: bool,
     search_report: Option<Value>,
+    identity_report: Option<crate::reference_identity::IdentityReport>,
+    registry_attempted: bool,
+    subject_scope: Option<crate::reference_subject_scope::SubjectScope>,
     links: BTreeMap<u16, Value>,
     commons_attempted: bool,
     commons_acquire_attempted: bool,
@@ -118,6 +124,9 @@ impl Session {
             links_attempted: false,
             acquire_attempted: false,
             search_report: None,
+            identity_report: None,
+            registry_attempted: false,
+            subject_scope: None,
             links: BTreeMap::new(),
             commons_attempted: false,
             commons_acquire_attempted: false,
@@ -188,7 +197,7 @@ impl Session {
             .ok_or_else(|| bad("named public research action required"))?;
         let fields = match v["operation"].as_str() {
             Some("search") => &["operation"][..],
-            Some("source_links") => &["operation", "page_id"][..],
+            Some("source_links") | Some("verify_registry") => &["operation", "page_id"][..],
             Some("acquire") => &["operation", "lead_id"][..],
             Some("commons_images") => &["operation"][..],
             Some("acquire_commons_image") => &["operation", "page_id"][..],
@@ -213,12 +222,183 @@ impl Session {
                     && r["verified_http_successes"] == 1
                 {
                     self.search_report = Some(r.clone());
+                    // Hydrate actual candidate IDs, not an unverified title guess. The original
+                    // authority must approve this separate bounded public disclosure.
+                    let pages = r["candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|x| {
+                            serde_json::from_value::<crate::reference_identity::PageCandidate>(
+                                json!({"language":x["language"],"page_id":x["page_id"]}),
+                            )
+                            .ok()
+                        })
+                        .collect::<Vec<_>>();
+                    if !pages.is_empty()
+                        && deadline.saturating_duration_since(Instant::now())
+                            > Duration::from_secs(46)
+                    {
+                        let manifest = json!({"schema":"tomoai.identity-disclosure/1","original_goal_sha256":self.original_sha,"candidate_pages":pages,"max_transport_calls":crate::reference_identity::MAX_IDENTITY_CALLS,"max_response_bytes":crate::reference_identity::MAX_IDENTITY_RESPONSE_BYTES,"shared_timeout_seconds":45});
+                        let prepared = json!({"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest)),"disclosure_manifest":manifest});
+                        if self.authority.permit(Phase::Identity, &prepared) {
+                            if let Ok(mut carrier) =
+                                crate::reference_identity_transport::PinnedIdentityTransport::new(
+                                    &self.curl,
+                                    &self.curl_sha,
+                                )
+                            {
+                                self.identity_report = crate::reference_identity::resolve_identity(
+                                    &pages,
+                                    &mut carrier,
+                                )
+                                .ok();
+                            }
+                        }
+                    }
                 }
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"search","receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"search","receipt":r,"identity_report":self.identity_report,"execution_authorized":false,"metadata_untrusted":true}),
+                )
+            }
+            Action::VerifyRegistry { page_id } => {
+                use crate::reference_identity::{IdentityKind, RegistryKind};
+                use crate::source_receipt::{
+                    AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
+                };
+                if self.registry_attempted {
+                    return Err(bad("official registry lookup already consumed"));
+                }
+                let report = self
+                    .identity_report
+                    .as_ref()
+                    .ok_or_else(|| bad("actual identity candidate report required"))?;
+                let candidate = report
+                    .candidates
+                    .iter()
+                    .find(|x| x.page.page_id == page_id && x.kind == IdentityKind::Building)
+                    .cloned()
+                    .ok_or_else(|| bad("actual compatible building candidate required"))?;
+                let report_sha = crate::agent_loop::hash(
+                    &serde_json::to_vec(report).map_err(|_| bad("identity report encoding"))?,
+                );
+                if candidate
+                    .registry_conflicts
+                    .contains(&RegistryKind::UnescoWorldHeritage)
+                {
+                    return Err(bad("conflicting registry claims"));
+                }
+                let claims = candidate
+                    .registry_claims
+                    .iter()
+                    .filter(|x| x.registry == RegistryKind::UnescoWorldHeritage)
+                    .collect::<Vec<_>>();
+                if claims.len() != 1 {
+                    return Err(bad(
+                        "one unconflicted supported official registry index required",
+                    ));
+                }
+                let id = &claims[0].identifier;
+                let property = id
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .ok_or_else(|| bad("invalid registry index"))?;
+                let component = (id.as_str() != property).then_some(id.as_str());
+                let url = crate::reference_subject_scope::unesco_record_url(property)?;
+                let manifest = json!({"schema":"tomoai.official-identity-disclosure/1","candidate_report_sha256":report_sha,"original_goal_sha256":self.original_sha,"page_id":page_id,"endpoint":url,"max_response_bytes":256*1024,"timeout_seconds":15});
+                let prep = json!({"disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest)),"disclosure_manifest":manifest});
+                let _approved = self.grant(Phase::OfficialIdentity, &prep)?;
+                ensure_time(deadline, 15)?;
+                self.registry_attempted = true;
+                let mut carrier =
+                    crate::reference_identity_transport::PinnedIdentityTransport::new(
+                        &self.curl,
+                        &self.curl_sha,
+                    )
+                    .map_err(|_| bad("official registry carrier unavailable"))?;
+                let response = carrier.unesco_record(property, deadline).map_err(|_| {
+                    Fault::new(
+                        ErrorCode::Unknown,
+                        "official registry request failed or unknown; no replay",
+                    )
+                })?;
+                if response.http_status != 200 {
+                    return Ok(
+                        json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":"registry_http_rejected","http_status":response.http_status,"execution_authorized":false}),
+                    );
+                }
+                let raw = response.body;
+                let receipt = SourceReceipt {
+                    schema: "tomoai.source-receipt/1".into(),
+                    source_id: "official-unesco-registry".into(),
+                    publisher: "UNESCO".into(),
+                    title: "Official registry response".into(),
+                    source: SourceLocation::PublicHttps { url },
+                    acquisition: AcquisitionReceipt::Bytes {
+                        acquired_utc: crate::public_source_acquisition::utc_date(
+                            std::time::SystemTime::now(),
+                        )?,
+                        media_type: "application/json".into(),
+                        bytes: raw.len() as u64,
+                        sha256: crate::agent_loop::hash(&raw),
+                        retention: Retention::AvailableForLocalRecheck,
+                    },
+                    rights: RightsStatement::Unknown,
+                    claims: vec![],
+                };
+                use std::io::Write;
+                let path = self.root.join("official-registry.json");
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .and_then(|mut f| {
+                        f.write_all(&raw)?;
+                        f.sync_all()
+                    })
+                    .map_err(|_| bad("fresh local registry artifact required"))?;
+                let receipt_path = self.root.join("official-registry-receipt.json");
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(receipt_path)
+                    .and_then(|mut f| {
+                        f.write_all(&as_bytes(
+                            &serde_json::to_value(&receipt).expect("receipt serializes"),
+                        ))
+                    })
+                    .map_err(|_| bad("fresh registry receipt required"))?;
+                self.subject_scope = crate::reference_subject_scope::bind_identity_candidate(
+                    &candidate,
+                    &report_sha,
+                    &self.original_sha,
+                    property,
+                    component,
+                    &receipt,
+                    &raw,
+                )
+                .ok();
+                let scope = self
+                    .subject_scope
+                    .as_ref()
+                    .map(|s| json!({"scope":s,"scope_sha256":s.fingerprint()}));
+                Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"verify_registry","state":if scope.is_some(){"official_subject_scope_bound"}else{"official_subject_scope_unresolved"},"http_status":200,"response_sha256":crate::agent_loop::hash(&raw),"subject_scope":scope,"execution_authorized":false,"measurement_verified":false}),
                 )
             }
             Action::SourceLinks { page_id } => {
+                if self.identity_report.as_ref().is_some_and(|report| {
+                    report.candidates.iter().any(|c| {
+                        c.page.page_id == page_id
+                            && matches!(
+                                c.kind,
+                                crate::reference_identity::IdentityKind::Place
+                                    | crate::reference_identity::IdentityKind::Disambiguation
+                            )
+                    })
+                }) {
+                    return Err(bad("known place or disambiguation is not the named building; choose a compatible actual candidate"));
+                }
                 if self.links_attempted {
                     return Err(bad("source link traversal already consumed"));
                 }
