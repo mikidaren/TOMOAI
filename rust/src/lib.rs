@@ -38,6 +38,7 @@ pub mod move_planner;
 pub mod move_semantics;
 pub mod opening_contract;
 pub mod opening_evidence;
+pub mod opening_native_review;
 pub mod opening_planner;
 pub mod optimization;
 pub mod optimization_evidence;
