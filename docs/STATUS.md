@@ -236,3 +236,29 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - Actual independent FreeCAD native-archive reconstruction 2/2 valid closed solids with 90/90 material probes, V5.31m³/A58.94m². **Actual four STEP before/after exports refused**, no STEP readback. [Proof](../benchmarks/results/hst3-original-opening/README.md); no silent precision fallback, not dyadic substitute. Durable business relationship, selected live document, and confirmation remain separate gates.
 - TOMOAI typed W1/W2 natural-language intents now independently match the actual isolated native mm command or explicit 700mm conflict from the same raw body coordinates and source digest. Proposal remains non-executable, requires native prepare; no live incarnation/permission. Actual body-local scope restricted to identity origin and axes; no claim that full B-Rep/semantic authenticity is established by this decoder.
 - Actual full local default **244/244**, all-feature **246/246**, opt-ins 8/24 separate; source hash/missing shell/translated origin/wrong rim and W2 tangent fail/refuse without claiming live authorization.
+
+## HST4 · Reviewed native source-bound v2 consumer (2026-12-22)
+
+- Reused the real candidate native v2 reviewed-partial bundle on the unchanged
+  CC0 86,949-byte house drawing; actual independent ezdxf 1.4.5 audit 0/0. The
+  full bundle SHA-256 `3a308f3a5a9065e0ad3a3261d5f87bae4785591e746b1f988f33438ab559c285`
+  was reproduced byte-for-byte by the composed native candidate.
+- Native actual 441 distinct curves (438 line, 3 circle); 67 exact source
+  omissions, 1 additional ellipse session omission, distinct ledgers.
+  441 bidirectional occurrence IDs, raw physical source lines, handles,
+  effective layers, authored INSERT path and exact line/circle geometry
+  certified against supplied reports. No producer authentication, full
+  drawing, annotation semantics or excluded-block contents claim.
+- [Frozen evidence delta](../benchmarks/results/hst4-reviewed-v2/README.md)
+  reconstructs the entire original native producer bytes using already
+  versioned source and reports. Tests refuse invalid original bytes,
+  missing fragments, changed source/parent handles, changed native geometry
+  and prior-schema packets even after rehashing. Actual external artifact
+  tests 2/2; default Rust 246/246 and all-feature 248/248, opt-ins 10/26
+  separate. No automatic import or live CAD write permission.
+- HST1 TOMO3D explicit Rust/CLI/MCP context [#872](https://github.com/mikidaren/OpenRhino-RS/pull/872)
+  merged; HST2 native isolated durable dependent draft [#873](https://github.com/mikidaren/OpenRhino-RS/pull/873)
+  Ready at exact head aafd45d, local Rust 3337 pass, Windows gate pending at
+  this checkpoint. HST4 native v2 is still local; do not advertise release
+  until its exact-head CI passes. Persistent semantic components and live
+  host confirmation remain distinct work.
