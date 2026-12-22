@@ -200,7 +200,6 @@ pub struct Session {
     commons_acquire_attempted: bool,
     commons_rows: BTreeMap<u64, Value>,
     commons_sha: Option<String>,
-    admitted_image: Option<(Value, Value, PathBuf)>,
     envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
@@ -267,7 +266,6 @@ impl Session {
             commons_acquire_attempted: false,
             commons_rows: BTreeMap::new(),
             commons_sha: None,
-            admitted_image: None,
             envelope_facts: None,
         })
     }
@@ -278,22 +276,9 @@ impl Session {
         self.armed = true;
         Ok(())
     }
-    /// Process-local admitted Commons original. The model cannot pass a path.
+    /// Decode only authorizes local review; no exact attachment egress grant is implemented.
     pub(crate) fn admitted_image(&self) -> Result<Option<(Vec<u8>, Value)>> {
-        let Some((lead, receipt, dir)) = &self.admitted_image else {
-            return Ok(None);
-        };
-        let mut check = crate::commons_image::recheck_image(lead, receipt, dir)?;
-        check["source_id"] = receipt["source_receipt"]["sourceId"].clone();
-        check["media_type"] = lead["mime"].clone();
-        let bytes = crate::public_source_acquisition::bounded_file(
-            &dir.join("source.bin"),
-            4 * 1024 * 1024,
-        )?;
-        if check["encoded_sha256"] != crate::agent_loop::hash(&bytes) {
-            return Err(bad("admitted photo bytes changed"));
-        }
-        Ok(Some((bytes, check)))
+        Ok(None)
     }
     pub(crate) fn has_numeric_envelope(&self) -> bool {
         self.envelope_facts.is_some()
@@ -939,9 +924,8 @@ impl Session {
                 let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
                 let mut checked = crate::commons_image::recheck_image(&lead, &r, &dest)?;
                 checked["source_id"] = r["source_receipt"]["sourceId"].clone();
-                self.admitted_image = Some((lead.clone(), r.clone(), dest));
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
                 )
             }
             Action::Acquire { lead_id } => {

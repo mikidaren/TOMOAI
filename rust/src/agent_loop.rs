@@ -289,6 +289,10 @@ impl Journal {
 /// Trusted host transport. An attempt count is not proof a remote model ran.
 /// Implementations must enforce byte, token and in-flight deadlines and never retry.
 pub trait LoopHost {
+    /// Trusted same-request host capability. The model cannot propose or grant it.
+    fn allows_isolated_assumption_preview(&self, _prompt_sha: &str) -> bool {
+        false
+    }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         if public_research {
             180
@@ -647,12 +651,38 @@ pub fn run_loop(
         return Ok(End::LocalOnly);
     }
 
-    let named_public_clarification = !explicitly_offline
+    let named_clarification = !explicitly_offline
         && route == "goal_clarify"
-        && allowed.contains(&PrepareTool::PublicResearch)
         && a["outcome"]["fields"] == json!(["goal_kind"])
         && a["outcome"]["candidate"].is_null()
         && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
+    let named_public_clarification =
+        named_clarification && allowed.contains(&PrepareTool::PublicResearch);
+    let reference_goal =
+        route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
+    let named_public_reference = named_clarification || reference_goal;
+    let requested_sha = hash(input.as_bytes());
+    let assumption_preview = (reference_goal || named_clarification)
+        && h.allows_isolated_assumption_preview(&requested_sha)
+        && admits_assumption_preview(input);
+    let needs_independent_binding = named_public_reference && !assumption_preview;
+    if needs_independent_binding && !allowed.contains(&PrepareTool::PublicResearch) {
+        j.events
+            .push(json!({"event":"exact_building_evidence_required","identity_verified":false}));
+        return Ok(End::Stopped {
+            reason: StopReason::NeedEvidence,
+        });
+    }
+    let preview_binding = assumption_preview.then(|| json!({
+        "state":"isolated_assumption_preview", "original_prompt_sha256":requested_sha,
+        "named_target_context_only":true, "named_reconstruction_completed":false,
+        "identity_verified":false, "measurement_verified":false,
+        "source_material_used":false,"asset_egress_authorized":false,"project_write_authorized":false
+    }));
+    if let Some(binding) = &preview_binding {
+        j.events
+            .push(json!({"event":"host_admitted_assumption_preview","binding":binding}));
+    }
     // Without a trusted original CAD artifact, a concept draft is not a CAD reconstruction.
     if route == "goal_intake" && a["outcome"]["goal"]["source"] == "local_cad" {
         j.events.push(
@@ -663,8 +693,9 @@ pub fn run_loop(
         });
     }
     if explicitly_offline
+        && !assumption_preview
         && route == "goal_intake"
-        && a["outcome"]["goal"]["goal_kind"] == "reference_reconstruction"
+        && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction"
     {
         // This runner has no admitted local reference attachment at intake.
         // Do not use public lookup or substitute a concept for the requested reconstruction.
@@ -675,7 +706,7 @@ pub fn run_loop(
     }
     match route {
         "goal_intake" | "unrecognized" | "concept_draft_intake" => {}
-        "goal_clarify" if named_public_clarification => {}
+        "goal_clarify" if named_public_clarification || assumption_preview => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
             return Ok(End::LocalOnly);
         }
@@ -684,7 +715,11 @@ pub fn run_loop(
     let mut skill = Value::Null;
     // A host-enabled architecture agent can use the generic planning skill even
     // when the narrow offline natural-language classifier is unrecognized.
-    if !a["skill"].is_null() || route == "unrecognized" || named_public_clarification {
+    if !a["skill"].is_null()
+        || route == "unrecognized"
+        || named_public_clarification
+        || assumption_preview
+    {
         if (!a["skill"].is_null() && a["skill"]["id"] != reference_skill::ID)
             || !names.contains("tomoai_get_skill")
         {
@@ -711,6 +746,13 @@ pub fn run_loop(
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
         .filter(|&&t| {
+            !assumption_preview
+                || matches!(
+                    t,
+                    PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                )
+        })
+        .filter(|&&t| {
             !concept_draft
                 || matches!(
                     t,
@@ -734,13 +776,19 @@ pub fn run_loop(
     let mut tried = BTreeSet::new();
     let mut ready = BTreeSet::new();
     let mut observations = Vec::new();
+    if let Some(binding) = &preview_binding {
+        observations.push(json!({"status":"isolated_assumption_preview","binding":binding}));
+    } else if needs_independent_binding {
+        observations.push(json!({"status":"exact_building_evidence_required",
+            "message":"Catalogs and local downloads are leads. Supply independent evidence for the exact building and asset permissions, or authorize a separate editable concept."}));
+    }
     let mut corrections_used = 0u8;
-    let public_required = !explicitly_offline
+    let public_required = !assumption_preview
+        && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
         && (route == "goal_intake" || named_public_clarification);
     let mut primary_source_bytes_acquired = false;
     let mut secondary_concept_context = false;
-    let mut photo_acquired = false;
     let mut last_prepared_tool = None;
     let photo_required = public_required
         && (named_public_clarification
@@ -765,16 +813,17 @@ pub fn run_loop(
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted);
         }
-        let skill_for_turn = if concept_draft {
+        let skill_for_turn = if concept_draft || assumption_preview {
             json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
         } else if turn_index == 0 {
             skill.clone()
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let source_ready = primary_source_bytes_acquired
-            || (explicit_concept_request && secondary_concept_context && !photo_required);
-        let offered = if public_required && (!source_ready || photo_required && !photo_acquired) {
+        let source_ready = !needs_independent_binding
+            && (primary_source_bytes_acquired
+                || (explicit_concept_request && secondary_concept_context && !photo_required));
+        let offered = if public_required && (!source_ready || photo_required) {
             offers
                 .iter()
                 .filter(|v| v["tool"] == json!(PrepareTool::PublicResearch))
@@ -791,8 +840,13 @@ pub fn run_loop(
         } else {
             offers.clone()
         };
+        let workflow_rule = if assumption_preview {
+            "Prepare only the isolated editable concept. Use explicit reversible assumptions; no public research, photo, reported dimensions or claim of reconstruction."
+        } else {
+            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts."
+        };
         let frame = bytes(
-            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":"When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts.","scope":"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}),
+            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule,"scope":if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}}),
         );
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
@@ -833,7 +887,7 @@ pub fn run_loop(
             Decision::Stop { reason } => {
                 if reason == StopReason::NeedEvidence
                     && public_required
-                    && (!source_ready || photo_required && !photo_acquired)
+                    && (!source_ready || photo_required)
                 {
                     // Offer an untried, actual scoped evidence route; never replay an unknown request.
                     let next = if !research_operations.contains("search")
@@ -924,6 +978,15 @@ pub fn run_loop(
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
                 );
+                if assumption_preview
+                    && (!matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    ) || a["evidence"] != json!({"kind":"explicit_concept"})
+                        || reported_envelope.is_some())
+                {
+                    return Err(invalid("isolated preview accepts assumption-only component layout, no photo or reported envelope"));
+                }
                 if public_required && !source_ready && draft_tool {
                     if source_gate_reminded {
                         return Ok(End::Stopped {
@@ -931,7 +994,7 @@ pub fn run_loop(
                         });
                     }
                     source_gate_reminded = true;
-                    observations.push(json!({"status":"source_required_before_draft","message":"This named public building request requires actual source bytes. Search scoped public sources, then acquire a returned source or admitted image before drafting geometry."}));
+                    observations.push(json!({"status":"source_required_before_draft","message":"This named public building request requires actual source bytes. A registry entry or local download does not bind the exact building. Supply independent evidence or authorize a separate editable concept."}));
                     j.events.push(json!({"event":"source_gate_reminder"}));
                     continue;
                 }
@@ -949,22 +1012,14 @@ pub fn run_loop(
                         "secondary description permits explicit concept geometry only",
                     ));
                 }
-                if photo_required
-                    && draft_tool
-                    && !(photo_acquired
-                        && matches!(
-                            t,
-                            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
-                        )
-                        && a["evidence"]["kind"] == "declared_photo")
-                {
+                if photo_required && draft_tool {
                     if photo_gate_reminded {
                         return Ok(End::Stopped {
                             reason: StopReason::NeedEvidence,
                         });
                     }
                     photo_gate_reminded = true;
-                    observations.push(json!({"status":"actual_photo_required","message":"Use public_research commons_images and acquire an admitted image first. Then propose component_layout with the exact attached image source_id and encoded_sha256 as declared_photo, not measured facts."}));
+                    observations.push(json!({"status":"actual_photo_required","message":"A local copy does not authorize image transfer or verify its subject, view, or epoch. Supply the required evidence or authorize a separate concept."}));
                     j.events.push(json!({"event":"photo_gate_reminder"}));
                     continue;
                 }
@@ -989,10 +1044,14 @@ pub fn run_loop(
                     return Err(invalid("identical tool repetition"));
                 }
                 let mut source_binding = None;
-                let invoked=t.validate(&a,input).and_then(|()|{source_binding=h.evidence_binding(t,&a)?;
-                    if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
-                        if let Some(v)=source_binding.as_mut(){v["reported_envelope"]=n;}
-                        else{source_binding=Some(json!({"state":"reported_nominal_envelope","reported_envelope":n}));}
+                let invoked=t.validate(&a,input).and_then(|()|{
+                    if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
+                    else {
+                        source_binding=h.evidence_binding(t,&a)?;
+                        if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
+                            if let Some(v)=source_binding.as_mut(){v["reported_envelope"]=n;}
+                            else{source_binding=Some(json!({"state":"reported_nominal_envelope","reported_envelope":n}));}
+                        }
                     }
                     if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
                 let result = match invoked {
@@ -1072,19 +1131,14 @@ pub fn run_loop(
                     }
                     j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
                     if r["state"] == "source_bytes_acquired" && r["verified_http_successes"] == 1 {
-                        primary_source_bytes_acquired = true;
+                        if op == "acquire" && !needs_independent_binding {
+                            primary_source_bytes_acquired = true;
+                        }
                         // A newly acquired source changes the evidence snapshot. Previously prepared plans cannot finish.
                         ready.clear();
                         last_prepared_tool = None;
                         j.events
                             .push(json!({"event":"prepared_receipts_invalidated_by_new_evidence"}));
-                    }
-                    if result["operation"] == "acquire_commons_image"
-                        && result["local_image"].is_object()
-                        && r["verified_http_successes"] == 1
-                    {
-                        primary_source_bytes_acquired = true;
-                        photo_acquired = true;
                     }
                 }
                 if candidate {
@@ -1105,6 +1159,77 @@ pub fn run_loop(
 
 /// A secondary description may unlock only an explicitly requested concept.
 /// Unknown, quoted, conditional and conflicting product modes remain closed.
+// A conservative eligibility check, never an authorization. Negation of a
+// hard requirement is recognized only as a complete, unambiguous clause.
+fn admits_assumption_preview(input: &str) -> bool {
+    let norm: String = input
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).expect("fullwidth ASCII"),
+            0x3000 => ' ',
+            0x2019 => '\'',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    if norm.contains(['"', '“', '”', '「', '」', '『', '』', '`']) {
+        return false;
+    }
+    let clauses = norm
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .map(str::trim)
+        .filter(|c| {
+            !matches!(
+                *c,
+                "不要求1:1"
+                    | "不需要1:1"
+                    | "不要求一比一"
+                    | "不需要测绘级精度"
+                    | "不用精确复原"
+                    | "no need for a 1:1 reconstruction"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    use std::sync::OnceLock;
+    static HARD: OnceLock<regex::Regex> = OnceLock::new();
+    if HARD.get_or_init(|| regex::Regex::new(concat!(
+        r"不要(?:[^，。]{0,6})概念|不接受(?:[^，。]{0,6})概念|拒绝概念|只要真实|不要简化|",
+        r"1\s*:\s*1|一比一|测绘级|精确(?:复原|重建|还原)|原样|照原貌|实际尺寸|真实尺寸|",
+        r"(?:按|按照|以)[^，。]{0,12}(?:实物|原貌|现状)|恢复原貌|实测|按图|照图|按照片|根据[^，。]{0,8}照片|按[^，。]{0,5}参考图|",
+        r"真(?:实)?照片|参考照片|原照片|图纸|施工图|测绘|",
+        r"(?:未|没)[^，。]{0,12}(?:不要|不许|不得|不能|不建)|有资料才|证据齐全才|找齐[^，。]{0,8}再|没有[^，。]{0,6}先别|先(?:取得|获取|核实|核验)[^，。]{0,20}(?:文件|资料|证据|原件|原图)|",
+        r"如果|假如|除非|否则|但是|不过|然而|而不是|",
+        r"当前(?:工程|方案|模型)|现有(?:工程|方案|模型)|修改我(?:的)?|提交项目|覆盖|不可逆|",
+        r"\b(?:as[- ]built|survey[- ]grade|exact(?:ly)?\s+(?:restore|reconstruction|dimensions|match)|",
+        r"actual\s+(?:dimensions|building)|real\s+photographs?|reference\s+photos?|drawings?|point\s+cloud|",
+        r"without\s+(?:concept|approximation)|do\s+not\s+(?:simplify|approximate)|",
+        r"not\s+(?:a\s+)?concept|don't\s+want[^,.]{0,24}concept|no\s+concept|",
+        r"if|unless|otherwise|but|however|(?:current|existing)\s+(?:document|project|model)|overwrite|commit)\b"
+    )).expect("fixed conservative assumption boundary")).is_match(&clauses) {
+        return false;
+    }
+    explicit_concept_output(input)
+        || [
+            "可编辑",
+            "继续编辑",
+            "能编辑",
+            "可调整",
+            "继续调整",
+            "外观示意",
+            "风格参考",
+            "大致外观",
+            "尽量接近",
+            "便于修改",
+            "editable",
+            "adjustable",
+            "visual concept",
+            "rough appearance",
+        ]
+        .iter()
+        .any(|term| clauses.contains(*term))
+}
+
 pub(crate) fn explicit_concept_output(input: &str) -> bool {
     use std::sync::OnceLock;
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
@@ -1122,7 +1247,7 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
         .collect();
     if text.contains(['"', '“', '”', '‘', '「', '」', '『', '』','`'])
         || CONFLICT.get_or_init(|| regex::Regex::new(
-            r"如果|假如|除非|是否|也许|或者|还是|但是|不过|然而|而是|而非|测绘级|精确复原|还原实物|真实复原|实际尺寸|\b(?:if|unless|whether|might|maybe|but|however|rather|instead|either|or|as-built|survey-grade|exact reconstruction|actual building)\b"
+            r"如果|假如|除非|是否|也许|或者|还是|但是|不过|然而|而是|而非|测绘级|精确复原|还原实物|真实复原|实际尺寸|(?:必须|要求|需要|按照|按)[^。；;]{0,25}(?:现状|原貌|一比一|1\s*:\s*1)|\b(?:if|unless|whether|might|maybe|but|however|rather|instead|either|or|as-built|survey-grade|exact reconstruction|actual building)\b"
         ).expect("fixed product mode expression")).is_match(&text)
     {
         return false;
@@ -1131,10 +1256,12 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
         r"不要|不想|不用|不做|不应|不能|不必|不需要|不是|禁止|拒绝|别|\b(?:not|no|never|without|don't|cant|can't)\b"
     ).expect("fixed negative mode expression"));
     let accept = ACCEPT.get_or_init(|| regex::Regex::new(
-        r"^(?:(?:请|帮我|请帮我)?(?:把[^，,。；;]{1,80})?(?:只|先)?(?:需要|做成|做|制作|生成|建|建模)(?:\s*(?:一个|一份))?(?:\s*(?:我能继续编辑的|可编辑的?))?\s*(?:建筑)?概念(?:建筑)?模型|(?:这是|本次是)\s*(?:一个|一份)?概念(?:草案|设计)|(?:please\s+)?(?:only\s+)?(?:make|create|build|draft)\s+(?:only\s+)?(?:a|an)\s+(?:editable\s+)?(?:concept|conceptual)\s+(?:building\s+)?model)$"
+        r"^(?:(?:请|帮我|请帮我)?(?:把[^，,。；;]{1,80})?(?:只|先)?(?:需要|做成|做|制作|生成|建|建模)(?:\s*(?:一个|一份))?(?:\s*(?:我能继续编辑的|可编辑的?))?\s*(?:虚构)?(?:建筑)?概念(?:建筑)?模型|(?:这是|本次是)\s*(?:一个|一份)?概念(?:草案|设计)|(?:please\s+)?(?:only\s+)?(?:make|create|build|draft)\s+(?:only\s+)?(?:a|an)\s+(?:editable\s+)?(?:concept|conceptual)\s+(?:building\s+)?model)$"
     ).expect("fixed explicit concept expression"));
     let clauses: Vec<_> = text
-        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .split([
+            '，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.', ':',
+        ])
         .map(str::trim)
         .collect();
     if clauses
@@ -1150,8 +1277,40 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
 mod decision_tests {
     use super::*;
     #[test]
+    fn assumption_policy_refuses_twelve_hard_or_contradictory_goals() {
+        for hard in [
+            "不要概念模型",
+            "必须1:1",
+            "按现状恢复",
+            "保留实际尺寸",
+            "根据真实照片",
+            "照图做",
+            "有资料才开始",
+            "如果没资料就等",
+            "但是要精确重建",
+            "覆盖当前工程",
+            "as-built",
+            "don't want a concept",
+        ] {
+            assert!(
+                !admits_assumption_preview(&format!("做一个可编辑的模型。{hard}。")),
+                "{hard}"
+            );
+        }
+        assert!(admits_assumption_preview(
+            "做一个可编辑的模型。不要求１：１。"
+        ));
+        assert!(!admits_assumption_preview(
+            "做一个可编辑的模型。不要求1:1。必须按现状恢复。"
+        ));
+        assert!(admits_assumption_preview(
+            "Make an editable model. No need for a 1:1 reconstruction."
+        ));
+    }
+
+    #[test]
     fn secondary_description_does_not_authorize_an_unrequested_concept() {
-        for p in ["请只做一个可编辑的概念模型。", "Please make an editable conceptual model.",
+        for p in ["请只做一个可编辑的概念模型。", "请做一个可编辑的虚构建筑概念模型：测试三道独立墙的蓝图。", "Please make an editable conceptual model.",
             "请查公开资料，把斯德哥尔摩市立图书馆做成一个我能继续编辑的建筑概念模型。保留主要入口，资料不足的细节请标出来，不要猜。",
             "帮我做个方案。这是概念草案，不用查网络资料。"] {
             assert!(explicit_concept_output(p), "explicit: {p}");
@@ -1166,6 +1325,7 @@ mod decision_tests {
             "Make a conceptual model, but actually restore the exact building.",
             "Make a real model instead of a conceptual model.",
             "请做一个概念模型，但需要精确复原。",
+            "请做一个虚构建筑概念模型：必须按现状1:1恢复。",
             "概念模型是什么意思？",
             "Please build a real model.",
         ] {

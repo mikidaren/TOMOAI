@@ -87,7 +87,7 @@ struct State {
     seats: Mutex<Vec<Seat>>,
     job: Arc<Job>,
 }
-type Job = dyn Fn(&str, &str) -> Value + Send + Sync;
+type Job = dyn Fn(&str, &str, bool) -> Value + Send + Sync;
 impl State {
     fn lookup(&self, auth: &str) -> Option<(usize, String)> {
         let cap = auth.strip_prefix("Bearer ")?.as_bytes();
@@ -114,7 +114,7 @@ impl State {
             Phase::Done(v) => json!({"state":"finished","result":v}),
         }
     }
-    fn start(self: &Arc<Self>, i: usize, prompt: String) -> bool {
+    fn start(self: &Arc<Self>, i: usize, prompt: String, assumption_preview: bool) -> bool {
         let mut seats = self.seats.lock().unwrap();
         if !matches!(seats[i].phase, Phase::Idle) {
             return false;
@@ -129,7 +129,7 @@ impl State {
                     Value::Null
                 } else {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        (this.job)(&id, &prompt)
+                        (this.job)(&id, &prompt, assumption_preview)
                     }))
                     .unwrap_or_else(|_| json!({"status":"worker_unknown_no_replay"}))
                 };
@@ -159,7 +159,7 @@ impl State {
     }
 }
 
-fn run_cli(c: &Config, id: &str, prompt: &str) -> io::Result<Value> {
+fn run_cli(c: &Config, id: &str, prompt: &str, assumption_preview: bool) -> io::Result<Value> {
     let dir = c.root.join(id);
     private_dir(&dir)?;
     let log = dir.join("agent-receipt.json");
@@ -185,6 +185,9 @@ fn run_cli(c: &Config, id: &str, prompt: &str) -> io::Result<Value> {
             "--prefer-paid-deepseek",
             "--paid-deepseek-only",
         ]);
+    if assumption_preview {
+        cmd.arg("--allow-assumption-preview");
+    }
     if let Some(r) = &c.research {
         private_dir(&dir.join("research"))?;
         cmd.arg("--research-root")
@@ -238,6 +241,15 @@ fn run_cli(c: &Config, id: &str, prompt: &str) -> io::Result<Value> {
             summary["terminal_reason"] = json!("checkpoint_unavailable_or_mismatched");
             summary["checkpoint_sha256"] = Value::Null;
             summary["native_state"] = Value::Null;
+            for key in [
+                "draft_scope",
+                "named_reconstruction_completed",
+                "identity_verified",
+                "measurement_verified",
+                "source_material_used",
+            ] {
+                summary[key] = Value::Null;
+            }
         } else {
             summary["terminal_reason"] = json!("verified_native_checkpoint");
         }
@@ -308,7 +320,26 @@ fn public_result(v: &Value) -> Value {
             Some("unknown_no_replay" | "invalid_or_unknown_no_replay")
         )
     });
+    let preview = v["draft_scope"] == "isolated_assumption_preview";
+    let scope = &n["binding"]["source_evidence"];
+    let preview_bound = n["draft_scope"] == "isolated_assumption_preview"
+        && scope["state"] == "isolated_assumption_preview"
+        && scope["original_prompt_sha256"]
+            .as_str()
+            .is_some_and(is_hash)
+        && scope["original_prompt_sha256"] == n["binding"]["original_prompt_sha256"]
+        && [
+            "named_reconstruction_completed",
+            "identity_verified",
+            "measurement_verified",
+            "source_material_used",
+            "asset_egress_authorized",
+            "project_write_authorized",
+        ]
+        .iter()
+        .all(|k| scope[*k] == false);
     let generated = model_lock_witness
+        && (!preview || preview_bound)
         && unknown.is_none()
         && kind.is_some()
         && checkpoint.is_some()
@@ -356,6 +387,14 @@ fn public_result(v: &Value) -> Value {
         "mcp_tool_attempts":v["mcp_journal"]["mcp_tool_attempts"].as_u64(),
         "checkpoint_sha256": if generated {checkpoint} else {None},
         "native_state":if generated {kind} else {None},
+        "draft_scope": if generated && preview {
+            Some("isolated_assumption_preview")
+        } else { None },
+        "named_reconstruction_completed": if generated && preview { Some(false) } else { None },
+        "identity_verified": if generated && preview { Some(false) } else { None },
+        "measurement_verified": if generated && preview { Some(false) } else { None },
+        "source_material_used": if generated && preview { Some(false) } else { None },
+
         "project_write_authorized":false
     })
 }
@@ -366,6 +405,8 @@ struct Start {
     prompt: String,
     public_text: bool,
     isolated_draft: bool,
+    #[serde(default)]
+    assumption_preview: bool,
 }
 fn start_dto(raw: &[u8]) -> Option<Start> {
     let s: Start = serde_json::from_value(strict_json(raw).ok()?).ok()?;
@@ -536,7 +577,7 @@ fn route(mut s: TcpStream, host: &str, state: &Arc<State>) {
             let Some(dto) = parsed else {
                 return api(&mut s, 400, json!({"error":"invalid_prompt_or_consent"}));
             };
-            if state.start(i, dto.prompt) {
+            if state.start(i, dto.prompt, dto.assumption_preview) {
                 api(&mut s, 202, json!({"id":id}));
             } else {
                 api(&mut s, 409, json!({"error":"seat_already_used"}));
@@ -593,8 +634,8 @@ pub fn serve(mut config: Config, mut terminal: impl Write) -> io::Result<()> {
     terminal.flush()?;
     let state = Arc::new(State {
         seats: Mutex::new(seats),
-        job: Arc::new(move |id, prompt| {
-            run_cli(&config, id, prompt)
+        job: Arc::new(move |id, prompt, assumption_preview| {
+            run_cli(&config, id, prompt, assumption_preview)
                 .unwrap_or_else(|_| json!({"status":"cli_result_unavailable_no_replay"}))
         }),
     });
@@ -605,7 +646,7 @@ pub fn serve(mut config: Config, mut terminal: impl Write) -> io::Result<()> {
     Ok(())
 }
 
-const HTML: &str = r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TOMOAI 本地建模验收</title><h1>TOMOAI 本地建模验收</h1><p>仅输入可公开提示。启动将使用已配置的付费 DeepSeek，每席最多一次；只生成隔离草案，不改当前工程。</p><label>建模提示<br><textarea id="prompt" rows="5" cols="65" maxlength="2048"></textarea></label><p><label><input id="public" type="checkbox">允许向配置的模型服务提交此公开提示</label><br><label><input id="draft" type="checkbox">允许生成新的隔离建模草案</label></p><button id="start">开始建模</button> <button id="cancel" disabled>停止领取结果</button><p>已在途的调用可能继续并计费。</p><pre id="result" aria-live="polite"></pre><script src="/app.js" defer></script></html>"#;
+const HTML: &str = r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TOMOAI 本地建模验收</title><h1>TOMOAI 本地建模验收</h1><p>仅输入可公开提示。启动将使用已配置的付费 DeepSeek，每席最多一次；只生成隔离草案，不改当前工程。</p><label>建模提示<br><textarea id="prompt" rows="5" cols="65" maxlength="2048"></textarea></label><p><label><input id="public" type="checkbox">允许向配置的模型服务提交此公开提示</label><br><label><input id="draft" type="checkbox">允许生成新的隔离建模草案</label><br><label><input id="assumption" type="checkbox">若目标可先看外观，允许做带假设标记的可编辑概念草案（不作为实物复原）</label></p><button id="start">开始建模</button> <button id="cancel" disabled>停止领取结果</button><p>已在途的调用可能继续并计费。</p><pre id="result" aria-live="polite"></pre><script src="/app.js" defer></script></html>"#;
 const SCRIPT: &str = r#"
 const el=id=>document.getElementById(id);
 const cap=location.hash.slice(1); history.replaceState(null,'','/');
@@ -632,7 +673,7 @@ el('start').disabled=true;
 el('start').onclick=async()=>{
   if(!id||pending||state!=='idle'||!el('public').checked||!el('draft').checked) return;
   pending=true; el('start').disabled=true;
-  try {await send('/v1/runs',{prompt:el('prompt').value,public_text:true,isolated_draft:true});}
+  try {await send('/v1/runs',{prompt:el('prompt').value,public_text:true,isolated_draft:true,assumption_preview:el('assumption').checked});}
   catch(e){show({state:'submission_unknown_no_replay'});}
   await poll();
 };

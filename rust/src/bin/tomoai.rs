@@ -503,6 +503,12 @@ fn main() {
             if paid_only {
                 index += 1;
             }
+            let assumption_preview = args
+                .get(index)
+                .is_some_and(|a| a == "--allow-assumption-preview");
+            if assumption_preview {
+                index += 1;
+            }
             let research = if (args.len() == index + 7
                 || args.len() == index + 8 && args[index + 7] == "--allow-public-images")
                 && args[index] == "--research-root"
@@ -561,12 +567,15 @@ fn main() {
                             host.enable_public_image_payload()?;
                         }
                     }
+                    if assumption_preview {
+                        host.enable_isolated_assumption_preview(prompt);
+                    }
                     Ok(host.run(prompt, Some((native, pin, out))))
                 })
             }
         } else {
             emit(
-                &json!({"ok":false,"message":"agent-opencode-build --opencode ABS --opencode-sha256 SHA --provider-work NEW --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft [--allow-paid-deepseek] [--prefer-paid-deepseek] [--research-root ABS --curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
+                &json!({"ok":false,"message":"agent-opencode-build --opencode ABS --opencode-sha256 SHA --provider-work NEW --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft [--allow-paid-deepseek] [--prefer-paid-deepseek] [--allow-assumption-preview] [--research-root ABS --curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
                 2,
             )
         };
