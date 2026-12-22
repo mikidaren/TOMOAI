@@ -1,0 +1,427 @@
+//! Operator-invoked, isolated native CLI runner. This is deliberately not an
+//! MCP/remote model tool. The executable and destination come from explicit
+//! local invocation, never from model/source payloads. No live document path.
+use crate::{
+    reference_session::plan_reference_session,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+const MAX_CP: usize = 64 * 1024 * 1024;
+fn bad(s: impl Into<String>) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn digest(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+fn digest_file(p: &Path, max: u64) -> Result<String> {
+    let mut f = File::open(p).map_err(|_| bad("cannot open pinned binary"))?;
+    let size = f
+        .metadata()
+        .map_err(|_| bad("cannot describe pinned binary"))?
+        .len();
+    if size == 0 || size > max || !f.metadata().map_err(|_| bad("binary metadata"))?.is_file() {
+        return Err(bad("invalid pinned binary size/type"));
+    }
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut total = 0u64;
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|_| bad("cannot read pinned binary"))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > max {
+            return Err(bad("binary exceeds budget"));
+        }
+        sha.update(&buf[..n]);
+    }
+    if total != size {
+        return Err(bad("binary size changed"));
+    }
+    Ok(sha.finalize().iter().map(|v| format!("{v:02x}")).collect())
+}
+fn read_bounded(p: &Path, cap: usize) -> Result<Vec<u8>> {
+    let f = File::open(p).map_err(|_| bad("cannot read native artifact"))?;
+    if !f
+        .metadata()
+        .map_err(|_| bad("artifact metadata"))?
+        .is_file()
+    {
+        return Err(bad("artifact must be regular file"));
+    }
+    let mut b = Vec::new();
+    f.take((cap + 1) as u64)
+        .read_to_end(&mut b)
+        .map_err(|_| bad("cannot read artifact"))?;
+    if b.len() > cap {
+        return Err(Fault::new(
+            ErrorCode::LimitExceeded,
+            "native artifact exceeds byte budget",
+        ));
+    }
+    Ok(b)
+}
+fn write_new(p: &Path, b: &[u8]) -> Result<()> {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
+        .map_err(|_| bad("cannot create new isolated file"))?;
+    f.write_all(b)
+        .map_err(|_| bad("cannot write isolated file"))?;
+    f.sync_all().map_err(|_| bad("cannot sync isolated file"))
+}
+fn json_new(p: &Path, v: &Value) -> Result<()> {
+    write_new(
+        p,
+        &serde_json::to_vec(v).map_err(|_| bad("invalid result serialization"))?,
+    )
+}
+fn archive(p: &Path, rev: usize) -> Result<(String, BTreeMap<String, String>)> {
+    let b = read_bounded(p, MAX_CP)?;
+    let cp: Value = serde_json::from_slice(&b).map_err(|_| bad("bad native checkpoint JSON"))?;
+    if cp["schema"] != "tomo.session-history/1" || cp["revision"].as_u64() != Some(rev as u64) {
+        return Err(bad("native revision/schema mismatch"));
+    }
+    let current = cp["current"]
+        .as_array()
+        .ok_or_else(|| bad("native current manifest absent"))?;
+    let snap = cp["snapshots"]
+        .as_array()
+        .ok_or_else(|| bad("native snapshots absent"))?;
+    let mut observed = BTreeMap::new();
+    for row in current {
+        let i = row
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or_else(|| bad("native snapshot index invalid"))?;
+        let item = snap.get(i).ok_or_else(|| bad("native snapshot missing"))?;
+        if item["kind"] != "body" {
+            return Err(bad("non-body in generated reference draft"));
+        }
+        let text = item["archive"]
+            .as_str()
+            .ok_or_else(|| bad("native body archive missing"))?;
+        let body: Value =
+            serde_json::from_str(text).map_err(|_| bad("native body archive corrupted"))?;
+        if body["schema"] != "tomo.brep/2"
+            || body["shells"]
+                .as_array()
+                .is_none_or(|s| s.len() != 1 || s[0]["kind"] != "outer")
+            || body["faces"]
+                .as_array()
+                .is_none_or(|a| a.len() != 6 || a.iter().any(|f| f["surface"]["kind"] != "plane"))
+            || body["vertices"].as_array().is_none_or(|a| a.len() != 8)
+            || body["edges"].as_array().is_none_or(|a| a.len() != 12)
+        {
+            return Err(bad("unexpected generated body topology"));
+        }
+        let id = body["id"]
+            .as_str()
+            .ok_or_else(|| bad("native body id missing"))?;
+        if observed
+            .insert(id.to_owned(), digest(text.as_bytes()))
+            .is_some()
+        {
+            return Err(bad("duplicated live body"));
+        }
+    }
+    Ok((digest(&b), observed))
+}
+fn xyz(v: &Value) -> Result<[f64; 3]> {
+    let f = |k: &str| {
+        v[k].as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| bad("nonfinite world coordinate"))
+    };
+    Ok([f("x")?, f("y")?, f("z")?])
+}
+fn triple(v: &Value) -> Result<[f64; 3]> {
+    let a = v
+        .as_array()
+        .filter(|x| x.len() == 3)
+        .ok_or_else(|| bad("invalid protected void triple"))?;
+    let get = |i: usize| {
+        a[i].as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| bad("invalid protected void coordinate"))
+    };
+    Ok([get(0)?, get(1)?, get(2)?])
+}
+fn bbox(body: &Value) -> Result<([f64; 3], [f64; 3])> {
+    let p = &body["placement"];
+    let o = xyz(&p["origin"])?;
+    let u = xyz(&p["x_axis"])?;
+    let v = xyz(&p["y_axis"])?;
+    let n = xyz(&p["normal"])?;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for vertex in body["vertices"]
+        .as_array()
+        .ok_or_else(|| bad("missing vertices"))?
+    {
+        let q = xyz(&vertex["position"])?;
+        for i in 0..3 {
+            let x = o[i] + u[i] * q[0] + v[i] * q[1] + n[i] * q[2];
+            if !x.is_finite() {
+                return Err(bad("world bound invalid"));
+            }
+            lo[i] = lo[i].min(x);
+            hi[i] = hi[i].max(x);
+        }
+    }
+    if (0..3).any(|i| !(hi[i] > lo[i])) {
+        return Err(bad("collapsed world bound"));
+    }
+    Ok((lo, hi))
+}
+fn verify_voids(path: &Path, plan: &Value) -> Result<Value> {
+    let cp: Value = serde_json::from_slice(&read_bounded(path, MAX_CP)?)
+        .map_err(|_| bad("invalid native draft for void check"))?;
+    let snap = cp["snapshots"]
+        .as_array()
+        .ok_or_else(|| bad("snapshots missing"))?;
+    let mut bodies = BTreeMap::new();
+    for i in cp["current"]
+        .as_array()
+        .ok_or_else(|| bad("current entities missing"))?
+    {
+        let ix = i
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| bad("bad snapshot index"))?;
+        let body: Value = serde_json::from_str(
+            snap.get(ix)
+                .and_then(|x| x["archive"].as_str())
+                .ok_or_else(|| bad("archive missing"))?,
+        )
+        .map_err(|_| bad("bad body JSON"))?;
+        let id = body["id"].as_str().ok_or_else(|| bad("body id missing"))?;
+        if bodies.insert(id.to_owned(), bbox(&body)?).is_some() {
+            return Err(bad("duplicate body in void check"));
+        }
+    }
+    let zones = plan["protected_voids"]
+        .as_array()
+        .ok_or_else(|| bad("missing protected voids"))?;
+    if zones.len() > 2048 || bodies.len() > 2048 {
+        return Err(bad("void check budget exceeded"));
+    }
+    let mut clear = 0usize;
+    let mut conflicts = Vec::new();
+    for z in zones {
+        let pane = z["pane"]
+            .as_str()
+            .ok_or_else(|| bad("protected pane id missing"))?;
+        if !bodies.contains_key(pane) {
+            return Err(bad("protected pane missing from actual geometry"));
+        }
+        let lo = triple(&z["min_m"])?;
+        let hi = triple(&z["max_m"])?;
+        if (0..3).any(|i| hi[i] <= lo[i]) {
+            return Err(bad("invalid protected void bounds"));
+        }
+        let hits = bodies
+            .iter()
+            .filter(|(_, (a, b))| (0..3).all(|i| hi[i].min(b[i]) - lo[i].max(a[i]) > 1e-8))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        if hits.is_empty() {
+            clear += 1;
+        } else {
+            conflicts.push(json!({"pane":pane,"possible_obstructors":hits}));
+        }
+    }
+    Ok(
+        json!({"candidate_recesses":zones.len(),"proven_clear_by_disjoint_actual_world_bounds":clear,"possible_obstructed_recesses":conflicts.len(),"conflicts":conflicts,"actual_survey_or_window_identity_verified":false}),
+    )
+}
+fn execute_stage(
+    cli: &Path,
+    dir: &Path,
+    batch: &Path,
+    previous: Option<&Path>,
+    next: &Path,
+    i: usize,
+) -> Result<Value> {
+    let stdout = dir.join(format!("stage-{i:03}.stdout.json"));
+    let stderr = dir.join(format!("stage-{i:03}.stderr.txt"));
+    let file = |p: &Path| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .map_err(|_| bad("cannot create invocation receipt"))
+    };
+    let mut cmd = Command::new(cli);
+    cmd.arg("kernel").arg("apply").arg("--commands").arg(batch);
+    if let Some(p) = previous {
+        cmd.arg("--checkpoint-in").arg(p);
+    }
+    cmd.arg("--checkpoint-out")
+        .arg(next)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(file(&stdout)?))
+        .stderr(Stdio::from(file(&stderr)?));
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| bad("cannot launch pinned native CLI"))?;
+    let now = Instant::now();
+    let status = loop {
+        if let Some(s) = child
+            .try_wait()
+            .map_err(|_| bad("native status unavailable"))?
+        {
+            break s;
+        }
+        if now.elapsed() > Duration::from_secs(120) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Fault::new(
+                ErrorCode::LimitExceeded,
+                "native isolated stage timed out; no automatic retry",
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    if !status.success() {
+        return Err(bad(format!(
+            "native isolated stage {i} failed; see local receipt; no retry"
+        )));
+    }
+    let b = read_bounded(&stdout, 65536)?;
+    serde_json::from_slice(&b).map_err(|_| bad("native receipt invalid"))
+}
+/// CLI-only trusted operator lane. A supplied evidence packet is not by
+/// itself permission to run. The invocation pins the binary and creates
+/// a new directory; partial work stays explicitly unpublished.
+pub fn run_reference_isolated(
+    bytes: &[u8],
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let plan = plan_reference_session(bytes)?;
+    if plan["state"] != "partial_isolated_plan" {
+        return Err(bad(
+            "reference evidence has not produced a runnable isolated plan",
+        ));
+    }
+    if !native.is_absolute()
+        || !output.is_absolute()
+        || expected_sha.len() != 64
+        || !expected_sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(bad(
+            "operator must supply absolute native/output paths and exact binary SHA256",
+        ));
+    }
+    let native = fs::canonicalize(native).map_err(|_| bad("native path unavailable"))?;
+    if digest_file(&native, 256 * 1024 * 1024)? != expected_sha {
+        return Err(bad("pinned native executable SHA256 mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("isolated destination must be a new directory"))?;
+    let dir = fs::canonicalize(output).map_err(|_| bad("cannot identify isolated directory"))?;
+    json_new(&dir.join("plan.json"), &plan)?;
+    let mut prev: Option<PathBuf> = None;
+    let mut expected = BTreeSet::new();
+    let mut old = BTreeMap::new();
+    let mut receipts = Vec::new();
+    let batches = plan["batches"]
+        .as_array()
+        .ok_or_else(|| bad("internal plan missing batches"))?;
+    for (i, b) in batches.iter().enumerate() {
+        let prior = expected.len();
+        if b["expected_revision"].as_u64() != Some(prior as u64) {
+            return Err(bad("plan revision mismatch"));
+        }
+        let cmds = b["commands"]
+            .as_array()
+            .ok_or_else(|| bad("internal commands missing"))?;
+        for c in cmds {
+            let id = c["id"]
+                .as_str()
+                .ok_or_else(|| bad("internal body id missing"))?;
+            if !matches!(c["type"].as_str(), Some("box" | "extrude_profile_options"))
+                || !expected.insert(id.to_owned())
+            {
+                return Err(bad("internal create scope mismatch"));
+            }
+        }
+        let batch = dir.join(format!("stage-{i:03}.batch.json"));
+        json_new(&batch, b)?;
+        let next = dir.join(format!("stage-{i:03}.checkpoint.json"));
+        // Check exact executable pin at each launch; no executable selection from
+        // untrusted source/model output. Actual host owner still controls consent.
+        if digest_file(&native, 256 * 1024 * 1024)? != expected_sha {
+            return Err(bad("pinned binary changed between stages"));
+        }
+        let o = execute_stage(&native, &dir, &batch, prev.as_deref(), &next, i)?;
+        if o["ok"] != true
+            || o["base_revision"].as_u64() != Some(prior as u64)
+            || o["revision"].as_u64() != Some(expected.len() as u64)
+            || o["body_count"].as_u64() != Some(expected.len() as u64)
+            || o["changed_count"].as_u64() != Some(cmds.len() as u64)
+            || o["curve_count"] != 0
+            || o["point_count"] != 0
+        {
+            return Err(bad(
+                "native count/revision receipt mismatch; no final draft",
+            ));
+        }
+        let (sha, live) = archive(&next, expected.len())?;
+        if live.keys().cloned().collect::<BTreeSet<_>>() != expected
+            || old.iter().any(|(id, hash)| live.get(id) != Some(hash))
+        {
+            return Err(bad("native IDs or protected source bodies changed"));
+        }
+        let receipt = json!({"stage":i,"revision":expected.len(),"body_count":live.len(),"prior_archives_unchanged":old.len(),"checkpoint_sha256":sha,"checkpoint_file":next.file_name().and_then(|x|x.to_str())});
+        json_new(&dir.join(format!("stage-{i:03}.verified.json")), &receipt)?;
+        receipts.push(receipt);
+        old = live;
+        // Each successful checkpoint contains complete native history. Remove
+        // only our prior temporary checkpoint after observing the successor.
+        if let Some(p) = prev.take() {
+            fs::remove_file(p)
+                .map_err(|_| bad("failed to retire prior isolated temporary archive"))?;
+        }
+        prev = Some(next);
+    }
+    let last = prev.ok_or_else(|| bad("no verified isolated draft"))?;
+    let recess = verify_voids(&last, &plan)?;
+    json_new(&dir.join("recess-verification.json"), &recess)?;
+    if recess["possible_obstructed_recesses"] != 0 {
+        return Err(bad("protected recess possibly obstructed; preserve isolated temporary candidate, no final publication"));
+    }
+    let final_path = dir.join("master.checkpoint.json");
+    // New directory, no model-chosen destination; preserve final native bytes.
+    if final_path.exists() {
+        return Err(bad("unexpected final output collision"));
+    }
+    fs::rename(&last, &final_path).map_err(|_| bad("cannot publish isolated draft"))?;
+    let sha = receipts.last().unwrap()["checkpoint_sha256"].clone();
+    let report = json!({"schema":"tomoai.reference-run/1","state":"isolated_native_archive_created","checkpoint":"master.checkpoint.json","checkpoint_sha256":sha,
+ "component_count":expected.len(),"recess_verification":recess,"native_invocations":receipts.len(),"stage_receipts":receipts,"native_cli_sha256":expected_sha,
+ "actual_geometry_generated":true,"observed_native_archive_topology":true,"independent_step_readback_measured":false,
+ "project_write_authorized":false,"live_desktop_verified":false,"model_calls":0,"network_calls":0,"multi_batch_atomic":false});
+    json_new(&dir.join("run-report.json"), &report)?;
+    Ok(report)
+}

@@ -54,6 +54,33 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-isolated") {
+        let c = if args.len() == 7
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+        {
+            raw_mode(
+                tomoai_core::reference_session::MAX_REFERENCE_SESSION_BYTES,
+                |b| {
+                    tomoai_core::reference_runner::run_reference_isolated(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary hash")
+                        })?,
+                        std::path::Path::new(&args[6]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-isolated --native-cli <absolute> --native-sha256 <sha256> --out <new absolute directory>"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.len() > 1 {
         std::process::exit(emit(&bad_request(), 2));
     }
@@ -67,6 +94,10 @@ fn main() {
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
         Some("review") => json_mode(run_model_review_request, bad_model_review_request),
+        Some("plan-reference") => raw_mode(
+            tomoai_core::reference_session::MAX_REFERENCE_SESSION_BYTES,
+            tomoai_core::reference_session::plan_reference_session,
+        ),
         Some("review-facade") => raw_mode(
             tomoai_core::facade_observation::MAX_FACADE_BYTES,
             tomoai_core::facade_observation::review_facade,

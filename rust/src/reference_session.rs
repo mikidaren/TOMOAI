@@ -1,0 +1,563 @@
+//! Reference reconstruction planning lane for an already recognized natural
+//! language goal. Consumes host-supplied semantic/source observations, not
+//! arbitrary native commands and not model-written family tables. No network,
+//! provider request, project access, CAD execution or confirmation.
+use crate::{
+    architectural_assembly::prepare_assembly,
+    ask::{ask, AskOutcome},
+    facade_observation::review_facade,
+    goal::GoalKind,
+    request::strict_json_bounded,
+    roof_evidence::review_roof_grid,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+pub const MAX_REFERENCE_SESSION_BYTES: usize = 8 * 1024 * 1024;
+const MAX_COMPONENTS: usize = 2048;
+const BATCH_CAP: usize = 128;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    prompt: String,
+    #[serde(default)]
+    evidence: Option<Evidence>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Evidence {
+    subject: String,
+    frame: Frame,
+    facades: Vec<Value>,
+    #[serde(default)]
+    roof_grid: Option<Value>,
+    #[serde(default)]
+    roof_alignment: Option<Alignment>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alignment {
+    translation_mm: [i64; 3],
+    basis: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    origin_mm: [i64; 3],
+    length_mm: i64,
+    depth_mm: i64,
+    platform_z_mm: i64,
+    platform_thickness_mm: i64,
+    roof_z_mm: i64,
+    roof_thickness_mm: i64,
+    slab_elevations_mm: Vec<i64>,
+    slab_thickness_mm: i64,
+    parapet_height_mm: i64,
+    parapet_thickness_mm: i64,
+    supports: Supports,
+    claims: Vec<Value>,
+    claim_refs: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Supports {
+    first_origin_mm: [i64; 3],
+    count_x: u32,
+    count_y: u32,
+    pitch_x_mm: i64,
+    pitch_y_mm: i64,
+    top_width_mm: i64,
+    bottom_width_mm: i64,
+    depth_mm: i64,
+    height_mm: i64,
+}
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn digest(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+fn bounded(v: i64) -> bool {
+    v.unsigned_abs() <= 100_000_000
+}
+fn size(v: i64) -> bool {
+    (1..=1_000_000).contains(&v)
+}
+fn shape(key: &str, role: &str, origin: [i64; 3], size: [i64; 3], refs: &[String]) -> Value {
+    json!({"key":key,"role":role,"origin_mm":origin,"shape":{"kind":"box","size_mm":size},"repeats":[],"claims":refs,"appearance_hint":"concrete"})
+}
+/// All modeled slab edges remain behind explicit visible facade panes. This
+/// deliberately reserves a protected empty reveal rather than letting a
+/// nominal full-width slab block a window. The structural design is unknown.
+fn plan_frame(f: &Frame, front_inset: i64, end_inset: i64) -> Result<Value> {
+    let [x, y, z] = f.origin_mm;
+    if f.origin_mm.iter().any(|v| !bounded(*v))
+        || [
+            f.length_mm,
+            f.depth_mm,
+            f.platform_thickness_mm,
+            f.roof_thickness_mm,
+            f.slab_thickness_mm,
+            f.parapet_height_mm,
+            f.parapet_thickness_mm,
+        ]
+        .iter()
+        .any(|&v| !size(v))
+        || !bounded(f.platform_z_mm)
+        || !bounded(f.roof_z_mm)
+        || f.platform_z_mm < z
+        || f.roof_z_mm <= f.platform_z_mm + f.platform_thickness_mm
+        || f.slab_elevations_mm.len() > 128
+        || f.slab_elevations_mm
+            .windows(2)
+            .any(|a| a[1] < a[0] + f.slab_thickness_mm)
+        || f.slab_elevations_mm.iter().any(|&v| {
+            !bounded(v)
+                || v < f.platform_z_mm + f.platform_thickness_mm
+                || v + f.slab_thickness_mm > f.roof_z_mm
+        })
+        || f.parapet_thickness_mm * 2 >= f.depth_mm.min(f.length_mm)
+        || front_inset < 0
+        || end_inset < 0
+        || f.depth_mm <= front_inset
+        || f.length_mm <= end_inset
+        || f.claim_refs.is_empty()
+    {
+        return Err(bad("invalid frame extent, elevations or facade clearance"));
+    }
+    let p = &f.supports;
+    if p.first_origin_mm.iter().any(|v| !bounded(*v))
+        || p.first_origin_mm[2] != z
+        || p.height_mm != f.platform_z_mm - z
+        || [p.height_mm, p.top_width_mm, p.bottom_width_mm, p.depth_mm]
+            .iter()
+            .any(|&v| !size(v))
+        || p.bottom_width_mm >= p.top_width_mm
+        || (p.top_width_mm - p.bottom_width_mm) % 2 != 0
+        || !(1..=128).contains(&p.count_x)
+        || !(1..=128).contains(&p.count_y)
+        || (p.count_x > 1 && (!size(p.pitch_x_mm) || p.pitch_x_mm < p.top_width_mm))
+        || (p.count_y > 1 && (!size(p.pitch_y_mm) || p.pitch_y_mm < p.depth_mm))
+    {
+        return Err(bad("invalid support family"));
+    }
+    let [px, py, pz] = p.first_origin_mm;
+    if px < x
+        || py < y
+        || px + p.top_width_mm + i64::from(p.count_x - 1) * p.pitch_x_mm > x + f.length_mm
+        || py + p.depth_mm + i64::from(p.count_y - 1) * p.pitch_y_mm > y + f.depth_mm
+    {
+        return Err(bad("support outside frame"));
+    }
+    let mut reps = Vec::new();
+    if p.count_x > 1 {
+        reps.push(json!({"axis":0,"count":p.count_x,"pitch_mm":p.pitch_x_mm}));
+    }
+    if p.count_y > 1 {
+        reps.push(json!({"axis":1,"count":p.count_y,"pitch_mm":p.pitch_y_mm}));
+    }
+    let mut families = vec![
+        json!({"key":"support","role":"pilotis","origin_mm":[px,py,pz],"shape":{"kind":"trapezoid_prism","bottom_width_mm":p.bottom_width_mm,"top_width_mm":p.top_width_mm,"depth_mm":p.depth_mm,"height_mm":p.height_mm},"repeats":reps,"claims":f.claim_refs,"appearance_hint":"concrete"}),
+    ];
+    families.push(shape(
+        "transfer",
+        "floor",
+        [x, y, f.platform_z_mm],
+        [f.length_mm, f.depth_mm, f.platform_thickness_mm],
+        &f.claim_refs,
+    ));
+    for (n, &height) in f.slab_elevations_mm.iter().enumerate() {
+        families.push(shape(
+            &format!("slab-{n:03}"),
+            "floor",
+            [x, y + front_inset, height],
+            [
+                f.length_mm - end_inset,
+                f.depth_mm - front_inset,
+                f.slab_thickness_mm,
+            ],
+            &f.claim_refs,
+        ));
+    }
+    families.push(shape(
+        "roof-deck",
+        "roof",
+        [x, y, f.roof_z_mm],
+        [f.length_mm, f.depth_mm, f.roof_thickness_mm],
+        &f.claim_refs,
+    ));
+    let r = f.roof_z_mm + f.roof_thickness_mm;
+    let t = f.parapet_thickness_mm;
+    for (key, origin, s) in [
+        (
+            "parapet-a",
+            [x, y, r],
+            [f.length_mm, t, f.parapet_height_mm],
+        ),
+        (
+            "parapet-b",
+            [x, y + f.depth_mm - t, r],
+            [f.length_mm, t, f.parapet_height_mm],
+        ),
+        (
+            "parapet-c",
+            [x, y + t, r],
+            [t, f.depth_mm - 2 * t, f.parapet_height_mm],
+        ),
+        (
+            "parapet-d",
+            [x + f.length_mm - t, y + t, r],
+            [t, f.depth_mm - 2 * t, f.parapet_height_mm],
+        ),
+    ] {
+        families.push(shape(key, "roof", origin, s, &f.claim_refs));
+    }
+    let req = json!({"schema":"tomoai.arch-assembly/2","coordinate_policy":"integer_mm_to_binary64_m","destination":"new_isolated_checkpoint","claims":f.claims,"families":families});
+    prepare_assembly(req.to_string().as_bytes())
+}
+/// Only internal reviewed plan output reaches this concatenation. It may
+/// contain only create-Box/create-Extrude; no external command wire accepted.
+fn append(
+    plan: &Value,
+    prefix: &str,
+    translation: [i64; 3],
+    commands: &mut Vec<Value>,
+    components: &mut Vec<Value>,
+) -> Result<()> {
+    let cs = plan["components"]
+        .as_array()
+        .ok_or_else(|| bad("internal component manifest missing"))?;
+    if commands.len() + cs.len() > MAX_COMPONENTS {
+        return Err(Fault::new(
+            ErrorCode::LimitExceeded,
+            "reference draft exceeds total component budget",
+        ));
+    }
+    let before = commands.len();
+    for c in cs {
+        let mut row = c.clone();
+        let id = row["id"]
+            .as_str()
+            .ok_or_else(|| bad("internal id missing"))?;
+        row["id"] = json!(format!("{prefix}-{id}"));
+        let origin = row["origin_mm"]
+            .as_array()
+            .ok_or_else(|| bad("internal origin missing"))?;
+        let pos = (0..3)
+            .map(|i| {
+                origin[i]
+                    .as_i64()
+                    .and_then(|v| v.checked_add(translation[i]))
+                    .filter(|v| bounded(*v))
+                    .ok_or_else(|| bad("translated origin invalid"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        row["origin_mm"] = json!(pos);
+        row["source_stage"] = json!(prefix);
+        components.push(row);
+    }
+    for b in plan["batches"]
+        .as_array()
+        .ok_or_else(|| bad("internal batches missing"))?
+    {
+        for c in b["commands"]
+            .as_array()
+            .ok_or_else(|| bad("internal commands missing"))?
+        {
+            let mut c = c.clone();
+            let id = c["id"]
+                .as_str()
+                .ok_or_else(|| bad("internal body id missing"))?;
+            c["id"] = json!(format!("{prefix}-{id}"));
+            if translation != [0, 0, 0] {
+                if c["type"] != "box" {
+                    return Err(bad("translated evidence requires rectangular candidates"));
+                }
+                for (i, k) in ["x", "y", "z"].iter().enumerate() {
+                    let old = c["placement"]["origin"][*k]
+                        .as_f64()
+                        .ok_or_else(|| bad("internal placement invalid"))?;
+                    c["placement"]["origin"][*k] = json!(old + translation[i] as f64 / 1000.);
+                }
+            }
+            if !matches!(c["type"].as_str(), Some("box" | "extrude_profile_options")) {
+                return Err(bad("unexpected internal operation"));
+            }
+            commands.push(c);
+        }
+    }
+    if commands.len() - before != cs.len() {
+        return Err(bad("internal component/command mismatch"));
+    }
+    Ok(())
+}
+pub fn plan_reference_session(bytes: &[u8]) -> Result<Value> {
+    let v = strict_json_bounded(bytes, MAX_REFERENCE_SESSION_BYTES)
+        .map_err(|_| bad("strict reference task JSON required"))?;
+    if !v.is_object() {
+        return Err(bad("named reference request required"));
+    }
+    if v["evidence"].is_object()
+        && (!v["evidence"]["frame"].is_object() || !v["evidence"]["frame"]["supports"].is_object())
+    {
+        return Err(bad("named frame and support inputs required"));
+    }
+    let r: Request = serde_json::from_value(v).map_err(|_| bad("invalid reference task"))?;
+    if r.schema != "tomoai.reference-session/1" {
+        return Err(bad("unsupported reference task schema"));
+    }
+    let route = ask(&r.prompt);
+    let AskOutcome::GoalIntake { goal, .. } = &route.outcome else {
+        return Ok(
+            json!({"schema":"tomoai.reference-session-report/1","state":"goal_not_admitted","route":route,"model_calls":0,"network_calls":0,"execution_authorized":false,"actual_geometry_generated":false}),
+        );
+    };
+    if goal.goal_kind != GoalKind::ReferenceReconstruction {
+        return Err(bad("reference reconstruction goal required"));
+    }
+    let Some(e) = r.evidence else {
+        return Ok(
+            json!({"schema":"tomoai.reference-session-report/1","state":"needs_evidence_adapter","route":route,"next_stage":"host_authorized_source_search_and_multimodal_observations","model_calls":0,"network_calls":0,"execution_authorized":false,"actual_geometry_generated":false}),
+        );
+    };
+    if e.subject.trim().is_empty()
+        || e.subject.len() > 256
+        || e.subject.chars().any(char::is_control)
+        || e.facades.len() > 2
+    {
+        return Err(bad("invalid reference subject or facade count"));
+    }
+    let f = &e.frame;
+    if f.origin_mm.iter().any(|v| !bounded(*v))
+        || !size(f.length_mm)
+        || !size(f.depth_mm)
+        || !bounded(f.roof_z_mm)
+        || !bounded(f.platform_z_mm)
+        || !size(f.platform_thickness_mm)
+    {
+        return Err(bad("frame bounds invalid"));
+    }
+    let [x, y, _] = f.origin_mm;
+    let mut front_inset = 0i64;
+    let mut end_inset = 0i64;
+    let mut reports = Vec::new();
+    let mut face_plans = Vec::new();
+    let mut protected_voids = Vec::new();
+    for face in &e.facades {
+        let p = &face["facade"];
+        let orient = p["orientation"]
+            .as_str()
+            .ok_or_else(|| bad("facade orientation invalid"))?;
+        let o = p["origin_mm"]
+            .as_array()
+            .filter(|x| x.len() == 3)
+            .ok_or_else(|| bad("facade origin invalid"))?;
+        let at = |i: usize| {
+            o[i].as_i64()
+                .filter(|v| bounded(*v))
+                .ok_or_else(|| bad("facade origin invalid"))
+        };
+        let [ox, oy, oz] = [at(0)?, at(1)?, at(2)?];
+        let w = p["width_mm"]
+            .as_i64()
+            .filter(|v| size(*v))
+            .ok_or_else(|| bad("facade width invalid"))?;
+        let h = p["height_mm"]
+            .as_i64()
+            .filter(|v| size(*v))
+            .ok_or_else(|| bad("facade height invalid"))?;
+        let inset = p["glass_inset_mm"]
+            .as_i64()
+            .filter(|v| size(*v))
+            .ok_or_else(|| bad("facade inset invalid"))?
+            + p["glass_thickness_mm"]
+                .as_i64()
+                .filter(|v| size(*v))
+                .ok_or_else(|| bad("facade glass invalid"))?;
+        if oz < f.platform_z_mm + f.platform_thickness_mm || oz + h > f.roof_z_mm {
+            return Err(bad("facade intrudes slab or roof datum"));
+        }
+        let key = match orient {
+            "negative_y" if front_inset == 0 && ox == x && oy == y && w == f.length_mm => {
+                front_inset = inset;
+                "front"
+            }
+            "positive_x"
+                if end_inset == 0
+                    && ox == x + f.length_mm
+                    && oy >= y
+                    && oy + w == y + f.depth_mm =>
+            {
+                end_inset = inset;
+                "end"
+            }
+            _ => {
+                return Err(bad(
+                    "facade plane does not bind to frame or duplicate orientation",
+                ))
+            }
+        };
+        let report = review_facade(face.to_string().as_bytes())?;
+        if report["assembly"].is_object() {
+            let wall = p["wall_depth_mm"]
+                .as_i64()
+                .ok_or_else(|| bad("facade wall depth missing"))? as f64
+                / 1000.;
+            for c in report["assembly"]["batches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|b| b["commands"].as_array().unwrap())
+            {
+                let id = c["id"].as_str().ok_or_else(|| bad("facade id missing"))?;
+                if !id.starts_with("fa-pane-") {
+                    continue;
+                }
+                let q = &c["placement"]["origin"];
+                let (px, py, pz) = (
+                    q["x"].as_f64().unwrap(),
+                    q["y"].as_f64().unwrap(),
+                    q["z"].as_f64().unwrap(),
+                );
+                let (w, d, h) = (
+                    c["width"].as_f64().unwrap(),
+                    c["depth"].as_f64().unwrap(),
+                    c["height"].as_f64().unwrap(),
+                );
+                let (lo, hi) = if key == "front" {
+                    (
+                        [px, oy as f64 / 1000., pz],
+                        [px + w, oy as f64 / 1000. + wall, pz + h],
+                    )
+                } else {
+                    (
+                        [ox as f64 / 1000. - wall, py, pz],
+                        [ox as f64 / 1000., py + d, pz + h],
+                    )
+                };
+                protected_voids.push(json!({"pane":format!("{key}-{id}"),"min_m":lo,"max_m":hi}));
+            }
+            face_plans.push((key, report["assembly"].clone()));
+        }
+        reports.push(json!({"stage":key,"candidate_region_count":report["candidate_region_count"],"directly_supported_region_count":report["observed_region_count"],"omitted_repeated_regions":report["omitted_repeated_regions"],"assembly_state":report["assembly_state"],"image_sha256":report["source_image_sha256"],"periodic_grid":report["periodic_grid_summary"],"claim_ledger":report["assembly"]["claims"]}));
+    }
+    // The right side may not occupy the front wall/recess zone. Require the
+    // caller to declare actual visible return rather than shrink it silently.
+    if front_inset > 0 && end_inset > 0 {
+        let end = e
+            .facades
+            .iter()
+            .find(|v| v["facade"]["orientation"] == "positive_x")
+            .unwrap();
+        if end["facade"]["origin_mm"][1].as_i64().unwrap() < y + front_inset {
+            return Err(bad(
+                "perpendicular facade infringes protected corner recess",
+            ));
+        }
+    }
+    let frame = plan_frame(f, front_inset, end_inset)?;
+    let mut cmds = Vec::new();
+    let mut components = Vec::new();
+    append(&frame, "frame", [0; 3], &mut cmds, &mut components)?;
+    for (k, p) in face_plans {
+        append(&p, k, [0; 3], &mut cmds, &mut components)?;
+    }
+    let mut roof_state = json!({"state":"needs_roof_evidence"});
+    if let Some(grid) = e.roof_grid {
+        let rr = review_roof_grid(grid.to_string().as_bytes())?;
+        roof_state = json!({"state":"separate_sampled_surface_candidate","candidate_cells":rr["candidate_cells"],"rectangle_count":rr["rectangles"],"input_sha256":rr["input_sha256"]});
+        if let Some(a) = e.roof_alignment {
+            if a.basis != "explicit_conceptual_translation"
+                || a.translation_mm.iter().any(|x| !bounded(*x))
+                || a.translation_mm[2] < f.roof_z_mm + f.roof_thickness_mm
+            {
+                return Err(bad("roof alignment not admitted"));
+            }
+            if rr["assembly"].is_object() {
+                // Every roof-candidate rectangle must fit the conceptual deck.
+                for c in rr["assembly"]["batches"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|b| b["commands"].as_array().unwrap())
+                {
+                    let o = &c["placement"]["origin"];
+                    let ox = o["x"].as_f64().unwrap() * 1000. + a.translation_mm[0] as f64;
+                    let oy = o["y"].as_f64().unwrap() * 1000. + a.translation_mm[1] as f64;
+                    if ox < x as f64 - 1e-6
+                        || oy < y as f64 - 1e-6
+                        || ox + c["width"].as_f64().unwrap() * 1000.
+                            > (x + f.length_mm) as f64 + 1e-6
+                        || oy + c["depth"].as_f64().unwrap() * 1000.
+                            > (y + f.depth_mm) as f64 + 1e-6
+                    {
+                        return Err(bad("roof candidate exceeds declared frame"));
+                    }
+                }
+                append(
+                    &rr["assembly"],
+                    "roof",
+                    a.translation_mm,
+                    &mut cmds,
+                    &mut components,
+                )?;
+                roof_state["state"] = json!("translated_concept_candidates");
+                roof_state["translation_mm"] = json!(a.translation_mm);
+                roof_state["claim_ledger"] = rr["assembly"]["claims"].clone();
+            }
+        }
+    } else if e.roof_alignment.is_some() {
+        return Err(bad("roof alignment without source grid"));
+    }
+    let batches=cmds.chunks(BATCH_CAP).enumerate().map(|(i,c)|json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":i*BATCH_CAP,"commands":c})).collect::<Vec<_>>();
+    Ok(
+        json!({"schema":"tomoai.reference-session-report/1","state":"partial_isolated_plan","subject":e.subject,"prompt":r.prompt,"input_sha256":digest(bytes),
+ "stage_reports":{"frame_components":frame["component_count"],"frame_claims":frame["claims"],"facades":reports,"roof":roof_state},"recess_protection_mm":{"front":front_inset,"end":end_inset},
+ "components":components,"batches":batches,"protected_voids":protected_voids,"component_count":cmds.len(),"missing":["trusted automatic source search/provider","image plane calibration authenticity","observed structural layout","interior and unobserved facade","independent native readback","live desktop confirmation"],
+ "model_calls":0,"network_calls":0,"execution_authorized":false,"actual_geometry_generated":false,"multi_batch_atomic":false}),
+    )
+}
+
+pub fn reference_session_schema() -> Value {
+    fn closed(p: Value, optional: &[&str]) -> Value {
+        let required = p
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| !optional.contains(&k.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        json!({"type":"object","properties":p,"required":required,"additionalProperties":false})
+    }
+    let positive = json!({"type":"integer","minimum":1,"maximum":1000000});
+    let pos = json!({"type":"integer","minimum":-100000000,"maximum":100000000});
+    let xyz = json!({"type":"array","minItems":3,"maxItems":3,"items":pos});
+    let support = closed(
+        json!({"first_origin_mm":xyz,"count_x":{"type":"integer","minimum":1,"maximum":128},"count_y":{"type":"integer","minimum":1,"maximum":128},"pitch_x_mm":positive,"pitch_y_mm":positive,
+        "top_width_mm":positive,"bottom_width_mm":positive,"depth_mm":positive,"height_mm":positive}),
+        &[],
+    );
+    let claim = closed(
+        json!({"id":{"type":"string"},"basis":{"enum":["reported","reference_image_estimate","explicit_concept_assumption"]},"reference":{"type":"string"},"statement":{"type":"string"}}),
+        &[],
+    );
+    let frame = closed(
+        json!({"origin_mm":xyz,"length_mm":positive,"depth_mm":positive,"platform_z_mm":pos,"platform_thickness_mm":positive,"roof_z_mm":pos,"roof_thickness_mm":positive,"slab_elevations_mm":{"type":"array","maxItems":128,"items":pos},"slab_thickness_mm":positive,"parapet_height_mm":positive,"parapet_thickness_mm":positive,
+        "supports":support,"claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"claim_refs":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"}}}),
+        &[],
+    );
+    let evidence = closed(
+        json!({"subject":{"type":"string"},"frame":frame,"facades":{"type":"array","maxItems":2,"items":crate::facade_observation::facade_schema()},
+       "roof_grid":crate::roof_evidence::roof_grid_schema(),"roof_alignment":closed(json!({"translation_mm":xyz,"basis":{"const":"explicit_conceptual_translation"}}),&[])}),
+        &["roof_grid", "roof_alignment"],
+    );
+    closed(
+        json!({"schema":{"const":"tomoai.reference-session/1"},"prompt":{"type":"string"},"evidence":evidence}),
+        &["evidence"],
+    )
+}

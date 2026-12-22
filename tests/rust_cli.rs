@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -94,6 +94,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[12]["name"], "tomoai_prepare_architectural_assembly");
     assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
     assert_eq!(tools[14]["name"], "tomoai_review_facade");
+    assert_eq!(tools[15]["name"], "tomoai_plan_reference_session");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -956,4 +957,102 @@ fn periodic_facade_infers_pitch_and_labels_completion_not_measurement() {
     assert_eq!(s["not_measured_grid"], true);
     assert!(s["repeated_inferred_regions"].as_u64().unwrap() >= 1);
     assert_eq!(o[0]["execution_authorized"], false);
+}
+
+#[test]
+fn recognized_rich_reference_prompt_enters_source_stage_not_local_window_edit() {
+    let prompt = "请根据公开资料把马赛公寓建成可编辑建筑，保留架空柱、楼层、窗洞和屋顶构筑物。";
+    let request = json!({"schema":"tomoai.reference-session/1","prompt":prompt});
+    let (code, o) = invoke("plan-reference", request.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(o[0]["state"], "needs_evidence_adapter");
+    assert_eq!(o[0]["model_calls"], 0);
+    assert_eq!(o[0]["network_calls"], 0);
+    assert_eq!(o[0]["execution_authorized"], false);
+    assert_eq!(
+        o[0]["route"]["outcome"]["goal"]["goalKind"],
+        "reference_reconstruction"
+    );
+}
+fn reference_data_packet() -> Value {
+    let mut facade = synthetic_facade();
+    facade["facade"]["origin_mm"] = json!([0, 0, 3250]);
+    facade["facade"]["width_mm"] = json!(3200);
+    facade["facade"]["height_mm"] = json!(3200);
+    json!({"schema":"tomoai.reference-session/1","prompt":"根据公开资料重建参考建筑的可编辑模型","evidence":{
+          "subject":"generic independent reference study",
+          "frame":{"origin_mm":[0,0,0],"length_mm":3200,"depth_mm":3000,"platform_z_mm":3000,"platform_thickness_mm":250,"roof_z_mm":6450,"roof_thickness_mm":250,"slab_elevations_mm":[5000],"slab_thickness_mm":250,"parapet_height_mm":500,"parapet_thickness_mm":125,
+            "supports":{"first_origin_mm":[0,500,0],"count_x":2,"count_y":2,"pitch_x_mm":2000,"pitch_y_mm":1500,"top_width_mm":1000,"bottom_width_mm":500,"depth_mm":500,"height_mm":3000},
+            "claims":[{"id":"concept","basis":"explicit_concept_assumption","reference":"controlled study","statement":"Assumed source measurements and frame layout."}],"claim_refs":["concept"]},
+          "facades":[facade]}})
+}
+#[test]
+fn reference_session_derives_frame_and_actual_facade_commands_without_family_input() {
+    let p = reference_data_packet();
+    let (code, o) = invoke("plan-reference", p.to_string().as_bytes());
+    assert_eq!(code, 0, "{o:?}");
+    let v = &o[0];
+    assert_eq!(v["state"], "partial_isolated_plan");
+    assert_eq!(v["stage_reports"]["frame_components"], 11);
+    assert_eq!(v["recess_protection_mm"]["front"], 625);
+    let cs = v["batches"][0]["commands"].as_array().unwrap();
+    let slab = cs
+        .iter()
+        .find(|c| c["id"] == "frame-slab-000-000-000")
+        .unwrap();
+    assert_eq!(slab["placement"]["origin"]["y"], 0.625);
+    assert_eq!(slab["depth"], 2.375);
+    assert!(cs.iter().any(|c| c["id"] == "front-fa-pane-0000-000-000"));
+    assert_eq!(v["execution_authorized"], false);
+    assert_eq!(v["actual_geometry_generated"], false);
+    let mut invalid = p.clone();
+    invalid["evidence"]["facades"][0]["facade"]["origin_mm"][2] = json!(3100);
+    assert_eq!(
+        invoke("plan-reference", invalid.to_string().as_bytes()).0,
+        2
+    );
+    let mut invalid = p.clone();
+    invalid["evidence"]["facades"]
+        .as_array_mut()
+        .unwrap()
+        .push(p["evidence"]["facades"][0].clone());
+    assert_eq!(
+        invoke("plan-reference", invalid.to_string().as_bytes()).0,
+        2
+    );
+    let mut invalid = p.clone();
+    invalid["evidence"]["raw_commands"] = json!([]);
+    assert_eq!(
+        invoke("plan-reference", invalid.to_string().as_bytes()).0,
+        2
+    );
+}
+#[test]
+fn operator_native_runner_wrong_pin_never_creates_output() {
+    let p = reference_data_packet();
+    let dir = std::env::temp_dir().join(format!("tomo-ai-never-run-{}", std::process::id()));
+    assert!(!dir.exists());
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_tomoai"));
+    let mut child = Command::new(executable)
+        .arg("run-reference-isolated")
+        .arg("--native-cli")
+        .arg(executable)
+        .args(["--native-sha256", &"0".repeat(64), "--out"])
+        .arg(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(p.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!dir.exists());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], false);
 }
