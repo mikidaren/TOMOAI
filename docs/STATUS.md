@@ -196,3 +196,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - [实际独立 Cargo 消费](../benchmarks/results/rust-host-embedding/) default features off、真实 path dependency 3/3 与真实 CLI 语义一致。每路每入口真实12次冷进程共72次计时，debug0/未刷新OS缓存、不是产品时间；原生最小 Linux launcher 校准 /bin/true 384KiB。p50 嵌入/CLI：普通52.67/49.64ms，CAD90.54/104.62ms，OSM57.26/15.24ms（CLI仅证据审阅，Ask另验不计时）。maxRSS对应7404/8620、9840/13044、8056/7304 KiB，不能宣称普遍或等工作量加速。
 - [TOMO3D只读接入指南](RUST-EMBEDDING.md) 核对主线 a401dfc4 真实 Tauri registry、共享 owner 和 panel 入口；选集变化不必升级内核revision，App 捕获和返回都要核对对象引用/opaque 世代，旧写入mesh、模型/云、随意选择 ID 不回退；未改 TOMO3D/未实际桌面联调。[论文006](../论文/006-首次可用草案与澄清成本.md) 拟比较同内核首次可用计划与真实草案，明确未实测招募。
 - 本地实跑默认Rust **228/228**、全部feature **230/230**（8/24另列opt-in）；独立消费者真实路径 3/3；下一批只处理当前 CAD 概念高度的一句自然答复，保留来源和确认边界。
+
+**发布结果**：[PR #16](https://github.com/mikidaren/TOMOAI/pull/16) 已 squash-merge main `97ea0bf13b312d50615348d8425737dcd72e3dff`；exact-head [CI 50902272702](https://github.com/mikidaren/TOMOAI/actions/runs/50902272702) Linux/Windows 全绿。
+
+## M15 · 概念高度自然答复，只读问答
+
+- Rust 只接受当前一题的完整米/毫米数值、窄自然句或“只保留轮廓”；无单位、含糊/复合/提交、超限与需舍入拒绝。3.001m可稳定解析3001mm概念值，不等于当前原生米制 binary64 支持建模。
+- `CadHeightConversation` 复用真实来源/选区 stamp，以宿主进程单槽/单调问题ID实现显示→回答。先检查当前文档/选区/来源和同戳再解析；真实 report仅换一字节空白、重算合法sha仍使旧问题失效；旧ID不能清新问题，缺/过期/取消/已消耗不执行，非法答复可更正当前题。无实际预览、模型、权限或持久会话承诺。
+- [真外部 Rust 消费者](../benchmarks/results/cad-height-dialogue/) 用公共原图 A0 实际 begin/answer，3米/2.5m得到3000/2500mm typed card；仅轮廓、复合“替我提交”、过期三类均 **0 native调用**。独立实验才将正例映射到隔离原生体，native apply/takeoff/AP214/AP242 8/8，FreeCAD1.0 4/4闭体，500/500探针；V240/200m³、A268/250m²，STEP同先前两测试体字节SHA。独立浮点质心≤8.88e−16m差异留原始，沿用 1e−9m 外验阈值，无几何修改。
+- [顾客文案与真实App验收待办](CAD-HEIGHT-REPLY.md)；所有高度为测试假设，不是建筑实高/真实用户同意，未改任何现有项目或 TOMO3D，实际桌面未接。默认纯Rust核心。
+- 最终本地实跑默认 **235/235**、全部feature **237/237**（8/24另列opt-in）；后续只推进受限二轴柱网独立约束/真实体量对照，不以概念几何声称结构安全。

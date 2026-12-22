@@ -1,0 +1,761 @@
+{
+  "scope": "actual isolated native fixture from typed output, not UI or consent",
+  "cases": [
+    {
+      "case": "outline",
+      "actual_native_calls": 0,
+      "outcome": {
+        "actual_consent": false,
+        "answer": {
+          "footprint": {
+            "areaM2": "80",
+            "dimensionsMm": [
+              10000,
+              8000
+            ],
+            "omittedRecords": 67
+          },
+          "kind": "outline_only",
+          "message": "只保留已核对的二维轮廓资料。本次没有生成模型或修改工程。"
+        },
+        "execution_performed": false,
+        "height_mm": null,
+        "native_plan": null,
+        "replay": {
+          "kind": "not_pending",
+          "message": "这道高度问题已失效或回答过了。"
+        },
+        "snapshot": {
+          "document": "m15-fixture-document",
+          "planeVersion": 1,
+          "revision": 7,
+          "selectionCount": 0,
+          "selectionEditable": false,
+          "selectionExact": false,
+          "selectionVersion": 2,
+          "session": "m15-fixture-session"
+        },
+        "start": {
+          "display": {
+            "ask": {
+              "hostCalls": 0,
+              "modelCalls": 0,
+              "networkCalls": 0,
+              "outcome": {
+                "goal": {
+                  "budgetProfile": "standard_preview",
+                  "constraints": [
+                    {
+                      "key": "preserve_existing_project",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "editable_exact_geometry",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "detail_level",
+                      "level": "preference",
+                      "value": "documented_features"
+                    }
+                  ],
+                  "factNeeds": [
+                    {
+                      "status": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "requestedFidelity": "evidence_bounded",
+                  "schema": "tomoai.goal/1",
+                  "scope": {
+                    "destination": "isolated_draft",
+                    "subjectSlot": "cad_reference"
+                  },
+                  "source": "local_cad",
+                  "userGoal": "我给你一份CAD，帮我按这张图做一个概念模型。"
+                },
+                "kind": "goal_intake",
+                "workflow": {
+                  "availableNow": [
+                    "目标已校验",
+                    "有界阶段计划与证据缺口清单"
+                  ],
+                  "conditionalPartialDelivery": "如果单位、几何与对应关系可证，可分阶段交付已证构件；未证标高、墙厚和未解析实体保留，不计完工。",
+                  "destination": "isolated_draft",
+                  "gaps": [
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "hostCalls": 0,
+                  "modelCalls": 0,
+                  "networkCalls": 0,
+                  "nextUserStep": "在宿主中选择只读 CAD 原件和必要图纸范围，保留原件不改。",
+                  "notEstablished": [
+                    "真实 CAD 文件绑定和全部实体导入",
+                    "单张图纸无法证明的剖面、墙厚和标高",
+                    "实际可编辑构件"
+                  ],
+                  "requestedBudget": "standard_preview",
+                  "requestedFidelity": "evidence_bounded",
+                  "requestedSource": "local_cad",
+                  "schema": "tomoai.goal-workflow/1",
+                  "sourceTask": "bind_read_only_cad",
+                  "stages": [
+                    {
+                      "blockers": [
+                        "caller_supplied_source_required",
+                        "source_not_bound"
+                      ],
+                      "dependsOn": [],
+                      "description": "绑定明确只读 CAD 原件、版本和必要的平立剖范围；不读入未选择的项目。",
+                      "expectedArtifact": "source_inventory",
+                      "stage": "acquire_source",
+                      "state": "awaiting_input"
+                    },
+                    {
+                      "blockers": [
+                        "source_not_bound",
+                        "independent_evidence_missing"
+                      ],
+                      "dependsOn": [
+                        "acquire_source"
+                      ],
+                      "description": "核对单位、平立剖对应、标高、墙厚和源实体；公开列出无法解释或不受支持的对象。",
+                      "expectedArtifact": "evidence_inventory",
+                      "stage": "admit_evidence",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_evidence_missing",
+                        "exact_host_capability_unverified"
+                      ],
+                      "dependsOn": [
+                        "admit_evidence"
+                      ],
+                      "description": "先指定有足够证据的可编辑构件候选，保留原图及无法解析的引用。",
+                      "expectedArtifact": "cad_component_candidate",
+                      "stage": "isolated_preview",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "actual_isolated_draft_missing"
+                      ],
+                      "dependsOn": [
+                        "isolated_preview"
+                      ],
+                      "description": "独立检查实际构件和原图的单位、重叠、截面、源实体及缺失清单。",
+                      "expectedArtifact": "independent_readback_report",
+                      "stage": "independent_verification",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_readback_missing",
+                        "reviewed_draft_missing",
+                        "host_confirmation_missing"
+                      ],
+                      "dependsOn": [
+                        "independent_verification"
+                      ],
+                      "description": "仅在实际草稿及独立校验完成后，由宿主针对已审阅版本另行请求确认；本计划不确认、不提交。",
+                      "expectedArtifact": "version_bound_review",
+                      "stage": "request_confirmation",
+                      "state": "blocked"
+                    }
+                  ],
+                  "writeAttempted": false
+                }
+              },
+              "writeAttempted": false
+            },
+            "review": {
+              "data": {
+                "footprint": {
+                  "areaM2": "80",
+                  "dimensionsMm": [
+                    10000,
+                    8000
+                  ],
+                  "omittedRecords": 67
+                },
+                "kind": "needs_height",
+                "question": "这四条线围出的矩形可以做成概念体量。你希望它有多高（毫米）？",
+                "summary": "已核对你指定的 CAD 轮廓：10 × 8 米，面积 80 平方米。这只是所选轮廓，不是整栋建筑的面积。 诊断中另有 67 条源记录未被接纳，不能视为已导入。 目前没有核实建筑高度，尚未生成模型。"
+              },
+              "kind": "cad"
+            }
+          },
+          "kind": "awaiting_reply",
+          "questionId": 31
+        },
+        "test_fixture_only": true
+      }
+    },
+    {
+      "case": "refuse",
+      "actual_native_calls": 0,
+      "outcome": {
+        "actual_consent": false,
+        "answer": {
+          "code": "invalid_intent",
+          "kind": "invalid_reply",
+          "message": "请只回答一个明确的概念高度（例如 3 米或 3000 毫米），或说只保留轮廓。"
+        },
+        "execution_performed": false,
+        "height_mm": null,
+        "native_plan": null,
+        "replay": null,
+        "snapshot": {
+          "document": "m15-fixture-document",
+          "planeVersion": 1,
+          "revision": 7,
+          "selectionCount": 0,
+          "selectionEditable": false,
+          "selectionExact": false,
+          "selectionVersion": 2,
+          "session": "m15-fixture-session"
+        },
+        "start": {
+          "display": {
+            "ask": {
+              "hostCalls": 0,
+              "modelCalls": 0,
+              "networkCalls": 0,
+              "outcome": {
+                "goal": {
+                  "budgetProfile": "standard_preview",
+                  "constraints": [
+                    {
+                      "key": "preserve_existing_project",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "editable_exact_geometry",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "detail_level",
+                      "level": "preference",
+                      "value": "documented_features"
+                    }
+                  ],
+                  "factNeeds": [
+                    {
+                      "status": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "requestedFidelity": "evidence_bounded",
+                  "schema": "tomoai.goal/1",
+                  "scope": {
+                    "destination": "isolated_draft",
+                    "subjectSlot": "cad_reference"
+                  },
+                  "source": "local_cad",
+                  "userGoal": "我给你一份CAD，帮我按这张图做一个概念模型。"
+                },
+                "kind": "goal_intake",
+                "workflow": {
+                  "availableNow": [
+                    "目标已校验",
+                    "有界阶段计划与证据缺口清单"
+                  ],
+                  "conditionalPartialDelivery": "如果单位、几何与对应关系可证，可分阶段交付已证构件；未证标高、墙厚和未解析实体保留，不计完工。",
+                  "destination": "isolated_draft",
+                  "gaps": [
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "hostCalls": 0,
+                  "modelCalls": 0,
+                  "networkCalls": 0,
+                  "nextUserStep": "在宿主中选择只读 CAD 原件和必要图纸范围，保留原件不改。",
+                  "notEstablished": [
+                    "真实 CAD 文件绑定和全部实体导入",
+                    "单张图纸无法证明的剖面、墙厚和标高",
+                    "实际可编辑构件"
+                  ],
+                  "requestedBudget": "standard_preview",
+                  "requestedFidelity": "evidence_bounded",
+                  "requestedSource": "local_cad",
+                  "schema": "tomoai.goal-workflow/1",
+                  "sourceTask": "bind_read_only_cad",
+                  "stages": [
+                    {
+                      "blockers": [
+                        "caller_supplied_source_required",
+                        "source_not_bound"
+                      ],
+                      "dependsOn": [],
+                      "description": "绑定明确只读 CAD 原件、版本和必要的平立剖范围；不读入未选择的项目。",
+                      "expectedArtifact": "source_inventory",
+                      "stage": "acquire_source",
+                      "state": "awaiting_input"
+                    },
+                    {
+                      "blockers": [
+                        "source_not_bound",
+                        "independent_evidence_missing"
+                      ],
+                      "dependsOn": [
+                        "acquire_source"
+                      ],
+                      "description": "核对单位、平立剖对应、标高、墙厚和源实体；公开列出无法解释或不受支持的对象。",
+                      "expectedArtifact": "evidence_inventory",
+                      "stage": "admit_evidence",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_evidence_missing",
+                        "exact_host_capability_unverified"
+                      ],
+                      "dependsOn": [
+                        "admit_evidence"
+                      ],
+                      "description": "先指定有足够证据的可编辑构件候选，保留原图及无法解析的引用。",
+                      "expectedArtifact": "cad_component_candidate",
+                      "stage": "isolated_preview",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "actual_isolated_draft_missing"
+                      ],
+                      "dependsOn": [
+                        "isolated_preview"
+                      ],
+                      "description": "独立检查实际构件和原图的单位、重叠、截面、源实体及缺失清单。",
+                      "expectedArtifact": "independent_readback_report",
+                      "stage": "independent_verification",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_readback_missing",
+                        "reviewed_draft_missing",
+                        "host_confirmation_missing"
+                      ],
+                      "dependsOn": [
+                        "independent_verification"
+                      ],
+                      "description": "仅在实际草稿及独立校验完成后，由宿主针对已审阅版本另行请求确认；本计划不确认、不提交。",
+                      "expectedArtifact": "version_bound_review",
+                      "stage": "request_confirmation",
+                      "state": "blocked"
+                    }
+                  ],
+                  "writeAttempted": false
+                }
+              },
+              "writeAttempted": false
+            },
+            "review": {
+              "data": {
+                "footprint": {
+                  "areaM2": "80",
+                  "dimensionsMm": [
+                    10000,
+                    8000
+                  ],
+                  "omittedRecords": 67
+                },
+                "kind": "needs_height",
+                "question": "这四条线围出的矩形可以做成概念体量。你希望它有多高（毫米）？",
+                "summary": "已核对你指定的 CAD 轮廓：10 × 8 米，面积 80 平方米。这只是所选轮廓，不是整栋建筑的面积。 诊断中另有 67 条源记录未被接纳，不能视为已导入。 目前没有核实建筑高度，尚未生成模型。"
+              },
+              "kind": "cad"
+            }
+          },
+          "kind": "awaiting_reply",
+          "questionId": 31
+        },
+        "test_fixture_only": true
+      }
+    },
+    {
+      "case": "stale",
+      "actual_native_calls": 0,
+      "outcome": {
+        "actual_consent": false,
+        "answer": {
+          "kind": "stale",
+          "message": "图纸、选区或项目已变化，请重新查看轮廓后再回答。"
+        },
+        "execution_performed": false,
+        "height_mm": null,
+        "native_plan": null,
+        "replay": {
+          "kind": "not_pending",
+          "message": "这道高度问题已失效或回答过了。"
+        },
+        "snapshot": {
+          "document": "m15-fixture-document",
+          "planeVersion": 1,
+          "revision": 7,
+          "selectionCount": 0,
+          "selectionEditable": false,
+          "selectionExact": false,
+          "selectionVersion": 2,
+          "session": "m15-fixture-session"
+        },
+        "start": {
+          "display": {
+            "ask": {
+              "hostCalls": 0,
+              "modelCalls": 0,
+              "networkCalls": 0,
+              "outcome": {
+                "goal": {
+                  "budgetProfile": "standard_preview",
+                  "constraints": [
+                    {
+                      "key": "preserve_existing_project",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "editable_exact_geometry",
+                      "level": "hard",
+                      "value": true
+                    },
+                    {
+                      "key": "detail_level",
+                      "level": "preference",
+                      "value": "documented_features"
+                    }
+                  ],
+                  "factNeeds": [
+                    {
+                      "status": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "status": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "requestedFidelity": "evidence_bounded",
+                  "schema": "tomoai.goal/1",
+                  "scope": {
+                    "destination": "isolated_draft",
+                    "subjectSlot": "cad_reference"
+                  },
+                  "source": "local_cad",
+                  "userGoal": "我给你一份CAD，帮我按这张图做一个概念模型。"
+                },
+                "kind": "goal_intake",
+                "workflow": {
+                  "availableNow": [
+                    "目标已校验",
+                    "有界阶段计划与证据缺口清单"
+                  ],
+                  "conditionalPartialDelivery": "如果单位、几何与对应关系可证，可分阶段交付已证构件；未证标高、墙厚和未解析实体保留，不计完工。",
+                  "destination": "isolated_draft",
+                  "gaps": [
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "file_units"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "plan_elevation_relation"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "vertical_dimensions"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "wall_thickness"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "source_handles"
+                    },
+                    {
+                      "independentAdmissionRequired": true,
+                      "reportedStatus": "unknown",
+                      "topic": "unsupported_entities"
+                    }
+                  ],
+                  "goalKind": "cad_reconstruction",
+                  "hostCalls": 0,
+                  "modelCalls": 0,
+                  "networkCalls": 0,
+                  "nextUserStep": "在宿主中选择只读 CAD 原件和必要图纸范围，保留原件不改。",
+                  "notEstablished": [
+                    "真实 CAD 文件绑定和全部实体导入",
+                    "单张图纸无法证明的剖面、墙厚和标高",
+                    "实际可编辑构件"
+                  ],
+                  "requestedBudget": "standard_preview",
+                  "requestedFidelity": "evidence_bounded",
+                  "requestedSource": "local_cad",
+                  "schema": "tomoai.goal-workflow/1",
+                  "sourceTask": "bind_read_only_cad",
+                  "stages": [
+                    {
+                      "blockers": [
+                        "caller_supplied_source_required",
+                        "source_not_bound"
+                      ],
+                      "dependsOn": [],
+                      "description": "绑定明确只读 CAD 原件、版本和必要的平立剖范围；不读入未选择的项目。",
+                      "expectedArtifact": "source_inventory",
+                      "stage": "acquire_source",
+                      "state": "awaiting_input"
+                    },
+                    {
+                      "blockers": [
+                        "source_not_bound",
+                        "independent_evidence_missing"
+                      ],
+                      "dependsOn": [
+                        "acquire_source"
+                      ],
+                      "description": "核对单位、平立剖对应、标高、墙厚和源实体；公开列出无法解释或不受支持的对象。",
+                      "expectedArtifact": "evidence_inventory",
+                      "stage": "admit_evidence",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_evidence_missing",
+                        "exact_host_capability_unverified"
+                      ],
+                      "dependsOn": [
+                        "admit_evidence"
+                      ],
+                      "description": "先指定有足够证据的可编辑构件候选，保留原图及无法解析的引用。",
+                      "expectedArtifact": "cad_component_candidate",
+                      "stage": "isolated_preview",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "actual_isolated_draft_missing"
+                      ],
+                      "dependsOn": [
+                        "isolated_preview"
+                      ],
+                      "description": "独立检查实际构件和原图的单位、重叠、截面、源实体及缺失清单。",
+                      "expectedArtifact": "independent_readback_report",
+                      "stage": "independent_verification",
+                      "state": "blocked"
+                    },
+                    {
+                      "blockers": [
+                        "independent_readback_missing",
+                        "reviewed_draft_missing",
+                        "host_confirmation_missing"
+                      ],
+                      "dependsOn": [
+                        "independent_verification"
+                      ],
+                      "description": "仅在实际草稿及独立校验完成后，由宿主针对已审阅版本另行请求确认；本计划不确认、不提交。",
+                      "expectedArtifact": "version_bound_review",
+                      "stage": "request_confirmation",
+                      "state": "blocked"
+                    }
+                  ],
+                  "writeAttempted": false
+                }
+              },
+              "writeAttempted": false
+            },
+            "review": {
+              "data": {
+                "footprint": {
+                  "areaM2": "80",
+                  "dimensionsMm": [
+                    10000,
+                    8000
+                  ],
+                  "omittedRecords": 67
+                },
+                "kind": "needs_height",
+                "question": "这四条线围出的矩形可以做成概念体量。你希望它有多高（毫米）？",
+                "summary": "已核对你指定的 CAD 轮廓：10 × 8 米，面积 80 平方米。这只是所选轮廓，不是整栋建筑的面积。 诊断中另有 67 条源记录未被接纳，不能视为已导入。 目前没有核实建筑高度，尚未生成模型。"
+              },
+              "kind": "cad"
+            }
+          },
+          "kind": "awaiting_reply",
+          "questionId": 31
+        },
+        "test_fixture_only": true
+      }
+    },
+    {
+      "case": "3m",
+      "height_mm": 3000,
+      "actual_native_calls": 4,
+      "volume": 240,
+      "area": 268,
+      "checkpoint_sha256": "553e7b31e9897f5d353cd5fe3b45783376c50cc49ec91a4c2847b1776b141939",
+      "steps": [
+        {
+          "schema": "ap214",
+          "filename": "concept-ap214.step",
+          "sha256": "9d0bb4e9a6fd0897efda0bec8fc8ba1092baa85186d72429abea9479fa5a9e77"
+        },
+        {
+          "schema": "ap242",
+          "filename": "concept-ap242.step",
+          "sha256": "ef13715a48fda5dd2b3a749dc4adab628855460aa05e5a65681be449948f5088"
+        }
+      ]
+    },
+    {
+      "case": "2.5m",
+      "height_mm": 2500,
+      "actual_native_calls": 4,
+      "volume": 200.0,
+      "area": 250.0,
+      "checkpoint_sha256": "c7288bd5be15273fcd49c838b07e5b87b1c2a2acf883360cf35347c4f4372863",
+      "steps": [
+        {
+          "schema": "ap214",
+          "filename": "concept-ap214.step",
+          "sha256": "358a4141d2fe8bdc9302fad7cdd3e80b581f69aca2cfa1bcf55578df30eeacf0"
+        },
+        {
+          "schema": "ap242",
+          "filename": "concept-ap242.step",
+          "sha256": "b341a0845ae703d721ca18ffe123009b26db75bd9b1236e5c21fe48e2069698c"
+        }
+      ]
+    }
+  ],
+  "tool_sha256": "10e0436833a99fc149a04059e7701a2afc6d3e7b1a6d5fe9944a41994fa1ea2a",
+  "consumer_sha256": "79c6861f5d9a07afc0ed9356a276a8fb8b36a2eba2ba9d4226a452c5858e8f75"
+}
