@@ -1,0 +1,473 @@
+//! A bounded agent planning loop, using the same MCP protocol as external clients.
+//! The provider creates each argument object. It cannot grant execution authority.
+use crate::{
+    reference_skill,
+    request::{strict_json_bounded, strict_json_bounded_depth},
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+const FRAME: usize = 64 * 1024;
+const MCP_REPLY: usize = 256 * 1024;
+const REPLY: usize = 16 * 1024;
+const MAX_TURNS: usize = 8;
+fn fault(c: ErrorCode, m: impl Into<String>) -> Fault {
+    Fault::new(c, m)
+}
+fn invalid(m: impl Into<String>) -> Fault {
+    fault(ErrorCode::InvalidIntent, m)
+}
+pub(crate) fn hash(x: &[u8]) -> String {
+    Sha256::digest(x)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn bytes(x: &Value) -> Vec<u8> {
+    serde_json::to_vec(x).expect("Value always serializes")
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrepareTool {
+    ReferencePlan,
+    ArchitecturalAssembly,
+    ComponentLayout,
+    ParametricWallBlueprint,
+}
+impl PrepareTool {
+    pub const ALL: [Self; 4] = [
+        Self::ReferencePlan,
+        Self::ArchitecturalAssembly,
+        Self::ComponentLayout,
+        Self::ParametricWallBlueprint,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ReferencePlan => "tomoai_plan_reference_session",
+            Self::ArchitecturalAssembly => "tomoai_prepare_architectural_assembly",
+            Self::ComponentLayout => "tomoai_prepare_component_layout",
+            Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
+        }
+    }
+    fn validate(self, a: &Value, original: &str) -> Result<()> {
+        if !a.is_object() || bytes(a).len() > 12 * 1024 {
+            return Err(invalid("bounded named tool arguments required"));
+        }
+        match self{
+    Self::ReferencePlan if a["prompt"]!=original||a.get("evidence").is_some()=>Err(invalid("reference intake bound to original prompt; source evidence must be host-admitted")),
+    Self::ArchitecturalAssembly if !a["claims"].as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|c|c["basis"]=="explicit_concept_assumption"&&c["reference"]=="agent_concept_assumption"))=>Err(invalid("agent geometry must label assumptions, never claim measured facts")),
+    Self::ComponentLayout if a["evidence"]!=json!({"kind":"explicit_concept"})=>Err(invalid("no host-admitted source binding in this planning loop")),
+    Self::ParametricWallBlueprint if a.get("overrides_mm").is_some()=>Err(invalid("only a fresh Blueprint, not approved overrides")),
+    _=>Ok(())
+  }
+    }
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Decision {
+    Call { tool: PrepareTool, arguments: Value },
+    Finish { receipt_id: u32 },
+    Stop { reason: StopReason },
+}
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    NeedEvidence,
+    NeedUserChoice,
+    Unsupported,
+}
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum End {
+    LocalOnly,
+    ProviderNotAuthorized,
+    PreparedDraft { receipt_id: u32 },
+    Stopped { reason: StopReason },
+    BudgetExhausted,
+}
+#[derive(Default, Serialize)]
+pub struct Journal {
+    pub provider_attempts: u8,
+    pub mcp_tool_attempts: u8,
+    pub events: Vec<Value>,
+    #[serde(skip)]
+    local_results: Vec<(u32, Value)>,
+}
+impl Journal {
+    pub fn local_result(&self, id: u32) -> Option<&Value> {
+        self.local_results
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, v)| v)
+    }
+}
+/// Trusted host transport. An attempt count is not proof a remote model ran.
+/// Implementations must enforce byte, token and in-flight deadlines and never retry.
+pub trait LoopHost {
+    fn mcp(&mut self, frame: &[u8], deadline: Instant) -> Result<Option<Vec<u8>>>;
+    fn allow_provider_payload(&mut self, exact: &[u8]) -> bool;
+    fn infer(&mut self, exact: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>>;
+}
+fn rpc(
+    h: &mut impl LoopHost,
+    id: u32,
+    method: &str,
+    params: Value,
+    deadline: Instant,
+) -> Result<Value> {
+    let input = bytes(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+    if input.len() > FRAME || Instant::now() >= deadline {
+        return Err(fault(ErrorCode::LimitExceeded, "MCP frame or time budget"));
+    }
+    let raw = h
+        .mcp(&input, deadline)?
+        .ok_or_else(|| fault(ErrorCode::Unknown, "MCP response absent"))?;
+    let v = strict_json_bounded_depth(&raw, MCP_REPLY, 32)
+        .map_err(|_| invalid("invalid MCP response frame"))?;
+    if v["jsonrpc"] != "2.0"
+        || v["id"] != id
+        || !v.is_object()
+        || (v.get("result").is_some() == v.get("error").is_some())
+    {
+        return Err(fault(ErrorCode::Unknown, "MCP response mismatch"));
+    }
+    if v.get("error").is_some() {
+        return Err(if v["error"]["code"] == -32602 {
+            invalid("strict argument validation rejected")
+        } else {
+            fault(ErrorCode::Unknown, "MCP server rejected request")
+        });
+    }
+    Ok(v["result"].clone())
+}
+fn tool(
+    h: &mut impl LoopHost,
+    id: u32,
+    name: &str,
+    args: &Value,
+    deadline: Instant,
+) -> Result<Value> {
+    let r = rpc(
+        h,
+        id,
+        "tools/call",
+        json!({"name":name,"arguments":args}),
+        deadline,
+    )?;
+    if r["isError"] == true {
+        let s = &r["structuredContent"];
+        if name == "tomoai_prepare_component_layout"
+            && s["schema"] == "tomoai.component-layout-error/1"
+        {
+            let message = s["message"]
+                .as_str()
+                .unwrap_or("layout rejected")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(180)
+                .collect::<String>();
+            return Err(invalid(message));
+        }
+        return Err(fault(ErrorCode::Unknown, "unrecognized MCP tool failure"));
+    }
+    if r["isError"] != false {
+        return Err(fault(ErrorCode::Unknown, "invalid MCP result shape"));
+    }
+    if let Some(v) = r.get("structuredContent") {
+        if v.is_object() {
+            return Ok(v.clone());
+        }
+        return Err(fault(ErrorCode::Unknown, "invalid structured content"));
+    }
+    if !r["content"].as_array().is_some_and(|a| a.len() == 1) || r["content"][0]["type"] != "text" {
+        return Err(fault(ErrorCode::Unknown, "invalid MCP result text shape"));
+    }
+    let s = r["content"][0]["text"]
+        .as_str()
+        .ok_or_else(|| fault(ErrorCode::Unknown, "MCP result is not text"))?;
+    let v = strict_json_bounded(s.as_bytes(), MCP_REPLY)
+        .map_err(|_| fault(ErrorCode::Unknown, "invalid MCP result JSON"))?;
+    if !v.is_object() {
+        return Err(fault(ErrorCode::Unknown, "MCP result must be object"));
+    }
+    Ok(v)
+}
+fn summarize(t: PrepareTool, v: &Value) -> Result<(bool, Value)> {
+    let (candidate, info) = match t {
+        PrepareTool::ReferencePlan
+            if v["schema"] == "tomoai.reference-session-report/1"
+                && matches!(
+                    v["state"].as_str(),
+                    Some("needs_evidence_adapter" | "goal_not_admitted")
+                ) =>
+        {
+            (
+                false,
+                json!({"state":"needs_evidence","next":"admit_source_and_observations"}),
+            )
+        }
+        PrepareTool::ArchitecturalAssembly
+            if matches!(
+                v["schema"].as_str(),
+                Some("tomoai.arch-assembly-plan/1" | "tomoai.arch-assembly-plan/2")
+            ) && v["actual_geometry_generated"] == false
+                && v["batches"].as_array().is_some_and(|a| !a.is_empty()) =>
+        {
+            (
+                true,
+                json!({"state":"draft_prepared","component_count":v["component_count"],"components":v["components"].as_array().into_iter().flatten().take(12).map(|x|json!({"id":x["id"],"role":x["role"],"origin_mm":x["origin_mm"]})).collect::<Vec<_>>()}),
+            )
+        }
+        PrepareTool::ComponentLayout
+            if v["schema"] == "tomoai.component-layout-plan/1"
+                && v["evidence"]["state"] == "explicit_concept"
+                && v["document_manifest_template"]["checkpoint_sha256"].is_null()
+                && v["native_document_written"] == false
+                && v["actual_geometry_generated"] == false
+                && v["assembly_plan"]["batches"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()) =>
+        {
+            (
+                true,
+                json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()}),
+            )
+        }
+        PrepareTool::ParametricWallBlueprint
+            if v["schema"] == "tomoai.parametric-wall-blueprint-plan/1"
+                && v["native_bake_plan"]["expected_revision"] == 0
+                && v["graph"].is_object() =>
+        {
+            (
+                true,
+                json!({"state":"blueprint_draft_prepared","control_count":v["controls"].as_array().map(Vec::len),"wall_count":v["wall_bindings"].as_array().map(Vec::len),"scope":"straight_cardinal_walls_no_corners_or_openings"}),
+            )
+        }
+        _ => {
+            return Err(fault(
+                ErrorCode::Unknown,
+                "unexpected trusted tool receipt schema or state",
+            ))
+        }
+    };
+    if v["execution_authorized"] != false {
+        return Err(fault(
+            ErrorCode::Unknown,
+            "unexpected execution flag in planning receipt",
+        ));
+    }
+    Ok((candidate, info))
+}
+pub fn run_loop(
+    h: &mut impl LoopHost,
+    input: &str,
+    allowed: &[PrepareTool],
+    j: &mut Journal,
+) -> Result<End> {
+    if input.trim().is_empty()
+        || input.len() > 8192
+        || input.encode_utf16().count() > 2048
+        || input
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || allowed.is_empty()
+        || allowed.len() > 4
+        || allowed.iter().collect::<BTreeSet<_>>().len() != allowed.len()
+        || !j.events.is_empty()
+        || j.provider_attempts != 0
+        || j.mcp_tool_attempts != 0
+        || !j.local_results.is_empty()
+    {
+        return Err(invalid(
+            "bounded original input, unique tools and fresh journal required",
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let d = rpc(
+        h,
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tomoai-agent-loop","version":"1"}}),
+        deadline,
+    )?;
+    if d["protocolVersion"] != "2025-06-18" || !d["capabilities"]["tools"].is_object() {
+        return Err(fault(
+            ErrorCode::IncompatibleHost,
+            "MCP tool capability not negotiated",
+        ));
+    }
+    if h.mcp(
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        deadline,
+    )?
+    .is_some()
+    {
+        return Err(invalid("unexpected initialized response"));
+    }
+    let list = rpc(h, 2, "tools/list", json!({}), deadline)?;
+    let items = list["tools"]
+        .as_array()
+        .ok_or_else(|| invalid("MCP tools array required"))?;
+    let mut names = BTreeSet::new();
+    if items.len() > 64 || list.get("nextCursor").is_some() {
+        return Err(invalid("unbounded MCP tool catalog"));
+    }
+    for it in items {
+        let n = it["name"]
+            .as_str()
+            .ok_or_else(|| invalid("MCP tool name absent"))?;
+        if !names.insert(n) || !it["inputSchema"].is_object() {
+            return Err(invalid("duplicate or invalid MCP tool definition"));
+        }
+    }
+    if !names.contains("tomoai_ask") || allowed.iter().any(|s| !names.contains(s.name())) {
+        return Err(fault(
+            ErrorCode::IncompatibleHost,
+            "selected tools not present in catalog",
+        ));
+    }
+    j.events
+        .push(json!({"event":"mcp_catalog","sha256":hash(&bytes(&list))}));
+    let mut rpc_id = 3;
+    j.mcp_tool_attempts += 1;
+    let a = tool(h, rpc_id, "tomoai_ask", &json!({"input":input}), deadline)?;
+    let route = a["outcome"]["kind"]
+        .as_str()
+        .ok_or_else(|| invalid("missing local ask outcome"))?;
+    j.events
+        .push(json!({"event":"local_route","result_sha256":hash(&bytes(&a)),"route":route}));
+    j.local_results.push((0, a.clone()));
+    match route {
+        "goal_intake" | "unrecognized" => {}
+        "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
+            return Ok(End::LocalOnly)
+        }
+        _ => return Err(invalid("unknown local ask result")),
+    }
+    let mut skill = Value::Null;
+    if !a["skill"].is_null() {
+        if a["skill"]["id"] != reference_skill::ID || !names.contains("tomoai_get_skill") {
+            return Err(invalid("built-in skill binding missing"));
+        }
+        rpc_id += 1;
+        j.mcp_tool_attempts += 1;
+        let s = tool(
+            h,
+            rpc_id,
+            "tomoai_get_skill",
+            &json!({"id":reference_skill::ID}),
+            deadline,
+        )?;
+        if s != reference_skill::load_skill(reference_skill::ID)? {
+            return Err(invalid("MCP skill differs from packaged instructions"));
+        }
+        j.events
+            .push(json!({"event":"builtin_skill_loaded","sha256":s["instruction_sha256"]}));
+        skill = json!({"id":reference_skill::ID,"sha256":s["instruction_sha256"],"instructions":s["instructions"]});
+    }
+    let offers: Vec<_> = allowed
+        .iter()
+        .map(|&t| {
+            let schema = items
+                .iter()
+                .find(|d| d["name"] == t.name())
+                .expect("discovered")["inputSchema"]
+                .clone();
+            json!({"tool":t,"inputSchema":schema})
+        })
+        .collect();
+    let mut tried = BTreeSet::new();
+    let mut ready = BTreeSet::new();
+    let mut observations = Vec::new();
+    let mut correction_used = false;
+    let mut awaiting_correction = None;
+    let mut provider_bytes = 0usize;
+    for _ in 0..MAX_TURNS {
+        if Instant::now() >= deadline {
+            return Ok(End::BudgetExhausted);
+        }
+        let frame = bytes(
+            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill,"offers":offers,"observations":observations,"reply_contract":{"call":{"type":"call","tool":"one offered tool","arguments":"object matching inputSchema"},"finish":{"type":"finish","receipt_id":"prepared draft receipt integer"},"stop":{"type":"stop","reason":"need_evidence|need_user_choice|unsupported"}},"scope":"Only explicit conceptual geometry. No source/measurement assertions, execution, permissions or confirmation. Reference plan needs original prompt; do not fabricate proof."}),
+        );
+        provider_bytes += frame.len();
+        if frame.len() > FRAME || provider_bytes > 256 * 1024 {
+            return Ok(End::BudgetExhausted);
+        }
+        if !h.allow_provider_payload(&frame) {
+            j.events
+                .push(json!({"event":"provider_payload_not_authorized","sha256":hash(&frame)}));
+            return Ok(End::ProviderNotAuthorized);
+        }
+        j.provider_attempts += 1;
+        j.events
+            .push(json!({"event":"provider_attempt","input_sha256":hash(&frame)}));
+        let answer = h.infer(&frame, deadline, REPLY)?;
+        provider_bytes += answer.len();
+        if answer.len() > REPLY || provider_bytes > 256 * 1024 || Instant::now() >= deadline {
+            return Err(fault(ErrorCode::LimitExceeded, "provider response budget"));
+        }
+        j.events
+            .push(json!({"event":"provider_reply","sha256":hash(&answer)}));
+        let v = strict_json_bounded(&answer, REPLY)
+            .map_err(|_| invalid("strict bounded agent reply required"))?;
+        if !v.is_object() {
+            return Err(invalid("named agent decision required"));
+        }
+        match serde_json::from_value::<Decision>(v)
+            .map_err(|_| invalid("unknown agent action or field"))?
+        {
+            Decision::Stop { reason } => return Ok(End::Stopped { reason }),
+            Decision::Finish { receipt_id } => {
+                if awaiting_correction.is_some() || !ready.contains(&receipt_id) {
+                    return Err(invalid("finish has no accepted prepared-draft receipt"));
+                }
+                return Ok(End::PreparedDraft { receipt_id });
+            }
+            Decision::Call {
+                tool: t,
+                arguments: a,
+            } => {
+                if !allowed.contains(&t) || awaiting_correction.is_some_and(|x| x != t) {
+                    return Err(invalid("unoffered tool or wrong correction target"));
+                }
+                let args_sha = hash(&bytes(&a));
+                if !tried.insert((t, args_sha.clone())) {
+                    return Err(invalid("identical tool repetition"));
+                }
+                let invoked=t.validate(&a,input).and_then(|()|{rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
+                let result = match invoked {
+                    Ok(r) => r,
+                    Err(e) if e.code == ErrorCode::InvalidIntent && !correction_used => {
+                        correction_used = true;
+                        awaiting_correction = Some(t);
+                        let msg: String = e
+                            .message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(180)
+                            .collect();
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"one_changed_request"}));
+                        j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+                awaiting_correction = None;
+                let (candidate, observation) = summarize(t, &result)?;
+                if candidate {
+                    ready.insert(rpc_id);
+                }
+                let digest = hash(&bytes(&result));
+                j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"sha256":digest,"native_geometry_generated":false}));
+                j.local_results.push((rpc_id, result));
+                observations.push(json!({"tool":t,"receipt_id":rpc_id,"receipt_sha256":digest,"observation":observation}));
+            }
+        }
+    }
+    Ok(End::BudgetExhausted)
+}

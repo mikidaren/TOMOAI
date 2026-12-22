@@ -119,3 +119,9 @@ pub mod provider_usage;
 pub mod simple_box_intent;
 
 pub mod desktop_plan;
+
+pub mod component_layout;
+
+pub mod agent_loop;
+
+pub mod agent_provider;

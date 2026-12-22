@@ -54,6 +54,33 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("agent-plan") {
+        let c = if (args.len() == 7 || args.len() == 8 && args[7] == "--allow-public-text")
+            && args[1] == "--model"
+            && args[3] == "--curl"
+            && args[5] == "--curl-sha256"
+        {
+            raw_mode(8192, |b| {
+                let prompt = std::str::from_utf8(b)
+                    .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "prompt must be UTF-8"))?;
+                let mut provider = tomoai_core::agent_provider::PublicOpenAiHost::new(
+                    args[2].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    args.len() == 8,
+                    std::env::var("TOMOAI_OPENAI_API_KEY").ok(),
+                )?;
+                Ok(provider.run(prompt))
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-plan --model EXACT_MODEL --curl ABS --curl-sha256 SHA [--allow-public-text]; prompt via stdin; planning only; requires explicit provider configuration"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-document-assembly") {
         let c = if args.len() == 9
             && args[1] == "--checkpoint"

@@ -593,3 +593,12 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - TOMO3D 最新基线 f2cf6cf：恢复通用墙厚两支持面原子批的代码，cargo check --locked -p tomo-cli已通过；实际进程测试和全量CI仍待。旧桌面入口尚未撤除，独立PR先与前端边界对齐。下一步真实参数图→同文档事务→照片可复查模型，案例入库仍需用户确认。
 
 - 恢复后实际 TOMOAI CLI 对三张官方JPEG的本地RGB PNG衍生件完成3份字节/像素审查；状态仍 awaiting_identity_epoch_and_view_binding，target_identity_verified=false，execution_authorized=false。实际 skill CLI 返回 version3、3个参考，指令SHA 14230bdd47ac4c77d5f7df0f8c97b879fa2cd6979cb19b48656ede040e4bba7c。TOMO3D 实际 wall_thickness CLI 1/1（两墙200↔240、相邻档字节不变、冷Undo/Redo、迟到无效/重复/过期/输出已有拒收），当前全仓门禁在跑。
+
+
+## 2026-12-23 00:25 自主 Agent 门禁（通用增量，UTC+08）
+
+- 用户明确禁止马赛一次性脚本；必须让 TOMOAI 自己通过内置 Skill / MCP 自主生成/修正构件参数。马赛只做开发回归，冻结产品后抽未见建筑做 prompt-only 盲测。[自主验收标准](AGENT-AUTONOMY-ACCEPTANCE.md) 区分模拟 S、真实 provider P、同次原生 K、实际桌面 D，不拼接独立证据冒充闭环。
+- TOMOAI #58 exact-head 51106359394 Linux/Windows success，已合入 ccd0c503689f170c1abb5cd61f8178a4bd724a9b。TOMO3D #895 exact head d5d1a0b5：3361项全量纯Rust实跑绿，墙厚实际进程1/1；同一批2墙修改、邻体不变、冷Undo/Redo、错误原子拒绝；Windows CI 51106633671 正在跑，尚未合并；无新WASM命令，不能冒称桌面已连接。
+- 新通用 MCP tool tomoai_prepare_component_layout，完整 named schema、原型/实例/Group/材质与保护空区，正体积交叠 fail-closed，来源摘要仅 declared_only；实际 MCP 冷进程1/1，另一非马赛阅读廊通用 fixture 的MCP方案经真实原生内核生成三实体，实际document assembly 1 Block定义、2实例、1组、2材质、3原始body档逐字节不改，checkpoint SHA 3864b0519285e41df9bc123289d3b4c702de0cc3db823e8d95622e73831b2d43，rev11；fixture不是模型自主建模也不是马赛。
+- Agent loop 真实 MCP 握手/list/skill/动态参数调用；provider 决策为严格 JSON，不能授予写权限或自签证据。模拟 provider（非实推理）动态产生有冲突的输入→真实MCP拒收→改参数→生成草案，不是人工预填 host slots。实际新进程3/3（还覆盖无配置/拒权、伪造finish、未知不重放），MCP layout1/1，已有CLI38/38，lib all-features229/229（4 ignored），无假称私库全部测试；CI将跑完整树。本地 agent-plan 在明确无TOMOAI_OPENAI_API_KEY时返回 provider_not_authorized、0 HTTP，当前环境没有接可用模型。已实现固定模型、固定OpenAI Chat JSON adapter、显式公开文本许可、curl pin、usage和请求摘要，真实HTTP仍未调用。外部 provider/公开资料搜索与隔离原生授权分别控制。
+- 下一阶段重点：受限公开检索/可信来源获取 + 同次 Agent 的隔离原生执行器（自动使用真实计划，不需人工写构件参数），配置真实provider后开展实际prompt-only P/K测试，桌面D独立验收。禁止把编排fixture当模型能力，未经用户确认不收录example。
