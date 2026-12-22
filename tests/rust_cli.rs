@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 18);
+    assert_eq!(tools.len(), 20);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -95,11 +95,13 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
     assert_eq!(tools[14]["name"], "tomoai_review_facade");
     assert_eq!(tools[15]["name"], "tomoai_plan_reference_session");
+    assert_eq!(tools[16]["name"], "tomoai_desktop_plan");
+    assert_eq!(tools[17]["name"], "tomoai_review_provider_usage");
     assert_eq!(
-        tools[16]["name"],
+        tools[18]["name"],
         "tomoai_prepare_parametric_wall_blueprint"
     );
-    assert_eq!(tools[17]["name"], "tomoai_get_skill");
+    assert_eq!(tools[19]["name"], "tomoai_get_skill");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1273,4 +1275,63 @@ fn weak_chroma_growth_does_not_change_openings_or_remove_existing_strict_region(
                 && y[3].as_u64() >= x[3].as_u64()
         }));
     }
+}
+
+#[test]
+fn migrated_provider_counters_cli_and_mcp_agree_without_network() {
+    let p = json!({"schema":"tomoai.provider-usage/1","provider":"anthropic","usage":{"input_tokens":10,"cache_read_input_tokens":8,"output_tokens":3}});
+    let (code, o) = invoke("review-provider-usage", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(
+        o[0]["usage"],
+        json!({"source":"provider","input":18,"output":3,"total":21})
+    );
+    assert_eq!(o[0]["actual_model_calls"], 0);
+    assert_eq!(o[0]["execution_authorized"], false);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_review_provider_usage","arguments":p}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_review_provider_usage","arguments":{"schema":"tomoai.provider-usage/1","provider":"openai","usage":{"prompt_tokens":3,"api_key":"bad"}}}}),
+    ];
+    let data = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (_, m) = invoke("mcp", data.as_bytes());
+    let r: Value =
+        serde_json::from_str(m[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(r, o[0]);
+    assert!(m[2]["result"]["isError"] == true || m[2]["error"].is_object());
+}
+
+#[test]
+fn desktop_plan_real_transport_box_and_compound_parity() {
+    let p = json!({"schema":"tomoai.desktop-plan/1","request_id":"box-1","input":"请做一个长方体，宽4米，进深2米，高3米"});
+    let (code, out) = invoke("desktop-plan", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(
+        out[0]["handoff"],
+        "single_box_requires_native_host_admission"
+    );
+    assert_eq!(
+        out[0]["ask"]["outcome"]["intent"],
+        json!({"operation":"simple_box","width_m":4.0,"depth_m":2.0,"height_m":3.0})
+    );
+    let mut compound = p.clone();
+    compound["input"] = json!("box 4x2x3m then move it");
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_desktop_plan","arguments":p}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomoai_desktop_plan","arguments":compound}}),
+    ];
+    let wire = frames.iter().map(|f| format!("{f}\n")).collect::<String>();
+    let (_, v) = invoke("mcp", wire.as_bytes());
+    let decode = |i: usize| {
+        serde_json::from_str::<Value>(v[i]["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap()
+    };
+    assert_eq!(decode(1), out[0]);
+    assert_ne!(
+        decode(2)["handoff"],
+        "single_box_requires_native_host_admission"
+    );
 }

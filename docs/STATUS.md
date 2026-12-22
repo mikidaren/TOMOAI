@@ -565,3 +565,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 实际1,179精确体/1213rev（源1,242），63旧front ID去除、451 front ID档改动、728旁件原档完全相同；902/902 AP214/AP242 FreeCAD1.0独立通过，15剖面+478立面净空由原生检查重审。实际 geometry master `badccc35fe44e2fefa6d0b5196ba6484450a051e358dff7437065b5a2a6cf81c`；文档图1179材质绑定、8组/1230rev，全部1179源体原档一致，SHA `00b0739b15dda0a561e2a6152e47b2028a4e12c7be41f6f744a10c1da865f027`。隔离整栋草案中front列表重排ID受影响，绝不是同工程保所有front ID的编辑。
 - 同相机原生RGB局部诊断：上/下条暗像素目标95.92%/98.09%，前46.15%/44.17%→87.01%/85.04%；三彩组原像素色度覆盖8.42/6.87/15.72→10.95/8.06/17.32%，仍远低于目标33.16/23.22/38.43%；separator暗度代理轻度退步。全局既定硬门仍拒：局部暗对比IoU .338596→.340521，symmetric P90 2→2px（要求10%改善），2px召回轻微下降 .937962→.937724；holdout not run。**保留#54基线**，仅交付可逆候选与失败记录，不宣称真实视觉等同。
 - 本地默认347/347、all features 349/349（ignored12/28），fmt通过；未等待图纸，未调用外部模型。AI迁移另分支：现仅只读核对/纯Rust统计逻辑移植，尚未删除桌面旧AI入口。
+
+## AI独立仓迁移 Wave A：纯意图/使用量/桌面合同（23:43 UTC+08）
+
+- #55 已按 exact-head [CI](https://github.com/mikidaren/TOMOAI/actions/runs/51097313388) Linux/Windows 全绿合入 main `691195b4c7b0b199cd68aae24ad8f9dc2c3df35c`；视觉候选全局门仍不接受，保持上个基线。
+- 用户23:23明确 AI 完全从 TOMO3D 剥离。以 OpenRhino-RS main e76cf7a… 的真实源码/导入关系审计归属，记录 [AI剥离边界](AI-EXTRACTION-BOUNDARY.md)。本波只动 TOMOAI Rust/测试/边界文档；TOMO3D generic CAD/MCP/Blueprint/精确几何历史不迁、不删。旧前端 provider/语言实现保持，待真实桌面接线验收后另行移除；未复制密钥。
+- 实际移植 `provider_usage.rs`（OpenAI-compatible/Gemini/Anthropic各原始计数规则，缓存计数/安全整型/缺失null），CLI/MCP `review-provider-usage` / `tomoai_review_provider_usage`；只收白名单计数，不收原始响应、密钥或项目。真正的CLI/MCP行为等价、伪造/重复/越权拒收均测。
+- 实际移植整句双语单Box语义 `simple_box_intent.rs`，接入 `ask`：仅明确单位三联/标注宽深高，缺量纲澄清，否定/复合拒绝局部执行；不迁 raw commands/default box fallback。新增 `desktop-plan` / `tomoai_desktop_plan` 版本化只读合同，request_id相关性不是确认/权限，严格只接受 input 和ID。真桌面绑定、工作平面、原生预览画出后确认、一次性提交、冷重开仍由宿主独立保证，状态明确未接通。
+- 本地首次新增 MCP 工具后旧固定工具顺序断言失败：核对实际顺序后更新对照，未删除验收。最终重跑 Rust 默认356/356，all-features358/358（12/28 ignored），fmt通过。模型调用0、网络0、真实桌面0；前述只是AI端合同可用，不冒称实际UI已完成迁移。

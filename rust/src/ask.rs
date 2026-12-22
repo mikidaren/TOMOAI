@@ -20,13 +20,25 @@ pub enum LocalRoute {
     ArrayLinear,
     Move,
     MoveOpening,
+    SimpleBox,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum LocalIntent {
-    ArrayLinear { intent: ArrayIntent },
-    Move { intent: MoveIntent },
-    MoveOpening { intent: MoveOpeningIntent },
+    ArrayLinear {
+        intent: ArrayIntent,
+    },
+    Move {
+        intent: MoveIntent,
+    },
+    MoveOpening {
+        intent: MoveOpeningIntent,
+    },
+    SimpleBox {
+        width_m: f64,
+        depth_m: f64,
+        height_m: f64,
+    },
 }
 impl LocalIntent {
     fn route(&self) -> LocalRoute {
@@ -34,6 +46,7 @@ impl LocalIntent {
             Self::ArrayLinear { .. } => LocalRoute::ArrayLinear,
             Self::Move { .. } => LocalRoute::Move,
             Self::MoveOpening { .. } => LocalRoute::MoveOpening,
+            Self::SimpleBox { .. } => LocalRoute::SimpleBox,
         }
     }
 }
@@ -149,10 +162,13 @@ impl Candidate {
         match self {
             Self::Proposal(intent) => {
                 let opening = intent.route() == LocalRoute::MoveOpening;
+                let simple_box = intent.route() == LocalRoute::SimpleBox;
                 AskOutcome::LocalProposal {intent,
                     availability:if opening{LocalAvailability::OpeningHostUnsupported}else{LocalAvailability::HostAdmissionRequired},
                     message:if opening{
                         "已理解为移动窗洞，不是移动整墙。当前宿主未支持这种精确语义编辑；尚无窗洞绑定、几何冲突判断或可提交草稿。"
+                    }else if simple_box{
+                        "已识别单个有明确单位的长方体；由宿主选择当前工作平面、锚点及真实几何预览，用户确认后才能新增实体。"
                     }else{
                         "已理解一个局部操作；请由实际宿主确认选中实体、能力及预览，当前尚未绑定、批准或写入。"
                     }.into()
@@ -261,11 +277,42 @@ pub fn ask(input: &str) -> AskResponse {
     collect_array(plan(input), &mut candidates, &mut faults);
     collect_move(plan_move(input), &mut candidates, &mut faults);
     collect_opening(plan_move_opening(input), &mut candidates, &mut faults);
+    use crate::simple_box_intent::{recognize_simple_box, SimpleBoxRecognition};
+    let primitive = recognize_simple_box(input);
+    match primitive {
+        SimpleBoxRecognition::Dimensions {
+            width_m,
+            depth_m,
+            height_m,
+        } => candidates.push(Candidate::Proposal(LocalIntent::SimpleBox {
+            width_m,
+            depth_m,
+            height_m,
+        })),
+        SimpleBoxRecognition::ClarifyDimensions => candidates.push(Candidate::Clarify {
+            route: LocalRoute::SimpleBox,
+            fields: vec![
+                "width".into(),
+                "depth".into(),
+                "height".into(),
+                "units".into(),
+            ],
+            message: "请给出单个长方体宽、进深、高及明确单位；尚未生成命令。".into(),
+        }),
+        _ => {}
+    }
     let is_goal_intake = matches!(&goal, GoalPlan::Intake { .. });
     let is_goal_recognized = is_goal_intake || matches!(&goal, GoalPlan::Clarify { .. });
 
     if leading_negative(input) {
         return focus(&candidates,is_goal_recognized,"这句话以否定要求开头。请确认是不要执行该操作，还是希望先给一个保留原工程的草稿计划；当前不执行。");
+    }
+    if matches!(primitive, SimpleBoxRecognition::UnsupportedCompound) {
+        return focus(
+            &candidates,
+            is_goal_recognized,
+            "长方体请求含未支持的附加语句或复合操作。请明确完整目标，不执行任一部分。",
+        );
     }
     // A full-consumed local request and a genuine competing broad intake
     // require focus. Broad generic goal clarification (for instance English

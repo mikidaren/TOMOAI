@@ -113,3 +113,9 @@ pub mod reference_section_stack_variant;
 pub mod reference_document_assembly;
 
 pub mod parametric_wall_blueprint;
+
+pub mod provider_usage;
+
+pub mod simple_box_intent;
+
+pub mod desktop_plan;
