@@ -235,8 +235,11 @@ fn run_cli(c: &Config, id: &str, prompt: &str) -> io::Result<Value> {
             summary["checkpoint_sha256"].as_str().unwrap(),
         ) {
             summary["status"] = json!("checkpoint_unavailable_or_mismatched");
+            summary["terminal_reason"] = json!("checkpoint_unavailable_or_mismatched");
             summary["checkpoint_sha256"] = Value::Null;
             summary["native_state"] = Value::Null;
+        } else {
+            summary["terminal_reason"] = json!("verified_native_checkpoint");
         }
     }
     Ok(summary)
@@ -297,12 +300,53 @@ fn public_result(v: &Value) -> Value {
         _ => None,
     }
     .filter(|x| is_hash(x));
+    // Fixed terminal facts only. An earlier valid receipt cannot override
+    // an unresolved carrier outcome or authorize a replay.
+    let unknown = receipts.iter().rev().find(|r| {
+        matches!(
+            r["state"].as_str(),
+            Some("unknown_no_replay" | "invalid_or_unknown_no_replay")
+        )
+    });
     let generated = model_lock_witness
+        && unknown.is_none()
         && kind.is_some()
         && checkpoint.is_some()
         && v["actual_geometry_generated"] == true
         && n["actual_geometry_generated"] == true;
+    let reason = if let Some(r) = unknown {
+        match r["diagnostic"]["local_failure"].as_str() {
+            Some("local_deadline") => "local_deadline_no_replay",
+            Some("local_output_cap" | "local_decision_byte_cap") => "local_output_cap_no_replay",
+            Some(
+                "carrier_nonzero_exit"
+                | "carrier_exited_without_terminal_event"
+                | "carrier_terminal_not_admitted",
+            ) => "carrier_exit_no_replay",
+            Some("carrier_launch_failed" | "trace_create_failed") => {
+                "carrier_not_started_no_replay"
+            }
+            _ => "provider_outcome_unknown_no_replay",
+        }
+    } else if generated {
+        "verified_native_pending_checkpoint_check"
+    } else if v["provider_configured"] == false {
+        "credential_unavailable"
+    } else if v["outcome"]["state"] == "budget_exhausted" {
+        "local_run_budget_exhausted"
+    } else if v["outcome"]["state"] == "stopped" && v["outcome"]["reason"] == "need_evidence" {
+        "need_evidence"
+    } else if v["outcome"]["state"] == "stopped" && v["outcome"]["reason"] == "need_user_choice" {
+        "need_user_choice"
+    } else if v["outcome"]["state"] == "stopped" && v["outcome"]["reason"] == "unsupported" {
+        "unsupported"
+    } else if n["state"] == "isolated_execution_refused_or_failed" {
+        "native_execution_refused_or_failed"
+    } else {
+        "no_verified_draft"
+    };
     json!({
+        "terminal_reason":reason,
         "status": if generated {"isolated_native_draft"} else if v["provider_configured"] == false {
             "credential_unavailable"
         } else {"no_verified_draft"},

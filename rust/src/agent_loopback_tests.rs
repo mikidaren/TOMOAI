@@ -164,3 +164,58 @@ fn fallback_models_and_unverified_geometry_never_count_as_native() {
     v["native_draft"]["checkpoint_sha256"] = json!("../secret");
     assert_eq!(public_result(&v)["status"], "no_verified_draft");
 }
+
+#[test]
+fn terminal_reason_distinguishes_bounded_stops_and_never_replays_unknown_outcome() {
+    let mut v = json!({"provider_configured":true,"actual_geometry_generated":true,
+        "provider_carrier_receipts":[{"model":MODEL,"state":"valid_response_carrier_receipt"}],
+        "native_draft":{"state":"native_wall_blueprint_verified","checkpoint_sha256":"a".repeat(64),
+            "actual_geometry_generated":true}});
+    assert_eq!(
+        public_result(&v)["terminal_reason"],
+        "verified_native_pending_checkpoint_check"
+    );
+    v["provider_carrier_receipts"]
+        .as_array_mut()
+        .unwrap()
+        .push(Value::Null);
+    for (reported, expected) in [
+        ("local_deadline", "local_deadline_no_replay"),
+        ("local_output_cap", "local_output_cap_no_replay"),
+        (
+            "carrier_exited_without_terminal_event",
+            "carrier_exit_no_replay",
+        ),
+        (
+            "unexpected-private-string",
+            "provider_outcome_unknown_no_replay",
+        ),
+    ] {
+        v["provider_carrier_receipts"][1] = json!({"model":MODEL,"state":"unknown_no_replay",
+            "diagnostic":{"local_failure":reported,"raw":"do-not-expose-fixture"},"elapsed_ms":0});
+        let out = public_result(&v);
+        assert_eq!(out["status"], "no_verified_draft");
+        assert_eq!(out["terminal_reason"], expected);
+        assert!(out["checkpoint_sha256"].is_null());
+        assert_eq!(out["project_write_authorized"], false);
+        assert!(!out.to_string().contains("do-not-expose-fixture"));
+    }
+    v["provider_carrier_receipts"][1] =
+        json!({"model":MODEL,"state":"invalid_or_unknown_no_replay","elapsed_ms":123456789});
+    assert_eq!(
+        public_result(&v)["terminal_reason"],
+        "provider_outcome_unknown_no_replay"
+    );
+    v["provider_carrier_receipts"] = json!([]);
+    v["native_draft"] = Value::Null;
+    v["actual_geometry_generated"] = json!(false);
+    v["outcome"] = json!({"state":"budget_exhausted"});
+    assert_eq!(
+        public_result(&v)["terminal_reason"],
+        "local_run_budget_exhausted"
+    );
+    v["outcome"] = json!({"state":"stopped","reason":"need_evidence"});
+    assert_eq!(public_result(&v)["terminal_reason"], "need_evidence");
+    v["outcome"] = json!({"state":"stopped","fault":{"code":"limit_exceeded"}});
+    assert_eq!(public_result(&v)["terminal_reason"], "no_verified_draft");
+}
