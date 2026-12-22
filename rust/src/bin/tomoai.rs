@@ -54,6 +54,56 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-reference-grid-concept-repair") {
+        let c = if args.len() == 7
+            && args[1] == "--source-root"
+            && args[3] == "--image"
+            && args[5] == "--public-photo-dir"
+        {
+            raw_mode(tomoai_core::reference_grid_concept_repair::MAX_INPUT, |b| {
+                tomoai_core::reference_grid_concept_repair::prepare_grid_concept_repair(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    std::path::Path::new(&args[6]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-reference-grid-concept-repair --source-root ABS --image ABS --public-photo-dir ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-grid-concept-repair") {
+        let c = if args.len() == 13
+            && args[1] == "--source-root"
+            && args[3] == "--image"
+            && args[5] == "--public-photo-dir"
+            && args[7] == "--native-cli"
+            && args[9] == "--native-sha256"
+            && args[11] == "--out"
+        {
+            raw_mode(tomoai_core::reference_grid_concept_repair::MAX_INPUT, |b| {
+                tomoai_core::reference_runner::run_grid_concept_repair(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    std::path::Path::new(&args[6]),
+                    std::path::Path::new(&args[8]),
+                    args[10].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[12]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-grid-concept-repair --source-root ABS --image ABS --public-photo-dir ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("review-acquired-floor-ordinals") {
         let c = if args.len() == 3 && args[1] == "--source-root" {
             raw_mode(tomoai_core::reference_floor_ordinals::MAX_INPUT, |b| {

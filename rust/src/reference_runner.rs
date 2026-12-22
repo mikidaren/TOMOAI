@@ -937,3 +937,38 @@ pub fn run_source_glazing_loggia_family(
     json_new(&dir.join("run-report.json"), &report)?;
     Ok(report)
 }
+
+/// New isolated concept archive, sourced remapping only; no mutation of
+/// previously delivered model or live project.
+pub fn run_grid_concept_repair(
+    bytes: &[u8],
+    root: &Path,
+    target: &Path,
+    public_photo_dir: &Path,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let repair = crate::reference_grid_concept_repair::prepare_grid_concept_repair(
+        bytes,
+        root,
+        target,
+        public_photo_dir,
+    )?;
+    let effective = repair["effective_session_json"]
+        .as_str()
+        .ok_or_else(|| bad("repaired session missing"))?;
+    let mut report =
+        run_reference_with_placement(effective.as_bytes(), native, expected_sha, output, true)?;
+    let mut audit = repair.clone();
+    audit
+        .as_object_mut()
+        .unwrap()
+        .remove("effective_session_json");
+    json_new(
+        &output.join("source-grid-concept-repair-audit.json"),
+        &audit,
+    )?;
+    report["source_grid_concept_repair"] = audit;
+    Ok(report)
+}

@@ -52,6 +52,14 @@ struct Facade {
     wall_depth_mm: i64,
     glass_inset_mm: i64,
     glass_thickness_mm: i64,
+    horizontal_concept_mapping: Option<HorizontalMapping>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct HorizontalMapping {
+    basis: String,
+    active_end_px: usize,
+    mapped_active_end_mm: i64,
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -353,7 +361,23 @@ fn proposal_box(
     appearance: &str,
 ) -> Result<Value> {
     let map = |i: usize, extent: i64, n: usize| (i as i64 * extent + (n as i64 / 2)) / n as i64;
-    let (l, rgt) = (map(r[0], f.width_mm, w), map(r[2], f.width_mm, w));
+    let map_x = |i: usize| {
+        if let Some(g) = &f.horizontal_concept_mapping {
+            if i <= g.active_end_px {
+                map(i, g.mapped_active_end_mm, g.active_end_px)
+            } else {
+                g.mapped_active_end_mm
+                    + map(
+                        i - g.active_end_px,
+                        f.width_mm - g.mapped_active_end_mm,
+                        w - g.active_end_px,
+                    )
+            }
+        } else {
+            map(i, f.width_mm, w)
+        }
+    };
+    let (l, rgt) = (map_x(r[0]), map_x(r[2]));
     let (bottom, top) = (map(h - r[3], f.height_mm, h), map(h - r[1], f.height_mm, h));
     if rgt <= l || top <= bottom {
         return Err(bad("calibrated feature collapsed on millimetre grid"));
@@ -440,6 +464,14 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
             .any(|&n| !(1..=1_000_000).contains(&n))
                 || f.glass_inset_mm < f.wall_depth_mm
                 || f.origin_mm.iter().any(|n| n.unsigned_abs() > 100_000_000)
+                || f.horizontal_concept_mapping.as_ref().is_some_and(|g| {
+                    !matches!(f.orientation, Orientation::NegativeY)
+                        || g.basis != "source_compatible_grid_concept_not_survey"
+                        || g.active_end_px == 0
+                        || g.active_end_px >= w
+                        || g.mapped_active_end_mm <= 0
+                        || g.mapped_active_end_mm >= f.width_mm
+                })
         })
     {
         return Err(bad("facade bounds, calibration or source policy invalid"));
@@ -676,6 +708,9 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
  "calibration":r.calibration,"dark_luma_max":r.dark_luma_max,"local_contrast_min":r.local_contrast_min,"periodic_grid_summary":grid_summary,"include_repeated_hypotheses":r.include_repeated_hypotheses,"omitted_repeated_regions":omitted_repeated_regions,"candidate_region_count":regions.len(),"observed_region_count":regions.iter().filter(|x|!x.repeated_inferred).count(),"rejected_region_count":refused,"candidate_opening_pixels":holes,"opaque_rectangles":rect.len(),"opaque_pixels":opaque.len(),"regions":regions,"color_regions":color_regions,
  "assembly":assembly,"assembly_state":if pixel_only{"evidence_only_pixel_scope"}else if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
  "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true});
+    if let Some(g) = f.and_then(|f| f.horizontal_concept_mapping.as_ref()) {
+        report["horizontal_concept_mapping"] = json!(g);
+    }
     if pixel_only {
         report["plane_edge_evidence"] = detail::plane_edges(&rgb, [r.width, r.height], &m);
     }
@@ -715,8 +750,8 @@ pub fn facade_schema() -> Value {
         &[],
     );
     let facade = closed(
-        json!({"orientation":{"enum":["negative_y","positive_x"]},"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-100000000,"maximum":100000000}},"width_mm":positive,"height_mm":positive,"wall_depth_mm":positive,"glass_inset_mm":positive,"glass_thickness_mm":positive}),
-        &[],
+        json!({"orientation":{"enum":["negative_y","positive_x"]},"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-100000000,"maximum":100000000}},"width_mm":positive,"height_mm":positive,"wall_depth_mm":positive,"glass_inset_mm":positive, "glass_thickness_mm":positive,"horizontal_concept_mapping":closed(json!({"basis":{"const":"source_compatible_grid_concept_not_survey"},"active_end_px":{"type":"integer","minimum":1,"maximum":1023},"mapped_active_end_mm":positive}),&[])}),
+        &["horizontal_concept_mapping"],
     );
     closed(
         json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"}}),

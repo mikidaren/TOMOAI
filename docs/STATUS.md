@@ -513,3 +513,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `review-acquired-floor-ordinals` 重验原件/派生，限定中英法显式词法编号名单，保留每项 UTF8 byte span、来源和 Epoch/Datum，拒混合序号、面积、小数、重复、无序。实际 Wogenscky 第5页历史：屋顶楼板18[9289,9325)，内街2/5/7/8/10/13/16[9385,9450)；第6页部分商业7/8[11508,11595)、露台设施编号20[12755,12791)。保留 Plancher/Etage/Programme 分口径与同源冲突，不自动跨源合并或给这些层填Z。ATBAT 1953原刊印刷p12 独立视觉核对18主板/7内街，实际整PDF代理公共只读流 73MB（非本产品已导入/未提交原件）；尚缺逐层尺寸与结构关联。
 - 用户目标仍不是闭体越多越好：由现场源图grid/真正类型分别确定外开间、玻璃、复式层组；此波仅提出结构约束候选，不生成新几何。下一波用主视觉图已有观测带和源约束版映射进行独立隔离修正；不得给端部补虚假窗列或把相容性当真实测绘。
 - 默认 Rust330/330、all-features332/332（12/28 opt-in ignored）；2新行为测试包含独立条纹周期与平坦拒收、三语言序号/分 scheme 和十个负向词法案例。实际结构来源与母图结果通过，未新增真实BRep。exact-head CI 另行发布。
+
+### 实际整栋概念网格修正：29列保持、3.944m→4.190m、右侧素墙收回
+- #48 exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51081801464) Linux/Windows 2/2 全绿，squash merge 2133831a61ba9bd2ebd6bc59096f42c46061d089，源树一致。#49结构证据 Ready PR（独立CI门禁）。
+- `prepare-reference-grid-concept-repair` 与 `run-reference-grid-concept-repair` 从主视觉目标的原始来源账本+本地图PNG重算原 session，同时从独立官方照片原JPEG重算可见带节奏。只在同源 envelope/station 与显式 `source_compatible_visible_grid_concept_only` 下采用唯一相容名义pitch；要求目标是真正已观察稳定周期、左锚、有尾盲带，禁止把缺证行补全。实际用户图与官方图非已证明同面/同年代/同相位，故明确是源相容概念、不冒称真实楼层/物理轴线。
+- 原 target 800rect px 的 active[0,675]、23px间距；源支持名义4190mm后对 active 分段映射，右边剩余压缩但保持全长137180mm和严格单调、共边整数mm。原 active115745.625mm→122967mm；外active差到尾14213mm（真正最后pane右边缘到尾22.806m→15.670m）。原观测425个前窗区域、29个X起点一律保持，实际轴距28间全部4.190m；暗窗宽当前3.097m，仍非3.66m源真实内侧玻璃，不将新类型硬塞。前面之外端面/架空/楼板/屋顶的原档案不改。
+- 实际完整原生隔离新档 1149 BRep、1183 revision、34 Move、497/497凹位原生验证全清；master SHA2cd1a045fe86e3d223cc2b2aa3778d9986282916b42a9e9ab7715e4953212271。独立对照逐体archive字节：ID集合完全一致，894个 front-* 修改、255个其他体逐字节一致。对每个修改体实际 AP214/AP242 两版 FreeCAD 1.0独立闭体/体积/bbox 1788/1788通过；其余255体沿用已认证旧档案（无本轮重复外引擎声明）。实际前后均从原生有视口相机拟合几何渲染，无贴图。轴距和开窗带变化可见，但尚未达到用户真实参考的深阳台/复式/商业带/栏板细节。
+- 默认 Rust331/331，新增1真实 CLI 逐格几何映射测试：保留原像素区域和总长，实际 pane 的x/宽度变化，非法映射拒收。下一阶段优先参考建筑外观差异：选择可证明视觉族与显式概念假设，单独实际更深的 loggia/栏板/连续横带代表族提升，验证相对原生模型保护物体、实际空域、视觉误差；不把3.66米标称体硬套3.097米暗孔，不推测内街Z。
+- #49 exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51083008181) Linux/Windows 2/2 green，squash merge cddb82b82bc64d608920e7f7e149041838ef8abe，tree一致。最终 Rust331/331、all-features333/333（12/28 opt-in ignored）；Skill 已列新独立网格修复入口，保留一般性自动视觉评分/多族修复未实现。当前 native ZIP 与两版原生前后图已准备给用户。
