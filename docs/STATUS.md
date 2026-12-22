@@ -324,3 +324,26 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
   [Research note 007](../论文/007-建筑意图事务的分层证据与跨格式一致性.md)
   records measured engineering failure modes and initial primary-source
   literature, explicitly not a proven academic gap.
+
+## HST1–HST4 · TOMOAI native-review product transport (2026-12-22)
+
+- 本仓 native-review CLI stdin 与小包 MCP tomoai_review_native_evidence
+  复用已绑定的 native 证据消费者呈现中文状态与唯一下一步审阅动作：
+  显式报告（不是实时内核选区）、隔离终局、Unknown 仅查原请求、拒绝、
+  构件报告/原档绑定、局部 CAD 来源证据。无联网、任意路径读取、模型调用、
+  CAD 执行、自动重发或授权。大包 CLI 总编码上限 32MiB 且各材料另有限额，
+  MCP 完整编码帧上限 64KiB；真实大 DXF 包 CLI 正例、MCP 超限拒绝已实跑。
+- 真实子进程新增默认 4/4 + 原 CLI 13/13；实际原生组件全档可选 CLI
+  测试 1/1。真实零位移请求由 native 请求槽明确拒绝，无编辑和重试，
+  区别于之前真实中断无终局。全量 Rust **254/254**、all-features **256/256**，
+  opt-in 12/28 单独，不冒称为已跑。
+- Native #875 构件档案已合入 241c025，3346 本地门禁及 exact Windows 绿。
+  #876 原始单矩形窗洞标准毫米 STEP exchange Ready，3347/3347 本地测试、
+  真实 FreeCAD AP214/AP242 6/6（W0 前/后、真实 W1 置位件）、270 材料探针，
+  冷 STEP 逐字节再导出 + 再 mm 编辑结构通过；原始 native 原档仍有 14 处
+  signed-zero 表示差，明确不是原生 archive byte identity。Native/WASM
+  四路 443302 B 相同。#876 exact Windows CI 等待。
+- HST4 raw physical source binding #26 已合入 a44a972，双平台 CI 绿；
+  来源身份/祖先链不等于导入资格或几何生成证明。当前受限 plain-name /
+  canonical-handle carrier 对其他编码、BOM、补零句柄可能显式拒绝，不宣称
+  全 DXF、外链、数组与 layout-block 的任意组合已验证。详见宿主接线缺口。

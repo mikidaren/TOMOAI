@@ -67,6 +67,10 @@ fn main() {
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
         Some("review") => json_mode(run_model_review_request, bad_model_review_request),
+        Some("native-review") => raw_mode(
+            tomoai_core::native_review_view::MAX_NATIVE_REVIEW_BYTES,
+            tomoai_core::native_review_view::run_native_review,
+        ),
         Some("ask") => raw_mode(MAX_INPUT_BYTES, |b| {
             let input = std::str::from_utf8(b).map_err(|_| {
                 Fault::new(ErrorCode::InvalidIntent, "请输入UTF-8建筑愿望或明确操作")

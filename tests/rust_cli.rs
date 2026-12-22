@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -89,6 +89,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[7]["name"], "tomoai_optimize_column_grid");
     assert_eq!(tools[8]["name"], "tomoai_review_external_proposal");
     assert_eq!(tools[9]["name"], "tomoai_osm_site_review");
+    assert_eq!(tools[10]["name"], "tomoai_review_native_evidence");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
