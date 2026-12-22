@@ -54,11 +54,7 @@ struct Record<'a> {
     fields: Vec<(i32, &'a str)>,
     next_line: usize,
 }
-fn record<'a>(lines: &[&'a str], key: &Value) -> Result<Record<'a>> {
-    if !keys(key, &["handle", "line"]) {
-        return Err(bad());
-    }
-    let line = count(&key["line"])?;
+fn physical_record<'a>(lines: &[&'a str], line: usize) -> Result<Record<'a>> {
     if line == 0 || line % 2 != 1 {
         return Err(bad());
     }
@@ -79,16 +75,69 @@ fn record<'a>(lines: &[&'a str], key: &Value) -> Result<Record<'a>> {
         }
         j += 2;
     }
-    let r = Record {
+    Ok(Record {
         kind,
         fields,
         next_line: j + 1,
-    };
-    let handle = r.one(5)?.ok_or_else(bad)?;
-    if canon(handle.trim())? != val(&key["handle"])? {
+    })
+}
+fn record<'a>(lines: &[&'a str], key: &Value) -> Result<Record<'a>> {
+    if !keys(key, &["handle", "line"]) {
+        return Err(bad());
+    }
+    let r = physical_record(lines, count(&key["line"])?)?;
+    if canon(r.one(5)?.ok_or_else(bad)?.trim())? != val(&key["handle"])? {
         return Err(bad());
     }
     Ok(r)
+}
+fn model_scope(r: &Record<'_>) -> Result<bool> {
+    let paper = r.one(67)?.map(str::trim).unwrap_or("0");
+    if !matches!(paper, "0" | "1") {
+        return Err(bad());
+    }
+    Ok(paper == "0"
+        && !r
+            .one(410)?
+            .is_some_and(|x| !x.trim().eq_ignore_ascii_case("Model")))
+}
+/// Scan physical ENTITIES roots independently of any caller-reported
+/// diagnostic row counts. Does not descend arbitrary INSERT definitions.
+fn expected_root_inserts(lines: &[&str]) -> Result<BTreeSet<usize>> {
+    let mut roots = BTreeSet::new();
+    let mut in_entities = false;
+    let mut j = 0usize;
+    while j + 1 < lines.len() {
+        let code = lines[j].trim().parse::<i32>().map_err(|_| bad())?;
+        if code == 0 {
+            let kind = lines[j + 1].trim();
+            if kind == "SECTION" {
+                in_entities = lines.get(j + 2).is_some_and(|s| s.trim() == "2")
+                    && lines.get(j + 3).is_some_and(|s| s.trim() == "ENTITIES");
+            } else if kind == "ENDSEC" {
+                in_entities = false;
+            } else if in_entities && kind == "INSERT" {
+                let row = physical_record(lines, j + 1)?;
+                if model_scope(&row)? && row.one(66)?.map(str::trim) == Some("1") {
+                    roots.insert(j + 1);
+                }
+            }
+        }
+        j += 2;
+    }
+    Ok(roots)
+}
+fn owner_matches(r: &Record<'_>, v: &Value) -> Result<bool> {
+    match r.one(330)? {
+        None => Ok(v.is_null()),
+        Some(raw) => Ok(v.as_str() == Some(canon(raw.trim())?.as_str())),
+    }
+}
+/// Strict plain-name carrier. Escaped names require native decoded-name
+/// evidence before being admitted here.
+fn name_matches(r: &Record<'_>, code: i32, v: &Value, default: Option<&str>) -> Result<bool> {
+    let name = r.one(code)?.map(str::trim).or(default).ok_or_else(bad)?;
+    Ok(!name.contains(r"\U+") && v.as_str() == Some(name))
 }
 impl<'a> Record<'a> {
     fn one(&self, code: i32) -> Result<Option<&'a str>> {
@@ -127,6 +176,8 @@ pub struct CadSourceAuditBinding {
     pub exact_omitted: usize,
     pub exact_curves: usize,
     pub import_authorized: bool,
+    pub typed_annotation_semantics_verified: bool,
+    pub scope: &'static str,
 }
 pub fn bind_cad_source_audit(
     source: &[u8],
@@ -215,6 +266,10 @@ pub fn bind_cad_source_audit(
         let root = record(&lines, &insert["source"])?;
         if root.kind != "INSERT"
             || root.one(66)?.map(str::trim) != Some("1")
+            || !model_scope(&root)?
+            || !name_matches(&root, 2, &insert["block_name"], None)?
+            || !name_matches(&root, 8, &insert["layer"], Some("0"))?
+            || !owner_matches(&root, &insert["raw_owner"])?
             || !seen.insert(count(&insert["source"]["line"])?)
         {
             return Err(bad());
@@ -231,7 +286,13 @@ pub fn bind_cad_source_audit(
                 return Err(bad());
             }
             let r = record(&lines, &attr["source"])?;
-            if r.kind != "ATTRIB" || r.one(1)? != Some(val(&attr["raw_value"])?) {
+            if r.kind != "ATTRIB"
+                || !model_scope(&r)?
+                || r.one(1)? != Some(val(&attr["raw_value"])?)
+                || !name_matches(&r, 2, &attr["tag"], None)?
+                || !name_matches(&r, 8, &attr["layer"], Some("0"))?
+                || !owner_matches(&r, &attr["raw_owner"])?
+            {
                 return Err(bad());
             }
             next = r.next_line;
@@ -242,7 +303,25 @@ pub fn bind_cad_source_audit(
             return Err(bad());
         }
     }
+    if seen != expected_root_inserts(&lines)? {
+        return Err(bad());
+    }
     let exact_rows = rows(&ex["report"]["source_records"])?;
+    let mut expected_annotations = BTreeSet::new();
+    for er in exact_rows {
+        if matches!(
+            er["kind"].as_str(),
+            Some("TEXT" | "MTEXT" | "DIMENSION" | "LEADER")
+        ) {
+            let raw = physical_record(&lines, count(&er["line"])?)?;
+            if raw.kind != val(&er["kind"])? {
+                return Err(bad());
+            }
+            if model_scope(&raw)? {
+                expected_annotations.insert(count(&er["ordinal"])?);
+            }
+        }
+    }
     let mut ord_seen = BTreeSet::new();
     for row in annotations {
         if !keys(
@@ -296,6 +375,9 @@ pub fn bind_cad_source_audit(
             return Err(bad());
         }
     }
+    if ord_seen != expected_annotations {
+        return Err(bad());
+    }
     Ok(CadSourceAuditBinding {
         source_sha256: source_sha.into(),
         exact_report_sha256: exact_sha.into(),
@@ -305,6 +387,8 @@ pub fn bind_cad_source_audit(
         exact_omitted: summary.omitted_records,
         exact_curves: summary.curve_fragments,
         import_authorized: false,
+        typed_annotation_semantics_verified: false,
+        scope: "raw_root_insert_coverage_and_exact_traversal_annotation_coverage_only",
     })
 }
 
@@ -341,6 +425,22 @@ mod tests {
         assert!(bind_cad_source_audit(&bad, EXACT, AUDIT, S, E, A).is_err());
         let mut v: Value = serde_json::from_slice(AUDIT).unwrap();
         v["reachable_model_annotations"][0]["source"]["line"] = serde_json::json!(200);
+        let bad = serde_json::to_vec(&v).unwrap();
+        assert!(bind_cad_source_audit(SOURCE, EXACT, &bad, S, E, &digest(&bad)).is_err());
+    }
+    #[test]
+    fn empty_or_forged_complete_source_audit_has_no_coverage() {
+        let mut v: Value = serde_json::from_slice(AUDIT).unwrap();
+        v["attributed_root_inserts"] = serde_json::json!([]);
+        v["reachable_model_annotations"] = serde_json::json!([]);
+        let bad = serde_json::to_vec(&v).unwrap();
+        assert!(bind_cad_source_audit(SOURCE, EXACT, &bad, S, E, &digest(&bad)).is_err());
+        let mut v: Value = serde_json::from_slice(AUDIT).unwrap();
+        v["attributed_root_inserts"][0]["block_name"] = serde_json::json!("WRONG");
+        let bad = serde_json::to_vec(&v).unwrap();
+        assert!(bind_cad_source_audit(SOURCE, EXACT, &bad, S, E, &digest(&bad)).is_err());
+        let mut v: Value = serde_json::from_slice(AUDIT).unwrap();
+        v["attributed_root_inserts"][0]["attributes"][0]["tag"] = serde_json::json!("WRONG");
         let bad = serde_json::to_vec(&v).unwrap();
         assert!(bind_cad_source_audit(SOURCE, EXACT, &bad, S, E, &digest(&bad)).is_err());
     }
