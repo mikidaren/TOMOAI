@@ -462,6 +462,7 @@ pub struct OpenCodeCarrier {
     mcp: LocalAgentMcp,
     research: bool,
     allow_public_images: bool,
+    assumption_preview_sha: Option<String>,
     last_image: Option<Value>,
     receipts: Vec<Value>,
     selected: Option<&'static str>,
@@ -546,6 +547,7 @@ impl OpenCodeCarrier {
             mcp: LocalAgentMcp::default(),
             research: false,
             allow_public_images: false,
+            assumption_preview_sha: None,
             last_image: None,
             receipts: Vec::new(),
             selected: None,
@@ -593,7 +595,16 @@ impl OpenCodeCarrier {
         self.allow_public_images = true;
         Ok(())
     }
+    /// Operator permission for a single exact prompt; does not grant source or image use.
+    pub fn enable_isolated_assumption_preview(&mut self, prompt: &str) {
+        self.assumption_preview_sha = Some(hash(prompt.as_bytes()));
+    }
     pub fn run(&mut self, prompt: &str, isolated: Option<(&Path, &str, &Path)>) -> Value {
+        let expected = hash(prompt.as_bytes());
+        self.assumption_preview_sha = self
+            .assumption_preview_sha
+            .take()
+            .filter(|sha| isolated.is_some() && sha == &expected);
         let mut j = Journal::default();
         let allowed = if self.research {
             &PrepareTool::WITH_PUBLIC_RESEARCH[..]
@@ -604,11 +615,17 @@ impl OpenCodeCarrier {
             Ok(r) => serde_json::to_value(r).unwrap(),
             Err(e) => json!({"state":"stopped","fault":e}),
         };
+        self.assumption_preview_sha = None;
         let id = outcome["receipt_id"]
             .as_u64()
             .and_then(|i| u32::try_from(i).ok());
         let prepared = id.and_then(|i| j.local_result(i)).cloned();
-        let native = match (isolated, id) {
+        let assumption_preview = id.is_some()
+            && j.events
+                .iter()
+                .any(|event| event["event"] == "host_admitted_assumption_preview");
+
+        let mut native = match (isolated, id) {
             (Some((n, p, o)), Some(id)) => match j.execute_prepared_isolated(id, n, p, o) {
                 Ok(v) => v,
                 Err(e) => {
@@ -617,12 +634,19 @@ impl OpenCodeCarrier {
             },
             _ => Value::Null,
         };
+        if assumption_preview && native["actual_geometry_generated"] == true {
+            native["draft_scope"] = json!("isolated_assumption_preview");
+            native["named_reconstruction_completed"] = json!(false);
+            native["identity_verified"] = json!(false);
+            native["measurement_verified"] = json!(false);
+            native["source_material_used"] = json!(false);
+        }
         let generated = if native["isolated_partial_artifacts_may_exist"] == true {
             Value::Null
         } else {
             json!(native["actual_geometry_generated"] == true)
         };
-        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
+        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"draft_scope":if assumption_preview {Some("isolated_assumption_preview")}else{None},"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
     }
     fn base_command(&self) -> Result<Command> {
         let token = self.credential.as_deref().ok_or_else(|| {
@@ -913,6 +937,9 @@ impl OpenCodeCarrier {
     }
 }
 impl LoopHost for OpenCodeCarrier {
+    fn allows_isolated_assumption_preview(&self, prompt_sha: &str) -> bool {
+        self.assumption_preview_sha.as_deref() == Some(prompt_sha)
+    }
     fn deadline_seconds(&self, _: bool) -> u64 {
         420
     }

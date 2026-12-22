@@ -6,7 +6,7 @@ use std::sync::{
 
 fn fixture(job: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> Arc<State> {
     Arc::new(State {
-        job: Arc::new(job),
+        job: Arc::new(move |id, prompt, _| job(id, prompt)),
         seats: Mutex::new(
             (0..3)
                 .map(|i| Seat {
@@ -218,4 +218,44 @@ fn terminal_reason_distinguishes_bounded_stops_and_never_replays_unknown_outcome
     assert_eq!(public_result(&v)["terminal_reason"], "need_evidence");
     v["outcome"] = json!({"state":"stopped","fault":{"code":"limit_exceeded"}});
     assert_eq!(public_result(&v)["terminal_reason"], "no_verified_draft");
+}
+
+#[test]
+fn assumption_preview_consent_is_optional_strict_and_separate() {
+    let old = br#"{"prompt":"x","public_text":true,"isolated_draft":true}"#;
+    let new =
+        br#"{"prompt":"x","public_text":true,"isolated_draft":true,"assumption_preview":true}"#;
+    assert!(!start_dto(old).unwrap().assumption_preview);
+    assert!(start_dto(new).unwrap().assumption_preview);
+    assert!(start_dto(
+        br#"{"prompt":"x","public_text":true,"isolated_draft":true,"assumption_preview":"true"}"#
+    )
+    .is_none());
+    assert!(start_dto(
+        br#"{"prompt":"x","public_text":true,"isolated_draft":false,"assumption_preview":true}"#
+    )
+    .is_none());
+}
+
+#[test]
+fn summary_does_not_claim_preview_without_native_binding_to_same_prompt() {
+    let mut v = json!({"provider_configured":true,"actual_geometry_generated":true,
+        "provider_carrier_receipts":[{"model":MODEL,"state":"valid_response_carrier_receipt"}],
+        "draft_scope":"isolated_assumption_preview","native_draft":{
+            "state":"native_seed_verified","geometry":{"checkpoint_sha256":"a".repeat(64)},
+            "actual_geometry_generated":true, "draft_scope":"isolated_assumption_preview"}});
+    assert_eq!(public_result(&v)["status"], "no_verified_draft");
+    v["native_draft"]["binding"] = json!({"original_prompt_sha256":"b".repeat(64),"source_evidence":{
+        "state":"isolated_assumption_preview","original_prompt_sha256":"b".repeat(64),
+        "named_reconstruction_completed":false,"identity_verified":false,"measurement_verified":false,
+        "source_material_used":false,"asset_egress_authorized":false,"project_write_authorized":false}});
+    let out = public_result(&v);
+    assert_eq!(
+        out["terminal_reason"],
+        "verified_native_pending_checkpoint_check"
+    );
+    assert_eq!(out["draft_scope"], "isolated_assumption_preview");
+    assert_eq!(out["named_reconstruction_completed"], false);
+    v["native_draft"]["binding"]["original_prompt_sha256"] = json!("c".repeat(64));
+    assert_eq!(public_result(&v)["status"], "no_verified_draft");
 }

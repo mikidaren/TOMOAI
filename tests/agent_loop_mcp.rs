@@ -19,6 +19,7 @@ struct Harness {
     mode: u8,
     catalog: Option<Value>,
     concept_measurement: Option<(usize, usize)>,
+    assumption_sha: Option<String>,
 }
 impl Harness {
     fn new(consent: bool, mode: u8) -> Self {
@@ -39,6 +40,7 @@ impl Harness {
             mode,
             catalog: None,
             concept_measurement: None,
+            assumption_sha: None,
         }
     }
 }
@@ -53,11 +55,40 @@ fn generated_args(z: i64) -> Value {
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
 }
 impl LoopHost for Harness {
+    fn allows_isolated_assumption_preview(&self, goal_sha: &str) -> bool {
+        self.assumption_sha.as_deref() == Some(goal_sha)
+    }
+
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
+        let v: Value = serde_json::from_slice(frame).unwrap();
+        if (28..=30).contains(&self.mode) {
+            assert_ne!(v["params"]["name"], "tomoai_prepare_component_layout");
+            if v["params"]["name"] == "tomoai_public_research" {
+                let op = v["params"]["arguments"]["operation"].as_str().unwrap();
+                let mut fixture = json!({"schema":"tomoai.public-research-tool-receipt/1",
+                    "operation":op,"execution_authorized":false});
+                if self.mode == 28 {
+                    assert_eq!(op, "acquire");
+                    fixture["receipt"] =
+                        json!({"state":"source_bytes_acquired","verified_http_successes":1});
+                } else if self.mode == 29 {
+                    assert_eq!(op, "acquire_commons_image");
+                    fixture["receipt"] =
+                        json!({"state":"source_bytes_acquired","verified_http_successes":1});
+                    fixture["local_image"] = json!({"state":"downloaded_and_decode_checked",
+                        "source_id":"candidate","encoded_sha256":"a".repeat(64),"identity_verified":false,"provider_egress_authorized":false});
+                } else {
+                    assert_eq!(op, "fetch_catalog_record");
+                    fixture["state"] = json!("official_record_retrieved");
+                    fixture["official_registry_record"] =
+                        json!({"scope":"property_singleton_candidate","identity_verified":false});
+                }
+                return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+            }
+        }
         self.stdin.write_all(frame).unwrap();
         self.stdin.write_all(b"\n").unwrap();
         self.stdin.flush().unwrap();
-        let v: Value = serde_json::from_slice(frame).unwrap();
         if v.get("id").is_none() {
             return Ok(None);
         }
@@ -66,6 +97,13 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
+            if (28..=30).contains(&self.mode) {
+                let mut response = response;
+                response["result"]["tools"].as_array_mut().unwrap().push(json!({
+                    "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
+                }));
+                return Ok(Some(response.to_string().into_bytes()));
+            }
         }
         Ok(Some(line.into_bytes()))
     }
@@ -75,6 +113,51 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if (25..=27).contains(&self.mode) {
+            assert_eq!(turn["builtinSkill"]["projection"], "concept-decision/1");
+            assert!(turn["offers"].as_array().unwrap().iter().all(|o| matches!(
+                o["tool"].as_str(),
+                Some("component_layout" | "analytic_component_layout")
+            )));
+            assert_eq!(
+                turn["observations"][0]["binding"]["identity_verified"],
+                false
+            );
+            let mut a = generated_args(3000);
+            let decision = if self.calls == 2 {
+                let id =
+                    turn["observations"].as_array().unwrap().last().unwrap()["receipt_id"].clone();
+                json!({"type":"finish","receipt_id":id})
+            } else if self.mode == 26 {
+                a["evidence"] = json!({"kind":"declared_photo","source_id":"candidate","sha256":"a".repeat(64)});
+                json!({"type":"call","tool":"component_layout","arguments":a})
+            } else if self.mode == 27 {
+                json!({"type":"call","tool":"component_layout","arguments":a,
+                    "reported_envelope":{"schema":"tomoai.bind-reported-envelope/1","ledger_sha256":"a".repeat(64),
+                    "axis_convention":"length_x_width_y_height_z_nominal","fact_ids":[1,2,3]}})
+            } else {
+                json!({"type":"call","tool":"component_layout","arguments":a})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
+        if (28..=30).contains(&self.mode) {
+            assert!(turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["tool"] == "public_research"));
+            let decision = if self.calls == 1 {
+                let args = match self.mode {
+                    28 => json!({"operation":"acquire","lead_id":1}),
+                    29 => json!({"operation":"acquire_commons_image","page_id":7}),
+                    _ => json!({"operation":"fetch_catalog_record","lead_id":1}),
+                };
+                json!({"type":"call","tool":"public_research","arguments":args})
+            } else {
+                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
         if matches!(self.mode, 4 | 5 | 12 | 13 | 14 | 15) {
             assert_eq!(turn["localRoute"], "concept_draft_intake");
             assert_eq!(
@@ -244,7 +327,86 @@ impl LoopHost for Harness {
         Ok(serde_json::to_vec(&v).unwrap())
     }
 }
-const PROMPT: &str = "上网搜寻公开资料，根据参考照片重建里斯本罗西奥火车站建筑模型";
+const NAMED_STRICT: &str = "上网搜寻公开资料，根据参考照片重建里斯本罗西奥火车站建筑模型";
+const NAMED_SOFT: &str = "查公开资料，把里斯本罗西奥火车站做成可编辑的建筑模型，先看大致外观。";
+const PROMPT: &str = "请做一个可编辑的概念模型。设计一个虚构火车站入口，便于调整。";
+fn fixture_sha(s: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+#[test]
+fn bound_named_assumption_compiles_in_real_mcp_without_research_or_photo() {
+    let mut host = Harness::new(true, 25);
+    host.assumption_sha = Some(fixture_sha(NAMED_SOFT));
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut host, NAMED_SOFT, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("host-authorized assumption did not prepare");
+    };
+    let out = j.local_result(receipt_id).unwrap();
+    assert_eq!(out["evidence"]["state"], "explicit_concept");
+    assert_eq!(out["native_document_written"], false);
+    assert_eq!(out["execution_authorized"], false);
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "host_admitted_assumption_preview"
+            && e["binding"]["source_material_used"] == false));
+    assert_eq!(host.calls, 2);
+    assert_eq!(j.mcp_tool_attempts, 3);
+}
+#[test]
+fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
+    for (prompt, grant) in [
+        (NAMED_SOFT, None),
+        (NAMED_SOFT, Some(fixture_sha(NAMED_STRICT))),
+        (NAMED_STRICT, Some(fixture_sha(NAMED_STRICT))),
+    ] {
+        let mut h = Harness::new(true, 25);
+        h.assumption_sha = grant;
+        let mut j = Journal::default();
+        assert!(matches!(
+            run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).unwrap(),
+            End::Stopped {
+                reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+            }
+        ));
+        assert_eq!(h.calls, 0);
+    }
+    for mode in [26, 27] {
+        let mut h = Harness::new(true, mode);
+        h.assumption_sha = Some(fixture_sha(NAMED_SOFT));
+        let mut j = Journal::default();
+        assert!(run_loop(&mut h, NAMED_SOFT, &PrepareTool::ALL, &mut j).is_err());
+        assert_eq!(h.calls, 1);
+        assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
+    }
+}
+#[test]
+fn ordinary_download_decode_and_one_registry_do_not_bind_named_identity() {
+    for mode in [28, 29, 30] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        assert!(matches!(
+            run_loop(
+                &mut h,
+                NAMED_STRICT,
+                &PrepareTool::WITH_PUBLIC_RESEARCH,
+                &mut j
+            )
+            .unwrap(),
+            End::Stopped {
+                reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+            }
+        ));
+        assert_eq!(h.calls, 3);
+        assert_eq!(j.mcp_tool_attempts, 3); // ask, skill, synthetic research receipt
+    }
+}
 #[test]
 fn simulated_provider_corrects_real_mcp_collision_and_cannot_claim_native() {
     let mut h = Harness::new(true, 0);
@@ -521,4 +683,69 @@ fn declared_lateral_contacts_are_not_bearing_in_actual_agent_mcp_observation() {
     assert_eq!(support["raw_geometry_verified"], false);
     assert_eq!(r["execution_authorized"], false);
     assert_eq!(j.provider_attempts, 2);
+}
+
+#[test]
+#[ignore = "requires pinned actual TOMO3D; provider is simulated, not architectural fidelity"]
+fn named_assumption_selected_receipt_writes_only_isolated_native_concept() {
+    use std::{
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    let native = PathBuf::from(std::env::var("TOMOAI_TEST_NATIVE_CLI").unwrap())
+        .canonicalize()
+        .unwrap();
+    use sha2::{Digest, Sha256};
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<String>();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-named-assumption-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut h = Harness::new(true, 25);
+    h.assumption_sha = Some(fixture_sha(NAMED_SOFT));
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, NAMED_SOFT, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("missing permitted concept receipt")
+    };
+    let proof = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &root)
+        .unwrap();
+    assert_eq!(proof["state"], "isolated_native_document_verified");
+    let s = &proof["binding"]["source_evidence"];
+    assert_eq!(s["state"], "isolated_assumption_preview");
+    assert_eq!(s["original_prompt_sha256"], fixture_sha(NAMED_SOFT));
+    for key in [
+        "named_reconstruction_completed",
+        "identity_verified",
+        "measurement_verified",
+        "source_material_used",
+        "asset_egress_authorized",
+        "project_write_authorized",
+    ] {
+        assert_eq!(s[key], false, "{key}");
+    }
+    let cp = std::fs::read(root.join("document/master.checkpoint.json")).unwrap();
+    let actual = Sha256::digest(cp)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<String>();
+    assert_eq!(proof["native_document"]["native_checkpoint_sha256"], actual);
+    assert_eq!(proof["project_write_authorized"], false);
+    let persisted: Value =
+        serde_json::from_slice(&std::fs::read(root.join("agent-draft-result.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted["binding"]["source_evidence"], *s);
+    assert!(j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &root.with_extension("forbidden"))
+        .is_err());
+    std::fs::remove_dir_all(root).unwrap();
 }

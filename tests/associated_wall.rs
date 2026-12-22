@@ -363,7 +363,7 @@ fn published_agent_wall_cli_seals_same_bake_and_confirms_one_edit() {
     let mut host = LocalWallHost::start();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut host,
-        "上网搜寻公开资料，根据参考照片重建里斯本罗西奥火车站建筑模型",
+        "请做一个可编辑的虚构建筑概念模型：测试三道独立墙的蓝图。",
         &[PrepareTool::ParametricWallBlueprint],
         &mut journal,
     )
