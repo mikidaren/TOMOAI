@@ -883,6 +883,14 @@ fn main() {
             tomoai_core::evidence_reference_concept::MAX_EVIDENCE_CONCEPT_BYTES,
             tomoai_core::evidence_reference_concept::prepare_evidence_concept,
         ),
+        Some("desktop-plan") => raw_mode(
+            tomoai_core::desktop_plan::MAX_INPUT,
+            tomoai_core::desktop_plan::review,
+        ),
+        Some("review-provider-usage") => raw_mode(
+            tomoai_core::provider_usage::MAX_INPUT,
+            tomoai_core::provider_usage::review,
+        ),
         Some("prepare-parametric-wall-blueprint") => raw_mode(
             tomoai_core::parametric_wall_blueprint::MAX_INPUT,
             tomoai_core::parametric_wall_blueprint::prepare,
