@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 13);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -91,6 +91,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[9]["name"], "tomoai_osm_site_review");
     assert_eq!(tools[10]["name"], "tomoai_review_native_evidence");
     assert_eq!(tools[11]["name"], "tomoai_prepare_isolated_draft");
+    assert_eq!(tools[12]["name"], "tomoai_prepare_architectural_assembly");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -528,4 +529,115 @@ fn isolated_prepare_never_accepts_override_or_duplicate() {
         .to_string()
         .replacen('{', "{\"destination\":\"new_isolated_checkpoint\",", 1);
     assert_eq!(invoke("prepare-isolated", b.as_bytes()).0, 2);
+}
+
+fn assembly_request() -> Value {
+    json!({"schema":"tomoai.arch-assembly/1","destination":"new_isolated_checkpoint","claims":[
+       {"id":"concept","basis":"explicit_concept_assumption","reference":"test geometry study","statement":"Declared conceptual dimensions only"}],
+       "families":[
+         {"key":"floor","role":"floor","origin_mm":[0,0,3000],"shape":{"kind":"box","size_mm":[10000,8000,250]},"repeats":[],"claims":["concept"],"appearance_hint":"concrete"},
+         {"key":"pillar","role":"pilotis","origin_mm":[0,0,0],"shape":{"kind":"trapezoid_prism","bottom_width_mm":750,"top_width_mm":1250,"depth_mm":1000,"height_mm":3000},"repeats":[{"axis":0,"pitch_mm":4000,"count":3}],"claims":["concept"],"appearance_hint":"concrete"}]})
+}
+#[test]
+fn actual_assembly_cli_repeat_positions_and_mcp_candidate_equal() {
+    let p = assembly_request();
+    let (code, rows) = invoke("prepare-assembly", p.to_string().as_bytes());
+    assert_eq!(code, 0, "{rows:?}");
+    let r = &rows[0];
+    assert_eq!(r["component_count"], 4);
+    assert_eq!(r["batches"][0]["expected_revision"], 0);
+    assert_eq!(r["execution_authorized"], false);
+    assert_eq!(r["actual_geometry_generated"], false);
+    let c = r["batches"][0]["commands"].as_array().unwrap();
+    assert_eq!(c[0]["type"], "box");
+    assert_eq!(
+        c[1]["profile"]["outer"][0],
+        json!({"kind":"line","start":[0.25,0.],"end":[1.,0.]})
+    );
+    assert_eq!(
+        c[3]["profile"]["frame"]["origin"],
+        json!({"x":8.,"y":1.,"z":0.})
+    );
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_architectural_assembly","arguments":p}}),
+    ];
+    let wire = frames.iter().map(|f| format!("{f}\n")).collect::<String>();
+    let (code, out) = invoke("mcp", wire.as_bytes());
+    assert_eq!(code, 0);
+    let actual: Value =
+        serde_json::from_str(out[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&actual, r);
+}
+#[test]
+fn assembly_partition_and_canonical_family_order() {
+    let mut p = assembly_request();
+    p["families"][1]["repeats"] =
+        json!([{"axis":0,"count":65,"pitch_mm":4000},{"axis":1,"count":2,"pitch_mm":6000}]);
+    let (code, r) = invoke("prepare-assembly", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    let r = &r[0];
+    assert_eq!(r["component_count"], 131);
+    let b = r["batches"].as_array().unwrap();
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[0]["commands"].as_array().unwrap().len(), 128);
+    assert_eq!(b[1]["commands"].as_array().unwrap().len(), 3);
+    assert_eq!(b[1]["expected_revision"], 128);
+    assert_eq!(r["multi_batch_atomic"], false);
+    p["families"].as_array_mut().unwrap().reverse();
+    p["families"][0]["repeats"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let (code, s) = invoke("prepare-assembly", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(r, &s[0]);
+}
+#[test]
+fn assembly_fail_closed_on_unknown_evidence_shape_extent_and_authority() {
+    let p = assembly_request();
+    let reject = |v: &Value| {
+        let (code, out) = invoke("prepare-assembly", v.to_string().as_bytes());
+        assert_eq!(code, 2, "{out:?}");
+        assert!(out[0].get("batches").is_none());
+    };
+    let mut q = p.clone();
+    q["destination"] = json!("current_document");
+    reject(&q);
+    let mut q = p.clone();
+    q["execution_authorized"] = json!(true);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["claims"] = json!(["missing"]);
+    reject(&q);
+    let mut q = p.clone();
+    q["claims"][0]["basis"] = json!("reported");
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["origin_mm"] = json!([1, 0, 0]);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["origin_mm"] = json!([1000000000, 0, 0]);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][1]["shape"]["bottom_width_mm"] = json!(875);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["shape"] = json!(["box", [1000, 1000, 1000]]);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["repeats"] = json!([[0, 2, 125]]);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][0]["repeats"] =
+        json!([{"axis":0,"count":128,"pitch_mm":125},{"axis":1,"count":128,"pitch_mm":125}]);
+    reject(&q);
+    let mut q = p.clone();
+    q["families"][1]["key"] = json!("floor");
+    reject(&q);
+    let wire = p
+        .to_string()
+        .replacen('{', "{\"schema\":\"tomoai.arch-assembly/1\",", 1);
+    assert_eq!(invoke("prepare-assembly", wire.as_bytes()).0, 2);
 }
