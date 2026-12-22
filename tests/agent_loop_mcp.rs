@@ -1,0 +1,166 @@
+//! Simulated provider decisions, real MCP subprocess and caller-built arguments.
+//! Never count these tests as a live model or autonomous building benchmark.
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::Instant,
+};
+use tomoai_core::{
+    agent_loop::{run_loop, End, Journal, LoopHost, PrepareTool},
+    types::{ErrorCode, Fault, Result},
+};
+struct Harness {
+    process: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    calls: u8,
+    consent: bool,
+    mode: u8,
+}
+impl Harness {
+    fn new(consent: bool, mode: u8) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = process.stdin.take().unwrap();
+        let stdout = BufReader::new(process.stdout.take().unwrap());
+        Self {
+            process,
+            stdin,
+            stdout,
+            calls: 0,
+            consent,
+            mode,
+        }
+    }
+}
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+fn generated_args(z: i64) -> Value {
+    let part = |key: &str, origin, size| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"unmeasured conceptual fixture"});
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
+}
+impl LoopHost for Harness {
+    fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
+        self.stdin.write_all(frame).unwrap();
+        self.stdin.write_all(b"\n").unwrap();
+        self.stdin.flush().unwrap();
+        let v: Value = serde_json::from_slice(frame).unwrap();
+        if v.get("id").is_none() {
+            return Ok(None);
+        }
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        Ok(Some(line.into_bytes()))
+    }
+    fn allow_provider_payload(&mut self, _: &[u8]) -> bool {
+        self.consent
+    }
+    fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
+        self.calls += 1;
+        let turn: Value = serde_json::from_slice(exact).unwrap();
+        assert!(turn["original"].as_str().unwrap().contains("火车站"));
+        assert!(turn["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["tool"] == "component_layout"));
+        if self.mode == 1 {
+            return Ok(br#"{"type":"finish","receipt_id":777}"#.to_vec());
+        }
+        if self.mode == 2 {
+            return Err(Fault::new(
+                ErrorCode::Unknown,
+                "simulated unknown provider outcome",
+            ));
+        }
+        let v = match self.calls {
+            1 => json!({"type":"call","tool":"component_layout","arguments":generated_args(2750)}),
+            2 => {
+                assert!(turn["observations"][0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("overlap"));
+                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})
+            }
+            _ => {
+                let obs = turn["observations"].as_array().unwrap().last().unwrap();
+                assert_eq!(obs["observation"]["world_part_count"], 6);
+                json!({"type":"finish","receipt_id":obs["receipt_id"]})
+            }
+        };
+        Ok(serde_json::to_vec(&v).unwrap())
+    }
+}
+const PROMPT: &str = "上网搜寻公开资料，根据参考照片重建里斯本罗西奥火车站建筑模型";
+#[test]
+fn simulated_provider_corrects_real_mcp_collision_and_cannot_claim_native() {
+    let mut h = Harness::new(true, 0);
+    let mut j = Journal::default();
+    match run_loop(&mut h, PROMPT, &[PrepareTool::ComponentLayout], &mut j).unwrap() {
+        End::PreparedDraft { receipt_id } => {
+            let a = j.local_result(receipt_id).unwrap();
+            assert_eq!(a["assembly_plan"]["component_count"], 3);
+            assert_eq!(a["native_document_written"], false);
+            assert_eq!(a["execution_authorized"], false);
+        }
+        _ => panic!("not prepared"),
+    };
+    assert_eq!(j.provider_attempts, 3);
+    assert_eq!(h.calls, 3);
+    assert_eq!(j.mcp_tool_attempts, 4);
+}
+#[test]
+fn denial_forged_finish_and_unknown_provider_never_write() {
+    let mut h = Harness::new(false, 0);
+    let mut j = Journal::default();
+    assert!(matches!(
+        run_loop(&mut h, PROMPT, &[PrepareTool::ComponentLayout], &mut j).unwrap(),
+        End::ProviderNotAuthorized
+    ));
+    assert_eq!(h.calls, 0);
+    for mode in [1, 2] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        assert!(run_loop(&mut h, PROMPT, &[PrepareTool::ComponentLayout], &mut j).is_err());
+        assert_eq!(h.calls, 1);
+        assert_eq!(j.mcp_tool_attempts, 2);
+    }
+}
+
+#[test]
+fn product_cli_without_configured_provider_never_attempts_network() {
+    // Deliberately nonexistent absolute curl path; it must never be touched.
+    let carrier = std::env::temp_dir().join("no-tomoai-provider-carrier");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .args(["agent-plan", "--model", "test-fixture", "--curl"])
+        .arg(carrier)
+        .args(["--curl-sha256", &"0".repeat(64), "--allow-public-text"])
+        .env_remove("TOMOAI_OPENAI_API_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(PROMPT.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["outcome"]["state"], "provider_not_authorized");
+    assert_eq!(v["provider_configured"], false);
+    assert_eq!(v["provider_attempts"], 0);
+    assert_eq!(v["provider_http_receipts"], json!([]));
+    assert_eq!(v["execution_authorized"], false);
+}

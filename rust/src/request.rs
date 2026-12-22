@@ -10,7 +10,7 @@ use std::fmt;
 pub const MAX_INPUT_BYTES: usize = 65_536;
 const MAX_DEPTH: usize = 16;
 
-struct StrictValue(usize);
+struct StrictValue(usize, usize);
 impl<'de> DeserializeSeed<'de> for StrictValue {
     type Value = Value;
     fn deserialize<D: serde::Deserializer<'de>>(
@@ -49,17 +49,17 @@ impl<'de> Visitor<'de> for StrictValue {
         Ok(Value::Null)
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<Value, A::Error> {
-        if self.0 >= MAX_DEPTH {
+        if self.0 >= self.1 {
             return Err(de::Error::custom("depth budget"));
         }
         let mut out = Vec::new();
-        while let Some(x) = a.next_element_seed(StrictValue(self.0 + 1))? {
+        while let Some(x) = a.next_element_seed(StrictValue(self.0 + 1, self.1))? {
             out.push(x);
         }
         Ok(Value::Array(out))
     }
     fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<Value, A::Error> {
-        if self.0 >= MAX_DEPTH {
+        if self.0 >= self.1 {
             return Err(de::Error::custom("depth budget"));
         }
         let mut out = Map::new();
@@ -67,7 +67,7 @@ impl<'de> Visitor<'de> for StrictValue {
             if out.contains_key(&key) {
                 return Err(de::Error::custom("duplicate key"));
             }
-            let value = a.next_value_seed(StrictValue(self.0 + 1))?;
+            let value = a.next_value_seed(StrictValue(self.0 + 1, self.1))?;
             out.insert(key, value);
         }
         Ok(Value::Object(out))
@@ -80,11 +80,21 @@ pub(crate) fn strict_json_bounded(
     bytes: &[u8],
     max_bytes: usize,
 ) -> std::result::Result<Value, serde_json::Error> {
+    strict_json_bounded_depth(bytes, max_bytes, MAX_DEPTH)
+}
+
+/// Response-only parsing for the locally generated nested MCP tool schemas.
+/// All external request paths retain the original depth-16 budget.
+pub(crate) fn strict_json_bounded_depth(
+    bytes: &[u8],
+    max_bytes: usize,
+    max_depth: usize,
+) -> std::result::Result<Value, serde_json::Error> {
     let mut d = serde_json::Deserializer::from_slice(bytes);
-    if bytes.len() > max_bytes {
+    if bytes.len() > max_bytes || !(1..=32).contains(&max_depth) {
         return Err(de::Error::custom("byte budget"));
     }
-    let value = StrictValue(0).deserialize(&mut d)?;
+    let value = StrictValue(0, max_depth).deserialize(&mut d)?;
     d.end()?;
     Ok(value)
 }
