@@ -125,6 +125,8 @@ enum Decision {
         arguments: Value,
         #[serde(default)]
         reported_envelope: Option<crate::agent_numeric_binding::EnvelopeBinding>,
+        #[serde(default, deserialize_with = "strict_optional_finish")]
+        finish_if_prepared: Option<bool>,
     },
     Finish {
         receipt_id: u32,
@@ -132,6 +134,12 @@ enum Decision {
     Stop {
         reason: StopReason,
     },
+}
+// Missing means legacy two-turn selection; explicit null is not a boolean.
+fn strict_optional_finish<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 // Accept the equally unambiguous one-key envelope emitted by some models.
 // Strict JSON and the same typed Decision validator still reject all extra
@@ -142,11 +150,14 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
     }
     if value.get("type").is_none() {
         let map = value.as_object().expect("object checked");
-        let direct_tag = if (map.len() == 2
-            || map.len() == 3 && map.contains_key("reported_envelope"))
-            && map.contains_key("tool")
+        let direct_tag = if map.contains_key("tool")
             && map.contains_key("arguments")
-        {
+            && map.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "tool" | "arguments" | "reported_envelope" | "finish_if_prepared"
+                )
+            }) {
             Some("call")
         } else if map.len() == 1 && map.contains_key("receipt_id") {
             Some("finish")
@@ -210,6 +221,20 @@ pub struct Journal {
     #[serde(skip)]
     original_prompt_sha256: Option<String>,
 }
+fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
+    match tool {
+        PrepareTool::ComponentLayout => crate::component_layout::prepare_component_layout(raw),
+        PrepareTool::AnalyticComponentLayout => {
+            crate::component_layout_analytic::prepare_analytic_component_layout(raw)
+        }
+        PrepareTool::ArchitecturalAssembly => crate::architectural_assembly::prepare_assembly(raw),
+        PrepareTool::ParametricWallBlueprint => crate::parametric_wall_blueprint::prepare(raw),
+        PrepareTool::ReferencePlan | PrepareTool::PublicResearch => Err(fault(
+            ErrorCode::Unsupported,
+            "no isolated reference plan from this stage",
+        )),
+    }
+}
 impl Journal {
     pub fn local_result(&self, id: u32) -> Option<&Value> {
         self.local_results
@@ -243,26 +268,7 @@ impl Journal {
             .find(|(id, _, _, _)| *id == receipt_id)
             .ok_or_else(|| fault(ErrorCode::Stale, "prepared arguments missing"))?;
         let raw = bytes(args);
-        let recomputed = match tool {
-            PrepareTool::ComponentLayout => {
-                crate::component_layout::prepare_component_layout(&raw)?
-            }
-            PrepareTool::AnalyticComponentLayout => {
-                crate::component_layout_analytic::prepare_analytic_component_layout(&raw)?
-            }
-            PrepareTool::ArchitecturalAssembly => {
-                crate::architectural_assembly::prepare_assembly(&raw)?
-            }
-            PrepareTool::ParametricWallBlueprint => {
-                crate::parametric_wall_blueprint::prepare(&raw)?
-            }
-            PrepareTool::ReferencePlan | PrepareTool::PublicResearch => {
-                return Err(fault(
-                    ErrorCode::Unsupported,
-                    "no isolated reference plan from this stage",
-                ));
-            }
-        };
+        let recomputed = compile_prepared(*tool, &raw)?;
         if &recomputed != plan {
             return Err(fault(
                 ErrorCode::Unknown,
@@ -795,6 +801,10 @@ pub fn run_loop(
             || input.contains("真实照片")
             || input.contains("参考照片")
             || input.to_ascii_lowercase().contains("photo"));
+    let inline_finish_route = (concept_draft || assumption_preview)
+        && !needs_independent_binding
+        && !public_required
+        && !photo_required;
     let mut source_gate_reminded = false;
     let mut photo_gate_reminded = false;
 
@@ -845,9 +855,11 @@ pub fn run_loop(
         } else {
             "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts."
         };
-        let frame = bytes(
-            &json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule,"scope":if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}}),
-        );
+        let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule,"scope":if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
+        if inline_finish_route {
+            frame_value["reply_contract"]["exactly_one_json_object"][0]["finish_if_prepared"]=json!("Optional boolean, default false. True selects only this call's host-verified prepared concept; no receipt ID, writes or execution authority. Refused plans cannot finish.");
+        }
+        let frame = bytes(&frame_value);
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > 256 * 1024 {
             return Ok(End::BudgetExhausted);
@@ -970,6 +982,7 @@ pub fn run_loop(
                 tool: t,
                 arguments: a,
                 reported_envelope,
+                finish_if_prepared,
             } => {
                 let draft_tool = matches!(
                     t,
@@ -978,6 +991,22 @@ pub fn run_loop(
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
                 );
+                if finish_if_prepared.is_some() && !inline_finish_route {
+                    return Err(invalid("inline finish is not offered for this route"));
+                }
+                let inline_requested = finish_if_prepared == Some(true);
+                if inline_requested
+                    && (!draft_tool
+                        || reported_envelope.is_some()
+                        || (matches!(
+                            t,
+                            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                        ) && a["evidence"] != json!({"kind":"explicit_concept"})))
+                {
+                    return Err(invalid(
+                        "inline finish requires an admitted assumption-only draft call",
+                    ));
+                }
                 if assumption_preview
                     && (!matches!(
                         t,
@@ -1141,6 +1170,21 @@ pub fn run_loop(
                             .push(json!({"event":"prepared_receipts_invalidated_by_new_evidence"}));
                     }
                 }
+                let inline_selection = inline_requested && candidate;
+                if inline_selection {
+                    if source_binding != preview_binding {
+                        return Err(invalid("inline finish cannot select a source-bound plan"));
+                    }
+                    if compile_prepared(t, &bytes(&a))? != result {
+                        return Err(fault(
+                            ErrorCode::Unknown,
+                            "MCP plan differs from local compiler; no inline selection",
+                        ));
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(End::BudgetExhausted);
+                    }
+                }
                 if candidate {
                     last_prepared_tool = Some(t);
                     ready.insert(rpc_id);
@@ -1150,6 +1194,11 @@ pub fn run_loop(
                 let digest = hash(&bytes(&result));
                 j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"sha256":digest,"native_geometry_generated":false}));
                 j.local_results.push((rpc_id, result));
+                if inline_selection {
+                    j.prepared_receipt = Some(rpc_id);
+                    j.events.push(json!({"event":"same_call_prepared_receipt_selected","receipt_id":rpc_id,"native_geometry_generated":false}));
+                    return Ok(End::PreparedDraft { receipt_id: rpc_id });
+                }
                 observations.push(json!({"tool":t,"receipt_id":rpc_id,"receipt_sha256":digest,"observation":observation}));
             }
         }
@@ -1276,6 +1325,39 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+    #[test]
+    fn same_call_flag_is_strict_optional_boolean_not_a_receipt_or_command() {
+        for flag in [
+            Value::Null,
+            json!("true"),
+            json!(1),
+            json!({"approved":true}),
+        ] {
+            assert!(parse_decision(json!({"type":"call","tool":"component_layout","arguments":{},"finish_if_prepared":flag})).is_err());
+        }
+        assert!(matches!(
+            parse_decision(
+                json!({"tool":"component_layout","arguments":{},"finish_if_prepared":true})
+            )
+            .unwrap(),
+            Decision::Call {
+                finish_if_prepared: Some(true),
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_decision(json!({"type":"call","tool":"component_layout","arguments":{}}))
+                .unwrap(),
+            Decision::Call {
+                finish_if_prepared: None,
+                ..
+            }
+        ));
+        assert!(
+            parse_decision(json!({"type":"finish","receipt_id":5,"finish_if_prepared":true}))
+                .is_err()
+        );
+    }
     #[test]
     fn assumption_policy_refuses_twelve_hard_or_contradictory_goals() {
         for hard in [
