@@ -147,6 +147,34 @@ pub fn prepare_acquired_concept(bytes: &[u8], root: &Path, image: &Path) -> Resu
     Ok(out)
 }
 
+/// Re-derive the same validated facade regions directly from source artifacts
+/// and original PNG; report trace evidence only, never generate or alter CAD.
+pub fn review_acquired_reference_details(bytes: &[u8], root: &Path, image: &Path) -> Result<Value> {
+    let (input, audit) = compose(bytes, root, image)?;
+    let concept = prepare_evidence_concept(input.as_bytes())?;
+    let effective: Value = serde_json::from_str(
+        concept["effective_session_json"]
+            .as_str()
+            .ok_or_else(|| bad("effective session absent"))?,
+    )
+    .map_err(|_| bad("effective session decode"))?;
+    let faces = effective["evidence"]["facades"]
+        .as_array()
+        .ok_or_else(|| bad("facade evidence absent"))?;
+    let mut report = Vec::new();
+    for f in faces {
+        let review =
+            crate::facade_observation::review_facade_with_detail(f.to_string().as_bytes())?;
+        report.push(json!({"orientation":f["facade"]["orientation"],
+            "candidate_region_count":review["candidate_region_count"],"detail":review["detail_evidence"]}));
+    }
+    Ok(
+        json!({"schema":"tomoai.acquired-reference-detail-review/1","acquired_input_audit":audit,
+        "facades":report,"unclassified_trace_evidence_only":true,"actual_geometry_generated":false,
+        "execution_authorized":false,"actual_model_calls":0,"actual_network_calls":0}),
+    )
+}
+
 pub fn run_acquired_concept(
     bytes: &[u8],
     root: &Path,

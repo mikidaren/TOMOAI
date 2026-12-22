@@ -54,6 +54,39 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("review-acquired-reference-roles") {
+        let c = if args.len() == 3 && args[1] == "--source-root" {
+            raw_mode(256 * 1024, |b| {
+                tomoai_core::reference_role_selection::review_acquired_reference_roles(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-acquired-reference-roles --source-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("review-acquired-reference-details") {
+        let c = if args.len() == 5 && args[1] == "--source-root" && args[3] == "--image" {
+            raw_mode(tomoai_core::acquired_reference_concept::MAX_INPUT, |b| {
+                tomoai_core::acquired_reference_concept::review_acquired_reference_details(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-acquired-reference-details --source-root ABS --image ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("prepare-acquired-reference-concept") {
         let c = if args.len() == 5 && args[1] == "--source-root" && args[3] == "--image" {
             raw_mode(tomoai_core::acquired_reference_concept::MAX_INPUT, |b| {

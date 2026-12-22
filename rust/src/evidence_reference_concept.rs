@@ -67,7 +67,7 @@ fn number(v: &Value) -> Result<i64> {
         .filter(|n| *n > 0 && *n <= 1_000_000)
         .ok_or_else(|| bad("positive reported value required"))
 }
-fn unique<'a>(l: &'a Value, s: &str, role: &str) -> Result<&'a Value> {
+pub(crate) fn unique<'a>(l: &'a Value, s: &str, role: &str) -> Result<&'a Value> {
     let obs = rows(l, s, role);
     let values = obs
         .iter()
@@ -81,7 +81,7 @@ fn unique<'a>(l: &'a Value, s: &str, role: &str) -> Result<&'a Value> {
 fn span(v: &Value) -> Result<[u64; 2]> {
     serde_json::from_value(v["number_byte_span"].clone()).map_err(|_| bad("source byte spans"))
 }
-fn pair<'a>(l: &'a Value, source: &str) -> Result<(&'a Value, &'a Value)> {
+pub(crate) fn pair<'a>(l: &'a Value, source: &str) -> Result<(&'a Value, &'a Value)> {
     let lengths = rows(l, source, "length");
     let widths = rows(l, source, "width");
     let mut pairs = Vec::new();
@@ -113,7 +113,7 @@ fn pair<'a>(l: &'a Value, source: &str) -> Result<(&'a Value, &'a Value)> {
     }
     Ok(pairs[0])
 }
-fn same_scope(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_scope(a: &Value, b: &Value) -> bool {
     a["source_id"] == b["source_id"]
         && a["source_sha256"] == b["source_sha256"]
         && a["epoch"] == b["epoch"]

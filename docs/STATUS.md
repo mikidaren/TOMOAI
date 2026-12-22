@@ -476,3 +476,9 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `prepare-acquired-reference-concept` / `run-acquired-reference-concept` 从原始本地 PNG 附件和收据自动读取 RGB8（Rust png 0.18.1；首波仅静态不透明 RGB8，其他格式/透明/超界明确拒绝），原始图 521×383 230394B、实际 RGB SHA 与独立早期解码 d78d0cf310b30fed1d183f41c2846294dd667257872b0b03406a666fc0572505 逐字节一致。不提交私图、原始受限资料或原始提示，CLI 输入仅 1977B 目标+来源范围/选择+本地图收据+明确概念模式；实际模型调用0，未用人工帧、尺寸表、手写图像角点或私图外发。
 - 实际新链运行 TOMO3D pin：1149 闭 BRep、9阶段、1183 revision、34 Move、497凹位，master SHA60b0e733953ca500b4554b62e55987582cde7a840b4c33ac8f85daddb0eac688 与 #43 既有 2298/2298 FreeCAD AP214/AP242 独立认证的原生档**逐字节一致**（本轮不冒称再次执行独立 STEP 读回）。仍是受控概念，非真实建筑/完整室内，不是实时桌面或真实多模态模型。操作者仍选择来源角色和接受策略，尚无全自动可信来源冲突消解。
 - 默认 Rust317/317、all-features319/319（12/28 opt-in ignored），新增9行为测试：公共来源路径/批准、HTML 提取、原件派生篡改、PNG 原像素/编码与边界、私图原始字节绑定。exact-head CI 作为单独门禁。下一波处理来源冲突候选+澄清与原像素可辨立面细节，不能因图像插值捏造窗型/栏杆。
+
+### 来源角色澄清 + 原像素立面细节证据
+- `review-acquired-reference-roles` 直接复验真实原件和派生账本，按 envelope/站点(柱数+门架数+间距)/支撑/板层+露台四组形成候选，保留每条原文数值、单位、字节位置、来源、epoch、datum；无完整组、跨域、相互矛盾或不局部的来源组不拼接。唯一词法候选仅建议，不是事实、选择或执行授权；不完整但相反的来源也会触发澄清。绝不把历史 building_depth 自动等于 width。真实四源冲突：官方135×24m vs 居民协会137.18×24.41m，生成唯一首要问题“整体长宽采用哪份公开资料？”；站点 DOCOMOMO 34/17/8.38m、支撑居民协会8m、露台 Wogenscky 18/56m 为三个唯一词法候选。
+- `review-acquired-reference-details` 从原始附件复算既有两面候选区域，直接在原始像素的投影内做横向双侧对比的两尺度采样。门槛≥8×8原始像素，距边至少2源像素、≥5沿线采样位、两尺度≥62%支持；多峰、边界截断、重复推断、采样不足各自单列。报告 pane ID、原图像素尺度、稳定采样区间/坐标、支持数，不声称栏杆或窗中梃，不通过放大插值创造细节。
+- 实跑图2：长面425处，394原像素不足、25无稳定线索、6个未分类横向线索；短面72处，68不足、4无稳定线索。总 462/497 无足够原图分辨率，不为它们自动填窗型。证据层不修改候选 assembly（真实合成回归比较完整结构相等），没有新增几何/外部模型调用。下一波采用独立可复核高分来源、无损ROI裁剪、近面投影，严守建筑照片著作权、来源-only与原始哈希。
+- #44 exact-head [Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51074404157) Linux/Windows 2/2 green，squash-merge d295e1a705f3550e54da67d388f9cdcab407f12e；源树逐字节验同。本阶段默认 Rust321/321、all-features323/323（12/28 opt-in ignored），4新增行为测试，包含一组部分来源矛盾、原图细线 vs 台阶/多峰/重复和完整 assembly 不变回归。

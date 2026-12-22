@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+#[path = "facade_detail.rs"]
+mod detail;
 pub const MAX_FACADE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -372,6 +374,12 @@ fn proposal_box(
     )
 }
 pub fn review_facade(bytes: &[u8]) -> Result<Value> {
+    review_facade_impl(bytes, false)
+}
+pub fn review_facade_with_detail(bytes: &[u8]) -> Result<Value> {
+    review_facade_impl(bytes, true)
+}
+fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_FACADE_BYTES)
         .map_err(|_| bad("strict facade request required"))?;
     if !v.is_object() || !v["facade"].is_object() || !v["calibration"].is_object() {
@@ -650,12 +658,25 @@ pub fn review_facade(bytes: &[u8]) -> Result<Value> {
    {"id":"repeat-inference","basis":"explicit_concept_assumption","reference":"Repeated facade rhythm derived from edge correlation and horizontal bands","statement":"Insufficient local support: regularized geometric cell is a repeated-layout hypothesis, not a directly observed window."}],"families":families});
         assembly = Some(prepare_assembly(req.to_string().as_bytes())?);
     }
-    Ok(
-        json!({"schema":"tomoai.facade-observation-review/1","source_image_sha256":r.source_image_sha256,"rgb_sha256":r.rgb_sha256,"source_png_bytes_verified":false,"decoded_rgb_bytes_verified":true,
+    let mut report = json!({"schema":"tomoai.facade-observation-review/1","source_image_sha256":r.source_image_sha256,"rgb_sha256":r.rgb_sha256,"source_png_bytes_verified":false,"decoded_rgb_bytes_verified":true,
  "calibration":r.calibration,"dark_luma_max":r.dark_luma_max,"local_contrast_min":r.local_contrast_min,"periodic_grid_summary":grid_summary,"include_repeated_hypotheses":r.include_repeated_hypotheses,"omitted_repeated_regions":omitted_repeated_regions,"candidate_region_count":regions.len(),"observed_region_count":regions.iter().filter(|x|!x.repeated_inferred).count(),"rejected_region_count":refused,"candidate_opening_pixels":holes,"opaque_rectangles":rect.len(),"opaque_pixels":opaque.len(),"regions":regions,"color_regions":color_regions,
  "assembly":assembly,"assembly_state":if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
- "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true}),
-    )
+ "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true});
+    if include_detail {
+        if regions.len() > 1024 {
+            return Err(bad("detail region budget"));
+        }
+        let traces=regions.iter().enumerate().map(|(i,o)|{
+            let [l,t,rgt,b]=o.rect;
+            let tr=detail::observe(&rgb,[r.width,r.height],&m,[l as f64/w as f64,t as f64/h as f64,rgt as f64/w as f64,b as f64/h as f64],o.repeated_inferred);
+            json!({"region_index":i,"pane_id":format!("fa-pane-{i:04}"),"rectified_rect":o.rect,"trace":tr})
+        }).collect::<Vec<_>>();
+        report["detail_evidence"] = json!({"schema":"tomoai.facade-horizontal-traces/1","source_rgb_sha256":r.rgb_sha256,
+            "source_dimensions_px":[r.width,r.height],"coordinate_convention":"original_pixel_centers",
+            "calibration":report["calibration"],"traces":traces,"unclassified_not_window_mullion_or_railing_measurement":true,
+            "interpolation_not_resolution_enhancement":true,"can_generate_geometry":false});
+    }
+    Ok(report)
 }
 
 pub fn facade_schema() -> Value {

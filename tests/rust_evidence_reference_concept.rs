@@ -89,3 +89,87 @@ fn refuses_missing_scope_digest_and_handwritten_frame() {
         );
     }
 }
+
+#[test]
+fn lexical_source_roles_unique_then_source_conflict_requires_user_choice() {
+    use tomoai_core::reference_role_selection::review_reference_roles;
+    let q = input();
+    let mut ledger: Value = serde_json::from_str(q["ledger_json"].as_str().unwrap()).unwrap();
+    let r = review_reference_roles(q["prompt"].as_str().unwrap(), ledger.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(r["groups"].as_array().unwrap().len(), 4);
+    assert_eq!(r["groups"][1]["state"], "unique_lexical_candidate");
+    assert_eq!(
+        r["groups"][1]["options"][0]["selected_observations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(r["groups"][2]["state"], "unique_lexical_candidate");
+    assert_eq!(r["groups"][3]["state"], "unique_lexical_candidate");
+    assert_eq!(r["execution_authorized"], false);
+    ledger["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(source("other-envelope", "Building 26 m long, 12 m wide."));
+    let r = review_reference_roles(q["prompt"].as_str().unwrap(), ledger.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(r["groups"][0]["state"], "needs_source_choice");
+    assert_eq!(r["groups"][0]["options"].as_array().unwrap().len(), 2);
+    assert!(r["proposed_unique_source_ids"]
+        .get("envelope_source_id")
+        .is_none());
+    assert_eq!(r["next_question"], "整体长宽采用哪份公开资料？");
+    assert!(
+        review_reference_roles(q["prompt"].as_str().unwrap(), r.to_string().as_bytes()).is_err()
+    );
+    ledger["sources"][0]["text"] = json!("forged old digest");
+    assert!(
+        review_reference_roles(q["prompt"].as_str().unwrap(), ledger.to_string().as_bytes())
+            .is_err()
+    );
+}
+
+#[test]
+fn detail_evidence_does_not_mutate_candidate_assembly() {
+    use tomoai_core::facade_observation::{review_facade, review_facade_with_detail};
+    let q = input();
+    let concept = prepare_evidence_concept(q.to_string().as_bytes()).unwrap();
+    let session: Value =
+        serde_json::from_str(concept["effective_session_json"].as_str().unwrap()).unwrap();
+    for f in session["evidence"]["facades"].as_array().unwrap() {
+        let bytes = f.to_string();
+        let original = review_facade(bytes.as_bytes()).unwrap();
+        let mut detailed = review_facade_with_detail(bytes.as_bytes()).unwrap();
+        let d = detailed
+            .as_object_mut()
+            .unwrap()
+            .remove("detail_evidence")
+            .unwrap();
+        assert_eq!(d["can_generate_geometry"], false);
+        assert_eq!(
+            d["traces"].as_array().unwrap().len(),
+            original["candidate_region_count"].as_u64().unwrap() as usize
+        );
+        assert_eq!(original, detailed);
+    }
+}
+
+#[test]
+fn an_incomplete_contrary_source_is_not_silently_discarded() {
+    use tomoai_core::reference_role_selection::review_reference_roles;
+    let q = input();
+    let mut ledger: Value = serde_json::from_str(q["ledger_json"].as_str().unwrap()).unwrap();
+    ledger["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(source("partial-stations", "9 piliers."));
+    let r = review_reference_roles(q["prompt"].as_str().unwrap(), ledger.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(r["groups"][1]["state"], "needs_source_choice");
+    assert_eq!(r["groups"][1]["partial_source_conflict"], true);
+    assert!(r["proposed_unique_source_ids"]
+        .get("station_source_id")
+        .is_none());
+}
