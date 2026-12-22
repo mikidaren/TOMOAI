@@ -260,6 +260,13 @@ pub fn decode_mcp_context(
         return Err(ContextError::Invalid);
     }
     if keys(&w, &["jsonrpc", "id", "error"]) {
+        let e = &w["error"];
+        if !(keys(e, &["code", "message"]) || keys(e, &["code", "message", "data"]))
+            || e["code"].as_i64().is_none()
+            || e["message"].as_str().is_none()
+        {
+            return Err(ContextError::Invalid);
+        }
         return Err(ContextError::Refused);
     }
     if !keys(&w, &["jsonrpc", "id", "result"]) {
@@ -285,9 +292,32 @@ pub fn decode_mcp_context(
         return Err(ContextError::Invalid);
     }
     if r["isError"] == true {
-        return match data["error"]["code"].as_str() {
-            Some("revision_mismatch") => Err(ContextError::Stale),
-            _ => Err(ContextError::Refused),
+        let error = &data["error"];
+        if data["status"] != "error"
+            || !keys(data, &["schema", "status", "error"])
+            || !keys(error, &["code", "detail"])
+        {
+            return Err(ContextError::Invalid);
+        }
+        return match error["code"].as_str() {
+            Some("revision_mismatch") => {
+                let detail = &error["detail"];
+                if !keys(detail, &["expected", "actual"])
+                    || detail["expected"].as_u64() != Some(revision)
+                    || !detail["actual"]
+                        .as_u64()
+                        .is_some_and(|a| a != revision && a <= MAX_SAFE)
+                    || revision > MAX_SAFE
+                {
+                    Err(ContextError::Invalid)
+                } else {
+                    Err(ContextError::Stale)
+                }
+            }
+            Some("missing_entity" | "context_refused" | "invalid_checkpoint") => {
+                Err(ContextError::Refused)
+            }
+            _ => Err(ContextError::Invalid),
         };
     }
     if r["isError"] != false || data["status"] != "ok" || !keys(data, &["schema", "status", "data"])
@@ -341,6 +371,27 @@ mod tests {
         assert!(f(&frame, 6).is_err());
         frame["result"]["structuredContent"]["data"]["authoring_authorized"] = json!(true);
         assert!(f(&frame, 5).is_err());
+    }
+    #[test]
+    fn malformed_refusals_are_not_reported_as_real_revision_mismatches() {
+        let frame = |data: Value| {
+            json!({"jsonrpc":"2.0","id":5,"result":{"isError":true,
+            "structuredContent":data,"content":[{"type":"text","text":serde_json::to_string(&data).unwrap()}]}})
+        };
+        let parse =
+            |v: Value| decode_mcp_context(&serde_json::to_vec(&v).unwrap(), 5, 7, &["wall"]);
+        assert_eq!(
+            parse(json!({"jsonrpc":"2.0","id":5,"error":null})),
+            Err(ContextError::Invalid)
+        );
+        let stale = json!({"schema":"tomo.architecture-tool/1","status":"error","error":{"code":"revision_mismatch","detail":{"expected":7,"actual":8}}});
+        assert_eq!(parse(frame(stale.clone())), Err(ContextError::Stale));
+        let mut bad = stale.clone();
+        bad["status"] = json!("ok");
+        assert_eq!(parse(frame(bad)), Err(ContextError::Invalid));
+        let mut bad = stale.clone();
+        bad["error"]["detail"]["expected"] = json!(5);
+        assert_eq!(parse(frame(bad)), Err(ContextError::Invalid));
     }
 }
 

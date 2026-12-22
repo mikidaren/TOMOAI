@@ -9,5 +9,18 @@
   "outputs": {
     "cli.json": "de39a36be2fdf74d0e3e51995e287c5ac2f8ffae363569e7c9de4afa66010544",
     "mcp.json": "1a92fb63ddbd72c67b71b99d2fb7dce99653c977d5dfb6aa6ea37a67fe9c91dc"
-  }
+  },
+  "upstream_source_baseline": "bdb701460ebb4c960ecf307b2044331792145215",
+  "unreleased_candidate_source_commit": "19dfb76",
+  "cli_args": [
+    "kernel",
+    "context",
+    "<frozen checkpoint>",
+    "--expect-revision",
+    "1",
+    "--entity-id",
+    "marseille-osm-concept-prism"
+  ],
+  "mcp_profile": "exact-architecture",
+  "mcp_protocol": "2025-06-18"
 }
