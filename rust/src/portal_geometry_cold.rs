@@ -206,6 +206,22 @@ fn tick_strings<const N: usize>(v: [i128; N]) -> [String; N] {
 
 /// Not an authorization API: use only same-run locally re-derived P20 plan.
 pub(crate) fn verify_portal_geometry(checkpoint_bytes: &[u8], candidate: &Value) -> Result<Value> {
+    verify_portal_geometry_inner(checkpoint_bytes, candidate, None)
+}
+
+pub(crate) fn verify_portal_geometry_with_applied_thickness(
+    checkpoint_bytes: &[u8],
+    original_candidate: &Value,
+    applied_mm: i64,
+) -> Result<Value> {
+    verify_portal_geometry_inner(checkpoint_bytes, original_candidate, Some(applied_mm))
+}
+
+fn verify_portal_geometry_inner(
+    checkpoint_bytes: &[u8],
+    candidate: &Value,
+    applied: Option<i64>,
+) -> Result<Value> {
     need(
         candidate["schema"] == "tomoai.cad-wall-draft-plan/1"
             && candidate["state"] == "prepared_unexecuted_three_piece_blueprint"
@@ -239,6 +255,38 @@ pub(crate) fn verify_portal_geometry(checkpoint_bytes: &[u8], candidate: &Value)
             && candidate["source_original_thickness_mm"].as_i64() == Some(thickness),
         "portal source bands or jambs disagree",
     )?;
+    let source_thickness = thickness;
+    let source_offsets = [t0, t1];
+    let thickness = match applied {
+        None => source_thickness,
+        Some(to) => {
+            let controls = arr(&candidate["blueprint_plan"]["controls"])?;
+            need(
+                controls.len() == 1
+                    && candidate["thickness_edit_control_key"] == "cad-thickness"
+                    && controls[0]["key"] == "cad-thickness"
+                    && controls[0]["value_mm"].as_i64() == Some(source_thickness),
+                "portal applied thickness is not bound to the original control",
+            )?;
+            let min = mm(&controls[0]["min_mm"])?;
+            let max = mm(&controls[0]["max_mm"])?;
+            need(
+                (20..=1000).contains(&min)
+                    && (20..=1000).contains(&max)
+                    && min < max
+                    && (min..=max).contains(&source_thickness)
+                    && (min..=max).contains(&to)
+                    && to % 2 == 0,
+                "portal applied thickness is outside the confirmed even-mm control range",
+            )?;
+            to
+        }
+    };
+    let [t0, t1] = if applied.is_some() {
+        [center - thickness / 2, center + thickness / 2]
+    } else {
+        source_offsets
+    };
     let dims = &candidate["binding"]["vertical_inputs"];
     for name in ["base", "wall_height", "opening_head_above_base"] {
         need(
@@ -348,7 +396,7 @@ pub(crate) fn verify_portal_geometry(checkpoint_bytes: &[u8], candidate: &Value)
     let cross = interval(h, across);
     let nominal_error =
         |raw: i128, nominal: i64| (raw * 1000 - i128::from(nominal) * SCALE).to_string();
-    Ok(json!({
+    let mut proof = json!({
         "schema":"tomoai.cad-portal-native-geometry/1","state":"cold_exact_three_piece_verified",
         "checkpoint_sha256":hash(checkpoint_bytes),"native_body_sha256":body_sha,
         "station_axis":axes[along],"ticks_per_metre":SCALE.to_string(),
@@ -363,7 +411,19 @@ pub(crate) fn verify_portal_geometry(checkpoint_bytes: &[u8], candidate: &Value)
         "end_contacts":[contact(l,spec[0].0,h,spec[2].0),contact(h,spec[2].0,r,spec[1].0)],
         "independent_closed_body_count":3,"positive_volume_overlap":false,"open_through_aperture":true,
         "fused_body":false,"door_leaf_generated":false,"structural_safety_assessed":false,
-        "associative_update_verified":false}))
+        "associative_update_verified":false});
+    if applied.is_some() {
+        proof["schema"] = json!("tomoai.cad-portal-native-geometry/2");
+        proof["source_original_thickness_mm"] = json!(source_thickness);
+        proof["source_original_support_offsets_mm"] = json!(source_offsets);
+        proof["applied_thickness_mm"] = json!(thickness);
+        proof["applied_nominal_support_offsets_mm"] = json!([t0, t1]);
+        proof["raw_minus_nominal_thickness_support_basis"] =
+            json!("applied_nominal_design_offsets_not_original_cad_faces");
+        proof["raw_midpoint_minus_canonical_source_center_twice_ticks"] =
+            json!((cross[0] + cross[1] - 2 * ticks(metres(center))?).to_string());
+    }
+    Ok(proof)
 }
 
 #[cfg(test)]

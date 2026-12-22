@@ -1,6 +1,10 @@
 //! Trusted local execution of a source-pinned CAD wall recipe.
 //! Stage privately, then publish exactly one immutable, no-clobber envelope
 //! only after a separate cold exact admission proof.
+#[path = "cad_wall_thickness_successor.rs"]
+mod thickness_successor;
+pub use thickness_successor::execute_thickness_successor;
+
 use crate::{
     cad_wall_draft,
     types::{ErrorCode, Fault, Result},
