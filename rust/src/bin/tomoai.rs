@@ -112,6 +112,33 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("run-reference-source-variant") {
+        let c = if args.len() == 7
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+        {
+            raw_mode(
+                tomoai_core::reference_source_variant::MAX_SOURCE_VARIANT_BYTES,
+                |b| {
+                    tomoai_core::reference_runner::run_source_selected_variant(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                        })?,
+                        std::path::Path::new(&args[6]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-reference-source-variant --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-isolated") {
         let c = if args.len() == 7
             && args[1] == "--native-cli"
@@ -175,6 +202,10 @@ fn main() {
         Some("prepare-public-reference-discovery") => raw_mode(
             tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
             tomoai_core::reference_public_discovery::prepare_public_discovery,
+        ),
+        Some("prepare-reference-source-variant") => raw_mode(
+            tomoai_core::reference_source_variant::MAX_SOURCE_VARIANT_BYTES,
+            tomoai_core::reference_source_variant::prepare_source_variant,
         ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,
