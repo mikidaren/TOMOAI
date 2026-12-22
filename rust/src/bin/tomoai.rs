@@ -54,6 +54,140 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-acquired-reference-concept") {
+        let c = if args.len() == 5 && args[1] == "--source-root" && args[3] == "--image" {
+            raw_mode(tomoai_core::acquired_reference_concept::MAX_INPUT, |b| {
+                tomoai_core::acquired_reference_concept::prepare_acquired_concept(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-acquired-reference-concept --source-root ABS --image ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-acquired-reference-concept") {
+        let c = if args.len() == 11
+            && args[1] == "--source-root"
+            && args[3] == "--image"
+            && args[5] == "--native-cli"
+            && args[7] == "--native-sha256"
+            && args[9] == "--out"
+        {
+            raw_mode(tomoai_core::acquired_reference_concept::MAX_INPUT, |b| {
+                tomoai_core::acquired_reference_concept::run_acquired_concept(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().ok_or_else(|| {
+                        Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                    })?,
+                    std::path::Path::new(&args[10]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-acquired-reference-concept --source-root ABS --image ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("admit-local-reference-source") {
+        let c = if args.len() == 5 && args[1] == "--file" && args[3] == "--out" {
+            raw_mode(256 * 1024, |b| {
+                tomoai_core::public_source_acquisition::admit_local_source(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"admit-local-reference-source --file ABS --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("derive-acquired-pdf-text") {
+        let c = if args.len() == 7
+            && args[1] == "--source-dir"
+            && args[3] == "--pdftotext"
+            && args[5] == "--sha256"
+        {
+            match tomoai_core::public_source_acquisition::derive_acquired_pdf_text(
+                std::path::Path::new(&args[2]),
+                std::path::Path::new(&args[4]),
+                args[6].to_str().unwrap_or(""),
+            ) {
+                Ok(v) => emit(&v, 0),
+                Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"derive-acquired-pdf-text --source-dir ABS --pdftotext ABS --sha256 SHA"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-acquired-reference-ledger") {
+        let c = if args.len() == 3 && args[1] == "--source-root" {
+            raw_mode(
+                tomoai_core::public_source_acquisition::MAX_ACQUISITION_INPUT,
+                |b| {
+                    tomoai_core::public_source_acquisition::prepare_acquired_ledger(
+                        b,
+                        std::path::Path::new(&args[2]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-acquired-reference-ledger --source-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-public-source-acquisition") {
+        let c = if args.len() == 9
+            && args[1] == "--curl"
+            && args[3] == "--curl-sha256"
+            && args[5] == "--approve-disclosure-sha256"
+            && args[7] == "--out"
+        {
+            raw_mode(
+                tomoai_core::public_source_acquisition::MAX_ACQUISITION_INPUT,
+                |b| {
+                    tomoai_core::public_source_acquisition::run_source_acquisition(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                        })?,
+                        args[6].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid approval SHA")
+                        })?,
+                        std::path::Path::new(&args[8]),
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-public-source-acquisition --curl ABS --curl-sha256 SHA --approve-disclosure-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-public-source-links") {
         let c = if args.len() == 7
             && args[1] == "--curl"
@@ -307,6 +441,10 @@ fn main() {
         Some("prepare-evidence-reference-concept") => raw_mode(
             tomoai_core::evidence_reference_concept::MAX_EVIDENCE_CONCEPT_BYTES,
             tomoai_core::evidence_reference_concept::prepare_evidence_concept,
+        ),
+        Some("prepare-public-source-acquisition") => raw_mode(
+            tomoai_core::public_source_acquisition::MAX_ACQUISITION_INPUT,
+            tomoai_core::public_source_acquisition::prepare_source_acquisition,
         ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,

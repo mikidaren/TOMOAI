@@ -1,0 +1,1053 @@
+//! Operator-only bounded primary-source acquisition and local HTML paragraph
+//! extraction. A fixed public-origin catalog, exact disclosure approval,
+//! pinned host transport and no redirects. No recursive fetch, arbitrary
+//! URLs from models, credential handling, or source instructions executed.
+use crate::{
+    request::strict_json_bounded,
+    source_receipt::{
+        validate_derivation_receipt, validate_source_receipt, AcquisitionReceipt,
+        DerivationReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
+    },
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+pub const MAX_ACQUISITION_INPUT: usize = 32 * 1024;
+const MAX_HTML: usize = 2 * 1024 * 1024;
+const MAX_PDF: usize = 8 * 1024 * 1024;
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn sha(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Origin {
+    FondationLeCorbusier,
+    DocomomoFrance,
+    ResidentsAssociation,
+    Zenodo,
+    LibraryOfCongress,
+    UpvRepository,
+    FrenchCultureRegistry,
+}
+impl Origin {
+    fn host(self) -> &'static str {
+        match self {
+            Self::FondationLeCorbusier => "www.fondationlecorbusier.fr",
+            Self::DocomomoFrance => "www.docomomo.fr",
+            Self::ResidentsAssociation => "citeradieuse-marseille.com",
+            Self::Zenodo => "zenodo.org",
+            Self::LibraryOfCongress => "blogs.loc.gov",
+            Self::UpvRepository => "riunet.upv.es",
+            Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
+        }
+    }
+}
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Media {
+    Html,
+    Pdf,
+}
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Extract {
+    Paragraphs,
+    ParagraphsAndHeadings,
+    None,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    schema: String,
+    origin: Origin,
+    url: String,
+    source_id: String,
+    publisher: String,
+    title: String,
+    media: Media,
+    extraction: Extract,
+    rights: RightsStatement,
+}
+#[derive(Serialize)]
+struct Manifest {
+    schema: &'static str,
+    origin: Origin,
+    url: String,
+    media: Media,
+    max_bytes: usize,
+    timeout_seconds: u8,
+    extraction: Extract,
+    publisher_and_rights_host_declared: bool,
+}
+fn strict_url(s: &str, o: Origin) -> bool {
+    if s.len() > 2048
+        || !s.is_ascii()
+        || s.bytes().any(|b| {
+            b.is_ascii_control()
+                || b.is_ascii_whitespace()
+                || matches!(
+                    b,
+                    b'\\' | b'<' | b'>' | b'"' | b'\'' | b'@' | b'#' | b'{' | b'}' | b'[' | b']'
+                )
+        })
+    {
+        return false;
+    }
+    let Some(rest) = s.strip_prefix("https://") else {
+        return false;
+    };
+    let Some(path) = rest.strip_prefix(o.host()) else {
+        return false;
+    };
+    if !path.starts_with('/') || path.starts_with("//") {
+        return false;
+    }
+    let (plain, query) = path
+        .split_once('?')
+        .map_or((path, None), |(a, b)| (a, Some(b)));
+    if query.is_some() && !(o == Origin::Zenodo && query == Some("download=1")) {
+        return false;
+    }
+    if plain.split('/').any(|p| p == "." || p == "..") {
+        return false;
+    }
+    let b = plain.as_bytes();
+    for (i, c) in b.iter().enumerate() {
+        if *c == b'%' {
+            let Some(a) = b.get(i + 1).and_then(|v| (*v as char).to_digit(16)) else {
+                return false;
+            };
+            let Some(d) = b.get(i + 2).and_then(|v| (*v as char).to_digit(16)) else {
+                return false;
+            };
+            let decoded = (a * 16 + d) as u8;
+            // Block encoded separators, control characters, path traversal and query syntax.
+            if decoded.is_ascii_control()
+                || matches!(decoded, b'/' | b'\\' | b'.' | b'?' | b'#' | b'@' | b'%')
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
+    let v = strict_json_bounded(bytes, MAX_ACQUISITION_INPUT)
+        .map_err(|_| bad("strict acquisition input"))?;
+    if !v.is_object() {
+        return Err(bad("named acquisition request"));
+    }
+    let r: Input = serde_json::from_value(v).map_err(|_| bad("invalid source acquisition"))?;
+    if r.schema != "tomoai.public-source-acquisition/1"
+        || !strict_url(&r.url, r.origin)
+        || r.source_id.ends_with("-text")
+        || r.media == Media::Pdf && r.extraction != Extract::None
+    {
+        return Err(bad(
+            "URL not in approved public source origin or unsupported extraction",
+        ));
+    }
+    // Validate host-declared bibliographic/rights fields without claiming they are true.
+    let declaration = SourceReceipt {
+        schema: "tomoai.source-receipt/1".into(),
+        source_id: r.source_id.clone(),
+        publisher: r.publisher.clone(),
+        title: r.title.clone(),
+        source: SourceLocation::PublicHttps { url: r.url.clone() },
+        acquisition: AcquisitionReceipt::CitationOnly {
+            consulted_date: "2000-01-01".into(),
+        },
+        rights: r.rights.clone(),
+        claims: vec![],
+    };
+    validate_source_receipt(&declaration)?;
+    // Derivative ID budget.
+    if r.source_id.len() > 56 {
+        return Err(bad("source id too long"));
+    }
+    let m = Manifest {
+        schema: "tomoai.public-source-acquisition-disclosure/1",
+        origin: r.origin,
+        url: r.url.clone(),
+        media: r.media,
+        max_bytes: if r.media == Media::Html {
+            MAX_HTML
+        } else {
+            MAX_PDF
+        },
+        timeout_seconds: 60,
+        extraction: r.extraction,
+        publisher_and_rights_host_declared: true,
+    };
+    // Also bind local metadata, not sent to the external receiver.
+    let digest=sha(&serde_json::to_vec(&json!({"manifest":m,"source_id":r.source_id,"publisher":r.publisher,"title":r.title,"rights":r.rights})).map_err(|_|bad("manifest encoding"))?);
+    Ok((r, m, digest))
+}
+pub fn prepare_source_acquisition(bytes: &[u8]) -> Result<Value> {
+    let (_, m, d) = prepare(bytes)?;
+    Ok(
+        json!({"schema":"tomoai.public-source-acquisition-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"operator_approval_required":true,"actual_network_calls":0,"source_rights_not_verified":true,"execution_authorized":false}),
+    )
+}
+fn write(p: &Path, b: &[u8]) -> Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
+        .map_err(|_| bad("new output file required"))?;
+    f.write_all(b)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| bad("source write failure"))
+}
+fn save(p: &Path, v: &impl Serialize) -> Result<()> {
+    write(
+        p,
+        &serde_json::to_vec(v).map_err(|_| bad("source receipt encoding"))?,
+    )
+}
+fn utc_date(now: SystemTime) -> Result<String> {
+    let mut days = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| bad("host clock before epoch"))?
+        .as_secs()
+        / 86400;
+    let leap = |y: u64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let mut y = 1970;
+    loop {
+        let n = if leap(y) { 366 } else { 365 };
+        if days < n {
+            break;
+        }
+        days -= n;
+        y += 1;
+        if y > 2200 {
+            return Err(bad("host clock date range"));
+        }
+    }
+    let month = [
+        31,
+        if leap(y) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    for (i, n) in month.into_iter().enumerate() {
+        if days < n {
+            return Ok(format!("{y:04}-{:02}-{:02}", i + 1, days + 1));
+        }
+        days -= n;
+    }
+    Err(bad("host date conversion"))
+}
+fn decode_entities(s: &str) -> String {
+    let mut out = String::new();
+    let mut pos = 0;
+    while let Some(i) = s[pos..].find('&') {
+        let i = pos + i;
+        out.push_str(&s[pos..i]);
+        let rest = &s[i + 1..];
+        if let Some(j) = rest.find(';').filter(|j| *j <= 16) {
+            let name = &rest[..j];
+            let value = if let Some(x) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X"))
+            {
+                u32::from_str_radix(x, 16).ok().and_then(char::from_u32)
+            } else if let Some(x) = name.strip_prefix('#') {
+                x.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                match name {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "nbsp" => Some(' '),
+                    "rsquo" => Some('’'),
+                    "lsquo" => Some('‘'),
+                    "rdquo" => Some('”'),
+                    "ldquo" => Some('“'),
+                    "ndash" => Some('–'),
+                    "mdash" => Some('—'),
+                    "hellip" => Some('…'),
+                    "eacute" => Some('é'),
+                    "egrave" => Some('è'),
+                    "agrave" => Some('à'),
+                    _ => None,
+                }
+            };
+            if let Some(c) = value {
+                if !c.is_control() {
+                    out.push(c)
+                } else {
+                    out.push(' ')
+                };
+                pos = i + j + 2;
+                continue;
+            }
+        }
+        out.push('&');
+        pos = i + 1;
+    }
+    out.push_str(&s[pos..]);
+    out
+}
+fn tag_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut quote = None;
+    for (i, &c) in b.iter().enumerate().skip(start) {
+        if i - start > 65536 {
+            return None;
+        }
+        match (quote, c) {
+            (Some(q), x) if x == q => quote = None,
+            (None, b'"' | b'\'') => quote = Some(c),
+            (None, b'>') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+fn flush(buf: &mut String, blocks: &mut Vec<String>) {
+    let t = buf.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !t.is_empty() {
+        blocks.push(t)
+    }
+    buf.clear();
+}
+/// Bounded lexical paragraph/heading extraction, not browser DOM or semantic
+/// truth. Scripts/styles/comments never become text; malformed structure fails.
+pub fn extract_html_text(raw: &[u8], headings: bool) -> Result<String> {
+    if raw.is_empty() || raw.len() > MAX_HTML {
+        return Err(bad("HTML byte cap"));
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| bad("UTF-8 HTML required"))?;
+    let lower = text.to_ascii_lowercase();
+    let b = text.as_bytes();
+    let mut pos = 0;
+    let mut active: Option<String> = None;
+    let mut buf = String::new();
+    let mut blocks = Vec::new();
+    while pos < b.len() {
+        let end = text[pos..].find('<').map(|i| pos + i).unwrap_or(b.len());
+        if active.is_some() && end > pos {
+            buf.push_str(&decode_entities(&text[pos..end]));
+        }
+        if end == b.len() {
+            break;
+        }
+        if text[end..].starts_with("<!--") {
+            pos = text[end + 4..]
+                .find("-->")
+                .map(|i| end + 4 + i + 3)
+                .ok_or_else(|| bad("unclosed HTML comment"))?;
+            continue;
+        }
+        let close = tag_end(b, end + 1).ok_or_else(|| bad("unclosed or oversized HTML tag"))?;
+        let inside = text[end + 1..close].trim_start();
+        let closing = inside.starts_with('/');
+        let name = inside
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        pos = close + 1;
+        if !closing && matches!(name.as_str(), "script" | "style" | "noscript") {
+            let closing_tag = format!("</{name}");
+            let i = lower[pos..]
+                .find(&closing_tag)
+                .map(|i| pos + i)
+                .ok_or_else(|| bad("unclosed skipped HTML element"))?;
+            pos = tag_end(b, i + 1).ok_or_else(|| bad("invalid skipped HTML element"))? + 1;
+            continue;
+        }
+        let block = name == "p" || (headings && matches!(name.as_str(), "h1" | "h2" | "h3" | "h4"));
+        if block {
+            if closing {
+                if active.as_deref() == Some(&name) {
+                    flush(&mut buf, &mut blocks);
+                    active = None
+                }
+            } else {
+                if active.is_some() {
+                    flush(&mut buf, &mut blocks)
+                }
+                active = Some(name);
+            }
+        } else if matches!(name.as_str(), "br" | "li") && active.is_some() {
+            buf.push(' ');
+        }
+        if blocks.len() > 4096 || buf.len() > 512 * 1024 {
+            return Err(bad("HTML text extraction cap"));
+        }
+    }
+    if active.is_some() {
+        return Err(bad("unfinished HTML text block"));
+    }
+    let out = blocks.join("\n");
+    if out.is_empty() || out.len() > 512 * 1024 {
+        return Err(bad("no bounded visible HTML paragraphs"));
+    }
+    Ok(out)
+}
+pub fn run_source_acquisition(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    let (r, m, d) = prepare(bytes)?;
+    if approved_sha != d {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "exact public source manifest not approved",
+        ));
+    }
+    if !curl.is_absolute() || !output.is_absolute() {
+        return Err(bad(
+            "absolute trusted tool and fresh output directory required",
+        ));
+    }
+    let canonical = fs::canonicalize(curl).map_err(|_| bad("curl unavailable"))?;
+    let meta = fs::metadata(&canonical).map_err(|_| bad("curl metadata"))?;
+    if !meta.is_file()
+        || meta.len() > 64 * 1024 * 1024
+        || sha(&fs::read(&canonical).map_err(|_| bad("curl binary read"))?) != curl_sha
+    {
+        return Err(bad("pinned curl binary mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("new source acquisition directory required"))?;
+    let dir = fs::canonicalize(output).map_err(|_| bad("source directory"))?;
+    save(
+        &dir.join("disclosure.json"),
+        &json!({"manifest":m,"disclosure_sha256":d}),
+    )?;
+    let t = Instant::now();
+    let mut child = Command::new(&canonical)
+        .args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "60",
+            "--connect-timeout",
+            "10",
+            "--proto",
+            "=https",
+            "--globoff",
+            "--max-redirs",
+            "0",
+            "--max-filesize",
+        ])
+        .arg(m.max_bytes.to_string())
+        .args([
+            "--user-agent",
+            "TOMOAI-Research/0.1 (https://github.com/mikidaren/TOMOAI)",
+            "--write-out",
+            "\nTOMOAI_HTTP:%{http_code}\nTOMOAI_MEDIA:%{content_type}",
+        ])
+        .arg(&m.url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| bad("source transport start failed"))?;
+    let mut output_buf = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .ok_or_else(|| bad("source stdout unavailable"))?
+        .take((m.max_bytes + 512) as u64)
+        .read_to_end(&mut output_buf);
+    if read.is_err() || output_buf.len() > m.max_bytes + 256 {
+        let _ = child.kill();
+        let _ = child.wait();
+        let report = json!({"state":"source_response_budget_or_read_failure","transport_attempts":1,"verified_http_successes":0,"retry_allowed":false});
+        save(&dir.join("receipt.json"), &report)?;
+        return Ok(report);
+    }
+    let status = child.wait().map_err(|_| bad("source transport status"))?;
+    const MARK: &[u8] = b"\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:";
+    let marker = output_buf.windows(MARK.len()).rposition(|w| w == MARK);
+    if !status.success() || marker.is_none() {
+        let report = json!({"state":"source_failed_or_unknown_no_replay","transport_attempts":1,"verified_http_successes":0,"elapsed_ms":t.elapsed().as_millis(),"retry_allowed":false});
+        save(&dir.join("receipt.json"), &report)?;
+        return Ok(report);
+    }
+    let at = marker.unwrap();
+    let ct = std::str::from_utf8(&output_buf[at + MARK.len()..])
+        .map_err(|_| bad("source content type"))?;
+    let media = ct.split(';').next().unwrap_or("").trim();
+    let body = &output_buf[..at];
+    if body.is_empty()
+        || body.len() > m.max_bytes
+        || match r.media {
+            Media::Html => media != "text/html",
+            Media::Pdf => media != "application/pdf" || !body.starts_with(b"%PDF-"),
+        }
+    {
+        let report = json!({"state":"source_media_or_size_refused","transport_attempts":1,"verified_http_successes":1,"response_sha256":sha(body),"response_bytes":body.len(),"retry_allowed":false});
+        save(&dir.join("receipt.json"), &report)?;
+        return Ok(report);
+    }
+    let acq = utc_date(SystemTime::now())?;
+    let receipt = SourceReceipt {
+        schema: "tomoai.source-receipt/1".into(),
+        source_id: r.source_id.clone(),
+        publisher: r.publisher.clone(),
+        title: r.title.clone(),
+        source: SourceLocation::PublicHttps { url: r.url.clone() },
+        acquisition: AcquisitionReceipt::Bytes {
+            acquired_utc: acq.clone(),
+            media_type: media.into(),
+            bytes: body.len() as u64,
+            sha256: sha(body),
+            retention: Retention::AvailableForLocalRecheck,
+        },
+        rights: r.rights.clone(),
+        claims: vec![],
+    };
+    validate_source_receipt(&receipt)?;
+    write(&dir.join("source.bin"), body)?;
+    save(&dir.join("source-receipt.json"), &receipt)?;
+    let mut derived = None;
+    let mut extraction_state = "not_requested";
+    if r.media == Media::Html && r.extraction != Extract::None {
+        match extract_html_text(body, r.extraction == Extract::ParagraphsAndHeadings) {
+            Ok(text) => {
+                let id = format!("{}-text", r.source_id);
+                let derived_receipt = SourceReceipt {
+                    schema: "tomoai.source-receipt/1".into(),
+                    source_id: id.clone(),
+                    publisher: r.publisher,
+                    title: format!("{} — extracted layout text", r.title),
+                    source: SourceLocation::HostLocalRef {
+                        reference: id.clone(),
+                    },
+                    acquisition: AcquisitionReceipt::Bytes {
+                        acquired_utc: acq,
+                        media_type: "text/plain".into(),
+                        bytes: text.len() as u64,
+                        sha256: sha(text.as_bytes()),
+                        retention: Retention::AvailableForLocalRecheck,
+                    },
+                    rights: r.rights,
+                    claims: vec![],
+                };
+                validate_source_receipt(&derived_receipt)?;
+                let derivation = DerivationReceipt {
+                    schema: "tomoai.derivation-receipt/1".into(),
+                    parent_source_id: receipt.source_id.clone(),
+                    parent_sha256: sha(body),
+                    output_sha256: sha(text.as_bytes()),
+                    tool_version: "TOMOAI bounded lexical HTML extraction/1".into(),
+                    operation: if r.extraction == Extract::ParagraphsAndHeadings {
+                        "Visible lexical p and h1-h4 text with whitespace normalized; skip script/style/comments".into()
+                    } else {
+                        "Visible lexical p text with whitespace normalized; skip script/style/comments".into()
+                    },
+                    disposition_ref: id,
+                    error_bound_ref: None,
+                };
+                validate_derivation_receipt(&derivation, &receipt)?;
+                write(&dir.join("derived-text.txt"), text.as_bytes())?;
+                save(&dir.join("derived-text-receipt.json"), &derived_receipt)?;
+                save(&dir.join("derivation-receipt.json"), &derivation)?;
+                derived = Some(
+                    json!({"bytes":text.len(),"sha256":sha(text.as_bytes()),"source_receipt":"derived-text-receipt.json","derivation_receipt":"derivation-receipt.json"}),
+                );
+                extraction_state = "bounded_lexical_text_derived";
+            }
+            Err(_) => extraction_state = "html_text_extraction_refused_original_retained",
+        }
+    } else if r.media == Media::Pdf {
+        extraction_state = "needs_approved_local_pdf_extraction"
+    }
+    let report = json!({"schema":"tomoai.public-source-acquisition-report/1","state":"source_bytes_acquired","disclosure_sha256":d,"source_receipt":receipt,"raw_file":"source.bin","derived":derived,"extraction_state":extraction_state,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"elapsed_ms":t.elapsed().as_millis(),"source_authority_and_rights_not_verified":true,"no_recursive_fetch":true,"actual_model_calls":0,"execution_authorized":false,"retry_allowed":false});
+    save(&dir.join("receipt.json"), &report)?;
+    Ok(report)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request() -> Value {
+        json!({"schema":"tomoai.public-source-acquisition/1","origin":"library_of_congress","url":"https://blogs.loc.gov/law/2019/01/test/","source_id":"test-source","publisher":"Fixture","title":"Fixture","media":"html","extraction":"paragraphs","rights":{"kind":"unknown"}})
+    }
+    #[test]
+    fn fixed_catalog_blocks_other_destinations_queries_and_redirect_like_paths() {
+        let v = prepare_source_acquisition(request().to_string().as_bytes()).unwrap();
+        assert_eq!(
+            v["disclosure_manifest"]["url"],
+            "https://blogs.loc.gov/law/2019/01/test/"
+        );
+        assert_eq!(v["actual_network_calls"], 0);
+        for url in [
+            "http://blogs.loc.gov/test",
+            "https://blogs.loc.gov.evil.test/test",
+            "https://blogs.loc.gov:444/test",
+            "https://blogs.loc.gov@evil.test/test",
+            "https://blogs.loc.gov/%2e%2e/",
+            "https://blogs.loc.gov/%2fsecret",
+            "https://blogs.loc.gov/?token=123",
+            "https://127.0.0.1/",
+            "https://blogs.loc.gov//evil.test",
+            "https://blogs.loc.gov/a#fragment",
+        ] {
+            let mut p = request();
+            p["url"] = json!(url);
+            assert!(
+                prepare_source_acquisition(p.to_string().as_bytes()).is_err(),
+                "{url}"
+            );
+        }
+    }
+    #[test]
+    fn visible_lexical_paragraphs_skip_scripts_comments_and_decode_entities() {
+        let html=br#"<html><head><style>.p{}</style><script>fake <p>900 m long</p></script></head><body><!-- <p>888 m high</p> --><h2>Building</h2><p>A&nbsp;<b>room</b> &amp; &#xE9; 12 m long.</p><p title=">">Floor<br>two.</p><noscript><p>fake</p></noscript></body></html>"#;
+        assert_eq!(
+            extract_html_text(html, false).unwrap(),
+            "A room & é 12 m long.\nFloor two."
+        );
+        assert_eq!(
+            extract_html_text(html, true).unwrap(),
+            "Building\nA room & é 12 m long.\nFloor two."
+        );
+        assert!(extract_html_text(b"<p>open", false).is_err());
+        assert!(extract_html_text(b"<script>unfinished<p>x</p>", false).is_err());
+        assert!(extract_html_text(b"<p title='bad>x</p>", false).is_err());
+    }
+    #[test]
+    fn approval_is_checked_before_any_transport_or_output() {
+        let mut p = request();
+        p["origin"] = json!("zenodo");
+        assert!(prepare_source_acquisition(p.to_string().as_bytes()).is_err());
+        let err = run_source_acquisition(
+            request().to_string().as_bytes(),
+            Path::new("no-tool"),
+            "wrong",
+            "wrong",
+            Path::new("no-dir"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::WriteNotAuthorized);
+    }
+    #[test]
+    fn utc_date_is_calendar_not_hardcoded_source_date() {
+        assert_eq!(utc_date(UNIX_EPOCH).unwrap(), "1970-01-01");
+        let days = 365 + 365 + 59;
+        assert_eq!(
+            utc_date(UNIX_EPOCH + std::time::Duration::from_secs(days * 86400)).unwrap(),
+            "1972-02-29"
+        );
+    }
+}
+
+pub(crate) fn bounded_file(path: &Path, cap: usize) -> Result<Vec<u8>> {
+    // Fixed artifact name in an operator-selected directory. No path from text,
+    // and no symlink indirection to unrelated user files.
+    if !fs::symlink_metadata(path)
+        .map_err(|_| bad("source artifact absent"))?
+        .file_type()
+        .is_file()
+    {
+        return Err(bad("source artifact must be a regular file"));
+    }
+    let mut b = Vec::new();
+    fs::File::open(path)
+        .map_err(|_| bad("source artifact read"))?
+        .take((cap + 1) as u64)
+        .read_to_end(&mut b)
+        .map_err(|_| bad("source artifact read"))?;
+    if b.len() > cap {
+        return Err(bad("source artifact byte cap"));
+    }
+    Ok(b)
+}
+/// Optional operator-only PDF layout tool. It is pinned by actual binary
+/// identity, never selected by source/model content. Existing source bytes
+/// and receipt are checked before a fixed local subprocess; no network.
+pub fn derive_acquired_pdf_text(dir: &Path, pdftotext: &Path, tool_sha: &str) -> Result<Value> {
+    use crate::source_receipt::{parse_source_receipt, verify_supplied_bytes};
+    if !dir.is_absolute() || !pdftotext.is_absolute() {
+        return Err(bad("absolute operator source directory and tool required"));
+    }
+    let dir = fs::canonicalize(dir).map_err(|_| bad("source directory unavailable"))?;
+    let raw = bounded_file(&dir.join("source.bin"), MAX_PDF)?;
+    let parent_bytes = bounded_file(&dir.join("source-receipt.json"), 256 * 1024)?;
+    let parent = parse_source_receipt(
+        std::str::from_utf8(&parent_bytes).map_err(|_| bad("parent receipt UTF-8"))?,
+    )?;
+    if !matches!(&parent.acquisition,AcquisitionReceipt::Bytes{media_type,..} if media_type=="application/pdf")
+        || !raw.starts_with(b"%PDF-")
+    {
+        return Err(bad("source is not a bound PDF"));
+    }
+    verify_supplied_bytes(&parent, Some(&raw))?;
+    for name in [
+        "derived-text.txt",
+        "derived-text-receipt.json",
+        "derivation-receipt.json",
+    ] {
+        if dir.join(name).exists() {
+            return Err(bad("PDF derived output already exists; no clobber"));
+        }
+    }
+    let tool = fs::canonicalize(pdftotext).map_err(|_| bad("PDF text tool unavailable"))?;
+    let meta = fs::metadata(&tool).map_err(|_| bad("PDF tool metadata"))?;
+    if !meta.is_file()
+        || meta.len() > 64 * 1024 * 1024
+        || sha(&fs::read(&tool).map_err(|_| bad("PDF tool binary read"))?) != tool_sha
+    {
+        return Err(bad("pinned PDF text tool mismatch"));
+    }
+    let mut child = Command::new(&tool)
+        .arg("-layout")
+        .arg(dir.join("source.bin"))
+        .arg("-")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| bad("PDF text extraction transport"))?;
+    let stdout = child.stdout.take().ok_or_else(|| bad("PDF tool stdout"))?;
+    let (reader_tx, reader_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let result = stdout.take(512 * 1024 + 1).read_to_end(&mut b).map(|_| b);
+        let _ = reader_tx.send(result);
+    });
+    let start = Instant::now();
+    let mut text_result = None;
+    let mut status = None;
+    loop {
+        if text_result.is_none() {
+            if let Ok(v) = reader_rx.try_recv() {
+                text_result = Some(v)
+            }
+        }
+        if text_result
+            .as_ref()
+            .is_some_and(|r| r.as_ref().is_err() || r.as_ref().is_ok_and(|b| b.len() > 512 * 1024))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(bad("PDF text output cap/read refused"));
+        }
+        if status.is_none() {
+            status = child.try_wait().map_err(|_| bad("PDF tool status"))?;
+        }
+        if status.is_some() && text_result.is_some() {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(bad("PDF text extraction timed out; no retry"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = reader.join();
+    if !status.unwrap().success() {
+        return Err(bad("PDF text extraction failed"));
+    }
+    let b = text_result
+        .unwrap()
+        .map_err(|_| bad("PDF derived text read"))?;
+    if b.is_empty() || std::str::from_utf8(&b).is_err() {
+        return Err(bad("PDF tool did not produce bounded UTF-8 text"));
+    }
+    let id = format!("{}-text", parent.source_id);
+    let receipt = SourceReceipt {
+        schema: "tomoai.source-receipt/1".into(),
+        source_id: id.clone(),
+        publisher: parent.publisher.clone(),
+        title: "Local PDF layout text extraction".into(),
+        source: SourceLocation::HostLocalRef {
+            reference: id.clone(),
+        },
+        acquisition: AcquisitionReceipt::Bytes {
+            acquired_utc: utc_date(SystemTime::now())?,
+            media_type: "text/plain".into(),
+            bytes: b.len() as u64,
+            sha256: sha(&b),
+            retention: Retention::AvailableForLocalRecheck,
+        },
+        rights: parent.rights.clone(),
+        claims: vec![],
+    };
+    validate_source_receipt(&receipt)?;
+    let d = DerivationReceipt {
+        schema: "tomoai.derivation-receipt/1".into(),
+        parent_source_id: parent.source_id.clone(),
+        parent_sha256: sha(&raw),
+        output_sha256: sha(&b),
+        tool_version: format!("Pinned pdftotext executable SHA256 {tool_sha}"),
+        operation: "pdftotext -layout full source PDF, fixed stdout; no numeric/answer filtering"
+            .into(),
+        disposition_ref: id,
+        error_bound_ref: None,
+    };
+    validate_derivation_receipt(&d, &parent)?;
+    write(&dir.join("derived-text.txt"), &b)?;
+    save(&dir.join("derived-text-receipt.json"), &receipt)?;
+    save(&dir.join("derivation-receipt.json"), &d)?;
+    let out = json!({"schema":"tomoai.public-pdf-text-report/1","state":"pdf_layout_text_derived","original_bytes_verified":true,"parent_sha256":sha(&raw),"derived_bytes":b.len(),"derived_text_sha256":sha(&b),"tool_sha256":tool_sha,"elapsed_ms":start.elapsed().as_millis(),"pdf_geometry_or_semantics_verified":false,"actual_network_calls":0,"execution_authorized":false});
+    save(&dir.join("pdf-text-report.json"), &out)?;
+    Ok(out)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtifactLedgerInput {
+    schema: String,
+    subject: String,
+    sources: Vec<ArtifactScope>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtifactScope {
+    directory: String,
+    epoch: String,
+    datum: String,
+    decimal_style: String,
+}
+fn dir_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+/// Operator-rooted source artifacts, verified parent and child bytes. Builds
+/// the numeric ledger from actual receipt files without hand copying text.
+pub fn prepare_acquired_ledger(bytes: &[u8], root: &Path) -> Result<Value> {
+    use crate::source_receipt::{
+        parse_derivation_receipt, parse_source_receipt, verify_supplied_bytes,
+    };
+    let v = strict_json_bounded(bytes, MAX_ACQUISITION_INPUT)
+        .map_err(|_| bad("artifact ledger input"))?;
+    if !v.is_object()
+        || !v["sources"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_object))
+    {
+        return Err(bad("named artifact source scopes"));
+    }
+    let r: ArtifactLedgerInput =
+        serde_json::from_value(v).map_err(|_| bad("invalid artifact ledger"))?;
+    if r.schema != "tomoai.acquired-reference-ledger/1"
+        || !root.is_absolute()
+        || r.sources.is_empty()
+        || r.sources.len() > 12
+    {
+        return Err(bad("artifact source root/scope"));
+    }
+    let root = fs::canonicalize(root).map_err(|_| bad("source root unavailable"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut inputs = Vec::new();
+    for s in r.sources {
+        if !dir_name(&s.directory) || !seen.insert(s.directory.clone()) {
+            return Err(bad("invalid or duplicate source directory token"));
+        }
+        let p = root.join(&s.directory);
+        if !fs::symlink_metadata(&p)
+            .map_err(|_| bad("source directory absent"))?
+            .file_type()
+            .is_dir()
+            || fs::canonicalize(&p).map_err(|_| bad("source directory"))? != p
+        {
+            return Err(bad("source directory alias/refusal"));
+        }
+        let parent = String::from_utf8(bounded_file(&p.join("source-receipt.json"), 256 * 1024)?)
+            .map_err(|_| bad("parent receipt encoding"))?;
+        let derived = String::from_utf8(bounded_file(
+            &p.join("derived-text-receipt.json"),
+            256 * 1024,
+        )?)
+        .map_err(|_| bad("derived receipt encoding"))?;
+        let deriv = String::from_utf8(bounded_file(
+            &p.join("derivation-receipt.json"),
+            256 * 1024,
+        )?)
+        .map_err(|_| bad("derivation receipt encoding"))?;
+        let raw = bounded_file(&p.join("source.bin"), MAX_PDF)?;
+        let text = String::from_utf8(bounded_file(&p.join("derived-text.txt"), 192 * 1024)?)
+            .map_err(|_| bad("derived text UTF-8"))?;
+        let pr = parse_source_receipt(&parent)?;
+        let dr = parse_source_receipt(&derived)?;
+        let d = parse_derivation_receipt(&deriv, &pr)?;
+        verify_supplied_bytes(&pr, Some(&raw))?;
+        verify_supplied_bytes(&dr, Some(text.as_bytes()))?;
+        if d.output_sha256 != sha(text.as_bytes())
+            || d.disposition_ref != dr.source_id
+            || !matches!(&dr.source, SourceLocation::HostLocalRef{reference} if reference == &dr.source_id)
+            || dr.source_id == pr.source_id
+        {
+            return Err(bad("derivation output identity mismatch"));
+        }
+        inputs.push(json!({"receipt_json":derived,"text":text,"subject":r.subject,"epoch":s.epoch,"datum":s.datum,"decimal_style":s.decimal_style,"parent_receipt_json":parent,"derivation_receipt_json":deriv}));
+    }
+    let ledger_input =
+        json!({"schema":"tomoai.reference-numeric-ledger/1","subject":r.subject,"sources":inputs})
+            .to_string();
+    let report = crate::reference_numeric_ledger::review_numeric_ledger(ledger_input.as_bytes())?;
+    Ok(
+        json!({"schema":"tomoai.acquired-reference-ledger-report/1","state":"source_artifact_ledger_prepared","source_original_and_derived_byte_identity_verified":true,"ledger_input_sha256":sha(ledger_input.as_bytes()),"ledger_input_json":ledger_input,"ledger_report":report,"local_only_contains_source_text":true,"source_scope_and_legal_rights_not_verified":true,"actual_network_calls":0,"execution_authorized":false}),
+    )
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    fn setup() -> (std::path::PathBuf, Value) {
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-source-artifact-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join("source-a");
+        fs::create_dir(&dir).unwrap();
+        let raw = b"<p>Building 12 m long and 8 m wide.</p>";
+        let text = extract_html_text(raw, false).unwrap();
+        let rec = |id: &str, src: SourceLocation, media: &str, bytes: &[u8]| SourceReceipt {
+            schema: "tomoai.source-receipt/1".into(),
+            source_id: id.into(),
+            publisher: "Fixture".into(),
+            title: "Fixture".into(),
+            source: src,
+            acquisition: AcquisitionReceipt::Bytes {
+                acquired_utc: "2026-12-22".into(),
+                media_type: media.into(),
+                bytes: bytes.len() as u64,
+                sha256: sha(bytes),
+                retention: Retention::AvailableForLocalRecheck,
+            },
+            rights: RightsStatement::Unknown,
+            claims: vec![],
+        };
+        let p = rec(
+            "source-a",
+            SourceLocation::PublicHttps {
+                url: "https://blogs.loc.gov/example/".into(),
+            },
+            "text/html",
+            raw,
+        );
+        let d = rec(
+            "source-a-text",
+            SourceLocation::HostLocalRef {
+                reference: "source-a-text".into(),
+            },
+            "text/plain",
+            text.as_bytes(),
+        );
+        let deriv = DerivationReceipt {
+            schema: "tomoai.derivation-receipt/1".into(),
+            parent_source_id: p.source_id.clone(),
+            parent_sha256: sha(raw),
+            output_sha256: sha(text.as_bytes()),
+            tool_version: "fixture".into(),
+            operation: "bounded HTML lexical".into(),
+            disposition_ref: "source-a-text".into(),
+            error_bound_ref: None,
+        };
+        write(&dir.join("source.bin"), raw).unwrap();
+        write(&dir.join("derived-text.txt"), text.as_bytes()).unwrap();
+        save(&dir.join("source-receipt.json"), &p).unwrap();
+        save(&dir.join("derived-text-receipt.json"), &d).unwrap();
+        save(&dir.join("derivation-receipt.json"), &deriv).unwrap();
+        (
+            root,
+            json!({"schema":"tomoai.acquired-reference-ledger/1","subject":"Example","sources":[{"directory":"source-a","epoch":"reported","datum":"nominal","decimal_style":"dot"}]}),
+        )
+    }
+    #[test]
+    fn original_and_derived_artifacts_both_checked_before_numeric_review() {
+        let (root, p) = setup();
+        let v = prepare_acquired_ledger(p.to_string().as_bytes(), &root).unwrap();
+        assert_eq!(
+            v["source_original_and_derived_byte_identity_verified"],
+            true
+        );
+        let rows = v["ledger_report"]["observations"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["normalized_value"], 12000);
+        assert_eq!(rows[1]["normalized_value"], 8000);
+        fs::write(root.join("source-a/source.bin"), b"<p>Changed</p>").unwrap();
+        assert!(prepare_acquired_ledger(p.to_string().as_bytes(), &root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn refuses_directory_traversal_and_tampered_derivative() {
+        let (root, mut p) = setup();
+        p["sources"][0]["directory"] = json!("../source-a");
+        assert!(prepare_acquired_ledger(p.to_string().as_bytes(), &root).is_err());
+        p["sources"][0]["directory"] = json!("source-a");
+        fs::write(
+            root.join("source-a/derived-text.txt"),
+            b"Building 99 m long.",
+        )
+        .unwrap();
+        assert!(prepare_acquired_ledger(p.to_string().as_bytes(), &root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Operator admits an already obtained local source, preserving byte identity.
+/// No claim that TOMOAI fetched it; source authority and rights remain declared.
+pub fn admit_local_source(receipt_json: &[u8], file: &Path, output: &Path) -> Result<Value> {
+    use crate::source_receipt::{parse_source_receipt, verify_supplied_bytes};
+    if !file.is_absolute() || !output.is_absolute() {
+        return Err(bad(
+            "absolute operator file and fresh output directory required",
+        ));
+    }
+    let receipt = parse_source_receipt(
+        std::str::from_utf8(receipt_json).map_err(|_| bad("source receipt UTF-8"))?,
+    )?;
+    let media = match &receipt.acquisition {
+        AcquisitionReceipt::Bytes { media_type, .. } => media_type.as_str(),
+        _ => return Err(bad("local bytes receipt required")),
+    };
+    let cap = match media {
+        "application/pdf" => MAX_PDF,
+        "text/html" => MAX_HTML,
+        _ => return Err(bad("local evidence media unsupported")),
+    };
+    let bytes = bounded_file(file, cap)?;
+    verify_supplied_bytes(&receipt, Some(&bytes))?;
+    if media == "application/pdf" && !bytes.starts_with(b"%PDF-") {
+        return Err(bad("local PDF signature mismatch"));
+    }
+    fs::create_dir(output).map_err(|_| bad("fresh source directory required"))?;
+    write(&output.join("source.bin"), &bytes)?;
+    save(&output.join("source-receipt.json"), &receipt)?;
+    let report = json!({"schema":"tomoai.local-source-admission-report/1","state":"operator_supplied_source_bytes_admitted","source_receipt":receipt,"original_bytes_identity_verified":true,"source_retrieved_by_this_core":false,"actual_network_calls":0,"source_authority_and_rights_not_verified":true,"execution_authorized":false});
+    save(&output.join("receipt.json"), &report)?;
+    Ok(report)
+}
