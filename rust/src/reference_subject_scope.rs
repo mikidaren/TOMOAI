@@ -59,7 +59,7 @@ enum ScopeKind {
     RegisteredComponent,
 }
 #[derive(Debug, Serialize)]
-pub(crate) struct SubjectScope {
+pub struct SubjectScope {
     schema: &'static str,
     original_goal_sha256: String,
     candidate_report_sha256: String,
@@ -81,7 +81,10 @@ pub(crate) struct SubjectScope {
     execution_authorized: bool,
 }
 impl SubjectScope {
-    pub(crate) fn fingerprint(&self) -> String {
+    pub(crate) fn original_goal_sha256(&self) -> &str {
+        &self.original_goal_sha256
+    }
+    pub fn fingerprint(&self) -> String {
         hash(&serde_json::to_vec(self).expect("validated scope serializes"))
     }
 }
@@ -327,7 +330,7 @@ pub(crate) fn bind_unesco_subject(
         execution_authorized: false,
     })
 }
-pub(crate) fn bind_identity_candidate(
+pub fn bind_identity_candidate(
     candidate: &crate::reference_identity::IdentityCandidate,
     report_sha: &str,
     goal_sha: &str,
@@ -378,7 +381,7 @@ pub(crate) fn bind_identity_candidate(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::source_receipt::{Retention, RightsStatement};
     use serde_json::json;
@@ -420,6 +423,18 @@ mod tests {
             .map(|(name, id)| json!({"name":name,"ref":id,"latitude":50.0,"longitude":2.0}))
             .collect::<Vec<_>>();
         serde_json::to_vec(&json!({"total_count":1,"results":[{"id_no":id,"uuid":"518092a5-4ae1-572f-982d-1b95cca62e3e","name_en":name,"date_inscribed":"2000","date_end":null,"category_id":1,"iso_codes":["NL"],"components_count":parts.len(),"components_list":serde_json::to_string(&entries).unwrap()}]})).unwrap()
+    }
+    pub(crate) fn synthetic_scope_for_goal(goal_sha: &str) -> SubjectScope {
+        let b = row("120", "The House", &[("The House", "120")]);
+        bind_unesco_subject(
+            wiki(&["The House"], &["120"]),
+            goal_sha,
+            "120",
+            None,
+            &receipt("120", &b),
+            &b,
+        )
+        .unwrap()
     }
     #[test]
     fn official_catalog_record_never_selects_component_or_confers_identity() {

@@ -282,10 +282,18 @@ pub struct HostPerceptionReceipt {
     pub authenticates_live_provider: bool,
 }
 pub struct HostPerceptionResult {
+    observed_assets: Vec<AssetIdentity>,
     receipt: HostPerceptionReceipt,
     reply: Option<Vec<u8>>,
 }
 impl HostPerceptionResult {
+    pub(crate) fn matches_observed_image(&self, image_id: &str, sha: &str) -> bool {
+        self.reply.is_some()
+            && self
+                .observed_assets
+                .iter()
+                .any(|a| a.image_id == image_id && a.sha256 == sha)
+    }
     pub fn receipt(&self) -> &HostPerceptionReceipt {
         &self.receipt
     }
@@ -364,5 +372,9 @@ pub fn call_host_perception(
             }
         }
     }
-    Ok(HostPerceptionResult { receipt, reply })
+    Ok(HostPerceptionResult {
+        observed_assets: m.assets.clone(),
+        receipt,
+        reply,
+    })
 }
