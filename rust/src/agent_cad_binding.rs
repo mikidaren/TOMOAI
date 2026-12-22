@@ -463,6 +463,49 @@ pub fn prepare_bound_dxf_review(
     fresh_scratch: &Path,
     locally_approved: bool,
 ) -> Result<AgentCadReviewSummary> {
+    prepare_bound_dxf_review_inner(
+        native_cli,
+        native_pin,
+        source,
+        source_pin,
+        fresh_scratch,
+        locally_approved,
+    )
+    .map(|(summary, _)| summary)
+}
+
+/// Explicit local-only 2D selection against a freshly rebound review.
+pub fn prepare_bound_dxf_wall_band(
+    native_cli: &Path,
+    native_pin: &str,
+    source: &Path,
+    source_pin: &str,
+    fresh_scratch: &Path,
+    locally_approved: bool,
+    pick: &crate::cad_wall_band::WallBandPick,
+) -> Result<crate::cad_wall_band::WallBandWitness> {
+    let (_, review) = prepare_bound_dxf_review_inner(
+        native_cli,
+        native_pin,
+        source,
+        source_pin,
+        fresh_scratch,
+        locally_approved,
+    )?;
+    crate::cad_wall_band::derive(&review, pick)
+}
+
+fn prepare_bound_dxf_review_inner(
+    native_cli: &Path,
+    native_pin: &str,
+    source: &Path,
+    source_pin: &str,
+    fresh_scratch: &Path,
+    locally_approved: bool,
+) -> Result<(
+    AgentCadReviewSummary,
+    crate::cad_reviewed_evidence::BoundAttributedReview,
+)> {
     if !locally_approved {
         return Err(err(
             ErrorCode::Unsupported,
@@ -541,7 +584,7 @@ pub fn prepare_bound_dxf_review(
     )?;
     let receipt = crate::request::strict_json_bounded(&prepared, ATTRIBUTED_WIRE_CAP)
         .map_err(|_| bad("invalid native prepare receipt"))?;
-    let b = v.binding;
+    let b = &v.binding;
     if receipt["schema"] != "tomo.dxf-attributed-review/1"
         || receipt["ok"] != true
         || receipt["complete_drawing"] != false
@@ -582,14 +625,14 @@ pub fn prepare_bound_dxf_review(
             "cold native CAD context disagrees with reviewed curve ledger",
         ));
     }
-    Ok(AgentCadReviewSummary {
+    let summary = AgentCadReviewSummary {
         schema: "tomoai.agent-cad-review/1",
-        source_sha256: b.source_sha256,
+        source_sha256: b.source_sha256.clone(),
         native_cli_sha256: native_pin.into(),
-        inspection_sha256: v.inspection_sha256,
-        exact_report_sha256: b.exact_report_sha256,
-        source_audit_sha256: b.source_audit_sha256,
-        bundle_sha256: b.bundle_sha256,
+        inspection_sha256: v.inspection_sha256.clone(),
+        exact_report_sha256: b.exact_report_sha256.clone(),
+        source_audit_sha256: b.source_audit_sha256.clone(),
+        bundle_sha256: b.bundle_sha256.clone(),
         context_sha256: hex_sha(&context),
         source_insunits: v
             .source_insunits
@@ -608,5 +651,6 @@ pub fn prepare_bound_dxf_review(
         project_write_authorized: false,
         project_committed: false,
         independent_native_report_and_archive_match: true,
-    })
+    };
+    Ok((summary, v))
 }

@@ -424,6 +424,46 @@ fn main() {
         };
         std::process::exit(code);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-review-cad-wall-band") {
+        let code = if args.len() == 12
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--scratch"
+            && args[11] == "--confirm-local-cad-review"
+        {
+            raw_mode(2048, |raw| {
+                let bad = || {
+                    Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "strict reviewed wall fragment selection required",
+                    )
+                };
+                let v = tomoai_core::request::strict_json_bounded(raw, 2048).map_err(|_| bad())?;
+                if !v.is_object() {
+                    return Err(bad());
+                }
+                let pick = serde_json::from_value::<tomoai_core::cad_wall_band::WallBandPick>(v)
+                    .map_err(|_| bad())?;
+                tomoai_core::agent_cad_binding::prepare_bound_dxf_wall_band(
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[10]),
+                    true,
+                    &pick,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-review-cad-wall-band --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --scratch NEW --confirm-local-cad-review; stdin named wall pick JSON"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-review-cad") {
         let code = if args.len() == 12
             && args[1] == "--native-cli"
