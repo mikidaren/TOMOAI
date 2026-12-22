@@ -497,12 +497,12 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 .into_iter()
                 .flatten()
                 .take(50)
-                .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"candidate_only":true}))
+                .map(|x| json!({"lead_id":x["lead_id"],"host":x["host"],"path_hint":x["path_hint"],"catalog_profile_hint":x["catalog_profile_hint"],"candidate_only":true}))
                 .collect::<Vec<_>>();
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             (
                 false,
-                json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
+                json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"identity_media_report":v["identity_media_report"],"identity_summary":v["identity_summary"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true}),
             )
         }
         _ => {
@@ -667,7 +667,8 @@ pub fn run_loop(
     let mut corrections_used = 0u8;
     let public_required = allowed.contains(&PrepareTool::PublicResearch)
         && (route == "goal_intake" || named_public_clarification);
-    let mut source_acquired = false;
+    let mut primary_source_bytes_acquired = false;
+    let mut secondary_concept_context = false;
     let mut photo_acquired = false;
     let mut last_prepared_tool = None;
     let photo_required = public_required
@@ -681,6 +682,9 @@ pub fn run_loop(
     let mut research_nudges = BTreeSet::<&'static str>::new();
     let mut research_operations = BTreeSet::<String>::new();
     let mut search_candidates = false;
+    let mut identity_media_available = false;
+    let mut building_candidate_available = false;
+    let explicit_concept_request = explicit_concept_output(input);
     let mut image_candidates = false;
     let mut source_leads = false;
     let mut awaiting_correction = None;
@@ -694,8 +698,9 @@ pub fn run_loop(
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let offered = if public_required && (!source_acquired || photo_required && !photo_acquired)
-        {
+        let source_ready = primary_source_bytes_acquired
+            || (explicit_concept_request && secondary_concept_context && !photo_required);
+        let offered = if public_required && (!source_ready || photo_required && !photo_acquired) {
             offers
                 .iter()
                 .filter(|v| v["tool"] == json!(PrepareTool::PublicResearch))
@@ -754,7 +759,7 @@ pub fn run_loop(
             Decision::Stop { reason } => {
                 if reason == StopReason::NeedEvidence
                     && public_required
-                    && (!source_acquired || photo_required && !photo_acquired)
+                    && (!source_ready || photo_required && !photo_acquired)
                 {
                     // Offer an untried, actual scoped evidence route; never replay an unknown request.
                     let next = if !research_operations.contains("search")
@@ -764,6 +769,14 @@ pub fn run_loop(
                             "first_search",
                             "Try the scoped public search or Commons image search first.",
                         ))
+                    } else if building_candidate_available
+                        && !research_operations.contains("describe_building")
+                    {
+                        Some(("describe_building","Use the untried bounded building description for the actual compatible page ID. Treat the source as secondary, not measured or independently verified."))
+                    } else if identity_media_available
+                        && !research_operations.contains("identity_media")
+                    {
+                        Some(("identity_media","Select the returned actual building page with a same-entity Commons category and call identity_media; this retrieves candidate metadata, not proof of a photograph."))
                     } else if photo_required && !research_operations.contains("commons_images") {
                         Some((
                             "commons_search",
@@ -828,7 +841,7 @@ pub fn run_loop(
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
                 );
-                if public_required && !source_acquired && draft_tool {
+                if public_required && !source_ready && draft_tool {
                     if source_gate_reminded {
                         return Ok(End::Stopped {
                             reason: StopReason::NeedEvidence,
@@ -838,6 +851,20 @@ pub fn run_loop(
                     observations.push(json!({"status":"source_required_before_draft","message":"This named public building request requires actual source bytes. Search scoped public sources, then acquire a returned source or admitted image before drafting geometry."}));
                     j.events.push(json!({"event":"source_gate_reminder"}));
                     continue;
+                }
+                if public_required
+                    && draft_tool
+                    && !primary_source_bytes_acquired
+                    && secondary_concept_context
+                    && !(matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    ) && a["evidence"] == json!({"kind":"explicit_concept"})
+                        || t == PrepareTool::ArchitecturalAssembly)
+                {
+                    return Err(invalid(
+                        "secondary description permits explicit concept geometry only",
+                    ));
                 }
                 if photo_required
                     && draft_tool
@@ -858,7 +885,8 @@ pub fn run_loop(
                     j.events.push(json!({"event":"photo_gate_reminder"}));
                     continue;
                 }
-                if !allowed.contains(&t)
+                if !offered.iter().any(|item| item["tool"] == json!(t))
+                    || !allowed.contains(&t)
                     || awaiting_correction.is_some_and(|x| x != t)
                         && t != PrepareTool::PublicResearch
                 {
@@ -907,6 +935,19 @@ pub fn run_loop(
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
                     if op == "search" {
+                        building_candidate_available = observation["identity_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|c| c["kind"] == "building"));
+                        identity_media_available = observation["identity_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| {
+                                a.iter().any(|c| {
+                                    c["kind"] == "building"
+                                        && c["sitelinks"].as_array().is_some_and(|s| {
+                                            s.iter().any(|l| l["site"] == "commons")
+                                        })
+                                })
+                            });
                         search_candidates = observation["candidates"]
                             .as_array()
                             .is_some_and(|a| !a.is_empty());
@@ -916,6 +957,26 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| !a.is_empty());
                     }
+                    if op == "describe_building"
+                        && explicit_concept_request
+                        && observation["identity_summary"]["intro_plaintext"]
+                            .as_str()
+                            .is_some_and(|t| !t.is_empty())
+                        && observation["identity_summary"]["site_license"].is_object()
+                        && observation["identity_summary"]["response_http_status"] == 200
+                    {
+                        // The explicit concept wish can use an actual secondary description; do not
+                        // call it measured source evidence or a verified identity/photo.
+                        secondary_concept_context = true;
+                        ready.clear();
+                        last_prepared_tool = None;
+                        j.events.push(json!({"event":"secondary_description_available_for_explicit_concept_only","measurement_verified":false}));
+                    }
+                    if op == "identity_media" {
+                        image_candidates = observation["identity_media_report"]["candidates"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|x| x["state"] == "metadata_eligible"));
+                    }
                     if op == "commons_images" {
                         image_candidates = observation["image_candidates"]
                             .as_array()
@@ -923,7 +984,7 @@ pub fn run_loop(
                     }
                     j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
                     if r["state"] == "source_bytes_acquired" && r["verified_http_successes"] == 1 {
-                        source_acquired = true;
+                        primary_source_bytes_acquired = true;
                         // A newly acquired source changes the evidence snapshot. Previously prepared plans cannot finish.
                         ready.clear();
                         last_prepared_tool = None;
@@ -934,7 +995,7 @@ pub fn run_loop(
                         && result["local_image"].is_object()
                         && r["verified_http_successes"] == 1
                     {
-                        source_acquired = true;
+                        primary_source_bytes_acquired = true;
                         photo_acquired = true;
                     }
                 }
@@ -954,9 +1015,75 @@ pub fn run_loop(
     Ok(End::BudgetExhausted)
 }
 
+/// A secondary description may unlock only an explicitly requested concept.
+/// Unknown, quoted, conditional and conflicting product modes remain closed.
+fn explicit_concept_output(input: &str) -> bool {
+    use std::sync::OnceLock;
+    static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
+    static NEGATIVE: OnceLock<regex::Regex> = OnceLock::new();
+    static ACCEPT: OnceLock<regex::Regex> = OnceLock::new();
+    let text: String = input
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            0x3000 => ' ',
+            0x2019 => '\'',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    if text.contains(['"', '“', '”', '‘', '「', '」', '『', '』','`'])
+        || CONFLICT.get_or_init(|| regex::Regex::new(
+            r"如果|假如|除非|是否|也许|或者|还是|但是|不过|然而|而是|而非|测绘级|精确复原|还原实物|真实复原|实际尺寸|\b(?:if|unless|whether|might|maybe|but|however|rather|instead|either|or|as-built|survey-grade|exact reconstruction|actual building)\b"
+        ).expect("fixed product mode expression")).is_match(&text)
+    {
+        return false;
+    }
+    let negative = NEGATIVE.get_or_init(|| regex::Regex::new(
+        r"不要|不想|不用|不做|不应|不能|不必|不需要|不是|禁止|拒绝|别|\b(?:not|no|never|without|don't|cant|can't)\b"
+    ).expect("fixed negative mode expression"));
+    let accept = ACCEPT.get_or_init(|| regex::Regex::new(
+        r"^(?:(?:请|帮我|请帮我)?(?:把[^，,。；;]{1,80})?(?:只|先)?(?:需要|做成|做|制作|生成|建|建模)(?:\s*(?:一个|一份))?(?:\s*(?:我能继续编辑的|可编辑的?))?\s*(?:建筑)?概念(?:建筑)?模型|(?:这是|本次是)\s*(?:一个|一份)?概念草案|(?:please\s+)?(?:only\s+)?(?:make|create|build|draft)\s+(?:only\s+)?(?:a|an)\s+(?:editable\s+)?(?:concept|conceptual)\s+(?:building\s+)?model)$"
+    ).expect("fixed explicit concept expression"));
+    let clauses: Vec<_> = text
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .map(str::trim)
+        .collect();
+    if clauses
+        .iter()
+        .any(|c| (c.contains("概念") || c.contains("concept")) && negative.is_match(c))
+    {
+        return false;
+    }
+    clauses.iter().any(|c| accept.is_match(c))
+}
+
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+    #[test]
+    fn secondary_description_does_not_authorize_an_unrequested_concept() {
+        for p in ["请只做一个可编辑的概念模型。", "Please make an editable conceptual model.",
+            "请查公开资料，把斯德哥尔摩市立图书馆做成一个我能继续编辑的建筑概念模型。保留主要入口，资料不足的细节请标出来，不要猜。",
+            "帮我做个方案。这是概念草案，不用查网络资料。"] {
+            assert!(explicit_concept_output(p), "explicit: {p}");
+        }
+        for p in [
+            "不要概念模型，我要按实物做。",
+            "Do not make a conceptual model; reconstruct the actual building.",
+            "别把‘概念模型’当结果",
+            "如果没找到资料，就做概念模型",
+            "I don't want a concept model.",
+            "Make a concept model—or not.",
+            "Make a conceptual model, but actually restore the exact building.",
+            "Make a real model instead of a conceptual model.",
+            "请做一个概念模型，但需要精确复原。",
+            "概念模型是什么意思？",
+            "Please build a real model.",
+        ] {
+            assert!(!explicit_concept_output(p), "not granted: {p}");
+        }
+    }
     #[test]
     fn unambiguous_wrapper_does_not_widen_decision_authority() {
         let wrapped = json!({"call":{"tool":"component_layout","arguments":{}}});

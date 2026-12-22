@@ -159,3 +159,23 @@ impl PinnedIdentityTransport {
         })
     }
 }
+
+impl crate::reference_identity_media::IdentityMediaTransport for PinnedIdentityTransport {
+    fn get(
+        &mut self,
+        r: &crate::reference_identity_media::IdentityMediaRequest,
+        deadline: Instant,
+    ) -> Result<IdentityResponse, Fail> {
+        self.get_fixed(r.endpoint(), r.params(), deadline)
+    }
+}
+
+impl crate::reference_identity_summary::IdentitySummaryTransport for PinnedIdentityTransport {
+    fn get(
+        &mut self,
+        r: &crate::reference_identity_summary::IdentitySummaryRequest,
+        deadline: Instant,
+    ) -> Result<IdentityResponse, Fail> {
+        self.get_fixed(r.endpoint(), r.params(), deadline)
+    }
+}
