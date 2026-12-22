@@ -1434,8 +1434,25 @@ pub(crate) fn run_agent_draft(
         if candidate.get("declared_support").is_some() {
             let graph = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
             let stage = read_bounded(&checkpoint, MAX_CP)?;
-            result["native_support_contact_proof"] =
-                crate::analytic_native_runner::verify_native_support(&graph, &stage, candidate)?;
+            let mut diagnostic = None;
+            match crate::analytic_native_runner::verify_native_support_with_diagnostic(
+                &graph,
+                &stage,
+                candidate,
+                &mut diagnostic,
+            ) {
+                Ok(proof) => result["native_support_contact_proof"] = proof,
+                Err(original) => {
+                    if let Some(d) = diagnostic {
+                        // Do not replace the original refusal if best-effort
+                        // publication in this isolated directory is unavailable.
+                        if serde_json::to_vec(&d).is_ok_and(|b| b.len() <= 8192) {
+                            let _ = json_new(&dir.join("support-diagnostic.json"), &d);
+                        }
+                    }
+                    return Err(original);
+                }
+            }
         }
     }
     json_new(&dir.join("agent-draft-result.json"), &result)?;

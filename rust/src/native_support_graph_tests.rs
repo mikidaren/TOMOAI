@@ -50,12 +50,25 @@ fn actual_native_vertical_support_and_binary64_overlap_refusal() {
             assert!(proof["relations"][0]["support_face_id"].is_string());
             assert!(proof["relations"][0]["supported_face_id"].is_string());
             assert_eq!(proof["structural_safety_assessed"], false);
+            assert!(!out.join("support-diagnostic.json").exists());
         } else {
             assert!(run
                 .unwrap_err()
                 .message
                 .contains("signed Z gap -88 * 2^-62 m"));
             assert!(!out.join("agent-draft-result.json").exists());
+            let report: Value =
+                serde_json::from_slice(&fs::read(out.join("support-diagnostic.json")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                report["first_issue"]["classification"],
+                "declared_z_overlap"
+            );
+            assert_eq!(report["first_issue"]["signed_z_gap_ticks"], "-88");
+            assert_eq!(report["checkpoint_sha256"], hash(&graph));
+            assert_eq!(report["source_checkpoint_sha256"], hash(&stage));
+            assert_eq!(report["verified_native_draft_available"], false);
+            assert_eq!(report["structural_safety_assessed"], false);
             assert!(verify_native_support(&graph, &stage, &plan)
                 .unwrap_err()
                 .message
@@ -83,10 +96,13 @@ fn independent_cold_support_fixtures_are_not_reinterpreted() {
         let document = fs::read(folder.join("doc/master.checkpoint.json")).unwrap();
         let candidate =
             serde_json::from_slice(&fs::read(folder.join("candidate.json")).unwrap()).unwrap();
-        let actual = verify_native_support(&document, &seed, &candidate);
+        let mut diagnostic = None;
+        let actual =
+            verify_native_support_with_diagnostic(&document, &seed, &candidate, &mut diagnostic);
         match gap {
             None => {
                 let v = actual.unwrap();
+                assert!(diagnostic.is_none());
                 let rows = v["relations"].as_array().unwrap();
                 assert_eq!(rows.len(), 2);
                 assert!(rows.iter().all(|r| r["support_face_id"] == "f1"
@@ -138,7 +154,80 @@ fn independent_cold_support_fixtures_are_not_reinterpreted() {
                     .is_err());
                 }
             }
-            Some(s) => assert!(actual.unwrap_err().message.contains(s)),
+            Some(s) => {
+                assert!(actual.unwrap_err().message.contains(s));
+                let d = diagnostic.unwrap();
+                let j = &d["first_issue"];
+                assert_eq!(d["length_tick_unit"], "2^-62 m");
+                assert_eq!(d["checkpoint_sha256"], hash(&document));
+                assert_eq!(d["source_checkpoint_sha256"], hash(&seed));
+                assert_eq!(d["details_complete"], false);
+                let pair = j["pair"].as_array().unwrap();
+                assert_eq!(pair.len(), 2);
+                assert!(pair.iter().all(|r| r["native_instance_id"].is_string()
+                    && r["native_object_id"].is_string()
+                    && r["body_id"].is_string()));
+                assert_ne!(pair[0]["native_object_id"], pair[1]["native_object_id"]);
+                let external: Value =
+                    serde_json::from_slice(&fs::read(folder.join("independent.json")).unwrap())
+                        .unwrap();
+                let expected = match case {
+                    "raw-gap" | "raw-intrusion" => {
+                        let independently_bound = external["edges"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|e| {
+                                e["support_owner"][0] == pair[0]["native_instance_id"]
+                                    && e["support_owner"][1] == pair[0]["native_object_id"]
+                            })
+                            .unwrap();
+                        assert_eq!(
+                            independently_bound["supported_owner"][0],
+                            pair[1]["native_instance_id"]
+                        );
+                        assert_eq!(
+                            independently_bound["supported_owner"][1],
+                            pair[1]["native_object_id"]
+                        );
+                        assert_eq!(pair[0]["face_id"], independently_bound["support_face"]);
+                        assert_eq!(pair[1]["face_id"], independently_bound["supported_face"]);
+                        assert_eq!(
+                            j["signed_z_gap_ticks"],
+                            independently_bound["ticks_2exp_minus62"]
+                                .as_i64()
+                                .unwrap()
+                                .to_string()
+                        );
+                        assert_eq!(j["declared"], true);
+                        if case == "raw-gap" {
+                            "declared_z_gap"
+                        } else {
+                            "declared_z_overlap"
+                        }
+                    }
+                    "global-raw-intrusion" | "global-raw-face" => {
+                        assert_eq!(j["nominal_contact_dimension"], "edge");
+                        assert_eq!(j["declared"], false);
+                        for (i, axis) in ["x", "y", "z"].iter().enumerate() {
+                            assert_eq!(
+                                j["intersection_span_ticks"][*axis],
+                                external["spans_ticks"][i]
+                            );
+                        }
+                        if case == "global-raw-face" {
+                            assert_eq!(j["raw_contact_axis"], "y");
+                            assert!(pair.iter().all(|r| r["face_id"].is_string()));
+                            "raw_undeclared_face_contact"
+                        } else {
+                            assert!(pair.iter().all(|r| r["face_id"].is_null()));
+                            "raw_volume_overlap"
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(j["classification"], expected);
+            }
         }
     }
 }
