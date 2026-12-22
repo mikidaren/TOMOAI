@@ -93,3 +93,7 @@ pub mod reference_skill;
 pub mod reference_input;
 
 pub mod reference_loggia_family;
+
+pub mod reference_structural_grid;
+
+pub mod reference_floor_ordinals;

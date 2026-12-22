@@ -54,6 +54,39 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("review-acquired-floor-ordinals") {
+        let c = if args.len() == 3 && args[1] == "--source-root" {
+            raw_mode(tomoai_core::reference_floor_ordinals::MAX_INPUT, |b| {
+                tomoai_core::reference_floor_ordinals::review_acquired_floor_ordinals(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-acquired-floor-ordinals --source-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("review-reference-structural-grid") {
+        let c = if args.len() == 5 && args[1] == "--source-dir" && args[3] == "--source-root" {
+            raw_mode(tomoai_core::reference_structural_grid::MAX_INPUT, |b| {
+                tomoai_core::reference_structural_grid::review_structural_grid(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-reference-structural-grid --source-dir ABS --source-root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("prepare-source-glazing-loggia-family") {
         let c = if args.len() == 3 && args[1] == "--source-root" {
             raw_mode(tomoai_core::reference_loggia_family::MAX_INPUT, |b| {

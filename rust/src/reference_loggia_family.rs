@@ -82,7 +82,7 @@ fn pair_key(w: &Value, h: &Value) -> Option<(i64, i64)> {
     let h = h["normalized_value"].as_i64()?;
     ((200..=20_000).contains(&w) && (200..=20_000).contains(&h)).then_some((w, h))
 }
-fn review_pairs(ledger: &Value, source: &str) -> Result<Value> {
+pub(crate) fn review_pairs(ledger: &Value, source: &str) -> Result<Value> {
     let rows = ledger["observations"]
         .as_array()
         .ok_or_else(|| bad("numeric ledger observations"))?;
