@@ -1,0 +1,21 @@
+# Source-bound architectural parameter intent under incomplete CAD evidence
+
+Research hypothesis (2026-12-23; internal idea, not a novelty claim or publication result).
+
+## Why this is different from geometry-only replay
+A 2-D CAD file may locate wall bands and jambs while saying nothing about storey elevation, wall height, opening head, or the intended remodel constraint. A nominal integer-mm drawing does not imply mathematically identical native binary floating-point supports. Correct-looking shape, a closed individual solid and an editable feature graph are three different properties. The experiment should preserve source assertions alongside explicit design choices and independently certify native contact after each approved parameter edit.
+
+Related work to compare before claiming a new contribution:
+
+- Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18 (1997), 305–363; author page https://www.cs.cmu.edu/~quake/robust.html. Exact sign/incidence predicates are established work, not our novelty.
+- Casey et al., *Aligning Constraint Generation with Design Intent in Parametric CAD*, ICCV 2025; author project page https://www.research.autodesk.com/publications/aligning-constraint-generation-design-intent-parametric-cad/. Their alignment of generated engineering sketch constraints with intended edits should be included as relevant prior art; we must not claim AI-generated editable constraints themselves are new.
+- Lee, Lee & Kang, *From Static Models to Editable CAD: A Design-Intent-Aware Framework for Reverse Parametrization*, arXiv:2611.00777, https://arxiv.org/abs/2611.00777 (preprint as observed). Their LLM-assisted reverse parametrization of history-free STEP and Grasshopper definitions with geometry/edit checks overlaps our intended workflow; independent review is necessary before any novelty claim.
+
+## Candidate study
+1. Freeze varied independently generated and licensed real CAD plans; record original source bytes, explicit ambiguities/exclusions, reversible chart coordinates, and missing vertical design data.
+2. Compare an unconstrained natural-language regeneration baseline, the same model using generic typed geometry, and a source-bound host plan with reusable fixed baseline + exposed slider. The latter should not require any model request to apply a local numeric edit. Use identical model budget/prompt and blind cases, not a handcrafted project-specific recipe.
+3. Pre-register metrics: exact raw opposed-face contact vs a declared display tolerance (separate), through-opening truth, non-overlap, source identity and evidence preservation, geometric repeatability, edited vs unaffected topology labels, native output acceptance/atomic rejection, human time, actual tool/model roundtrips/tokens (reported vs unknown), UI usability.
+4. Use positive controls, one-ULP/very small seam error negative controls, source/selector swaps, unknown height, multiple candidate ambiguity and graph/receipt tampering. Treat a rejected edit as rejected, neither a successful reconstruction nor an approximate substitute. Distinguish isolated rebuild from a stable live associative edit and undo/redo; don't infer the latter from matching labels.
+
+## Observed engineering pilot, not a study result
+A real public plan yielded 3 of 7 door-arc wall candidates and 3 strict window-plan candidates. One selected wall passage (original nominal width 900mm, thickness 150mm; height and head explicit concept values only) produced three native independent rectilinear closed B-Reps with two exactly coincident opposing-face contacts and actual aperture probes. Exact raw factors differ from nominal decimal dimensions; the host rejects real micro-gap, micro-intrusion and mismatched-top controls instead of adjusting them. The built-in local Agent route has an actual isolated operator acceptance fixture and no remote provider requests for that bounded selected wall. Entire-building reconstruction, a meaningful UI study, editable thickness after output, and novelty are unproven. Original native archives remain local; use reproducible generated controls and license-appropriate public sources for future study release.

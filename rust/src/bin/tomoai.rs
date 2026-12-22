@@ -480,6 +480,39 @@ fn main() {
         };
         std::process::exit(code);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-plan-local-cad") {
+        use tomoai_core::agent_loop::{
+            run_local_cad_operator, LocalCadOperatorPaths, MAX_LOCAL_CAD_OPERATOR_INPUT,
+        };
+        let code = if args.len() == 12
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--out"
+            && args[11] == "--confirm-isolated-cad-wall-draft"
+        {
+            raw_mode(MAX_LOCAL_CAD_OPERATOR_INPUT, |raw| {
+                run_local_cad_operator(
+                    LocalCadOperatorPaths {
+                        native: std::path::Path::new(&args[2]),
+                        native_sha256: args[4].to_str().unwrap_or(""),
+                        source: std::path::Path::new(&args[6]),
+                        source_sha256: args[8].to_str().unwrap_or(""),
+                        out: std::path::Path::new(&args[10]),
+                    },
+                    true,
+                    raw,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-plan-local-cad --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --out NEW --confirm-isolated-cad-wall-draft; stdin tomoai.local-cad-operator/1 prompt and wall_request"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-execute-cad-wall-draft") {
         let code = if args.len() == 12
             && args[1] == "--native-cli"
