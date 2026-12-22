@@ -61,3 +61,5 @@ pub mod source_receipt;
 pub mod architectural_assembly;
 
 pub mod roof_evidence;
+
+pub mod facade_observation;

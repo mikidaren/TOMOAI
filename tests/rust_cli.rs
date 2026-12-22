@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 15);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -93,6 +93,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[11]["name"], "tomoai_prepare_isolated_draft");
     assert_eq!(tools[12]["name"], "tomoai_prepare_architectural_assembly");
     assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
+    assert_eq!(tools[14]["name"], "tomoai_review_facade");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -811,4 +812,148 @@ fn roof_bad_grid_or_source_refuses_and_rectangular_budget_never_discards_selecte
     assert_eq!(o[0]["assembly_state"], "evidence_only_rectangle_cap");
     assert!(o[0]["assembly"].is_null());
     assert_eq!(o[0]["candidate_cells"], 4800);
+}
+
+fn synthetic_facade() -> Value {
+    use sha2::{Digest, Sha256};
+    let (w, h) = (32usize, 32usize);
+    let mut rgb = vec![180u8; w * h * 3];
+    for (x0, y0, x1, y1) in [(5, 5, 12, 10), (18, 17, 25, 23)] {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[20, 20, 20]);
+            }
+        }
+    }
+    for y in 6..9 {
+        for x in 6..9 {
+            rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[170, 30, 20]);
+        }
+    }
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    json!({"schema":"tomoai.facade-observation/1","source_image_sha256":"a".repeat(64),"rgb_sha256":hex(&Sha256::digest(&rgb)),"width":w,"height":h,"rgb_hex":hex(&rgb),
+      "calibration":{"corners_px":[[0,0],[31,0],[31,31],[0,31]],"rectified_width":w,"rectified_height":h,"basis":"manual_image_plane_estimate"},
+      "facade":{"orientation":"negative_y","origin_mm":[0,0,0],"width_mm":3200,"height_mm":3200,"wall_depth_mm":250,"glass_inset_mm":500,"glass_thickness_mm":125},
+      "dark_luma_max":65,"min_region_pixels":4})
+}
+#[test]
+fn image_facade_interprets_pixels_and_builds_real_opening_candidates() {
+    let p = synthetic_facade();
+    let (code, o) = invoke("review-facade", p.to_string().as_bytes());
+    assert_eq!(code, 0, "{o:?}");
+    let r = &o[0];
+    assert_eq!(r["observed_region_count"], 2);
+    assert_eq!(r["candidate_opening_pixels"], 77);
+    assert_eq!(r["opaque_pixels"], 1024 - 77);
+    assert_eq!(r["color_regions"].as_array().unwrap().len(), 1);
+    let mut bounds = Vec::new();
+    for x in r["regions"].as_array().unwrap() {
+        bounds.push(x["rect"].clone());
+    }
+    assert!(bounds.contains(&json!([5, 5, 12, 10])) && bounds.contains(&json!([18, 17, 25, 23])));
+    let cmds = r["assembly"]["batches"][0]["commands"].as_array().unwrap();
+    let window = cmds
+        .iter()
+        .find(|x| x["id"] == "fa-pane-0000-000-000")
+        .unwrap();
+    assert_eq!(window["width"], 0.7);
+    assert_eq!(window["height"], 0.5);
+    assert_eq!(
+        window["placement"]["origin"],
+        json!({"x":0.5,"y":0.5,"z":2.2})
+    );
+    // Every opaque body lies completely outside the non-overlapping open
+    // rectangles in the facade plane. This validates generated geometry
+    // parameters rather than checking a "success" label.
+    for wall in cmds
+        .iter()
+        .filter(|x| x["id"].as_str().unwrap().starts_with("fa-wall"))
+    {
+        let o = &wall["placement"]["origin"];
+        let x = o["x"].as_f64().unwrap();
+        let z = o["z"].as_f64().unwrap();
+        let xr = x + wall["width"].as_f64().unwrap();
+        let zr = z + wall["height"].as_f64().unwrap();
+        for (l, b, r, t) in [(0.5, 2.2, 1.2, 2.7), (1.8, 0.9, 2.5, 1.5)] {
+            assert!((xr.min(r) - x.max(l)) <= 1e-10 || (zr.min(t) - z.max(b)) <= 1e-10);
+        }
+    }
+    assert_eq!(r["execution_authorized"], false);
+    assert_eq!(r["source_png_bytes_verified"], false);
+    let mut q = p.clone();
+    q["facade"]["orientation"] = json!("positive_x");
+    q["facade"]["origin_mm"] = json!([10000, 0, 0]);
+    let (code, o) = invoke("review-facade", q.to_string().as_bytes());
+    assert_eq!(code, 0);
+    let c = o[0]["assembly"]["batches"][0]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "fa-pane-0000-000-000")
+        .unwrap();
+    assert_eq!(c["placement"]["origin"]["x"], 9.375);
+    assert_eq!(c["placement"]["origin"]["y"], 0.5);
+}
+#[test]
+fn facade_refuses_forged_image_or_degenerate_plane_and_can_use_local_contrast() {
+    let p = synthetic_facade();
+    for (k, val) in [
+        ("rgb_sha256", json!("0".repeat(64))),
+        ("rgb_hex", json!("ff")),
+        ("width", json!(0)),
+        ("execution_authorized", json!(true)),
+    ] {
+        let mut q = p.clone();
+        q[k] = val;
+        assert_eq!(invoke("review-facade", q.to_string().as_bytes()).0, 2);
+    }
+    let mut q = p.clone();
+    q["calibration"]["corners_px"] = json!([[0, 0], [31, 0], [0, 31], [31, 31]]);
+    assert_eq!(invoke("review-facade", q.to_string().as_bytes()).0, 2);
+    let mut q = p.clone();
+    q["local_contrast_min"] = json!(18);
+    q["dark_luma_max"] = json!(100);
+    let (code, o) = invoke("review-facade", q.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(o[0]["image_regions_not_verified_windows"], true);
+    assert!(o[0]["observed_region_count"].as_u64().unwrap() >= 2);
+}
+
+#[test]
+fn periodic_facade_infers_pitch_and_labels_completion_not_measurement() {
+    use sha2::{Digest, Sha256};
+    let (w, h) = (120usize, 96usize);
+    let mut rgb = vec![180u8; w * h * 3];
+    // 6 visible vertical bays, 4 horizontal bands; one intentionally weak
+    // cell in the repeating image. Geometry completion must be labeled.
+    for row in 0..4 {
+        for col in 0..6 {
+            if row == 1 && col == 2 {
+                continue;
+            }
+            for y in 8 + 20 * row..17 + 20 * row {
+                for x in 4 + 16 * col..14 + 16 * col {
+                    rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[25, 25, 25]);
+                }
+            }
+        }
+    }
+    let hex = |b: &[u8]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+    let mut p = synthetic_facade();
+    p["width"] = json!(w);
+    p["height"] = json!(h);
+    p["rgb_hex"] = json!(hex(&rgb));
+    p["rgb_sha256"] = json!(hex(&Sha256::digest(&rgb)));
+    p["calibration"]["corners_px"] = json!([[0, 0], [119, 0], [119, 95], [0, 95]]);
+    p["calibration"]["rectified_width"] = json!(w);
+    p["calibration"]["rectified_height"] = json!(h);
+    p["periodic_grid"] = json!(true);
+    p["dark_luma_max"] = json!(75);
+    let (code, o) = invoke("review-facade", p.to_string().as_bytes());
+    assert_eq!(code, 0, "{o:?}");
+    let s = &o[0]["periodic_grid_summary"];
+    assert!((15..=17).contains(&s["inferred_pitch_px"].as_u64().unwrap()));
+    assert_eq!(s["not_measured_grid"], true);
+    assert!(s["repeated_inferred_regions"].as_u64().unwrap() >= 1);
+    assert_eq!(o[0]["execution_authorized"], false);
 }

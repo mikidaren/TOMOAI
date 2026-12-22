@@ -216,7 +216,7 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
         || r.claims.is_empty()
         || r.claims.len() > 256
         || r.families.is_empty()
-        || r.families.len() > 256
+        || r.families.len() > if quantum == 1 { 1024 } else { 256 }
     {
         return Err(bad("unsupported assembly schema, destination or count"));
     }
@@ -359,7 +359,7 @@ fn schema_for(quantum: i64) -> Value {
        "appearance_hint":{"enum":["concrete","recessed_glazing","red","blue","yellow","green","neutral"]}}),
     );
     let mut props = json!({"schema":{"const":if quantum==125 {"tomoai.arch-assembly/1"} else {"tomoai.arch-assembly/2"}},"destination":{"const":"new_isolated_checkpoint"},
-       "claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"families":{"type":"array","minItems":1,"maxItems":256,"items":family}});
+       "claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"families":{"type":"array","minItems":1,"maxItems":if quantum==1 {1024} else {256},"items":family}});
     if quantum == 1 {
         props["coordinate_policy"] = json!({"const":"integer_mm_to_binary64_m"});
     }
