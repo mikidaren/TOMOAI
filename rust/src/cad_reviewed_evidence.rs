@@ -68,7 +68,7 @@ fn xyz(a: &Value, b: &Value) -> bool {
                     .all(|(k, v)| a[k].as_f64().is_some() && a[k].as_f64() == v.as_f64())
         })
 }
-fn geom(c: &Value, n: &Value) -> Result<()> {
+fn geom(c: &Value, n: &Value, attributed: bool) -> Result<()> {
     let q = &c["curve"];
     let good = match text(&q["kind"])? {
         "line" => {
@@ -87,6 +87,31 @@ fn geom(c: &Value, n: &Value) -> Result<()> {
                     .as_f64()
                     .is_some_and(|r| r > 0. && n["radius"].as_f64() == Some(r))
                 && domain(&c["domain"], 0., std::f64::consts::TAU)
+                && obj(&q["frame"], &["origin", "x_axis", "y_axis", "normal"])
+                && arr(&n["frame"]).is_ok_and(|f| {
+                    f.len() == 4
+                        && ["origin", "x_axis", "y_axis", "normal"]
+                            .into_iter()
+                            .zip(f)
+                            .all(|(k, v)| xyz(&q["frame"][k], v))
+                })
+        }
+        "arc" if attributed => {
+            let angles = &q["angles"];
+            let a = angles["min"].as_f64().ok_or_else(bad)?;
+            let b = angles["max"].as_f64().ok_or_else(bad)?;
+            obj(q, &["kind", "frame", "radius", "angles"])
+                && obj(angles, &["min", "max"])
+                && a.is_finite()
+                && b.is_finite()
+                && b > a
+                && obj(n, &["kind", "id", "frame", "radius", "angles"])
+                && n["kind"] == "arc"
+                && n["angles"] == json!([a, b])
+                && q["radius"]
+                    .as_f64()
+                    .is_some_and(|r| r.is_finite() && r > 0. && n["radius"].as_f64() == Some(r))
+                && domain(&c["domain"], a, b)
                 && obj(&q["frame"], &["origin", "x_axis", "y_axis", "normal"])
                 && arr(&n["frame"]).is_ok_and(|f| {
                     f.len() == 4
@@ -176,6 +201,91 @@ pub fn bind_reviewed_dxf_evidence(
     bundle: &[u8],
     pins: ReviewedPins<'_>,
 ) -> Result<ReviewedDxfBinding> {
+    bind_reviewed_profile(source, exact, audit, bundle, pins, false)
+}
+
+pub(crate) struct BoundAttributedReview {
+    pub(crate) binding: ReviewedDxfBinding,
+    pub(crate) checkpoint: String,
+    pub(crate) inspection_sha256: String,
+    pub(crate) source_insunits: Option<i64>,
+    pub(crate) metres_per_source_unit: f64,
+    pub(crate) arc_count: usize,
+}
+
+/// Check the independently emitted native report against its same-source
+/// reviewed archive. Neither digest equality nor this verifier grants authority.
+pub(crate) fn bind_attributed_review(
+    source: &[u8],
+    source_pin: &str,
+    inspection: &[u8],
+    bundle: &[u8],
+) -> Result<BoundAttributedReview> {
+    let e = read(inspection)?;
+    if !obj(
+        &e,
+        &[
+            "schema",
+            "inspection_only",
+            "native_geometry_profile",
+            "review_candidate_only",
+            "complete_drawing",
+            "project_committed",
+            "diagnostic",
+            "source_audit",
+            "excluded_blocks",
+        ],
+    ) || e["schema"] != "tomo.dxf-attributed-inspection/1"
+        || e["inspection_only"] != true
+        || e["review_candidate_only"] != true
+        || e["complete_drawing"] != false
+        || e["project_committed"] != false
+        || e["native_geometry_profile"] != "attributed_insert_cardinal_v1"
+    {
+        return Err(bad());
+    }
+    let b = read(bundle)?;
+    if e["excluded_blocks"] != b["excluded_blocks"] {
+        return Err(bad());
+    }
+    let exact = serde_json::to_vec(&e["diagnostic"]).map_err(|_| bad())?;
+    let audit = serde_json::to_vec(&e["source_audit"]).map_err(|_| bad())?;
+    let binding = bind_reviewed_profile(
+        source,
+        &exact,
+        &audit,
+        bundle,
+        ReviewedPins {
+            source: source_pin,
+            exact: &digest(&exact),
+            audit: &digest(&audit),
+            bundle: &digest(bundle),
+        },
+        true,
+    )?;
+    let report = &e["diagnostic"]["report"];
+    let arc_count = arr(&report["curves"])?
+        .iter()
+        .filter(|c| c["curve"]["kind"] == "arc")
+        .count();
+    Ok(BoundAttributedReview {
+        binding,
+        checkpoint: text(&b["checkpoint"])?.to_owned(),
+        inspection_sha256: digest(inspection),
+        source_insunits: report["source_insunits"].as_i64(),
+        metres_per_source_unit: report["metres_per_source_unit"].as_f64().ok_or_else(bad)?,
+        arc_count,
+    })
+}
+
+fn bind_reviewed_profile(
+    source: &[u8],
+    exact: &[u8],
+    audit: &[u8],
+    bundle: &[u8],
+    pins: ReviewedPins<'_>,
+    attributed: bool,
+) -> Result<ReviewedDxfBinding> {
     if source.is_empty()
         || source.len() > SOURCE_CAP
         || [exact.len(), audit.len(), bundle.len()]
@@ -197,33 +307,50 @@ pub fn bind_reviewed_dxf_evidence(
     let e = read(exact)?;
     let a = read(audit)?;
     let r = &e["report"];
-    if !obj(
-        &b,
-        &[
-            "schema",
-            "geometry_only",
-            "complete_drawing",
-            "revision",
-            "source_bytes",
-            "source_insunits",
-            "resolved_units",
-            "metres_per_source_unit",
-            "exact_profile_complete",
-            "source_scope",
-            "source_records",
-            "excluded_blocks",
-            "session_omissions",
-            "entity_ids",
-            "unreferenced_blocks",
-            "checkpoint",
-            "source_utf8",
-            "source_identity",
-            "source_audit",
-            "exact_traversal_complete",
-            "native_session_segments_complete",
-            "source_bindings",
-        ],
-    ) || b["schema"] != "tomo.dxf-reviewed-import/2"
+    let mut fields = vec![
+        "schema",
+        "geometry_only",
+        "complete_drawing",
+        "revision",
+        "source_bytes",
+        "source_insunits",
+        "resolved_units",
+        "metres_per_source_unit",
+        "exact_profile_complete",
+        "source_scope",
+        "source_records",
+        "excluded_blocks",
+        "session_omissions",
+        "entity_ids",
+        "unreferenced_blocks",
+        "checkpoint",
+        "source_utf8",
+        "source_identity",
+        "source_audit",
+        "exact_traversal_complete",
+        "native_session_segments_complete",
+        "source_bindings",
+    ];
+    let schema = if attributed {
+        fields.extend([
+            "review_candidate_only",
+            "project_committed",
+            "user_confirmation_required",
+            "native_geometry_profile",
+        ]);
+        if b["review_candidate_only"] != true
+            || b["project_committed"] != false
+            || b["user_confirmation_required"] != true
+            || b["native_geometry_profile"] != "attributed_insert_cardinal_v1"
+        {
+            return Err(bad());
+        }
+        "tomo.dxf-attributed-review/1"
+    } else {
+        "tomo.dxf-reviewed-import/2"
+    };
+    if !obj(&b, &fields)
+        || b["schema"] != schema
         || b["geometry_only"] != true
         || b["complete_drawing"] != false
         || b["revision"] != 1
@@ -440,6 +567,7 @@ pub fn bind_reviewed_dxf_evidence(
         geom(
             curves.get(&k).ok_or_else(bad)?,
             live.get(id).ok_or_else(bad)?,
+            attributed,
         )?;
         admitted.push(ReviewedSourceLink {
             entity_id: id.to_owned(),
@@ -477,7 +605,11 @@ pub fn bind_reviewed_dxf_evidence(
         excluded_block_contents_independently_verified: false,
         raw_occurrence_identity_verified: true,
         reported_excluded_block_declarations_verified: true,
-        scope: "pinned_source_and_reports_reviewed_native_line_circle_binding_only",
+        scope: if attributed {
+            "pinned_source_and_reports_reviewed_native_line_circle_arc_binding_only"
+        } else {
+            "pinned_source_and_reports_reviewed_native_line_circle_binding_only"
+        },
     })
 }
 
@@ -689,6 +821,129 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::LimitExceeded
+        );
+    }
+}
+
+#[cfg(test)]
+mod attributed_tests {
+    use super::*;
+    #[test]
+    fn independently_emitted_mini_review_binds_exact_arc_and_preserves_omissions() {
+        // These three compact synthetic artifacts were separately emitted by
+        // the actual native inspector and native review CLI, not invented reports.
+        let source = include_bytes!("../../tests/fixtures/attributed-review/mini.dxf");
+        let exact = include_bytes!("../../tests/fixtures/attributed-review/inspection.json");
+        let bundle = include_bytes!("../../tests/fixtures/attributed-review/bundle.json");
+        let pin = "1e562232a19fe489c238fe71de7cc80c58e8cfe2d071925ebfc6a50f429e98a9";
+        assert_eq!(
+            digest(exact),
+            "ff2b882e943684c560f6a5748c59ea37114bf322e7535fe2a287e23d3c2069d4"
+        );
+        assert_eq!(
+            digest(bundle),
+            "fb85393d48728fd8ce740a8be4ea7fd8387a2cfa57780672b2116ff2a9e82e45"
+        );
+        let got = bind_attributed_review(source, pin, exact, bundle).unwrap();
+        assert_eq!(
+            (
+                got.binding.admitted.len(),
+                got.arc_count,
+                got.binding.omitted_source_records,
+                got.binding.omitted_session_segments
+            ),
+            (3, 1, 4, 1)
+        );
+        assert!(
+            !got.binding.complete_drawing
+                && !got.binding.write_authorized
+                && !got.binding.import_authorized
+        );
+        let mut wrong = read(exact).unwrap();
+        wrong["diagnostic"]["report"]["curves"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|q| q["curve"]["kind"] == "arc")
+            .unwrap()["curve"]["radius"] = json!(0.75);
+        assert!(
+            bind_attributed_review(source, pin, &serde_json::to_vec(&wrong).unwrap(), bundle)
+                .is_err()
+        );
+        assert!(bind_attributed_review(source, &"0".repeat(64), exact, bundle).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires actual native attributed review outputs"]
+    fn real_exav_p4_and_tampered_ledger_refuse() {
+        let dir = std::path::PathBuf::from(std::env::var_os("TOMOAI_P4_ARTIFACTS").unwrap());
+        let source = std::fs::read(std::env::var_os("EXAV_DXF").unwrap()).unwrap();
+        let original = std::fs::read(dir.join("inspection-real.json")).unwrap();
+        let bundle = std::fs::read(dir.join("review-real.json")).unwrap();
+        let pin = digest(&source);
+        assert_eq!(
+            pin,
+            "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815"
+        );
+        let got = bind_attributed_review(&source, &pin, &original, &bundle).unwrap();
+        assert_eq!(
+            (
+                got.binding.admitted.len(),
+                got.arc_count,
+                got.binding.omitted_source_records,
+                got.binding.omitted_session_segments
+            ),
+            (494, 7, 67, 1)
+        );
+        assert!(
+            !got.binding.complete_drawing
+                && !got.binding.write_authorized
+                && !got.binding.import_authorized
+        );
+        for mode in 0..5 {
+            let mut e = read(&original).unwrap();
+            let r = &mut e["diagnostic"]["report"];
+            match mode {
+                0 | 1 => {
+                    let q = r["curves"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|q| q["curve"]["kind"] == "arc")
+                        .unwrap();
+                    if mode == 0 {
+                        q["curve"]["frame"]["normal"]["z"] = json!(0.);
+                    } else {
+                        q["curve"]["angles"]["max"] = json!(1.);
+                    }
+                }
+                2 => {
+                    r["curves"].as_array_mut().unwrap().pop();
+                }
+                3 => {
+                    e["source_audit"]["exact_omitted"] = json!(66);
+                }
+                _ => {
+                    e["excluded_blocks"].as_array_mut().unwrap().pop();
+                }
+            }
+            assert!(
+                bind_attributed_review(&source, &pin, &serde_json::to_vec(&e).unwrap(), &bundle)
+                    .is_err(),
+                "{mode}"
+            );
+        }
+        let mut b = read(&bundle).unwrap();
+        b["source_bindings"][441]["occurrence_path"][0]["handle"] = json!("999");
+        assert!(
+            bind_attributed_review(&source, &pin, &original, &serde_json::to_vec(&b).unwrap())
+                .is_err()
+        );
+        let mut b = read(&bundle).unwrap();
+        b["schema"] = json!("tomo.dxf-reviewed-import/2");
+        assert!(
+            bind_attributed_review(&source, &pin, &original, &serde_json::to_vec(&b).unwrap())
+                .is_err()
         );
     }
 }

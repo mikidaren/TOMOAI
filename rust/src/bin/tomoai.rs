@@ -416,6 +416,34 @@ fn main() {
         };
         std::process::exit(code);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-review-cad") {
+        let code = if args.len() == 12
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--source"
+            && args[7] == "--source-sha256"
+            && args[9] == "--scratch"
+            && args[11] == "--confirm-local-cad-review"
+        {
+            match tomoai_core::agent_cad_binding::prepare_bound_dxf_review(
+                std::path::Path::new(&args[2]),
+                args[4].to_str().unwrap_or(""),
+                std::path::Path::new(&args[6]),
+                args[8].to_str().unwrap_or(""),
+                std::path::Path::new(&args[10]),
+                true,
+            ) {
+                Ok(r) => emit(&r, 0),
+                Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+            }
+        } else {
+            emit(
+                &json!({"ok":false,"message":"agent-review-cad --native-cli ABS --native-sha256 SHA --source ABS --source-sha256 SHA --scratch NEW --confirm-local-cad-review"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-inspect-cad") {
         let code = if args.len() == 11
             && args[1] == "--native-cli"
