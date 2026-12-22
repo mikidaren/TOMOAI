@@ -445,3 +445,10 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - `prepare-reference-roof-variant` / `run-reference-visual-roof-variant` 从已冻结采样屋顶候选分离图2概念版，明确4m进深、3.5m退线及面内投影高度代理（再加假设女儿墙）的矩形体；无混用、无覆写旧2021原档，未知背部不捏造。真实重新生成1149原生体/1183revision/34 Move；对实际旧原生档逐体 SHA 比对，**1147非屋顶原生 archive 逐字节全同**，仅在新分支+2概念屋顶体，旧214源采样体仍在原模型。497凹位实际 world bounds 全清，2298/2298 AP214/AP242 FreeCAD1.0 独立有效闭体体积/bounds，master SHA0482a331b3b38fb2915bf3c8ba07e304c8d5cb86372731f46a3e622ac04319b2。用户图2时代、屋顶用途、隐藏构造均未认证；源选择和所有未知仍标明。
 - 独立显示试验从实际 native 档六自动像素角和声明外壳世界坐标拟合射影投影视图，最大拟合残差0.166px；只作可视对齐（不是独立建筑准确度或物理相机认证），默认 native geometry 不变。下一步由 Rust 实现相机投影/真实原生回投影检查，及未见公开图纸的独立验收。
 - 默认 Rust 302/302、all-features 304/304（12/28 opt-in ignored），3新行为测试通过；第一次完整测试因本地构建缓存满失败，清理仅本任务派生构建产物后再次实跑全绿。真实模型调用0；视觉为 Rust 本地像素分析。
+
+### 真实原生回投影的参考外观反馈（屋顶）
+- #40 exact-head Linux/Windows green，squash merge 31f78babf590cce6ce201ab6625d0588cd8c6faa；2021 IGN与图2概念版分开保留。
+- `review-reference-camera` Rust normalized least-squares 六点射影图面，使用两自动面共享外壳角和明确世界尺寸（不把端墙退让当同一外壳竖线）。拒退化/错共边/过大像素残差/近深度翻号；实际图2 max0.16541px、RMSE0.11521px；这是训练角点视觉拟合，不是校准相机、真实尺寸或独立测绘精度。独立合成已知投影 hold-out 通过，另由真实私图扰动的只读独立研究显示近似像素位置不唯一决定尺寸。
+- `prepare-reference-roof-variant` 可选显式 projective_fit=true；冻结4m进深/3.5m退线假设，仅对两 roof 概念体的沿面位置、宽度、高度做有界毫米坐标优化，使用投影凸包与可见屋脊裁剪后的 bbox，保留原视觉版和当代采样版；不能适配目标则拒绝，不静默换深度。实际两处目标像素 bbox 最大边误差由23.01→3.618px、27.25→0.430px。
+- 实际原生两次完整生成1149体/1183 revision/34 Move，主档同字节 SHA69a92b231fe3d5b9fa4c35617eb59e58bd33f20672e6cbc0ef5d9aba88a3b090；1147非屋顶原生档案逐体字节同此前视觉版，497 凹位实际全清。第二次 runner 从真实原生 roof 体世界 bounds 回投影，实际误差3.618/0.430px并吻合计划。实际2298/2298 AP214/AP242 FreeCAD1.0 独立有效闭体与体积/bounds通过。显示预览直接用 Rust 实际射影矩阵和原生 BRep，无贴参考图；几何目标是概念外观，不认证屋顶真实位置、深度、高度、年代或用途。
+- 默认304/304、all-features306/306（12/28 opt-in ignored），2个新增真实行为测试包含独立已知投影及留出点、退化拒收、独立解析 bbox 优化且不修改深度。真实外部模型/实时桌面仍0；下一阶段优先未见公开图纸的实际来源推导/独立 IFC 读回，及立面退深可视证据改良。
