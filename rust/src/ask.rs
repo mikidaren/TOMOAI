@@ -76,6 +76,10 @@ pub enum AskOutcome {
         fields: Vec<String>,
         message: String,
     },
+    ConceptDraftIntake {
+        user_goal: String,
+        message: String,
+    },
     GoalIntake {
         goal: GoalRequest,
         workflow: GoalWorkflow,
@@ -113,6 +117,7 @@ pub struct AskResponse {
 }
 fn response(outcome: AskOutcome) -> AskResponse {
     let skill = match &outcome {
+        AskOutcome::ConceptDraftIntake { .. } => Some(crate::reference_skill::descriptor()),
         AskOutcome::GoalIntake { goal, .. }
             if goal.goal_kind == GoalKind::ReferenceReconstruction =>
         {
@@ -301,11 +306,18 @@ pub fn ask(input: &str) -> AskResponse {
         }),
         _ => {}
     }
-    let is_goal_intake = matches!(&goal, GoalPlan::Intake { .. });
+    let is_goal_intake = matches!(
+        &goal,
+        GoalPlan::Intake { .. } | GoalPlan::ConceptDraftIntake { .. }
+    );
     let is_goal_recognized = is_goal_intake || matches!(&goal, GoalPlan::Clarify { .. });
 
     if leading_negative(input) {
-        return focus(&candidates,is_goal_recognized,"这句话以否定要求开头。请确认是不要执行该操作，还是希望先给一个保留原工程的草稿计划；当前不执行。");
+        return focus(
+            &candidates,
+            is_goal_recognized,
+            "这句话以否定要求开头。请确认是不要执行该操作，还是希望先给一个保留原工程的草稿计划；当前不执行。",
+        );
     }
     if matches!(primitive, SimpleBoxRecognition::UnsupportedCompound) {
         return focus(
@@ -318,7 +330,11 @@ pub fn ask(input: &str) -> AskResponse {
     // require focus. Broad generic goal clarification (for instance English
     // 'create ... array') never overrides one complete local grammar.
     if candidates.len() > 1 || candidates.len() == 1 && is_goal_intake {
-        return focus(&candidates,is_goal_recognized,"识别到不止一个可能任务。请明确先做哪个局部操作，还是先分析建筑目标；不会执行其中一部分。");
+        return focus(
+            &candidates,
+            is_goal_recognized,
+            "识别到不止一个可能任务。请明确先做哪个局部操作，还是先分析建筑目标；不会执行其中一部分。",
+        );
     }
     if let Some(candidate) = candidates.pop() {
         return response(candidate.outcome());
@@ -332,7 +348,11 @@ pub fn ask(input: &str) -> AskResponse {
     }
     if let Some(f) = faults.iter().find(|f| f.code == ErrorCode::InvalidIntent) {
         if is_goal_intake {
-            return focus(&[],true,"原句包含建筑目标，但局部操作参数也存在格式或范围问题。请选择只分析完整目标，或先明确一个局部操作。");
+            return focus(
+                &[],
+                true,
+                "原句包含建筑目标，但局部操作参数也存在格式或范围问题。请选择只分析完整目标，或先明确一个局部操作。",
+            );
         }
         // A generic goal clarification is not more useful than the
         // actual strict local parameter error.
@@ -348,6 +368,10 @@ pub fn ask(input: &str) -> AskResponse {
     }
 
     match goal {
+        GoalPlan::ConceptDraftIntake { user_goal, .. } => response(AskOutcome::ConceptDraftIntake {
+            user_goal,
+            message: "从零建立可编辑概念草案；尺寸与材料是概念假设，不需要现有项目或公开参考资料。仍须实际原生几何与用户确认。".into(),
+        }),
         GoalPlan::Intake { goal, .. } => {
             // Raw wish (including constraints or additional aspirations)
             // is preserved in GoalRequest. No local intent/command is
@@ -369,7 +393,10 @@ pub fn ask(input: &str) -> AskResponse {
         }),
         GoalPlan::Unrecognized { .. } => {
             if faults.iter().any(|f| f.code == ErrorCode::Unsupported) {
-                refuse(ErrorCode::Unsupported,"未能确认一个完整受支持的局部操作。请一次描述一个对象操作，或明确希望分析的建筑目标；不会执行部分指令、复合编辑或猜测选择。")
+                refuse(
+                    ErrorCode::Unsupported,
+                    "未能确认一个完整受支持的局部操作。请一次描述一个对象操作，或明确希望分析的建筑目标；不会执行部分指令、复合编辑或猜测选择。",
+                )
             } else {
                 response(AskOutcome::Unrecognized {
                     message:
@@ -471,8 +498,15 @@ mod tests {
         ));
         // English 'create' is a generic goal build cue, but the whole
         // existing array grammar consumes the precise operation.
-        assert!(matches!(outcome("Create a linear array of the selected column along world +X, center spacing 8 metres, total 8 columns including original."),
-            AskOutcome::LocalProposal{intent:LocalIntent::ArrayLinear{..},..}));
+        assert!(matches!(
+            outcome(
+                "Create a linear array of the selected column along world +X, center spacing 8 metres, total 8 columns including original."
+            ),
+            AskOutcome::LocalProposal {
+                intent: LocalIntent::ArrayLinear { .. },
+                ..
+            }
+        ));
         // Array safety refuses edge/clear spacing; a broad design objective
         // retaining that metric is still a goal request, never an array.
         assert!(matches!(outcome("改善现有设计的净距，保留原方案。"),
