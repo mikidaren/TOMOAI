@@ -68,5 +68,6 @@ pub mod reference_session;
 
 pub mod reference_runner;
 
+pub mod local_facade_planes;
 pub mod reference_perception_host;
 pub mod reference_provider;

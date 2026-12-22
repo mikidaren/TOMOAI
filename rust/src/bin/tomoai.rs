@@ -94,6 +94,14 @@ fn main() {
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
         Some("review") => json_mode(run_model_review_request, bad_model_review_request),
+        Some("estimate-local-facade-planes") => raw_mode(
+            tomoai_core::local_facade_planes::MAX_LOCAL_PLANE_BYTES,
+            tomoai_core::local_facade_planes::estimate_planes,
+        ),
+        Some("review-local-reference-perception") => raw_mode(
+            tomoai_core::reference_provider::MAX_OBSERVATION_BYTES,
+            tomoai_core::reference_provider::review_local_perception,
+        ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,
             tomoai_core::reference_provider::prepare_perception,
