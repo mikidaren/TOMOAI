@@ -6,7 +6,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap as LinkMap, BTreeSet};
+#[path = "cad_wall_search.rs"]
+mod search;
+pub(crate) use search::search;
+pub use search::WallSearchReport;
 
 pub type WallFragmentKey = [usize; 2]; // [source ordinal, segment]
 type Point = [i64; 2];
@@ -81,9 +85,50 @@ fn sorted(a: i64, b: i64) -> Range {
     [a.min(b), a.max(b)]
 }
 
+type LinkIndex<'a> = LinkMap<WallFragmentKey, (&'a ReviewedSourceLink, &'a Value)>;
+fn read_cold(review: &BoundAttributedReview) -> Result<Value> {
+    crate::request::strict_json_bounded(review.checkpoint.as_bytes(), 8 * 1024 * 1024)
+        .map_err(|_| bad("reviewed cold checkpoint unavailable"))
+}
+fn index_links<'a>(review: &'a BoundAttributedReview, cold: &'a Value) -> Result<LinkIndex<'a>> {
+    let snapshots = cold["snapshots"]
+        .as_array()
+        .ok_or_else(|| bad("review has no cold snapshots"))?;
+    let mut by_entity = LinkMap::new();
+    for s in snapshots {
+        let id = s["id"]
+            .as_str()
+            .ok_or_else(|| bad("reviewed cold entity identity missing"))?;
+        if by_entity.insert(id, s).is_some() {
+            return Err(bad("duplicate cold entity identity"));
+        }
+    }
+    let mut out = LinkMap::new();
+    for link in &review.binding.admitted {
+        let snapshot = *by_entity
+            .get(link.entity_id.as_str())
+            .ok_or_else(|| bad("admitted fragment missing from cold archive"))?;
+        if out
+            .insert([link.source_record, link.segment], (link, snapshot))
+            .is_some()
+        {
+            return Err(bad("duplicate admitted wall fragment identity"));
+        }
+    }
+    Ok(out)
+}
 pub(crate) fn derive(
     review: &BoundAttributedReview,
     pick: &WallBandPick,
+) -> Result<WallBandWitness> {
+    let cold = read_cold(review)?;
+    let index = index_links(review, &cold)?;
+    derive_indexed(review, pick, &index)
+}
+fn derive_indexed(
+    review: &BoundAttributedReview,
+    pick: &WallBandPick,
+    links: &LinkIndex<'_>,
 ) -> Result<WallBandWitness> {
     let b = &review.binding;
     if pick.bundle_sha256 != b.bundle_sha256 {
@@ -97,8 +142,6 @@ pub(crate) fn derive(
             "first wall review profile requires a declared mm drawing",
         ));
     }
-    let cold = crate::request::strict_json_bounded(review.checkpoint.as_bytes(), 8 * 1024 * 1024)
-        .map_err(|_| bad("reviewed cold checkpoint unavailable"))?;
     let keys = pick
         .bands
         .into_iter()
@@ -107,23 +150,14 @@ pub(crate) fn derive(
         .chain([pick.door_arc]);
     let mut seen = BTreeSet::new();
     let mut sources = Vec::with_capacity(7);
-    let snapshots = cold["snapshots"]
-        .as_array()
-        .ok_or_else(|| bad("review has no cold snapshots"))?;
     let mut selected = Vec::with_capacity(7);
     for k in keys {
         if k[0] == 0 || !seen.insert(k) {
             return Err(bad("wall fragment selectors must be distinct and admitted"));
         }
-        let link = b
-            .admitted
-            .iter()
-            .find(|x| x.source_record == k[0] && x.segment == k[1])
+        let &(link, snapshot) = links
+            .get(&k)
             .ok_or_else(|| bad("wall fragment selector was not admitted by this review"))?;
-        let snapshot = snapshots
-            .iter()
-            .find(|s| s["id"].as_str() == Some(link.entity_id.as_str()))
-            .ok_or_else(|| bad("admitted wall fragment missing from cold archive"))?;
         sources.push(link.clone());
         selected.push(snapshot);
     }
