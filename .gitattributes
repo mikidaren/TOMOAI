@@ -7,3 +7,6 @@ benchmarks/results/marseille-osm-prism/*.step -text
 # platform checkout newline conversion from invalidating source/receipt SHA.
 benchmarks/wish/** -text
 benchmarks/results/** -text
+
+# Pinned construction knowledge fixture: retain original JSONL bytes on every checkout.
+benchmarks/construction-knowledge/*.jsonl -text

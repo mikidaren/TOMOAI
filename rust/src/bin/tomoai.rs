@@ -54,6 +54,78 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-mcp") {
+        fn run(args: &[std::ffi::OsString]) -> tomoai_core::types::Result<i32> {
+            use sha2::{Digest, Sha256};
+            use tomoai_core::{
+                construction_knowledge::{KnowledgeIndex, MAX_LIBRARY_BYTES},
+                mcp::KnowledgeReviewMcp,
+            };
+            let bad = || {
+                Fault::new(
+                    ErrorCode::InvalidIntent,
+                    "explicit pinned local JSONL required",
+                )
+            };
+            if args.len() != 5 || args[1] != "--library" || args[3] != "--library-sha256" {
+                return Err(bad());
+            }
+            let path = std::path::Path::new(&args[2]);
+            let pin = args[4].to_str().ok_or_else(bad)?;
+            if !path.is_absolute()
+                || pin.len() != 64
+                || !pin
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(bad());
+            }
+            let meta = std::fs::symlink_metadata(path).map_err(|_| bad())?;
+            if !meta.is_file() || meta.len() > MAX_LIBRARY_BYTES as u64 {
+                return Err(bad());
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| {
+                    f.take((MAX_LIBRARY_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                })
+                .map_err(|_| bad())?;
+            if bytes.len() > MAX_LIBRARY_BYTES {
+                return Err(bad());
+            }
+            let hex = |b: &[u8]| {
+                Sha256::digest(b)
+                    .iter()
+                    .map(|x| format!("{x:02x}"))
+                    .collect::<String>()
+            };
+            if hex(&bytes) != pin {
+                return Err(Fault::new(ErrorCode::Stale, "knowledge byte pin mismatch"));
+            }
+            let index = KnowledgeIndex::ingest_jsonl(&bytes)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| bad())?
+                .as_nanos();
+            let run_sha = hex(
+                format!("tomoai-local-knowledge-mcp/1:{}:{now}", std::process::id()).as_bytes(),
+            );
+            KnowledgeReviewMcp::new(&index, pin, &run_sha)?
+                .serve(io::stdin().lock(), io::stdout().lock())
+                .map_err(|_| Fault::new(ErrorCode::Unknown, "local MCP transport failed"))
+        }
+        match run(&args) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!(
+                    "Local construction knowledge MCP startup/transport refused: {}",
+                    serde_json::to_value(e.code).unwrap_or(Value::Null)
+                );
+                std::process::exit(2)
+            }
+        }
+    }
     if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review") {
         let code = if args.len() == 1 {
             raw_mode(

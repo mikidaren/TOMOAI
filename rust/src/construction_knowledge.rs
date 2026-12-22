@@ -601,6 +601,16 @@ pub struct KnowledgeSession<'a> {
     returned: BTreeMap<String, String>,
 }
 impl<'a> KnowledgeSession<'a> {
+    pub fn new_pinned(
+        index: &'a KnowledgeIndex,
+        expected_sha: &str,
+        run_sha: &str,
+    ) -> Result<Self> {
+        if !sha(expected_sha) || index.sha256 != expected_sha {
+            return Err(Fault::new(ErrorCode::Stale, "knowledge byte pin mismatch"));
+        }
+        Self::new(index, run_sha)
+    }
     pub fn new(index: &'a KnowledgeIndex, unique_host_run_sha: &str) -> Result<Self> {
         if !sha(unique_host_run_sha) {
             return Err(bad("host run correlation missing"));
