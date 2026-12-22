@@ -1,0 +1,63 @@
+{
+  "cli_sha256": "6f8d3431b7a60e986baf05c12ed23e4fb3eae99f613862b9efa2473b7f7a91d4",
+  "reader": "FreeCAD 1.0.0",
+  "scope": "conceptual source-bound local prisms, not surveyed building",
+  "results": [
+    {
+      "case": "concave",
+      "schema": "ap214",
+      "checkpoint_sha256": "59ebed75f79ae003affc1237c046f7680dc0cab5d9b9f248b88a4197307fbcad",
+      "step_sha256": "cdb96869ee689ddee4e8a3b2e9f284eb3a68d5a8f2edd495f297e9ff95faf639",
+      "area_m2": 25684.98188583371,
+      "volume_m3": 186386.3370819092,
+      "exact_analytical_volume_m3": "12215014987/65536",
+      "vertices": 70,
+      "edges": 105,
+      "faces": 37,
+      "probes": 5,
+      "cold_reexport_bytes_identical": true
+    },
+    {
+      "case": "concave",
+      "schema": "ap242",
+      "checkpoint_sha256": "59ebed75f79ae003affc1237c046f7680dc0cab5d9b9f248b88a4197307fbcad",
+      "step_sha256": "6ed8d8b403f2156a683408916b5d9ab1f4b348c443495a71d362113c0ca8c159",
+      "area_m2": 25684.98188583371,
+      "volume_m3": 186386.3370819092,
+      "exact_analytical_volume_m3": "12215014987/65536",
+      "vertices": 70,
+      "edges": 105,
+      "faces": 37,
+      "probes": 5,
+      "cold_reexport_bytes_identical": true
+    },
+    {
+      "case": "convex",
+      "schema": "ap214",
+      "checkpoint_sha256": "f5b5386d9f929e9064a2820d3daaea338d3c370bf8bcccfa386d55cd3b48ac5b",
+      "step_sha256": "d5ba7992c84f3bd56cb0573409f52fb0f557dcb486a07107e7af0142b4b1745b",
+      "area_m2": 203.81223151494822,
+      "volume_m3": 161.67535400390628,
+      "exact_analytical_volume_m3": "2648889/16384",
+      "vertices": 20,
+      "edges": 30,
+      "faces": 12,
+      "probes": 4,
+      "cold_reexport_bytes_identical": true
+    },
+    {
+      "case": "convex",
+      "schema": "ap242",
+      "checkpoint_sha256": "f5b5386d9f929e9064a2820d3daaea338d3c370bf8bcccfa386d55cd3b48ac5b",
+      "step_sha256": "32c154725b87eee0d74a055027ba64df67b64f6d98753bc69674e26f01e836f5",
+      "area_m2": 203.81223151494822,
+      "volume_m3": 161.67535400390628,
+      "exact_analytical_volume_m3": "2648889/16384",
+      "vertices": 20,
+      "edges": 30,
+      "faces": 12,
+      "probes": 4,
+      "cold_reexport_bytes_identical": true
+    }
+  ]
+}
