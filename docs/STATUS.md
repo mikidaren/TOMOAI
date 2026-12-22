@@ -423,3 +423,9 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 非马赛正控：LOC 法国国民议会阅览室实际66066B HTML，42×10×15m，138/33/49 ft 为近似换算，判明 space context 不作整楼；Barraca CC BY4.0 实际157747B面积PDF 派生文本无可支持线性整体尺寸，正确保留未知。原件公开实际 HTTP 获取由本地操作者进行，产品尚未自动联网，模型调用0。
 - `audit-reference-frame-numeric-ledger` 实际重新规划上一版1361体，FLC scope 比较揭示137000 vs135000、24375 vs24000；整体56m不可直接替代54750mm屋面板起始 Z；其余结构仍未按源语义与基准绑定。不会偷偷重设几何。下一项用可追溯的 source-selected 变体和真实公共检索宿主减少人工尺寸/布局，同时保留来源冲突与原版不动。
 - 默认 Rust 292/292、all-features 294/294（12/28 opt-in ignored），9 新实际行为测试通过，格式全绿。选 FLC 的实际 frame audit 共13项待核或不一致，未将其他来源跨版本静默绑定。
+
+### 真实公共检索宿主载体（无模型/凭据，不发送完整提示）
+- Rust `prepare-public-reference-discovery` 从已识别请求公开研究的中文/英文愿望选择唯一有限名字候选（模糊/私有项目、多个主体、本地模式/非参考任务拒收）；用户原文留本地。冻结短公开词、目标、语言、查询条数/响应/超时预算，明确 operator 审阅批准 exact manifest SHA 后才可执行。CLI `run-public-reference-discovery` 固定 Wikimedia zh/en/fr REST、可信操作者 pin curl 可执行文件 SHA，无 shell、无任意 URL、正常 TLS、无自动重定向/重试。不是自动 MCP 写权限，不读取密钥，不上传任何图片或工程。
+- 实际马赛原愿望由 TOMOAI 内部提取“马赛公寓”，真实 HTTP200、4421B response SHA58b296…，5 个待核页面，首项馬賽公寓 ID4385426；另一次开发相同检索及最终实测均成功，不计模型调用。通过 `prepare-public-source-links` + 明确选定 ID → Rust operator `run-public-source-links`，实际第二阶段 HTTP200 523B，6 HTTPS 线索、1 HTTP 排除，含法国文化部登记域名；未自动访问任意链接，不称已核实项目或尺寸。真正独立公开中文愿望朗香教堂→ HTTP200 5候选、首项廊香教堂，证明非马赛专用。三个最终真实成功调用，额外一次开发搜索，产品真实模型调用0。基准实际证据见 benchmarks/wish/public-reference-discovery。
+- 真实 app 还需由 TOMO3D host 承担选择/确认、可信来源实际下载与逐字段数值 ledger 的接线；CLI 仅可信当地 operator 模式，不能将一个 SHA 的回显等同认证用户或外部服务。百科候选不能直接晋升为建筑测量。
+- #37 exact-head Linux/Windows green，squash merge ccfdf5f463832136fc43fa1885eddcdf711435fb。新公开检索默认 Rust 296/296、all-features 298/298，12/28 opt-in ignored；4 实际本地行为测试含输出字段、近邻非执行数据、重复/错页/未批准/离线拒收。真实独立 HTTP witness 不作为 CI live 网络门禁。下一项 source-selected 隔离建筑变体：实证 native world 坐标挤出125.7m处拒绝 inexact coordinate sum，同局部挤出+原生 Move 125.7m成功且 FreeCAD1.0 49.875m³有效闭体、X bounds125.7–128.7m；采用显式新体局部构造再刚体放置，不改容差、不回退旧全量。待整楼源选参及独立门禁。
