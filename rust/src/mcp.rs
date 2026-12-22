@@ -7,6 +7,8 @@ use crate::request::{
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
+mod knowledge_review;
+pub use knowledge_review::KnowledgeReviewMcp;
 const MAX_FRAMES: usize = 256;
 const VERSION: &str = "2025-11-25";
 const TOOL: &str = "tomoai_plan";
@@ -423,8 +425,15 @@ fn write_frame(out: &mut impl Write, value: &Value) -> std::io::Result<()> {
     out.flush()
 }
 /// Run on the caller's stdio only; bound frame length before accumulation.
-pub fn serve(mut input: impl BufRead, mut out: impl Write) -> std::io::Result<i32> {
+pub fn serve(input: impl BufRead, out: impl Write) -> std::io::Result<i32> {
     let mut server = Server::default();
+    serve_frames(input, out, |v| server.dispatch(v))
+}
+fn serve_frames(
+    mut input: impl BufRead,
+    mut out: impl Write,
+    mut dispatch: impl FnMut(Value) -> Option<Value>,
+) -> std::io::Result<i32> {
     let mut frame = Vec::new();
     let mut seen = 0;
     loop {
@@ -455,7 +464,7 @@ pub fn serve(mut input: impl BufRead, mut out: impl Write) -> std::io::Result<i3
                 return Ok(2);
             }
             let response = match strict_json(&frame) {
-                Ok(v) => server.dispatch(v),
+                Ok(v) => dispatch(v),
                 Err(_) => Some(error(Value::Null, -32700, "Parse error")),
             };
             if let Some(v) = response {
