@@ -35,6 +35,17 @@ struct Evidence {
     roof_grid: Option<Value>,
     #[serde(default)]
     roof_alignment: Option<Alignment>,
+    #[serde(default)]
+    roof_visual: Option<VisualRoof>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VisualRoof {
+    image: Value,
+    depth_mm: i64,
+    setback_mm: i64,
+    side_mapping: String,
+    height_basis: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -468,7 +479,17 @@ pub fn plan_reference_session(bytes: &[u8]) -> Result<Value> {
         append(&p, k, [0; 3], &mut cmds, &mut components)?;
     }
     let mut roof_state = json!({"state":"needs_roof_evidence"});
-    if let Some(grid) = e.roof_grid {
+    if e.roof_visual.is_some() && (e.roof_grid.is_some() || e.roof_alignment.is_some()) {
+        return Err(bad(
+            "choose separate sampled or visual roof variant, no silent mixing",
+        ));
+    }
+    if let Some(visual) = e.roof_visual.as_ref() {
+        let (assembly, state) = plan_visual_roof(f, &e.facades, visual)?;
+        append(&assembly, "visual-roof", [0; 3], &mut cmds, &mut components)?;
+        roof_state = state;
+        roof_state["claim_ledger"] = assembly["claims"].clone();
+    } else if let Some(grid) = e.roof_grid {
         let rr = review_roof_grid(grid.to_string().as_bytes())?;
         roof_state = json!({"state":"separate_sampled_surface_candidate","candidate_cells":rr["candidate_cells"],"rectangle_count":rr["rectangles"],"input_sha256":rr["input_sha256"]});
         if let Some(a) = e.roof_alignment {
@@ -523,6 +544,132 @@ pub fn plan_reference_session(bytes: &[u8]) -> Result<Value> {
     )
 }
 
+fn plan_visual_roof(f: &Frame, faces: &[Value], r: &VisualRoof) -> Result<(Value, Value)> {
+    if !size(r.depth_mm)
+        || !size(r.setback_mm)
+        || r.side_mapping != "screen_left_negative_y_screen_right_positive_x"
+        || r.height_basis != "projective_facade_height_proxy_above_parapet_explicit_concept"
+    {
+        return Err(bad("visual roof depth/setback/concept mapping required"));
+    }
+    let review =
+        crate::local_roof_silhouette::review_roof_silhouette(r.image.to_string().as_bytes())?;
+    if review["state"] != "visible_reference_candidates" {
+        return Err(bad("visual roof silhouette not supported"));
+    }
+    let mut image = r.image.clone();
+    image["schema"] = json!("tomoai.local-facade-plane-image/1");
+    let planes = crate::local_facade_planes::estimate_planes(image.to_string().as_bytes())?;
+    if planes["state"] != "candidate_only" || faces.len() != 2 {
+        return Err(bad("visual roof requires both locally observed facades"));
+    }
+    let oriented = ["negative_y", "positive_x"];
+    for (i, o) in oriented.iter().enumerate() {
+        let face = faces
+            .iter()
+            .find(|v| v["facade"]["orientation"] == *o)
+            .ok_or_else(|| bad("visual roof facade mapping absent"))?;
+        if face["rgb_sha256"] != r.image["rgb_sha256"]
+            || face["calibration"]["basis"] != "local_image_plane_estimate"
+            || face["calibration"]["corners_px"] != planes["planes"][i]["corners_px"]
+        {
+            return Err(bad(
+                "visual roof must use identical locally estimated facade chart",
+            ));
+        }
+    }
+    let claims = json!([
+    {"id":"roof-image-outline","basis":"reference_image_estimate","reference":format!("Local RGB SHA {}",review["rgb_sha256"].as_str().unwrap()),"statement":"Visible above-ridge silhouette supports only a projected interval; no roof object or hidden area identified."},
+    {"id":"roof-visual-concept","basis":"explicit_concept_assumption","reference":"Explicit depth/setback; facade plane height proxy above parapet","statement":"Rectangular protrusions based on projected facade chart, conditional depth/setback and height proxy; no surveyed physical heights, identity, material, date or hidden roof."}
+    ]);
+    let [x, y, _] = f.origin_mm;
+    let t = f.parapet_thickness_mm;
+    let z = f.roof_z_mm + f.roof_thickness_mm;
+    let mut families = Vec::new();
+    let mut footprints: Vec<([i64; 2], [i64; 2])> = Vec::new();
+    for o in review["observations"]
+        .as_array()
+        .ok_or_else(|| bad("visual roof observations"))?
+    {
+        let side_match = o["side"].as_str().ok_or_else(|| bad("visual roof side"))?;
+        let i = match side_match {
+            "screen_left" => 0,
+            "screen_right" => 1,
+            _ => return Err(bad("visual roof side")),
+        };
+        let face = faces
+            .iter()
+            .find(|v| v["facade"]["orientation"] == oriented[i])
+            .unwrap();
+        let fc = &face["facade"];
+        let w = fc["width_mm"]
+            .as_i64()
+            .filter(|&x| size(x))
+            .ok_or_else(|| bad("visual facade width"))?;
+        let h = fc["height_mm"]
+            .as_i64()
+            .filter(|&x| size(x))
+            .ok_or_else(|| bad("visual facade height"))?;
+        let start = o["projected_facade_u_interval"][0]
+            .as_f64()
+            .filter(|u| (0.0..=1.0).contains(u))
+            .ok_or_else(|| bad("visual chart outside facade"))?;
+        let end = o["projected_facade_u_interval"][1]
+            .as_f64()
+            .filter(|u| (0.0..=1.0).contains(u))
+            .ok_or_else(|| bad("visual chart outside facade"))?;
+        let proxy = o["facade_plane_normalized_height_proxy"]
+            .as_f64()
+            .filter(|v| *v > 0. && *v <= 0.5)
+            .ok_or_else(|| bad("visual height proxy"))?;
+        let a = (start * w as f64).round() as i64;
+        let b = (end * w as f64).round() as i64;
+        let height = (h as f64 * proxy).round() as i64 + f.parapet_height_mm;
+        if b <= a || !size(height) {
+            return Err(bad("collapsed visual roof concept"));
+        }
+        let ox = fc["origin_mm"][0]
+            .as_i64()
+            .ok_or_else(|| bad("visual facade origin"))?;
+        let oy = fc["origin_mm"][1]
+            .as_i64()
+            .ok_or_else(|| bad("visual facade origin"))?;
+        let (origin, dims) = if i == 0 {
+            (
+                [ox + a, y + t + r.setback_mm, z],
+                [b - a, r.depth_mm, height],
+            )
+        } else {
+            (
+                [x + f.length_mm - t - r.setback_mm - r.depth_mm, oy + a, z],
+                [r.depth_mm, b - a, height],
+            )
+        };
+        let lo = [origin[0], origin[1]];
+        let hi = [lo[0] + dims[0], lo[1] + dims[1]];
+        if lo[0] < x + t
+            || lo[1] < y + t
+            || hi[0] > x + f.length_mm - t
+            || hi[1] > y + f.depth_mm - t
+        {
+            return Err(bad("visual roof concept outside deck interior"));
+        }
+        if footprints
+            .iter()
+            .any(|(a, b)| (0..2).all(|i| hi[i].min(b[i]) > lo[i].max(a[i])))
+        {
+            return Err(bad("visual roof candidates overlap"));
+        }
+        footprints.push((lo, hi));
+        families.push(json!({"key":o["id"],"role":"roof","origin_mm":origin,"shape":{"kind":"box","size_mm":dims},"repeats":[],"claims":["roof-image-outline","roof-visual-concept"],"appearance_hint":"neutral"}));
+    }
+    let a=prepare_assembly(json!({"schema":"tomoai.arch-assembly/2","coordinate_policy":"integer_mm_to_binary64_m","destination":"new_isolated_checkpoint","claims":claims,"families":families}).to_string().as_bytes())?;
+    Ok((
+        a,
+        json!({"state":"visual_reference_only_concept_candidates","silhouette_review":review,"assumed_depth_mm":r.depth_mm,"assumed_setback_mm":r.setback_mm,"height_basis":r.height_basis,"hidden_roof_complete":false}),
+    ))
+}
+
 pub fn reference_session_schema() -> Value {
     fn closed(p: Value, optional: &[&str]) -> Value {
         let required = p
@@ -553,8 +700,8 @@ pub fn reference_session_schema() -> Value {
     );
     let evidence = closed(
         json!({"subject":{"type":"string"},"frame":frame,"facades":{"type":"array","maxItems":2,"items":crate::facade_observation::facade_schema()},
-       "roof_grid":crate::roof_evidence::roof_grid_schema(),"roof_alignment":closed(json!({"translation_mm":xyz,"basis":{"const":"explicit_conceptual_translation"}}),&[])}),
-        &["roof_grid", "roof_alignment"],
+       "roof_grid":crate::roof_evidence::roof_grid_schema(),"roof_visual":closed(json!({"image":closed(json!({"schema":{"const":"tomoai.local-roof-silhouette-image/1"},"width":{"type":"integer","minimum":80,"maximum":1024},"height":{"type":"integer","minimum":80,"maximum":1024},"rgb_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"}}),&[]),"depth_mm":positive,"setback_mm":positive,"side_mapping":{"const":"screen_left_negative_y_screen_right_positive_x"},"height_basis":{"const":"projective_facade_height_proxy_above_parapet_explicit_concept"}}),&[]),"roof_alignment":closed(json!({"translation_mm":xyz,"basis":{"const":"explicit_conceptual_translation"}}),&[])}),
+        &["roof_grid", "roof_alignment", "roof_visual"],
     );
     closed(
         json!({"schema":{"const":"tomoai.reference-session/1"},"prompt":{"type":"string"},"evidence":evidence}),
