@@ -573,3 +573,13 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 实际移植 `provider_usage.rs`（OpenAI-compatible/Gemini/Anthropic各原始计数规则，缓存计数/安全整型/缺失null），CLI/MCP `review-provider-usage` / `tomoai_review_provider_usage`；只收白名单计数，不收原始响应、密钥或项目。真正的CLI/MCP行为等价、伪造/重复/越权拒收均测。
 - 实际移植整句双语单Box语义 `simple_box_intent.rs`，接入 `ask`：仅明确单位三联/标注宽深高，缺量纲澄清，否定/复合拒绝局部执行；不迁 raw commands/default box fallback。新增 `desktop-plan` / `tomoai_desktop_plan` 版本化只读合同，request_id相关性不是确认/权限，严格只接受 input 和ID。真桌面绑定、工作平面、原生预览画出后确认、一次性提交、冷重开仍由宿主独立保证，状态明确未接通。
 - 本地首次新增 MCP 工具后旧固定工具顺序断言失败：核对实际顺序后更新对照，未删除验收。最终重跑 Rust 默认356/356，all-features358/358（12/28 ignored），fmt通过。模型调用0、网络0、真实桌面0；前述只是AI端合同可用，不冒称实际UI已完成迁移。
+
+
+## 23:54 断线恢复与身份修正（2026-12-22 UTC+08）
+
+- 可核实远端主线：#53–56 已全部 exact-head Linux/Windows 全绿合入；#56 main f36059ff113167ebebbf33bb7d28e59c8b541d89，356/358本地测试。#55局部条带改善但全局视觉硬门拒，保留#54基线。
+- 用户明确：正确的马赛建筑实际照片优先；柏林误图彻底排除。独立找到了摄影师柏林原图及柏林官方建筑匹配，绝不将柏林尺寸与马赛拼接。真实 Marseille 官方照片、平面、立面剖面、细部和文字尺寸按分类索引于 [工作资料索引](research/working-reference-packs/marseille/README.md)。用户要求 example 最终收录须另行点头；当前不属正式案例。
+- 23:47 已审阅4个公开照片建模skill及SketchUp/fSpy；新独立许愿式名作还原包置于 `skills/wishful-masterwork-reconstruction/`，并将核心身份/资料规则写进已有自动加载 reference-architecture skill。第三方脚本没有执行，未宣称竞品实跑排名。该包独立自动选择接线仍待复验。
+- 断线前实际在隔离本地完成新物理照片输入/分区门、三个通用原型（高凹格、叠低槽、浅色细鳍），纠正先前栏杆24对相交后80原生闭体，3160对零正体积交叠，160/160 FreeCAD AP214/AP242；80原体持久5 Block定义、6实例、1 Group、7材质，SHA 5b62473e339ad82c36236f466ccba4d307c91a245e6e40b751ef627936c9eb9e，359/361本地测试。**工作机重连后还原为旧快照，未推的本地树/文件暂不可见**，不把上述试验冒称当前仓库已交付；重做源码需重新实跑精确门禁。照片原型本身非完整马赛（以错图通用验证），不会收录正式案例。
+- 通用CAD侧（非AI）同样有待恢复的本地工作：OpenRhino-RS e76cf7a 基线新增局部矩形墙两认证支持面同步改厚（受限无洞/偶数mm）、1..64 distinct bodies同一history、preview+revision/lock、cold check及CLI kernel wall-thickness，计划DTO含 body/axis/negative_face/positive_face/center_local_mm/from_mm/to_mm；实际同一四墙 checkpoint 两北墙240→200、rev1→2，undo→3 redo→4，拓扑ID/placement/另2墙原始档不变，pure Rust workspace exclude desktop 3365/3365绿（desktop glib缺失；CLI负控修正本体面ID相同的错误构造后绿）。最新 main c20c4ad 的变更在desktop/WASM，无本补丁文件冲突，本地成功rebase；之后执行器断开，还未推任何TOMO3D PR、未验最新全量/Windows CI或WASM接线。下轮从最近实际主线重做通用原子编辑而不是往TOMO3D塞AI逻辑。
+- 旧桌面AI可安全移除入口，用户明确授权；先核与其他DOT的UI所有权和正常CAD行为，保留通用preview/commit/session/Blueprint。未在本轮修改desktop或WASM。下一轮优先恢复上述通用内核和物理照片输入/prototype，正确马赛数据物化及主照片模型；不要把示意全楼、色块或STEP成功当最终相似。来源图权利未明不公开原始字节；外部模型0；案例库等用户确认。
