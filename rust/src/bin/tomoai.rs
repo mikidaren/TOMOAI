@@ -54,6 +54,22 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("compare-reference-views") {
+        let c = if args.len() == 3 && args[1] == "--root" {
+            raw_mode(tomoai_core::reference_visual_qa::MAX_INPUT, |b| {
+                tomoai_core::reference_visual_qa::compare_reference_views(
+                    b,
+                    std::path::Path::new(&args[2]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"compare-reference-views --root ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("prepare-reference-depth-concept") {
         let c = if args.len() == 7
             && args[1] == "--source-root"
