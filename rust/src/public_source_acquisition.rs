@@ -23,6 +23,7 @@ use std::{
 pub const MAX_ACQUISITION_INPUT: usize = 32 * 1024;
 const MAX_HTML: usize = 2 * 1024 * 1024;
 const MAX_PDF: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_JPEG: usize = 4 * 1024 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -42,6 +43,7 @@ enum Origin {
     LibraryOfCongress,
     UpvRepository,
     FrenchCultureRegistry,
+    WorldHeritageLeCorbusier,
 }
 impl Origin {
     fn host(self) -> &'static str {
@@ -53,6 +55,7 @@ impl Origin {
             Self::LibraryOfCongress => "blogs.loc.gov",
             Self::UpvRepository => "riunet.upv.es",
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
+            Self::WorldHeritageLeCorbusier => "lecorbusier-worldheritage.org",
         }
     }
 }
@@ -61,6 +64,7 @@ impl Origin {
 enum Media {
     Html,
     Pdf,
+    Jpeg,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -155,7 +159,7 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
     if r.schema != "tomoai.public-source-acquisition/1"
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
-        || r.media == Media::Pdf && r.extraction != Extract::None
+        || r.media != Media::Html && r.extraction != Extract::None
     {
         return Err(bad(
             "URL not in approved public source origin or unsupported extraction",
@@ -184,10 +188,10 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
         origin: r.origin,
         url: r.url.clone(),
         media: r.media,
-        max_bytes: if r.media == Media::Html {
-            MAX_HTML
-        } else {
-            MAX_PDF
+        max_bytes: match r.media {
+            Media::Html => MAX_HTML,
+            Media::Pdf => MAX_PDF,
+            Media::Jpeg => MAX_JPEG,
         },
         timeout_seconds: 60,
         extraction: r.extraction,
@@ -219,7 +223,7 @@ fn save(p: &Path, v: &impl Serialize) -> Result<()> {
         &serde_json::to_vec(v).map_err(|_| bad("source receipt encoding"))?,
     )
 }
-fn utc_date(now: SystemTime) -> Result<String> {
+pub(crate) fn utc_date(now: SystemTime) -> Result<String> {
     let mut days = now
         .duration_since(UNIX_EPOCH)
         .map_err(|_| bad("host clock before epoch"))?
@@ -505,6 +509,11 @@ pub fn run_source_acquisition(
         || match r.media {
             Media::Html => media != "text/html",
             Media::Pdf => media != "application/pdf" || !body.starts_with(b"%PDF-"),
+            Media::Jpeg => {
+                media != "image/jpeg"
+                    || !body.starts_with(&[0xff, 0xd8])
+                    || !body.ends_with(&[0xff, 0xd9])
+            }
         }
     {
         let report = json!({"state":"source_media_or_size_refused","transport_attempts":1,"verified_http_successes":1,"response_sha256":sha(body),"response_bytes":body.len(),"retry_allowed":false});
@@ -583,6 +592,8 @@ pub fn run_source_acquisition(
         }
     } else if r.media == Media::Pdf {
         extraction_state = "needs_approved_local_pdf_extraction"
+    } else if r.media == Media::Jpeg {
+        extraction_state = "needs_bounded_local_image_decode"
     }
     let report = json!({"schema":"tomoai.public-source-acquisition-report/1","state":"source_bytes_acquired","disclosure_sha256":d,"source_receipt":receipt,"raw_file":"source.bin","derived":derived,"extraction_state":extraction_state,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"elapsed_ms":t.elapsed().as_millis(),"source_authority_and_rights_not_verified":true,"no_recursive_fetch":true,"actual_model_calls":0,"execution_authorized":false,"retry_allowed":false});
     save(&dir.join("receipt.json"), &report)?;
@@ -1037,12 +1048,18 @@ pub fn admit_local_source(receipt_json: &[u8], file: &Path, output: &Path) -> Re
     let cap = match media {
         "application/pdf" => MAX_PDF,
         "text/html" => MAX_HTML,
+        "image/jpeg" => MAX_JPEG,
         _ => return Err(bad("local evidence media unsupported")),
     };
     let bytes = bounded_file(file, cap)?;
     verify_supplied_bytes(&receipt, Some(&bytes))?;
     if media == "application/pdf" && !bytes.starts_with(b"%PDF-") {
         return Err(bad("local PDF signature mismatch"));
+    }
+    if media == "image/jpeg"
+        && (!bytes.starts_with(&[0xff, 0xd8]) || !bytes.ends_with(&[0xff, 0xd9]))
+    {
+        return Err(bad("local JPEG signature mismatch"));
     }
     fs::create_dir(output).map_err(|_| bad("fresh source directory required"))?;
     write(&output.join("source.bin"), &bytes)?;

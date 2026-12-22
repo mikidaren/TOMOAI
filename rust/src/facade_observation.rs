@@ -24,7 +24,7 @@ struct Request {
     height: usize,
     rgb_hex: String,
     calibration: Calibration,
-    facade: Facade,
+    facade: Option<Facade>,
     dark_luma_max: u8,
     #[serde(default)]
     local_contrast_min: Option<u8>,
@@ -374,15 +374,22 @@ fn proposal_box(
     )
 }
 pub fn review_facade(bytes: &[u8]) -> Result<Value> {
-    review_facade_impl(bytes, false)
+    review_facade_impl(bytes, false, false)
 }
 pub fn review_facade_with_detail(bytes: &[u8]) -> Result<Value> {
-    review_facade_impl(bytes, true)
+    review_facade_impl(bytes, true, false)
 }
-fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
+pub(crate) fn review_facade_pixels(bytes: &[u8]) -> Result<Value> {
+    review_facade_impl(bytes, true, true)
+}
+fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_FACADE_BYTES)
         .map_err(|_| bad("strict facade request required"))?;
-    if !v.is_object() || !v["facade"].is_object() || !v["calibration"].is_object() {
+    if !v.is_object()
+        || !v["calibration"].is_object()
+        || (pixel_only && v.get("facade").is_some())
+        || (!pixel_only && !v["facade"].is_object())
+    {
         return Err(bad("named facade request required"));
     }
     let r: Request = serde_json::from_value(v).map_err(|_| bad("invalid facade request"))?;
@@ -394,8 +401,13 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
     let w = c.rectified_width;
     let h = c.rectified_height;
     let pixels = w.checked_mul(h).ok_or_else(|| bad("rectified overflow"))?;
-    let f = &r.facade;
-    if r.schema != "tomoai.facade-observation/1"
+    let f = r.facade.as_ref();
+    if r.schema
+        != if pixel_only {
+            "tomoai.facade-pixel-observation/1"
+        } else {
+            "tomoai.facade-observation/1"
+        }
         || !valid_hash(&r.source_image_sha256)
         || !valid_hash(&r.rgb_sha256)
         || !(2..=1024).contains(&r.width)
@@ -416,17 +428,19 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
         || (r.periodic_grid && r.local_contrast_min.is_some())
         || (r.include_repeated_hypotheses && !r.periodic_grid)
         || !(4..=1000).contains(&r.min_region_pixels)
-        || [
-            f.width_mm,
-            f.height_mm,
-            f.wall_depth_mm,
-            f.glass_inset_mm,
-            f.glass_thickness_mm,
-        ]
-        .iter()
-        .any(|&n| !(1..=1_000_000).contains(&n))
-        || f.glass_inset_mm < f.wall_depth_mm
-        || f.origin_mm.iter().any(|n| n.unsigned_abs() > 100_000_000)
+        || f.is_some_and(|f| {
+            [
+                f.width_mm,
+                f.height_mm,
+                f.wall_depth_mm,
+                f.glass_inset_mm,
+                f.glass_thickness_mm,
+            ]
+            .iter()
+            .any(|&n| !(1..=1_000_000).contains(&n))
+                || f.glass_inset_mm < f.wall_depth_mm
+                || f.origin_mm.iter().any(|n| n.unsigned_abs() > 100_000_000)
+        })
     {
         return Err(bad("facade bounds, calibration or source policy invalid"));
     }
@@ -568,7 +582,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
     // pasted over opaque surfaces.
     let mut color_regions = Vec::new();
     let mut color_covered = vec![false; pixels];
-    if f.glass_inset_mm > f.wall_depth_mm {
+    if pixel_only || f.is_some_and(|f| f.glass_inset_mm > f.wall_depth_mm) {
         for hue in ["red", "yellow", "blue", "green"] {
             let color_mask = colors
                 .iter()
@@ -603,7 +617,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
     }
     let count = rect.len() + regions.len() + color_regions.len();
     let mut assembly = None;
-    if !regions.is_empty() && count <= 1024 {
+    if let Some(f) = f.filter(|_| !regions.is_empty() && count <= 1024) {
         let mut families = Vec::new();
         for (i, &b) in rect.iter().enumerate() {
             families.push(proposal_box(
@@ -660,8 +674,11 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool) -> Result<Value> {
     }
     let mut report = json!({"schema":"tomoai.facade-observation-review/1","source_image_sha256":r.source_image_sha256,"rgb_sha256":r.rgb_sha256,"source_png_bytes_verified":false,"decoded_rgb_bytes_verified":true,
  "calibration":r.calibration,"dark_luma_max":r.dark_luma_max,"local_contrast_min":r.local_contrast_min,"periodic_grid_summary":grid_summary,"include_repeated_hypotheses":r.include_repeated_hypotheses,"omitted_repeated_regions":omitted_repeated_regions,"candidate_region_count":regions.len(),"observed_region_count":regions.iter().filter(|x|!x.repeated_inferred).count(),"rejected_region_count":refused,"candidate_opening_pixels":holes,"opaque_rectangles":rect.len(),"opaque_pixels":opaque.len(),"regions":regions,"color_regions":color_regions,
- "assembly":assembly,"assembly_state":if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
+ "assembly":assembly,"assembly_state":if pixel_only{"evidence_only_pixel_scope"}else if count>1024{"evidence_only_component_cap"}else if count==rect.len(){"no_opening_candidate"}else{"candidate_only"},
  "execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"image_regions_not_verified_windows":true});
+    if pixel_only {
+        report["plane_edge_evidence"] = detail::plane_edges(&rgb, [r.width, r.height], &m);
+    }
     if include_detail {
         if regions.len() > 1024 {
             return Err(bad("detail region budget"));
