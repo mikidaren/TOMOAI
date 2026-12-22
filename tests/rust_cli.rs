@@ -1243,3 +1243,34 @@ fn real_parametric_wall_cli_and_mcp_share_editable_graph_and_strict_override() {
     assert_eq!(graph, out[0]);
     assert!(mcp[2]["result"]["isError"] == true || mcp[2]["error"].is_object());
 }
+
+#[test]
+fn weak_chroma_growth_does_not_change_openings_or_remove_existing_strict_region() {
+    let mut p = synthetic_facade();
+    let (code, a) = invoke("review-facade", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    p["expand_supported_color"] = json!(true);
+    let (code, b) = invoke("review-facade", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(a[0]["regions"], b[0]["regions"]);
+    assert_eq!(
+        a[0]["candidate_opening_pixels"],
+        b[0]["candidate_opening_pixels"]
+    );
+    assert_eq!(a[0]["opaque_rectangles"], b[0]["opaque_rectangles"]);
+    assert_eq!(
+        b[0]["expanded_color_evidence"]["opening_mask_unchanged_by_weak_chroma"],
+        true
+    );
+    for a in a[0]["color_regions"].as_array().unwrap() {
+        let x = a["rect"].as_array().unwrap();
+        assert!(b[0]["color_regions"].as_array().unwrap().iter().any(|o| {
+            let y = o["rect"].as_array().unwrap();
+            o["color"] == a["color"]
+                && y[0].as_u64() <= x[0].as_u64()
+                && y[1].as_u64() <= x[1].as_u64()
+                && y[2].as_u64() >= x[2].as_u64()
+                && y[3].as_u64() >= x[3].as_u64()
+        }));
+    }
+}
