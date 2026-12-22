@@ -103,3 +103,5 @@ pub mod reference_grid_concept_repair;
 pub mod reference_depth_concept;
 
 pub mod reference_visual_qa;
+
+pub mod reference_typical_section;

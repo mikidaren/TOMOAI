@@ -54,6 +54,49 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-typical-section-concept") {
+        let c = if args.len() == 5 && args[1] == "--source-root" && args[3] == "--diagram-dir" {
+            raw_mode(tomoai_core::reference_typical_section::MAX_INPUT, |b| {
+                tomoai_core::reference_typical_section::prepare_typical_section(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-typical-section-concept --source-root ABS --diagram-dir ABS"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-typical-section-concept") {
+        let c = if args.len() == 11
+            && args[1] == "--source-root"
+            && args[3] == "--diagram-dir"
+            && args[5] == "--native-cli"
+            && args[7] == "--native-sha256"
+            && args[9] == "--out"
+        {
+            raw_mode(tomoai_core::reference_typical_section::MAX_INPUT, |b| {
+                tomoai_core::reference_runner::run_typical_section(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[10]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-typical-section-concept --source-root ABS --diagram-dir ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("compare-reference-views") {
         let c = if args.len() == 3 && args[1] == "--root" {
             raw_mode(tomoai_core::reference_visual_qa::MAX_INPUT, |b| {
