@@ -16,6 +16,8 @@ const BATCH_CAP: usize = 128;
 struct Request {
     schema: String,
     destination: String,
+    #[serde(default)]
+    coordinate_policy: Option<String>,
     claims: Vec<Claim>,
     families: Vec<Family>,
 }
@@ -102,14 +104,17 @@ struct Occurrence {
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
-fn grid(v: i64) -> bool {
-    v.unsigned_abs() <= 1_000_000_000 && v % 125 == 0
+fn grid(v: i64, quantum: i64) -> bool {
+    v.unsigned_abs() <= 1_000_000_000 && v % quantum == 0
 }
-fn positive(v: i64) -> bool {
-    v > 0 && grid(v)
+fn positive(v: i64, quantum: i64) -> bool {
+    v > 0 && grid(v, quantum)
 }
 fn m(v: i64) -> f64 {
-    (v / 125) as f64 / 8.
+    // v is an admitted integer in [-1e9,1e9], exactly representable as f64.
+    // A single rounded division yields binary64 metres with ≤ 1e-10 m
+    // absolute representation error (max |v|/1000 = 1e6 m).
+    v as f64 / 1000.
 }
 fn pt(v: [i64; 3]) -> Value {
     json!({"x":m(v[0]),"y":m(v[1]),"z":m(v[2])})
@@ -123,7 +128,7 @@ fn key(s: &str) -> bool {
 fn bounded_text(s: &str, n: usize) -> bool {
     !s.trim().is_empty() && s.len() <= n && !s.chars().any(char::is_control)
 }
-fn shape_extent(s: &Shape) -> Result<[i64; 3]> {
+fn shape_extent(s: &Shape, quantum: i64) -> Result<[i64; 3]> {
     let ext = match s {
         Shape::Box { size_mm } => *size_mm,
         Shape::TrapezoidPrism {
@@ -132,9 +137,9 @@ fn shape_extent(s: &Shape) -> Result<[i64; 3]> {
             depth_mm,
             height_mm,
         } => {
-            if !positive(*bottom_width_mm)
+            if !positive(*bottom_width_mm, quantum)
                 || bottom_width_mm >= top_width_mm
-                || (top_width_mm - bottom_width_mm) % 250 != 0
+                || (top_width_mm - bottom_width_mm) % (2 * quantum) != 0
             {
                 return Err(bad(
                     "trapezoid widths must be positive with centered exact-grid inset",
@@ -143,8 +148,8 @@ fn shape_extent(s: &Shape) -> Result<[i64; 3]> {
             [*top_width_mm, *depth_mm, *height_mm]
         }
     };
-    if ext.iter().any(|&x| !positive(x)) {
-        return Err(bad("positive exact 125 mm grid dimensions required"));
+    if ext.iter().any(|&x| !positive(x, quantum)) {
+        return Err(bad("positive declared-grid dimensions required"));
     }
     Ok(ext)
 }
@@ -198,9 +203,16 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
     if !named_claims || !named_families {
         return Err(bad("named claims, shapes, families and repeats required"));
     }
+    if v.get("coordinate_policy").is_some_and(Value::is_null) {
+        return Err(bad("null coordinate policy"));
+    }
     let r: Request = serde_json::from_value(v).map_err(|_| bad("invalid assembly fields"))?;
-    if r.schema != "tomoai.arch-assembly/1"
-        || r.destination != "new_isolated_checkpoint"
+    let quantum = match (r.schema.as_str(), r.coordinate_policy.as_deref()) {
+        ("tomoai.arch-assembly/1", None) => 125,
+        ("tomoai.arch-assembly/2", Some("integer_mm_to_binary64_m")) => 1,
+        _ => return Err(bad("unsupported schema or coordinate policy")),
+    };
+    if r.destination != "new_isolated_checkpoint"
         || r.claims.is_empty()
         || r.claims.len() > 256
         || r.families.is_empty()
@@ -227,7 +239,7 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
     for f in rows {
         if !key(&f.key)
             || !families.insert(f.key.as_str())
-            || f.origin_mm.iter().any(|&i| !grid(i))
+            || f.origin_mm.iter().any(|&i| !grid(i, quantum))
             || f.claims.is_empty()
             || f.claims.len() > 16
             || f.repeats.len() > 2
@@ -251,11 +263,15 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
                 "conceptual component requires explicit inference or assumption",
             ));
         }
-        let ext = shape_extent(&f.shape)?;
+        let ext = shape_extent(&f.shape, quantum)?;
         let mut repeats = f.repeats.iter().collect::<Vec<_>>();
         repeats.sort_by_key(|x| x.axis);
         if repeats.iter().any(|x| {
-            x.axis >= 3 || x.count < 2 || x.count > 128 || x.pitch_mm == 0 || !grid(x.pitch_mm)
+            x.axis >= 3
+                || x.count < 2
+                || x.count > 128
+                || x.pitch_mm == 0
+                || !grid(x.pitch_mm, quantum)
         }) || repeats.windows(2).any(|x| x[0].axis == x[1].axis)
         {
             return Err(bad("invalid orthogonal repeat"));
@@ -283,7 +299,10 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
                         )
                         .ok_or_else(|| bad("repeat overflow"))?;
                 }
-                if (0..3).any(|k| !grid(o[k]) || !o[k].checked_add(ext[k]).is_some_and(grid)) {
+                if (0..3).any(|k| {
+                    !grid(o[k], quantum)
+                        || !o[k].checked_add(ext[k]).is_some_and(|v| grid(v, quantum))
+                }) {
                     return Err(bad("component extent out of range"));
                 }
                 let id = format!("{}-{i:03}-{j:03}", f.key);
@@ -300,12 +319,20 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
         }
     }
     let batches=commands.chunks(BATCH_CAP).enumerate().map(|(i,c)|json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":i*BATCH_CAP,"commands":c})).collect::<Vec<_>>();
-    Ok(
-        json!({"schema":"tomoai.arch-assembly-plan/1","scope":"conceptual_component_composition_not_survey","component_count":components.len(),"claims":r.claims,"components":components,"batches":batches,"execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"multi_batch_atomic":false,"appearance_is_hint_only":true}),
-    )
+    let mut out = json!({"schema":"tomoai.arch-assembly-plan/1","scope":"conceptual_component_composition_not_survey","component_count":components.len(),"claims":r.claims,"components":components,"batches":batches,"execution_authorized":false,"actual_geometry_generated":false,"requires_user_confirmation":true,"multi_batch_atomic":false,"appearance_is_hint_only":true});
+    if quantum == 1 {
+        out["schema"] = json!("tomoai.arch-assembly-plan/2");
+        out["coordinate_policy"] = json!("integer_mm_to_binary64_m");
+        out["conversion_absolute_error_bound_m"] = json!(1e-10);
+        out["source_measurement_accuracy_verified"] = json!(false);
+    }
+    Ok(out)
 }
 
 pub fn assembly_schema() -> Value {
+    json!({"oneOf":[schema_for(125),schema_for(1)]})
+}
+fn schema_for(quantum: i64) -> Value {
     fn closed(p: Value) -> Value {
         let required = p.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         json!({"type":"object","properties":p,"required":required,"additionalProperties":false})
@@ -313,8 +340,9 @@ pub fn assembly_schema() -> Value {
     let id = json!({"type":"string","pattern":"^[a-z0-9-]{1,48}$"});
     let s = json!({"type":"string","minLength":1});
     let grid =
-        json!({"type":"integer","minimum":-1000000000,"maximum":1000000000,"multipleOf":125});
-    let positive = json!({"type":"integer","minimum":125,"maximum":1000000000,"multipleOf":125});
+        json!({"type":"integer","minimum":-1000000000,"maximum":1000000000,"multipleOf":quantum});
+    let positive =
+        json!({"type":"integer","minimum":quantum,"maximum":1000000000,"multipleOf":quantum});
     let vec3 = |item: Value| json!({"type":"array","minItems":3,"maxItems":3,"items":item});
     let shape = json!({"oneOf":[
        closed(json!({"kind":{"const":"box"},"size_mm":vec3(positive.clone())})),
@@ -330,8 +358,10 @@ pub fn assembly_schema() -> Value {
        "claims":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":true,"items":id},
        "appearance_hint":{"enum":["concrete","recessed_glazing","red","blue","yellow","green","neutral"]}}),
     );
-    closed(
-        json!({"schema":{"const":"tomoai.arch-assembly/1"},"destination":{"const":"new_isolated_checkpoint"},
-       "claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"families":{"type":"array","minItems":1,"maxItems":256,"items":family}}),
-    )
+    let mut props = json!({"schema":{"const":if quantum==125 {"tomoai.arch-assembly/1"} else {"tomoai.arch-assembly/2"}},"destination":{"const":"new_isolated_checkpoint"},
+       "claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"families":{"type":"array","minItems":1,"maxItems":256,"items":family}});
+    if quantum == 1 {
+        props["coordinate_policy"] = json!({"const":"integer_mm_to_binary64_m"});
+    }
+    closed(props)
 }

@@ -641,3 +641,47 @@ fn assembly_fail_closed_on_unknown_evidence_shape_extent_and_authority() {
         .replacen('{', "{\"schema\":\"tomoai.arch-assembly/1\",", 1);
     assert_eq!(invoke("prepare-assembly", wire.as_bytes()).0, 2);
 }
+
+#[test]
+fn decimal_mm_policy_is_explicit_and_does_not_round_source_to_coarse_grid() {
+    let mut p = assembly_request();
+    p["families"][0]["shape"]["size_mm"] = json!([3660, 20950, 140]);
+    p["families"][0]["origin_mm"] = json!([0, 0, 2680]);
+    assert_eq!(invoke("prepare-assembly", p.to_string().as_bytes()).0, 2);
+    p["schema"] = json!("tomoai.arch-assembly/2");
+    assert_eq!(invoke("prepare-assembly", p.to_string().as_bytes()).0, 2);
+    p["coordinate_policy"] = json!("integer_mm_to_binary64_m");
+    let (code, out) = invoke("prepare-assembly", p.to_string().as_bytes());
+    assert_eq!(code, 0, "{out:?}");
+    let v = &out[0];
+    assert_eq!(v["schema"], "tomoai.arch-assembly-plan/2");
+    assert_eq!(v["source_measurement_accuracy_verified"], false);
+    let c = &v["batches"][0]["commands"][0];
+    assert_eq!(
+        [
+            c["width"].as_f64(),
+            c["depth"].as_f64(),
+            c["height"].as_f64()
+        ],
+        [Some(3.66), Some(20.95), Some(0.14)]
+    );
+    assert_eq!(c["placement"]["origin"]["z"], 2.68);
+    assert_eq!(v["execution_authorized"], false);
+    assert!(v["conversion_absolute_error_bound_m"].as_f64().unwrap() <= 1e-10);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_architectural_assembly","arguments":p}}),
+    ];
+    let wire = frames.iter().map(|x| format!("{x}\n")).collect::<String>();
+    let (code, m) = invoke("mcp", wire.as_bytes());
+    assert_eq!(code, 0);
+    let value: Value =
+        serde_json::from_str(m[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(value, *v);
+    p["schema"] = json!("tomoai.arch-assembly/1");
+    assert_eq!(invoke("prepare-assembly", p.to_string().as_bytes()).0, 2);
+    p["schema"] = json!("tomoai.arch-assembly/2");
+    p["coordinate_policy"] = Value::Null;
+    assert_eq!(invoke("prepare-assembly", p.to_string().as_bytes()).0, 2);
+}
