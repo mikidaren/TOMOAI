@@ -211,6 +211,7 @@ pub(crate) struct BoundAttributedReview {
     pub(crate) source_insunits: Option<i64>,
     pub(crate) metres_per_source_unit: f64,
     pub(crate) arc_count: usize,
+    pub(crate) incomplete_occurrences: BTreeSet<Vec<usize>>,
 }
 
 /// Check the independently emitted native report against its same-source
@@ -268,6 +269,28 @@ pub(crate) fn bind_attributed_review(
         .iter()
         .filter(|c| c["curve"]["kind"] == "arc")
         .count();
+    // Certified diagnostic and native-session omissions are independently
+    // reconciled above. Keep physical occurrence exclusions for strict shape readers.
+    let source_rows = arr(&report["source_records"])?;
+    let mut incomplete_occurrences = BTreeSet::new();
+    let mut mark = |row: &Value| -> Result<()> {
+        let path = arr(&row["occurrence_path"])?
+            .iter()
+            .map(num)
+            .collect::<Result<Vec<_>>>()?;
+        if !path.is_empty() {
+            incomplete_occurrences.insert(path);
+        }
+        Ok(())
+    };
+    for row in source_rows {
+        if row["disposition"] != "accepted" {
+            mark(row)?;
+        }
+    }
+    for o in arr(&b["session_omissions"])? {
+        mark(source_row(source_rows, num(&o["source_record"])?)?)?;
+    }
     Ok(BoundAttributedReview {
         binding,
         checkpoint: text(&b["checkpoint"])?.to_owned(),
@@ -275,6 +298,7 @@ pub(crate) fn bind_attributed_review(
         source_insunits: report["source_insunits"].as_i64(),
         metres_per_source_unit: report["metres_per_source_unit"].as_f64().ok_or_else(bad)?,
         arc_count,
+        incomplete_occurrences,
     })
 }
 

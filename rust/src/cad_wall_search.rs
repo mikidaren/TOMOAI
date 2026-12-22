@@ -394,3 +394,8 @@ mod tests {
         .unwrap());
     }
 }
+
+#[path = "cad_window_search.rs"]
+mod window;
+pub(crate) use window::windows;
+pub use window::WindowSearchReport;

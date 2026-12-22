@@ -10,7 +10,8 @@ use std::collections::{BTreeMap as LinkMap, BTreeSet};
 #[path = "cad_wall_search.rs"]
 mod search;
 pub(crate) use search::search;
-pub use search::WallSearchReport;
+pub(crate) use search::windows;
+pub use search::{WallSearchReport, WindowSearchReport};
 
 pub type WallFragmentKey = [usize; 2]; // [source ordinal, segment]
 type Point = [i64; 2];
