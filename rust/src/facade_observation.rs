@@ -15,6 +15,8 @@ use std::collections::VecDeque;
 mod columns;
 #[path = "facade_detail.rs"]
 mod detail;
+#[path = "facade_special_band.rs"]
+mod special_band;
 pub const MAX_FACADE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +38,9 @@ struct Request {
     include_repeated_hypotheses: bool,
     min_region_pixels: usize,
     column_observation: Option<ColumnObservation>,
+    special_band: Option<special_band::Band>,
+    #[serde(default)]
+    expand_supported_color: bool,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +177,20 @@ fn color(rgb: [u8; 3]) -> Option<&'static str> {
     } else if b >= 85 && b - r > 25 && b - g > 15 {
         Some("blue")
     } else if g >= 85 && g - r > 25 && g - b > 15 {
+        Some("green")
+    } else {
+        None
+    }
+}
+fn weak_color(rgb: [u8; 3]) -> Option<&'static str> {
+    let [r, g, b] = rgb.map(i32::from);
+    if r >= 76 && r - g >= 22 && r - b >= 18 {
+        Some("red")
+    } else if r.min(g) >= 72 && r.min(g) - b >= 25 && (r - g).abs() <= 36 {
+        Some("yellow")
+    } else if b >= 75 && b - r >= 20 && b - g >= 12 {
+        Some("blue")
+    } else if g >= 72 && g - r >= 17 && g - b >= 14 {
         Some("green")
     } else {
         None
@@ -474,6 +493,14 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
                 || r.local_contrast_min.is_some()
                 || r.include_repeated_hypotheses
         })
+        || r.special_band.as_ref().is_some_and(|_| {
+            !r.periodic_grid
+                || pixel_only
+                || f.is_none_or(|p| {
+                    !matches!(p.orientation, Orientation::NegativeY)
+                        || p.visual_detail_concept.is_some()
+                })
+        })
         || (r.periodic_grid && r.local_contrast_min.is_some())
         || (r.include_repeated_hypotheses && !r.periodic_grid)
         || !(4..=1000).contains(&r.min_region_pixels)
@@ -524,6 +551,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
     let m = homography(c.corners_px, r.width, r.height)?;
     let mut mask = Vec::with_capacity(pixels);
     let mut colors = Vec::with_capacity(pixels);
+    let mut weak_colors = Vec::with_capacity(pixels);
     let mut luminance = Vec::with_capacity(pixels);
     let mut source_idx = Vec::with_capacity(pixels);
     for row in 0..h {
@@ -541,6 +569,7 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
                 (u32::from(rgb[0]) * 54 + u32::from(rgb[1]) * 183 + u32::from(rgb[2]) * 19) / 256;
             let chroma = color(rgb);
             colors.push(chroma);
+            weak_colors.push(weak_color(rgb));
             luminance.push(lum);
             source_idx.push((i / 3) as u32);
             mask.push(lum < u32::from(r.dark_luma_max) || chroma.is_some());
@@ -670,6 +699,74 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
             });
         }
     }
+    let mut special_audit = None;
+    if let Some(b) = &r.special_band {
+        let mut audit = special_band::validate(b, &luminance, &source_idx, w, h).map_err(bad)?;
+        let mut fragments = Vec::new();
+        let mut affected = 0;
+        let mut omitted = 0;
+        for o in &regions {
+            if special_band::intersection(o.rect, b.envelope).is_none() {
+                fragments.push(Region {
+                    rect: o.rect,
+                    pixels: o.pixels,
+                    color: o.color,
+                    repeated_inferred: o.repeated_inferred,
+                });
+                continue;
+            }
+            affected += 1;
+            for p in special_band::difference(o.rect, b.envelope) {
+                let [l, t, rr, bb] = p;
+                let d = (t..bb)
+                    .flat_map(|y| (l..rr).map(move |x| y * w + x))
+                    .filter(|&j| mask[j])
+                    .count();
+                if rr - l < 4 || bb - t < 3 || d * 100 < (rr - l) * (bb - t) * 45 {
+                    omitted += 1;
+                    continue;
+                }
+                fragments.push(Region {
+                    rect: p,
+                    pixels: d,
+                    color: o.color,
+                    repeated_inferred: o.repeated_inferred,
+                });
+            }
+        }
+        let first = fragments.len();
+        for &p in &b.openings {
+            let [l, t, rr, bb] = p;
+            let d = (t..bb)
+                .flat_map(|y| (l..rr).map(move |x| y * w + x))
+                .filter(|&j| luminance[j] < b.dark_luma_max)
+                .count();
+            fragments.push(Region {
+                rect: p,
+                pixels: d,
+                color: None,
+                repeated_inferred: false,
+            });
+        }
+        covered.fill(false);
+        regions = fragments;
+        for o in &regions {
+            for y in o.rect[1]..o.rect[3] {
+                for x in o.rect[0]..o.rect[2] {
+                    if std::mem::replace(&mut covered[y * w + x], true) {
+                        return Err(bad("exceptional strip geometry overlaps"));
+                    }
+                }
+            }
+        }
+        audit["replaced_regular_regions"] = json!(affected);
+        audit["omitted_small_or_unsupported_residuals"] = json!(omitted);
+        audit["strip_pane_families"] = json!([
+            format!("fa-pane-{first:04}"),
+            format!("fa-pane-{:04}", first + 1)
+        ]);
+        special_audit = Some(audit);
+    }
     let opaque = (0..pixels).filter(|&ix| !covered[ix]).collect::<Vec<_>>();
     let rect = rectangles(&opaque, w);
     let holes = covered.iter().filter(|&&x| x).count();
@@ -684,38 +781,105 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
     }
     // Chromatic inserts within admitted opening hypotheses, not paint
     // pasted over opaque surfaces.
-    let mut color_regions = Vec::new();
+    let mut color_regions: Vec<Region> = Vec::new();
+    let mut expanded_color_evidence = Vec::new();
     let mut color_covered = vec![false; pixels];
     if pixel_only || f.is_some_and(|f| f.glass_inset_mm > f.wall_depth_mm) {
-        for hue in ["red", "yellow", "blue", "green"] {
-            let color_mask = colors
-                .iter()
-                .enumerate()
-                .map(|(i, k)| *k == Some(hue) && covered[i])
-                .collect::<Vec<_>>();
-            for cells in region_cells(&color_mask, w, h) {
-                let b = bounds(&cells, w);
-                let [l, t, rr, bb] = b;
-                if cells.len() < 8
-                    || rr - l < 2
-                    || bb - t < 2
-                    || cells.len() * 100 < 45 * (rr - l) * (bb - t)
-                    || (t..bb)
-                        .any(|y| (l..rr).any(|x| !covered[y * w + x] || color_covered[y * w + x]))
-                {
-                    continue;
-                }
-                for y in t..bb {
-                    for x in l..rr {
-                        color_covered[y * w + x] = true;
+        for enhance in [false, true] {
+            if enhance && !r.expand_supported_color {
+                continue;
+            }
+            for hue in ["red", "yellow", "blue", "green"] {
+                let color_mask = colors
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| {
+                        (*k == Some(hue) || (enhance && weak_colors[i] == Some(hue))) && covered[i]
+                    })
+                    .collect::<Vec<_>>();
+                for cells in region_cells(&color_mask, w, h) {
+                    let b = bounds(&cells, w);
+                    let [l, t, rr, bb] = b;
+                    if cells.len() < 8
+                        || rr - l < 2
+                        || bb - t < 2
+                        || cells.len() * 100 < 45 * (rr - l) * (bb - t)
+                        || (t..bb).any(|y| {
+                            (l..rr).any(|x| {
+                                !covered[y * w + x] || (!enhance && color_covered[y * w + x])
+                            })
+                        })
+                    {
+                        continue;
                     }
+                    if enhance {
+                        use std::collections::BTreeSet;
+                        let original = cells
+                            .iter()
+                            .map(|&j| source_idx[j])
+                            .collect::<BTreeSet<_>>();
+                        let core = cells
+                            .iter()
+                            .filter(|&&j| colors[j] == Some(hue))
+                            .map(|&j| source_idx[j])
+                            .collect::<BTreeSet<_>>();
+                        let rows = original
+                            .iter()
+                            .map(|j| *j / r.width as u32)
+                            .collect::<BTreeSet<_>>();
+                        let cols = original
+                            .iter()
+                            .map(|j| *j % r.width as u32)
+                            .collect::<BTreeSet<_>>();
+                        if original.len() < 12
+                            || core.len() < 3
+                            || rows.len() < 3
+                            || cols.len() < 3
+                            || !regions.iter().any(|o| {
+                                l >= o.rect[0]
+                                    && t >= o.rect[1]
+                                    && rr <= o.rect[2]
+                                    && bb <= o.rect[3]
+                            })
+                        {
+                            continue;
+                        }
+                        let overlaps = color_regions
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, o)| special_band::intersection(o.rect, b).is_some())
+                            .map(|(i, _)| i)
+                            .collect::<Vec<_>>();
+                        if overlaps.iter().any(|&i| {
+                            let o = &color_regions[i];
+                            o.color != Some(hue)
+                                || o.rect[0] < l
+                                || o.rect[1] < t
+                                || o.rect[2] > rr
+                                || o.rect[3] > bb
+                        }) {
+                            continue;
+                        }
+                        if overlaps.len() == 1 && color_regions[overlaps[0]].rect == b {
+                            continue;
+                        }
+                        for i in overlaps.iter().rev() {
+                            color_regions.remove(*i);
+                        }
+                        expanded_color_evidence.push(json!({"rect":b,"color":hue,"unique_original_px":original.len(),"strict_core_original_px":core.len(),"replaced_contained_same_color_regions":overlaps.len()}));
+                    }
+                    for y in t..bb {
+                        for x in l..rr {
+                            color_covered[y * w + x] = true;
+                        }
+                    }
+                    color_regions.push(Region {
+                        rect: b,
+                        pixels: cells.len(),
+                        color: Some(hue),
+                        repeated_inferred: false,
+                    });
                 }
-                color_regions.push(Region {
-                    rect: b,
-                    pixels: cells.len(),
-                    color: Some(hue),
-                    repeated_inferred: false,
-                });
             }
         }
     }
@@ -857,6 +1021,12 @@ fn review_facade_impl(bytes: &[u8], include_detail: bool, pixel_only: bool) -> R
     if let Some(c) = &r.column_observation {
         report["column_observation"] = json!({"policy":c.policy,"rows_px":c.rows_px,"columns_px":c.columns_px,"count":regions.len(),"threshold":r.dark_luma_max,"sensitivity_thresholds":[r.dark_luma_max-6,r.dark_luma_max+3],"all_regions_pixel_supported":true,"metric_width_height_not_certified":true});
     }
+    if let Some(a) = special_audit {
+        report["exceptional_horizontal_band"] = a;
+    }
+    if r.expand_supported_color {
+        report["expanded_color_evidence"] = json!({"regions":expanded_color_evidence,"opening_mask_unchanged_by_weak_chroma":true,"not_a_measured_material_color":true});
+    }
     if !detail_rows.is_empty() {
         report["concept_detail_rows"] = json!(detail_rows);
     }
@@ -906,12 +1076,14 @@ pub fn facade_schema() -> Value {
         &["horizontal_concept_mapping", "visual_detail_concept"],
     );
     closed(
-        json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"},"column_observation":closed(json!({"policy":{"const":"independent_dark_column_runs_visual_concept"},"rows_px":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0,"maximum":512}},"columns_px":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":1024}}}}),&[])}),
+        json!({"schema":{"const":"tomoai.facade-observation/1"},"source_image_sha256":sha,"rgb_sha256":sha,"width":{"type":"integer","minimum":2,"maximum":1024},"height":{"type":"integer","minimum":2,"maximum":1024},"rgb_hex":{"type":"string","maxLength":1800000,"pattern":"^[a-f0-9]+$"},"calibration":calibration,"facade":facade,"dark_luma_max":{"type":"integer","minimum":20,"maximum":120},"min_region_pixels":{"type":"integer","minimum":4,"maximum":1000},"local_contrast_min":{"type":"integer","minimum":5,"maximum":40},"periodic_grid":{"type":"boolean"},"include_repeated_hypotheses":{"type":"boolean"},"expand_supported_color":{"type":"boolean"},"special_band":closed(json!({"policy":{"const":"observed_exceptional_horizontal_strip_concept"},"envelope":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer","minimum":0,"maximum":1024}},"openings":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer","minimum":0,"maximum":1024}}},"dark_luma_max":{"type":"integer","minimum":30,"maximum":100}}),&[]),"column_observation":closed(json!({"policy":{"const":"independent_dark_column_runs_visual_concept"},"rows_px":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0,"maximum":512}},"columns_px":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":1024}}}}),&[])}),
         &[
             "local_contrast_min",
             "periodic_grid",
             "include_repeated_hypotheses",
             "column_observation",
+            "special_band",
+            "expand_supported_color",
         ],
     )
 }
