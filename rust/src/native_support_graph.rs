@@ -1,4 +1,4 @@
-//! Cold readback for explicit vertical face-contact graphs; no load assessment.
+//! Cold readback for explicit rectangular face-contact graphs; no load assessment.
 use super::*;
 use crate::architectural_dyadic::{MAX_MM, Q};
 
@@ -167,6 +167,9 @@ enum SupportIssue {
     DeclaredZGap,
     DeclaredZOverlap,
     DeclaredFootprintLost,
+    DeclaredLateralGap,
+    DeclaredLateralOverlap,
+    DeclaredLateralFootprintLost,
     RawVolumeOverlap,
     RawUndeclaredFaceContact,
     RawBoundaryDimensionChanged,
@@ -181,6 +184,12 @@ impl SupportIssue {
             }
             Self::DeclaredFootprintLost => {
                 "check_footprint_overlap_do_not_treat_edge_or_point_as_support"
+            }
+            Self::DeclaredLateralGap | Self::DeclaredLateralOverlap => {
+                "check_authored_lateral_datums_do_not_snap_or_remove_clearance"
+            }
+            Self::DeclaredLateralFootprintLost => {
+                "check_lateral_footprint_do_not_treat_edge_or_point_as_face_contact"
             }
             Self::RawVolumeOverlap => {
                 "review_intersecting_bodies_declaration_cannot_remove_intrusion"
@@ -303,10 +312,13 @@ fn verify_native_support_inner(
 ) -> Result<Value> {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let witness = &plan["declared_support"];
+    let v2 = witness["schema"] == "tomoai.component-support-graph/2";
     need(
         plan["schema"] == "tomoai.component-layout-plan/1"
             && plan["execution_authorized"] == false
-            && witness["schema"] == "tomoai.component-support-graph/1"
+            && (v2
+                || (witness["schema"] == "tomoai.component-support-graph/1"
+                    && witness.get("lateral_contacts").is_none()))
             && witness["state"] == "declared_nominal_geometry_checked"
             && witness["raw_geometry_verified"] == false,
         "no bounded nominal support receipt",
@@ -429,8 +441,13 @@ fn verify_native_support_inner(
     )?;
 
     let relations = arr(&witness["relations"])?;
+    let lateral = if v2 {
+        arr(&witness["lateral_contacts"])?
+    } else {
+        &[]
+    };
     need(
-        (1..=256).contains(&relations.len()),
+        (1..=256).contains(&relations.len().saturating_add(lateral.len())),
         "bounded support relation count",
     )?;
     let mut pairs = BTreeSet::new();
@@ -511,6 +528,90 @@ fn verify_native_support_inner(
            "contact_elevation_ticks":tick(a.actual.hi[2])?.to_string(),"clip_xy_ticks":clip,
            "signed_gap_ticks":"0"}));
     }
+    let mut lateral_rows = Vec::new();
+    for e in lateral {
+        let axis = st(&e["axis"])?;
+        let j = match axis {
+            "x" => 0,
+            "y" => 1,
+            _ => return Err(fail("invalid lateral normal axis")),
+        };
+        let k = 1 - j;
+        let ak = key(&e["negative_side"])?;
+        let bk = key(&e["positive_side"])?;
+        let pair = if ak < bk { (ak, bk) } else { (bk, ak) };
+        need(
+            ak != bk && pairs.insert(pair),
+            "duplicate/conflicting lateral contact pair",
+        )?;
+        let a = bodies
+            .get(&ak)
+            .ok_or_else(|| fail("unknown negative side of lateral contact"))?;
+        let b = bodies
+            .get(&bk)
+            .ok_or_else(|| fail("unknown positive side of lateral contact"))?;
+        let lo = [
+            a.nominal.lo[k].max(b.nominal.lo[k]),
+            a.nominal.lo[2].max(b.nominal.lo[2]),
+        ];
+        let hi = [
+            a.nominal.hi[k].min(b.nominal.hi[k]),
+            a.nominal.hi[2].min(b.nominal.hi[2]),
+        ];
+        need(
+            a.nominal.hi[j] == b.nominal.lo[j]
+                && hi[0] > lo[0]
+                && hi[1] > lo[1]
+                && e["nominal_contact_mm"] == a.nominal.hi[j]
+                && e["nominal_clip_mm"] == json!([lo[0], lo[1], hi[0], hi[1]])
+                && e["nominal_area_mm2"]
+                    == (i128::from(hi[0] - lo[0]) * i128::from(hi[1] - lo[1])).to_string(),
+            "nominal lateral contact does not bind to the placed faces",
+        )?;
+        let gap = b.actual.lo[j]
+            .checked_sub(a.actual.hi[j])
+            .ok_or_else(|| fail("lateral contact gap overflow"))?;
+        let q = kind(a.actual, b.actual);
+        let fa = a.high_faces[j]
+            .as_deref()
+            .ok_or_else(|| fail("missing native positive normal side"))?;
+        let fb = b.low_faces[j]
+            .as_deref()
+            .ok_or_else(|| fail("missing native negative normal side"))?;
+        if gap != Q::ZERO || q[k] != Greater || q[2] != Greater {
+            let issue = if gap > Q::ZERO {
+                SupportIssue::DeclaredLateralGap
+            } else if gap < Q::ZERO {
+                SupportIssue::DeclaredLateralOverlap
+            } else {
+                SupportIssue::DeclaredLateralFootprintLost
+            };
+            let ticks = tick(gap)?.to_string();
+            let mut details = pair_issue(issue, ak, a, bk, b, true, None)?;
+            details["pair"] = json!([issue_body(ak, a, Some(fa)), issue_body(bk, b, Some(fb))]);
+            details["declared_contact_axis"] = json!(axis);
+            details["signed_normal_gap_ticks"] = json!(ticks);
+            *first_issue = Some(details);
+            return Err(Fault::new(ErrorCode::Unsupported,format!(
+                "native_support_lateral_mismatch: signed {axis} gap {ticks} * 2^-62 m or tangential footprint lost")));
+        }
+        let clip = [
+            a.actual.lo[k].max(b.actual.lo[k]),
+            a.actual.lo[2].max(b.actual.lo[2]),
+            a.actual.hi[k].min(b.actual.hi[k]),
+            a.actual.hi[2].min(b.actual.hi[2]),
+        ]
+        .map(|q| tick(q).map(|v| v.to_string()))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+        lateral_rows.push(json!({"axis":axis,
+            "negative_side":e["negative_side"],"positive_side":e["positive_side"],
+            "negative_native_identity":issue_body(ak,a,Some(fa)),
+            "positive_native_identity":issue_body(bk,b,Some(fb)),
+            "contact_coordinate_ticks":tick(a.actual.hi[j])?.to_string(),
+            "clip_ticks":clip,"tangent_axes":[if k==0{"x"}else{"y"},"z"],
+            "signed_normal_gap_ticks":"0","load_bearing_assessed":false}));
+    }
     let rows: Vec<_> = bodies.iter().collect();
     for (j, (ak, a)) in rows.iter().enumerate() {
         for &(bk, b) in &rows[j + 1..] {
@@ -568,13 +669,17 @@ fn verify_native_support_inner(
             "nominal anchor absent from cold graph",
         )?;
     }
-    Ok(
-        json!({"schema":"tomoai.native-support-contact-proof/1","state":"cold_native_contact_verified",
+    let mut out = json!({"schema":"tomoai.native-support-contact-proof/1","state":"cold_native_contact_verified",
         "source_checkpoint_sha256":hash(stage_cp),"checkpoint_sha256":hash(graph_cp),
         "scope":"vertical_rectangular_paired_face_contacts","length_tick_unit":"2^-62 m",
         "anchors_nominal_only":witness["anchors"],"relations":contact_rows,"clip_xy_ticks_order":["lo_x","lo_y","hi_x","hi_y"],
-        "structural_safety_assessed":false,"survey_verified":false,"project_write_authorized":false}),
-    )
+        "structural_safety_assessed":false,"survey_verified":false,"project_write_authorized":false});
+    if v2 {
+        out["schema"] = json!("tomoai.native-support-contact-proof/2");
+        out["scope"] = json!("explicit_vertical_and_lateral_rectangular_face_contacts");
+        out["lateral_contacts"] = json!(lateral_rows);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

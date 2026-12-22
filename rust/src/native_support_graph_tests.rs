@@ -231,3 +231,176 @@ fn independent_cold_support_fixtures_are_not_reinterpreted() {
         }
     }
 }
+
+fn lateral_plan_input(axis: &str, mode: &str) -> Value {
+    let j = if axis == "x" { 0 } else { 1 };
+    let part = |key: &str, origin, size| {
+        json!({"key":key,"role":"other",
+        "rect":{"origin_mm":origin,"size_mm":size},"material":"stone",
+        "basis":"explicit_concept_assumption","photo_region_note":"unmeasured generic fixture","repeats":[]})
+    };
+    let leaf = |i: &str, p: &str| json!({"instance":i,"part":p,"repeat_index":0});
+    let instance = |key: &str, origin| json!({"key":key,"prototype":"module","group":"one-floor","origin_mm":origin});
+    let mut sz = [600, 600, 400];
+    let (parts, instances, a, b) = if mode == "exact" {
+        sz[j] = 240;
+        let mut p = [0; 3];
+        p[j] = 200;
+        let mut q = [0; 3];
+        q[j] = 440;
+        (
+            vec![part("part", [0, 0, 0], sz)],
+            vec![instance("first", p), instance("second", q)],
+            leaf("first", "part"),
+            leaf("second", "part"),
+        )
+    } else {
+        let (lo, w, hi) = if mode == "gap" {
+            (240, 10, 250)
+        } else {
+            (10, 200, 210)
+        };
+        sz[j] = w;
+        let mut p = [0; 3];
+        p[j] = lo;
+        let mut q = [0; 3];
+        q[j] = hi;
+        (
+            vec![part("part-a", p, sz), part("part-b", q, sz)],
+            vec![instance("first", [0, 0, 0])],
+            leaf("first", "part-a"),
+            leaf("first", "part-b"),
+        )
+    };
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint",
+        "units":"mm","building_key":"contact-fixture","evidence":{"kind":"explicit_concept"},
+        "materials":[{"key":"stone","rgb":[140,145,150]}],
+        "prototypes":[{"key":"module","extent_mm":[1000,1000,1000],"parts":parts,"protected_voids":[]}],
+        "instances":instances,"support_graph":{"schema":"tomoai.component-support-graph/2",
+            "anchors":[a,b],"relations":[],"lateral_contacts":[{"axis":axis,"a":b,"b":a}]}})
+}
+
+#[test]
+fn lateral_intent_does_not_forge_bearing_or_complete_anchors() {
+    let prepare = |v: &Value| {
+        crate::component_layout::prepare_component_layout(&serde_json::to_vec(v).unwrap())
+    };
+    let good = lateral_plan_input("x", "exact");
+    let out = prepare(&good).unwrap();
+    let s = &out["declared_support"];
+    assert_eq!(s["relations"], json!([]));
+    assert_eq!(
+        s["lateral_contacts"][0]["negative_side"]["selector"]["instance"],
+        "first"
+    );
+    let mut reordered = good.clone();
+    reordered["support_graph"]["lateral_contacts"][0]["a"] =
+        good["support_graph"]["lateral_contacts"][0]["b"].clone();
+    reordered["support_graph"]["lateral_contacts"][0]["b"] =
+        good["support_graph"]["lateral_contacts"][0]["a"].clone();
+    assert_eq!(prepare(&reordered).unwrap(), out);
+    let mut missing = good.clone();
+    missing["support_graph"]["anchors"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(prepare(&missing)
+        .unwrap_err()
+        .message
+        .contains("support_anchor"));
+    let mut foreign = good.clone();
+    foreign["support_graph"]["lateral_contacts"][0]["axis"] = json!("y");
+    assert!(prepare(&foreign).is_err());
+    let mut undeclared = good.clone();
+    undeclared["instances"].as_array_mut().unwrap().push(json!({
+        "key":"third","prototype":"module","group":"one-floor","origin_mm":[680,0,0]
+    }));
+    undeclared["support_graph"]["anchors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "instance":"third","part":"part","repeat_index":0
+        }));
+    assert!(prepare(&undeclared)
+        .unwrap_err()
+        .message
+        .contains("support_undeclared_contact"));
+    let mut dupe = good.clone();
+    let reversed = dupe["support_graph"]["lateral_contacts"][0].clone();
+    dupe["support_graph"]["lateral_contacts"]
+        .as_array_mut()
+        .unwrap()
+        .push(reversed);
+    assert!(prepare(&dupe)
+        .unwrap_err()
+        .message
+        .contains("support_lateral_edge"));
+    let mut v1 = good;
+    v1["support_graph"]["schema"] = json!("tomoai.component-support-graph/1");
+    assert!(prepare(&v1).is_err());
+}
+
+#[test]
+#[ignore = "requires a pinned native executable; four isolated real graphs; no model"]
+fn actual_native_lateral_v2_contacts_on_x_y_and_two_refusals() {
+    let cli = std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap();
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-lateral-real-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (axis, mode, err) in [
+        ("x", "exact", None),
+        ("y", "exact", None),
+        ("x", "gap", Some(("declared_lateral_gap", "40"))),
+        ("x", "overlap", Some(("declared_lateral_overlap", "-88"))),
+    ] {
+        let input = lateral_plan_input(axis, mode);
+        let plan =
+            crate::component_layout::prepare_component_layout(&serde_json::to_vec(&input).unwrap())
+                .unwrap();
+        let out = root.join(format!("{axis}-{mode}"));
+        let actual = run_agent_draft(&plan, &json!({}), Path::new(&cli), &pin, &out);
+        let seed = fs::read(out.join("geometry/master.checkpoint.json")).unwrap();
+        let graph = fs::read(out.join("document/master.checkpoint.json")).unwrap();
+        if let Some((code, ticks)) = err {
+            assert!(actual.is_err());
+            assert!(!out.join("agent-draft-result.json").exists());
+            let d: Value =
+                serde_json::from_slice(&fs::read(out.join("support-diagnostic.json")).unwrap())
+                    .unwrap();
+            assert_eq!(d["first_issue"]["classification"], code);
+            assert_eq!(d["first_issue"]["declared_contact_axis"], axis);
+            assert_eq!(d["first_issue"]["signed_normal_gap_ticks"], ticks);
+            assert_eq!(d["checkpoint_sha256"], hash(&graph));
+        } else {
+            let proof = actual.unwrap()["native_support_contact_proof"].clone();
+            assert_eq!(proof, verify_native_support(&graph, &seed, &plan).unwrap());
+            assert_eq!(proof["schema"], "tomoai.native-support-contact-proof/2");
+            assert_eq!(proof["relations"], json!([]));
+            let r = &proof["lateral_contacts"][0];
+            assert_eq!(r["axis"], axis);
+            assert_eq!(r["signed_normal_gap_ticks"], "0");
+            let a = &r["negative_native_identity"];
+            let b = &r["positive_native_identity"];
+            for k in [
+                "native_instance_id",
+                "native_definition_id",
+                "native_object_id",
+                "face_id",
+            ] {
+                assert!(a[k].is_string() && b[k].is_string(), "{k}");
+            }
+            assert_ne!(a["native_instance_id"], b["native_instance_id"]);
+            assert_eq!(a["native_definition_id"], b["native_definition_id"]);
+            assert_eq!(a["native_object_id"], b["native_object_id"]);
+            assert_ne!(a["face_id"], b["face_id"]);
+        }
+    }
+    println!("actual native lateral output: {}", root.display());
+}

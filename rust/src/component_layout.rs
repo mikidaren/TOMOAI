@@ -102,6 +102,7 @@ struct Request {
     support_graph: Option<SupportGraph>,
 }
 const SUPPORT_SCHEMA: &str = "tomoai.component-support-graph/1";
+const SUPPORT_SCHEMA_V2: &str = "tomoai.component-support-graph/2";
 const SUPPORT_BODIES: usize = 128;
 const SUPPORT_EDGES: usize = 256;
 
@@ -127,12 +128,36 @@ struct SupportEdge {
     supported: SupportLeaf,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ContactAxis {
+    X,
+    Y,
+}
+impl ContactAxis {
+    fn index(self) -> usize {
+        match self {
+            Self::X => 0,
+            Self::Y => 1,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LateralContact {
+    axis: ContactAxis,
+    a: SupportLeaf,
+    b: SupportLeaf,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SupportGraph {
     schema: String,
     anchors: Vec<SupportLeaf>,
     relations: Vec<SupportEdge>,
+    #[serde(default)]
+    lateral_contacts: Vec<LateralContact>,
 }
 
 struct SupportBody {
@@ -151,11 +176,13 @@ fn support_pair(a: &SupportLeaf, b: &SupportLeaf) -> (SupportLeaf, SupportLeaf) 
 
 // Model-declared only. Uses planned integer-mm boxes, not kernel archives.
 fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>) -> Result<Value> {
-    if g.schema != SUPPORT_SCHEMA
+    let v2 = g.schema == SUPPORT_SCHEMA_V2;
+    let edge_count = g.relations.len().saturating_add(g.lateral_contacts.len());
+    if (!v2 && (g.schema != SUPPORT_SCHEMA || !g.lateral_contacts.is_empty()))
         || !(2..=SUPPORT_BODIES).contains(&bodies.len())
         || g.anchors.is_empty()
         || g.anchors.len() > bodies.len()
-        || !(1..=SUPPORT_EDGES).contains(&g.relations.len())
+        || !(1..=SUPPORT_EDGES).contains(&edge_count)
     {
         return Err(bad(
             "support_scope: expected bounded complete rectangular graph",
@@ -240,6 +267,48 @@ fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>
         contacts.push(json!({"kind":e.kind,"support":resolve(&e.support),"supported":resolve(&e.supported),
             "nominal_contact_z_mm": a.high[2],"nominal_clip_mm":[lo[0],lo[1],hi[0],hi[1]],"nominal_area_mm2":area.to_string()}));
     }
+    let mut lateral = Vec::new();
+    for e in &g.lateral_contacts {
+        let j = e.axis.index();
+        if e.a == e.b || !declared.insert(support_pair(&e.a, &e.b)) {
+            return Err(bad(
+                "support_lateral_edge: self, duplicate or conflicting pair",
+            ));
+        }
+        let u = bodies
+            .get(&e.a)
+            .ok_or_else(|| bad("support_lateral_edge: unknown endpoint"))?;
+        let v = bodies
+            .get(&e.b)
+            .ok_or_else(|| bad("support_lateral_edge: unknown endpoint"))?;
+        let ((ak, a), (bk, b)) = if u.high[j] == v.low[j] {
+            ((&e.a, u), (&e.b, v))
+        } else if v.high[j] == u.low[j] {
+            ((&e.b, v), (&e.a, u))
+        } else {
+            return Err(bad("support_lateral_plane: intended opposing faces are not coincident on the declared axis"));
+        };
+        let k = 1 - j;
+        let lo = [a.low[k].max(b.low[k]), a.low[2].max(b.low[2])];
+        let hi = [a.high[k].min(b.high[k]), a.high[2].min(b.high[2])];
+        if hi[0] <= lo[0] || hi[1] <= lo[1] {
+            return Err(bad(
+                "support_lateral_area: edge, point or disjoint, not a face contact",
+            ));
+        }
+        let area = i128::from(hi[0] - lo[0]) * i128::from(hi[1] - lo[1]);
+        lateral.push((
+            j,
+            ak,
+            bk,
+            json!({"axis":e.axis,
+            "negative_side":resolve(ak),"positive_side":resolve(bk),
+            "nominal_contact_mm":a.high[j],
+            "nominal_clip_mm":[lo[0],lo[1],hi[0],hi[1]],
+            "nominal_area_mm2":area.to_string()}),
+        ));
+    }
+    lateral.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
     let keys: Vec<_> = bodies.keys().collect();
     for (i, &a) in keys.iter().enumerate() {
         for &b in &keys[i + 1..] {
@@ -256,6 +325,8 @@ fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>
                     .expect("one contact axis");
                 let action = if axis == 2 {
                     "declare intended vertical bearing"
+                } else if v2 {
+                    "declare intended lateral_contact on this axis or choose clearance explicitly"
                 } else {
                     "lateral contact unsupported; clearance only if design allows"
                 };
@@ -273,11 +344,13 @@ fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>
             }
         }
     }
-    Ok(
-        json!({"schema":SUPPORT_SCHEMA,"state":"declared_nominal_geometry_checked",
+    let mut out = json!({"schema":g.schema,"state":"declared_nominal_geometry_checked",
         "coverage":"complete_bounded_rectangular_layout","anchors":anchors.iter().map(resolve).collect::<Vec<_>>(),
-        "relations":contacts,"raw_geometry_verified":false,"structural_safety_assessed":false}),
-    )
+        "relations":contacts,"raw_geometry_verified":false,"structural_safety_assessed":false});
+    if v2 {
+        out["lateral_contacts"] = json!(lateral.into_iter().map(|row| row.3).collect::<Vec<_>>());
+    }
+    Ok(out)
 }
 
 fn bad(s: impl Into<String>) -> Fault {
@@ -431,6 +504,15 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         if !g.is_object()
             || !named_rows(g, "anchors")
             || !named_rows(g, "relations")
+            || g.get("lateral_contacts").is_some_and(|_| {
+                g["schema"] != SUPPORT_SCHEMA_V2
+                    || !named_rows(g, "lateral_contacts")
+                    || g["lateral_contacts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| !r["a"].is_object() || !r["b"].is_object())
+            })
             || g["relations"]
                 .as_array()
                 .unwrap()
@@ -742,8 +824,24 @@ pub fn layout_schema() -> Value {
     let mut r = obj(
         json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,16),"instances":arr(placed,1,128)}),
     );
-    r["properties"]["support_graph"] = obj(json!({"schema":{"const":SUPPORT_SCHEMA},
+    let vertical = obj(json!({"kind":{"const":"vertical_bearing"},
+        "support":leaf.clone(),"supported":leaf.clone()}));
+    let v1 = obj(json!({"schema":{"const":SUPPORT_SCHEMA},
         "anchors":arr(leaf.clone(),1,SUPPORT_BODIES),
-        "relations":arr(obj(json!({"kind":{"const":"vertical_bearing"},"support":leaf.clone(),"supported":leaf})),1,SUPPORT_EDGES)}));
+        "relations":arr(vertical.clone(),1,SUPPORT_EDGES)}));
+    let mut v2 = obj(json!({"schema":{"const":SUPPORT_SCHEMA_V2},
+        "anchors":arr(leaf.clone(),1,SUPPORT_BODIES),
+        "relations":arr(vertical,0,SUPPORT_EDGES)}));
+    v2["properties"]["lateral_contacts"] = arr(
+        obj(json!({"axis":{"enum":["x","y"]},
+        "a":leaf.clone(),"b":leaf})),
+        0,
+        SUPPORT_EDGES,
+    );
+    // Preserve the pre-existing top-level schema marker for v1 readers;
+    // oneOf enforces each version's constants, required fields and extras.
+    r["properties"]["support_graph"] = json!({"type":"object","additionalProperties":false,
+        "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
+        "oneOf":[v1,v2]});
     r
 }
