@@ -59,6 +59,13 @@ impl PinnedIdentityTransport {
             .map_err(|_| Fail::Unavailable)?;
         self.get_fixed(&url, vec![], deadline)
     }
+    pub(crate) fn authority_catalog(
+        &mut self,
+        request: &crate::reference_authority_catalog::CatalogRequest,
+        deadline: Instant,
+    ) -> Result<IdentityResponse, Fail> {
+        self.get_fixed(request.endpoint(), request.params(), deadline)
+    }
     fn get_fixed(
         &mut self,
         endpoint: &str,

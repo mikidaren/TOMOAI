@@ -74,6 +74,7 @@ pub mod evidence_reference_concept;
 pub mod local_facade_planes;
 pub mod local_roof_silhouette;
 pub mod public_source_acquisition;
+pub mod reference_authority_catalog;
 pub mod reference_camera;
 pub mod reference_identity;
 pub mod reference_identity_media;
