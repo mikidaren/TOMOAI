@@ -68,6 +68,16 @@ impl LoopHost for Harness {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
         assert!(turn["original"].as_str().unwrap().contains("火车站"));
+        if self.mode == 3 {
+            let v = if self.calls == 1 {
+                json!({"type":"call","tool":"parametric_wall_blueprint","arguments":{"schema":"tomoai.parametric-wall-blueprint/1","name":"station-walls","thickness_controls":[{"key":"outer","value_mm":240,"min_mm":100,"max_mm":400}],"walls":[{"key":"north","start_mm":[0,0],"end_mm":[6000,0],"base_mm":0,"height_mm":3000,"thickness_key":"outer","levels_mm":[0,3300]}]}})
+            } else {
+                let obs = turn["observations"].as_array().unwrap().last().unwrap();
+                assert_eq!(obs["observation"]["wall_count"], 1);
+                json!({"type":"finish","receipt_id":obs["receipt_id"]})
+            };
+            return Ok(serde_json::to_vec(&v).unwrap());
+        }
         assert!(turn["offers"]
             .as_array()
             .unwrap()
@@ -163,4 +173,99 @@ fn product_cli_without_configured_provider_never_attempts_network() {
     assert_eq!(v["provider_attempts"], 0);
     assert_eq!(v["provider_http_receipts"], json!([]));
     assert_eq!(v["execution_authorized"], false);
+}
+
+/// Explicit external native product gate. Run with the real compiled TOMO3D
+/// binary. The model side remains a simulated provider, never an E2E claim.
+#[test]
+#[ignore = "requires a pinned native TOMO3D executable; run explicitly"]
+fn same_agent_receipt_executes_one_new_isolated_native_document() {
+    use sha2::{Digest, Sha256};
+    let native = std::path::PathBuf::from(
+        std::env::var("TOMOAI_TEST_NATIVE_CLI").expect("native path required"),
+    );
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<String>();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-agent-native-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut h = Harness::new(true, 0);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, PROMPT, &[PrepareTool::ComponentLayout], &mut j).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    let out = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &root)
+        .unwrap();
+    assert_eq!(out["state"], "isolated_native_document_verified");
+    assert_eq!(out["actual_occurrence_bounds_checked"], 6);
+    assert_eq!(out["protected_voids_checked"], 2);
+    assert_eq!(out["native_document"]["native_definition_count"], 1);
+    assert_eq!(out["native_document"]["native_instance_count"], 2);
+    assert_eq!(out["native_document"]["native_group_count"], 1);
+    assert_eq!(
+        out["native_document"]["source_body_archives_byte_identical"],
+        3
+    );
+    assert_eq!(out["project_write_authorized"], false);
+    assert!(root.join("document/master.checkpoint.json").is_file());
+    let second = root.with_extension("second");
+    assert!(
+        j.execute_prepared_isolated(receipt_id, &native, &pin, &second)
+            .is_err()
+            && !second.exists()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires a pinned native TOMO3D executable; run explicitly"]
+fn same_agent_wall_receipt_bakes_editable_blueprint_and_native_walls() {
+    use sha2::{Digest, Sha256};
+    let native =
+        std::path::PathBuf::from(std::env::var("TOMOAI_TEST_NATIVE_CLI").expect("native path"));
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<String>();
+    let out = std::env::temp_dir().join(format!(
+        "tomoai-agent-wall-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut h = Harness::new(true, 3);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        PROMPT,
+        &[PrepareTool::ParametricWallBlueprint],
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("not prepared")
+    };
+    let r = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["state"], "native_wall_blueprint_verified");
+    assert_eq!(r["verified_wall_count"], 2);
+    assert_eq!(r["live_associative_document_update_implemented"], false);
+    assert_eq!(r["binding"]["receipt_id"], receipt_id);
+    assert!(
+        out.join("editable.blueprint.json").is_file()
+            && out.join("master.checkpoint.json").is_file()
+    );
+    std::fs::remove_dir_all(out).unwrap();
 }

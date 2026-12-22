@@ -416,6 +416,20 @@ fn execute_stage(
     next: &Path,
     i: usize,
 ) -> Result<Value> {
+    execute_stage_kind(cli, dir, batch, previous, next, i, false)
+}
+fn execute_stage_kind(
+    cli: &Path,
+    dir: &Path,
+    batch: &Path,
+    previous: Option<&Path>,
+    next: &Path,
+    i: usize,
+    level_bake: bool,
+) -> Result<Value> {
+    if level_bake && previous.is_some() {
+        return Err(bad("fresh level bake requires empty predecessor"));
+    }
     let stdout = dir.join(format!("stage-{i:03}.stdout.json"));
     let stderr = dir.join(format!("stage-{i:03}.stderr.txt"));
     let file = |p: &Path| {
@@ -426,7 +440,12 @@ fn execute_stage(
             .map_err(|_| bad("cannot create invocation receipt"))
     };
     let mut cmd = Command::new(cli);
-    cmd.arg("kernel").arg("apply").arg("--commands").arg(batch);
+    cmd.arg("kernel");
+    if level_bake {
+        cmd.arg("bake-levels").arg(batch);
+    } else {
+        cmd.arg("apply").arg("--commands").arg(batch);
+    }
     if let Some(p) = previous {
         cmd.arg("--checkpoint-in").arg(p);
     }
@@ -561,6 +580,16 @@ fn run_reference_with_placement(
             "reference evidence has not produced a runnable isolated plan",
         ));
     }
+    run_compiled_reference_plan(plan, native, expected_sha, output, local_placement)
+}
+
+fn run_compiled_reference_plan(
+    plan: Value,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+    local_placement: bool,
+) -> Result<Value> {
     if !native.is_absolute()
         || !output.is_absolute()
         || expected_sha.len() != 64
@@ -1225,4 +1254,271 @@ pub(crate) fn run_document_assembly(
     report["project_write_authorized"] = json!(false);
     json_new(&out.join("document-readback.json"), &report)?;
     Ok(report)
+}
+
+/// Trusted in-memory agent receipt only. Do not expose a raw plan import MCP
+/// or CLI: the host must obtain this plan from the same accepted agent loop.
+pub(crate) fn run_agent_draft(
+    candidate: &Value,
+    binding: &Value,
+    native: &Path,
+    expected_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    if !native.is_absolute()
+        || !output.is_absolute()
+        || output.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != expected_sha
+        || candidate["execution_authorized"] != false
+    {
+        return Err(bad(
+            "new isolated destination, pinned native and unexecuted agent receipt required",
+        ));
+    }
+    let schema = candidate["schema"].as_str().unwrap_or("");
+    if schema == "tomoai.parametric-wall-blueprint-plan/1" {
+        return run_agent_wall(candidate, binding, native, expected_sha, output);
+    }
+    let is_layout = schema == "tomoai.component-layout-plan/1";
+    let mut assembly = if is_layout {
+        if candidate["evidence"]["state"] != "explicit_concept"
+            || !candidate["document_manifest_template"]["checkpoint_sha256"].is_null()
+        {
+            return Err(bad("unbound concept layout receipt required"));
+        }
+        candidate["assembly_plan"].clone()
+    } else if matches!(
+        schema,
+        "tomoai.arch-assembly-plan/1" | "tomoai.arch-assembly-plan/2"
+    ) {
+        candidate.clone()
+    } else {
+        return Err(bad(
+            "isolated execution not implemented for this agent draft kind",
+        ));
+    };
+    if !matches!(
+        assembly["schema"].as_str(),
+        Some("tomoai.arch-assembly-plan/1" | "tomoai.arch-assembly-plan/2")
+    ) || assembly["actual_geometry_generated"] != false
+        || assembly["execution_authorized"] != false
+    {
+        return Err(bad("unexpected assembly receipt"));
+    }
+    // No source-derived protected recesses here. Generic layout protection
+    // uses explicit world occurrences and voids checked against actual seed bounds below.
+    assembly["protected_voids"] = json!([]);
+    let candidate_sha =
+        digest(&serde_json::to_vec(candidate).map_err(|_| bad("candidate encoding"))?);
+    fs::create_dir(output).map_err(|_| bad("new isolated destination required"))?;
+    let dir = fs::canonicalize(output).map_err(|_| bad("isolated path"))?;
+    json_new(&dir.join("agent-candidate.json"), candidate)?;
+    json_new(&dir.join("agent-binding.json"), binding)?;
+    let geometry = dir.join("geometry");
+    let report = run_compiled_reference_plan(assembly, native, expected_sha, &geometry, true)?;
+    let checkpoint = geometry.join("master.checkpoint.json");
+    let mut result = json!({"schema":"tomoai.agent-isolated-draft/1","state":"native_seed_verified","candidate_sha256":candidate_sha,"binding":binding,"geometry":report,"actual_geometry_generated":true,"project_write_authorized":false,"live_desktop_verified":false,"independent_step_readback_measured":false});
+    if is_layout {
+        let rev = report["native_revision"]
+            .as_u64()
+            .ok_or_else(|| bad("native revision missing"))? as usize;
+        let (sha, _, bounds) = archive(&checkpoint, rev)?;
+        let mut manifest = candidate["document_manifest_template"].clone();
+        let mut translations = BTreeMap::new();
+        for p in manifest["prototypes"]
+            .as_array()
+            .ok_or_else(|| bad("prototype manifest"))?
+        {
+            for i in p["instances"]
+                .as_array()
+                .ok_or_else(|| bad("instances manifest"))?
+            {
+                let key = i["key"].as_str().ok_or_else(|| bad("instance key"))?;
+                let t = triple(&i["translation_mm"])?;
+                let t = t.map(|x| x / 1000.);
+                if translations.insert(key, t).is_some() {
+                    return Err(bad("duplicated instance"));
+                }
+            }
+        }
+        let mut placed = Vec::new();
+        for w in candidate["world_components"]
+            .as_array()
+            .ok_or_else(|| bad("placed component witness missing"))?
+        {
+            let id = w["definition_body"]
+                .as_str()
+                .ok_or_else(|| bad("definition body"))?;
+            let instance = w["instance"].as_str().ok_or_else(|| bad("instance key"))?;
+            let (lo, hi) = bounds
+                .get(id)
+                .ok_or_else(|| bad("native definition bounds missing"))?;
+            let tr = translations
+                .get(instance)
+                .ok_or_else(|| bad("instance transform missing"))?;
+            let origin = triple(&w["bounds_mm"]["origin_mm"])?.map(|x| x / 1000.);
+            let size = triple(&w["bounds_mm"]["size_mm"])?.map(|x| x / 1000.);
+            let mut a = [0.; 3];
+            let mut b = [0.; 3];
+            for k in 0..3 {
+                a[k] = lo[k] + tr[k];
+                b[k] = hi[k] + tr[k];
+                if (a[k] - origin[k]).abs() > 1e-9 || (b[k] - origin[k] - size[k]).abs() > 1e-9 {
+                    return Err(bad("actual placed definition differs from planned bounds"));
+                }
+            }
+            if placed.iter().any(|(l, h): &([f64; 3], [f64; 3])| {
+                (0..3).all(|k| b[k].min(h[k]) - a[k].max(l[k]) > 1e-8)
+            }) {
+                return Err(bad("actual placed component overlap"));
+            }
+            placed.push((a, b));
+        }
+        let voids = candidate["world_protected_voids"]
+            .as_array()
+            .ok_or_else(|| bad("protected void witness missing"))?;
+        for zone in voids {
+            let origin = triple(&zone["bounds_mm"]["origin_mm"])?.map(|x| x / 1000.);
+            let size = triple(&zone["bounds_mm"]["size_mm"])?.map(|x| x / 1000.);
+            if size.iter().any(|x| *x <= 0.)
+                || placed.iter().any(|(l, h)| {
+                    (0..3).all(|k| h[k].min(origin[k] + size[k]) - l[k].max(origin[k]) > 1e-8)
+                })
+            {
+                return Err(bad("actual occurrence intrudes protected void"));
+            }
+        }
+        manifest["checkpoint_sha256"] = json!(sha);
+        let doc = run_document_assembly(
+            &serde_json::to_vec(&manifest).map_err(|_| bad("manifest encoding"))?,
+            &checkpoint,
+            native,
+            expected_sha,
+            &dir.join("document"),
+        )?;
+        result["state"] = json!("isolated_native_document_verified");
+        result["native_document"] = doc;
+        result["actual_occurrence_bounds_checked"] = json!(placed.len());
+        result["protected_voids_checked"] = json!(voids.len());
+    }
+    json_new(&dir.join("agent-draft-result.json"), &result)?;
+    Ok(result)
+}
+
+fn run_agent_wall(
+    candidate: &Value,
+    binding: &Value,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    let plan = &candidate["native_bake_plan"];
+    if plan["schema"] != "tomo.cli.level-bake/1"
+        || plan["expected_revision"] != 0
+        || candidate["actual_geometry_generated"] != false
+    {
+        return Err(bad("fresh editable wall plan required"));
+    }
+    let pairs = |v: &Value| -> Result<[f64; 2]> {
+        let a = v
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| bad("wall centerline pair"))?;
+        Ok([
+            a[0].as_i64().ok_or_else(|| bad("wall centerline x"))? as f64 / 1000.,
+            a[1].as_i64().ok_or_else(|| bad("wall centerline y"))? as f64 / 1000.,
+        ])
+    };
+    let number = |v: &Value| -> Result<f64> {
+        Ok(v.as_i64().ok_or_else(|| bad("wall integer mm"))? as f64 / 1000.)
+    };
+    let mut want = BTreeMap::new();
+    for w in candidate["wall_bindings"]
+        .as_array()
+        .ok_or_else(|| bad("wall bindings absent"))?
+    {
+        let (a, b) = (
+            pairs(&w["centerline_start_mm"])?,
+            pairs(&w["centerline_end_mm"])?,
+        );
+        let (half, height, base) = (
+            number(&w["thickness_mm"])? / 2.,
+            number(&w["height_mm"])?,
+            number(&w["base_mm"])?,
+        );
+        let (mut lo, mut hi) = (
+            [a[0].min(b[0]), a[1].min(b[1]), 0.],
+            [a[0].max(b[0]), a[1].max(b[1]), 0.],
+        );
+        if a[0] == b[0] && a[1] != b[1] {
+            lo[0] -= half;
+            hi[0] += half;
+        } else if a[1] == b[1] && a[0] != b[0] {
+            lo[1] -= half;
+            hi[1] += half;
+        } else {
+            return Err(bad("non-cardinal wall"));
+        }
+        let levels = w["levels_mm"]
+            .as_array()
+            .ok_or_else(|| bad("wall levels absent"))?;
+        let ids = w["body_ids"]
+            .as_array()
+            .ok_or_else(|| bad("wall IDs absent"))?;
+        if ids.len() != levels.len() || half <= 0. || height <= 0. {
+            return Err(bad("wall level or extent mismatch"));
+        }
+        for (id, level) in ids.iter().zip(levels) {
+            let id = id.as_str().ok_or_else(|| bad("wall ID"))?;
+            lo[2] = base + number(level)?;
+            hi[2] = lo[2] + height;
+            if want.insert(id.to_owned(), (lo, hi)).is_some() {
+                return Err(bad("duplicate baked wall ID"));
+            }
+        }
+    }
+    if want.is_empty() {
+        return Err(bad("no planned walls"));
+    }
+    fs::create_dir(out).map_err(|_| bad("new isolated wall destination required"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("isolated wall path"))?;
+    json_new(&dir.join("agent-candidate.json"), candidate)?;
+    json_new(&dir.join("agent-binding.json"), binding)?;
+    json_new(&dir.join("editable.blueprint.json"), &candidate["graph"])?;
+    let batch = dir.join("level-bake.json");
+    json_new(&batch, plan)?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native pin changed"));
+    }
+    let next = dir.join("master.checkpoint.json");
+    let receipt = execute_stage_kind(native, &dir, &batch, None, &next, 0, true)?;
+    let expected_outputs = plan["outputs"]
+        .as_array()
+        .ok_or_else(|| bad("level outputs"))?
+        .iter()
+        .map(|p| json!({"node":p["node"],"port":"list","body_ids":p["body_ids"]}))
+        .collect::<Vec<_>>();
+    if receipt["ok"] != true
+        || receipt["outputs"] != json!(expected_outputs)
+        || receipt["schema"] != "tomo.cli.level-bake-receipt/1"
+        || receipt["base_revision"] != 0
+        || receipt["revision"] != 1
+        || receipt["created_body_count"] != want.len()
+        || receipt["associative_graph_persisted"] != false
+    {
+        return Err(bad("native level bake receipt mismatch"));
+    }
+    let (sha, ids, actual) = archive(&next, 1)?;
+    if ids.len() != want.len()
+        || want.iter().any(|(k, (l, h))| {
+            !actual.get(k).is_some_and(|(a, b)| {
+                (0..3).all(|i| (l[i] - a[i]).abs() <= 1e-9 && (h[i] - b[i]).abs() <= 1e-9)
+            })
+        })
+    {
+        return Err(bad("baked wall bounds or identity mismatch"));
+    }
+    let result = json!({"schema":"tomoai.agent-isolated-draft/1","state":"native_wall_blueprint_verified","binding":binding,"checkpoint_sha256":sha,"native_receipt":receipt,"verified_wall_count":want.len(),"actual_geometry_generated":true,"live_associative_document_update_implemented":false,"project_write_authorized":false,"live_desktop_verified":false,"independent_step_readback_measured":false});
+    json_new(&dir.join("agent-draft-result.json"), &result)?;
+    Ok(result)
 }

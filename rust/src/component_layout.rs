@@ -353,6 +353,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut solids: Vec<Solid> = Vec::new();
     let mut voids: Vec<Solid> = Vec::new();
     let mut world = Vec::new();
+    let mut world_voids = Vec::new();
     for i in &r.instances {
         if !key(&i.key)
             || !key(&i.group)
@@ -375,10 +376,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             .push(json!({"key":i.key,"translation_mm":t}));
         groups.entry(&i.group).or_default().push(&i.key);
         for (idx, rect) in a.voids.iter().enumerate() {
-            voids.push(Solid::new(
-                format!("{}:void-{idx}", i.key),
-                rect.moved(i.origin_mm)?,
-            )?);
+            let placed = rect.moved(i.origin_mm)?;
+            world_voids.push(json!({"instance":i.key,"bounds_mm":placed}));
+            voids.push(Solid::new(format!("{}:void-{idx}", i.key), placed)?);
         }
         for (id, rect) in &a.parts {
             let rect = rect.moved(i.origin_mm)?;
@@ -434,7 +434,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         return Err(bad("assembly body mapping differs"));
     }
     Ok(
-        json!({"schema":"tomoai.component-layout-plan/1","evidence":evidence,"survey_verified":false,"scope":"orthogonal_component_concept","assembly_plan":assembly,"world_components":world,"document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},"native_document_written":false,"actual_geometry_generated":false,"execution_authorized":false}),
+        json!({"schema":"tomoai.component-layout-plan/1","evidence":evidence,"survey_verified":false,"scope":"orthogonal_component_concept","assembly_plan":assembly,"world_components":world,"world_protected_voids":world_voids,"document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},"native_document_written":false,"actual_geometry_generated":false,"execution_authorized":false}),
     )
 }
 pub fn layout_schema() -> Value {

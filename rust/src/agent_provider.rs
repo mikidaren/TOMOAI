@@ -125,6 +125,7 @@ pub struct PublicOpenAiHost<'a> {
     allow_public_text: bool,
     receipts: Vec<Value>,
     total_tokens: u64,
+    research_enabled: bool,
 }
 impl<'a> PublicOpenAiHost<'a> {
     /// Only the explicitly configured host may enable egress. A missing key
@@ -169,11 +170,37 @@ impl<'a> PublicOpenAiHost<'a> {
             allow_public_text,
             receipts: Vec::new(),
             total_tokens: 0,
+            research_enabled: false,
         })
     }
+    pub fn enable_public_research(&mut self, original: &str, root: &Path) -> Result<()> {
+        let session = crate::public_research_mcp::Session::bind(
+            original,
+            self.curl.to_path_buf(),
+            self.expected_curl_sha.to_owned(),
+            root.to_path_buf(),
+            Box::new(crate::public_research_mcp::CatalogPublicAuthority),
+        )?;
+        self.mcp = LocalAgentMcp::with_public_research(session);
+        self.research_enabled = true;
+        Ok(())
+    }
     pub fn run(&mut self, prompt: &str) -> Value {
+        self.run_internal(prompt, None)
+    }
+    /// The operator explicitly authorizes a new isolated output before any
+    /// model call. Model decisions never include a native binary or path.
+    pub fn run_isolated(&mut self, prompt: &str, native: &Path, pin: &str, out: &Path) -> Value {
+        self.run_internal(prompt, Some((native, pin, out)))
+    }
+    fn run_internal(&mut self, prompt: &str, isolated: Option<(&Path, &str, &Path)>) -> Value {
         let mut journal = Journal::default();
-        let result = run_loop(self, prompt, &PrepareTool::ALL, &mut journal);
+        let allowed = if self.research_enabled {
+            &PrepareTool::WITH_PUBLIC_RESEARCH[..]
+        } else {
+            &PrepareTool::ALL[..]
+        };
+        let result = run_loop(self, prompt, allowed, &mut journal);
         let outcome = match result {
             Ok(r) => serde_json::to_value(r).unwrap(),
             Err(e) => json!({"state":"stopped","fault":e}),
@@ -183,7 +210,28 @@ impl<'a> PublicOpenAiHost<'a> {
             .and_then(|i| u32::try_from(i).ok())
             .and_then(|i| journal.local_result(i))
             .cloned();
-        json!({"schema":"tomoai.agent-plan-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_attempts":journal.provider_attempts,"provider_http_receipts":self.receipts,"valid_provider_response_received":self.receipts.iter().any(|x|x["state"]=="valid_reply"),"provider_trace_complete":self.receipts.iter().any(|x|x["state"]=="valid_reply"&&x["http_request_id"].is_string()),"total_reported_tokens":self.total_tokens,"mcp_journal":journal,"prepared_draft":candidate,"actual_geometry_generated":false,"execution_authorized":false})
+        let native_draft = match (
+            isolated,
+            outcome["receipt_id"]
+                .as_u64()
+                .and_then(|i| u32::try_from(i).ok()),
+        ) {
+            (Some((native, pin, out)), Some(id)) => {
+                match journal.execute_prepared_isolated(id, native, pin, out) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        json!({"state":"isolated_execution_refused_or_failed","fault":e,"verified_native_draft_available":false,"isolated_partial_artifacts_may_exist":out.exists()})
+                    }
+                }
+            }
+            _ => Value::Null,
+        };
+        let native_generated = if native_draft["isolated_partial_artifacts_may_exist"] == true {
+            Value::Null
+        } else {
+            json!(native_draft["actual_geometry_generated"] == true)
+        };
+        json!({"schema":"tomoai.agent-plan-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_attempts":journal.provider_attempts,"provider_http_receipts":self.receipts,"valid_provider_response_received":self.receipts.iter().any(|x|x["state"]=="valid_reply"),"provider_trace_complete":self.receipts.iter().any(|x|x["state"]=="valid_reply"&&x["http_request_id"].is_string()),"total_reported_tokens":self.total_tokens,"mcp_journal":journal,"prepared_draft":candidate,"native_draft":native_draft,"actual_geometry_generated":native_generated,"execution_authorized":false})
     }
 }
 impl LoopHost for PublicOpenAiHost<'_> {

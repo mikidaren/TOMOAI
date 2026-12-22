@@ -125,3 +125,5 @@ pub mod component_layout;
 pub mod agent_loop;
 
 pub mod agent_provider;
+
+pub mod public_research_mcp;
