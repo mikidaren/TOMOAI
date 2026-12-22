@@ -1,0 +1,1219 @@
+{
+  "checkpoint_in_terminal": true,
+  "power_loss_certified": false,
+  "reply": {
+    "base_revision": 1,
+    "output": {
+      "change": {
+        "removed": [],
+        "topology": {
+          "created": [
+            {
+              "body": "slab",
+              "entity": {
+                "id": "slab",
+                "kind": "body"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "s0",
+                "kind": "shell"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f0",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f1",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f2",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f3",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f4",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "f5",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l0",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l1",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l2",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l3",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l4",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "l5",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c10",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c11",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c12",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c13",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c14",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c15",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c16",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c17",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c18",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c19",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c20",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c21",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c22",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c23",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c4",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c5",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c6",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c7",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c8",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "c9",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e0",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e1",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e10",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e11",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e2",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e3",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e4",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e5",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e6",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e7",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e8",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "e9",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v0",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v1",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v2",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v3",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v4",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v5",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v6",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "slab",
+              "entity": {
+                "id": "v7",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall",
+                "kind": "body"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "s0",
+                "kind": "shell"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f0",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f1",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f2",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f3",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f4",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "f5",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jamb:0",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jamb:1",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jamb:2",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jamb:3",
+                "kind": "face"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l0",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l1",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l2",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l3",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l4",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "l5",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:exit",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ring:0",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ring:1",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ring:2",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ring:3",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "window",
+                "kind": "loop"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c10",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c11",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c12",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c13",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c14",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c15",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c16",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c17",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c18",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c19",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c20",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c21",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c22",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c23",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c4",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c5",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c6",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c7",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c8",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "c9",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ja:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ja:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ja:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:ja:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jb:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jb:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jb:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jb:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jc:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jc:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jc:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jc:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jd:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jd:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jd:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:jd:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pc:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pc:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pc:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pc:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qc:0",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qc:1",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qc:2",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qc:3",
+                "kind": "coedge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e0",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e1",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e10",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e11",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e2",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e3",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e4",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e5",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e6",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e7",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e8",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "e9",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:link:0",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:link:1",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:link:2",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:link:3",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pe:0",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pe:1",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pe:2",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pe:3",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qe:0",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qe:1",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qe:2",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qe:3",
+                "kind": "edge"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v0",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v1",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v2",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v3",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v4",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v5",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v6",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "v7",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pv:0",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pv:1",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pv:2",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:pv:3",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qv:0",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qv:1",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qv:2",
+                "kind": "vertex"
+              }
+            },
+            {
+              "body": "wall",
+              "entity": {
+                "id": "wall-opening:6:window:qv:3",
+                "kind": "vertex"
+              }
+            }
+          ],
+          "deleted": [],
+          "merged": [],
+          "preserved": [],
+          "split": []
+        },
+        "upserted": [
+          "slab",
+          "wall"
+        ]
+      },
+      "kind": "edited"
+    },
+    "revision": 2
+  },
+  "retry_allowed": false,
+  "schema": "tomo.cli.durable-request-terminal/1",
+  "status": "committed"
+}
