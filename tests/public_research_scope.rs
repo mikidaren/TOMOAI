@@ -245,3 +245,133 @@ fn actual_commons_metadata_then_licensed_image_bytes_through_bound_mcp() {
     );
     println!("local licensed evidence retained: {}", root.display());
 }
+
+#[test]
+fn catalog_uses_only_host_bound_public_name_and_does_not_self_authorize() {
+    use std::sync::{Arc, Mutex};
+    struct ObserveDeny(Arc<Mutex<Vec<Value>>>);
+    impl ResearchAuthority for ObserveDeny {
+        fn permit(&mut self, phase: Phase, prepared: &Value) -> bool {
+            if matches!(phase, Phase::AuthorityCatalog) {
+                self.0.lock().unwrap().push(prepared.clone());
+            }
+            false
+        }
+        fn bind_source(&mut self, _: &str, _: &str) -> Option<Value> {
+            None
+        }
+    }
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let root = std::env::temp_dir();
+    let session = Session::bind(
+        PROMPT,
+        root.join("nonexistent-catalog-carrier"),
+        "0".repeat(64),
+        root,
+        Box::new(ObserveDeny(records.clone())),
+    )
+    .unwrap();
+    let mut s = LocalAgentMcp::with_public_research(session);
+    boot(&mut s);
+    let action = json!({"operation":"discover_authority","provider":"unesco"});
+    let first = exchange(&mut s, call(3, TOOL, action.clone())).unwrap();
+    assert_eq!(
+        first["result"]["structuredContent"]["code"],
+        "write_not_authorized"
+    );
+    assert!(records.lock().unwrap().is_empty());
+    exchange(&mut s, call(4, "tomoai_ask", json!({"input":PROMPT}))).unwrap();
+    let invalid = exchange(
+        &mut s,
+        call(
+            5,
+            TOOL,
+            json!({"operation":"discover_authority","provider":"unesco","query":"different name"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        invalid["result"]["structuredContent"]["code"],
+        "invalid_intent"
+    );
+    let refused = exchange(&mut s, call(6, TOOL, action)).unwrap();
+    assert_eq!(
+        refused["result"]["structuredContent"]["code"],
+        "write_not_authorized"
+    );
+    let got = records.lock().unwrap();
+    assert_eq!(got.len(), 1);
+    let m = &got[0]["disclosure_manifest"];
+    assert_eq!(m["public_query"], "Sydney Opera House");
+    assert_eq!(m["provider"], "unesco");
+    assert_eq!(m["max_transport_calls"], 1);
+    assert_eq!(m["candidate_only"], true);
+    assert!(!m.to_string().contains(PROMPT));
+}
+
+#[test]
+#[ignore = "actual approved HTTPS authority-catalog transport; one provider, no retry"]
+fn actual_authority_catalog_through_bound_mcp() {
+    use sha2::{Digest, Sha256};
+    let curl = PathBuf::from(std::env::var("TOMOAI_TEST_PUBLIC_CURL").expect("curl path"));
+    let prompt = std::env::var("TOMOAI_TEST_CATALOG_PROMPT").expect("public research prompt");
+    let provider = std::env::var("TOMOAI_TEST_CATALOG_PROVIDER").expect("unesco or crossref");
+    assert!(matches!(provider.as_str(), "unesco" | "crossref"));
+    let pin = Sha256::digest(std::fs::read(&curl).unwrap())
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect();
+    let session = Session::bind(
+        &prompt,
+        curl,
+        pin,
+        std::env::temp_dir(),
+        Box::new(tomoai_core::public_research_mcp::CatalogPublicAuthority),
+    )
+    .unwrap();
+    let mut s = LocalAgentMcp::with_public_research(session);
+    boot(&mut s);
+    exchange(&mut s, call(2, "tomoai_ask", json!({"input":prompt}))).unwrap();
+    let response = exchange(
+        &mut s,
+        call(
+            3,
+            TOOL,
+            json!({"operation":"discover_authority","provider":provider}),
+        ),
+    )
+    .unwrap();
+    let r = &response["result"]["structuredContent"];
+    let report = &r["catalog_report"];
+    println!(
+        "authority catalog actual receipt: {}",
+        json!({"state":report["state"],"http_status":report["http_status"],"response_bytes":report["response_bytes"],"response_sha256":report["response_sha256"],"reported_total":report["reported_total"],"returned_candidates":report["candidates"].as_array().map(Vec::len),"transport_attempts":r["transport_attempts"],"identity_verified":report["identity_verified"],"source_bytes_acquired":report["source_bytes_acquired"]})
+    );
+    if let Some(candidates) = report["candidates"].as_array() {
+        for lead in candidates {
+            println!(
+                "catalog lead (unverified): {}",
+                json!({"id":lead["id"],"titles":lead["titles"],"scope":lead["scope"],"countries":lead["official_country_codes"]})
+            );
+        }
+    }
+    assert_eq!(r["transport_attempts"], 1);
+    assert_eq!(r["execution_authorized"], false);
+    for k in [
+        "identity_verified",
+        "rights_verified",
+        "geometry_verified",
+        "model_authorized",
+        "source_bytes_acquired",
+    ] {
+        assert_eq!(report[k], false, "directory cannot grant {k}");
+    }
+    assert_eq!(
+        report["http_status"], 200,
+        "actual public catalog HTTP unavailable; no retry"
+    );
+    assert!(
+        matches!(report["state"].as_str(), Some("leads" | "no_results")),
+        "actual public catalog body not admitted"
+    );
+}

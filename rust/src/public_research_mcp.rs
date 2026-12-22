@@ -12,7 +12,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
     time::{Duration, Instant},
@@ -29,6 +29,7 @@ pub enum Phase {
     Search,
     Identity,
     OfficialIdentity,
+    AuthorityCatalog,
     IdentityMedia,
     IdentitySummary,
     Links,
@@ -44,16 +45,31 @@ pub trait ResearchAuthority {
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Search,
-    SourceLinks { page_id: u64 },
-    VerifyRegistry { page_id: u64 },
-    IdentityMedia { page_id: u64 },
-    DescribeBuilding { page_id: u64 },
-    Acquire { lead_id: u16 },
+    DiscoverAuthority {
+        provider: crate::reference_authority_catalog::Provider,
+    },
+    SourceLinks {
+        page_id: u64,
+    },
+    VerifyRegistry {
+        page_id: u64,
+    },
+    IdentityMedia {
+        page_id: u64,
+    },
+    DescribeBuilding {
+        page_id: u64,
+    },
+    Acquire {
+        lead_id: u16,
+    },
     CommonsImages,
-    AcquireCommonsImage { page_id: u64 },
+    AcquireCommonsImage {
+        page_id: u64,
+    },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
 pub struct Session {
     base: Vec<u8>,
@@ -64,6 +80,7 @@ pub struct Session {
     root: PathBuf,
     authority: Box<dyn ResearchAuthority>,
     search_attempted: bool,
+    catalog_attempted: BTreeSet<crate::reference_authority_catalog::Provider>,
     links_attempted: bool,
     acquire_attempted: bool,
     search_report: Option<Value>,
@@ -127,6 +144,7 @@ impl Session {
             root,
             authority,
             search_attempted: false,
+            catalog_attempted: BTreeSet::new(),
             links_attempted: false,
             acquire_attempted: false,
             search_report: None,
@@ -205,6 +223,7 @@ impl Session {
             .ok_or_else(|| bad("named public research action required"))?;
         let fields = match v["operation"].as_str() {
             Some("search") => &["operation"][..],
+            Some("discover_authority") => &["operation", "provider"][..],
             Some("source_links")
             | Some("verify_registry")
             | Some("identity_media")
@@ -218,6 +237,67 @@ impl Session {
             return Err(bad("unknown or missing public research action field"));
         }
         match serde_json::from_value(v).map_err(|_| bad("unknown public research action"))? {
+            Action::DiscoverAuthority { provider } => {
+                use crate::reference_authority_catalog as catalog;
+                use crate::reference_identity::IdentityTransportFailure as Fail;
+                if self.catalog_attempted.contains(&provider) {
+                    return Err(bad("authority catalog already consumed"));
+                }
+                let original = prepare_public_discovery(&self.base)?;
+                let query = original["disclosure_manifest"]["public_query"]
+                    .as_str()
+                    .ok_or_else(|| bad("public subject label missing"))?;
+                let request = catalog::CatalogRequest::new(provider, query, None)?;
+                let manifest = json!({
+                    "schema":"tomoai.authority-catalog-disclosure/1",
+                    "original_goal_sha256":self.original_sha,
+                    "public_query":query,
+                    "provider":provider,
+                    "endpoint":request.endpoint(),
+                    "query_parameters":request.params(),
+                    "max_transport_calls":1,
+                    "max_response_bytes":catalog::MAX_BYTES,
+                    "timeout_seconds":catalog::TIMEOUT_SECONDS,
+                    "candidate_only":true
+                });
+                let prepared = json!({"disclosure_manifest":manifest,
+                    "disclosure_sha256":crate::agent_loop::hash(&as_bytes(&manifest))});
+                ensure_time(deadline, catalog::TIMEOUT_SECONDS)?;
+                let approval = self.grant(Phase::AuthorityCatalog, &prepared)?;
+                ensure_time(deadline, catalog::TIMEOUT_SECONDS)?;
+                self.catalog_attempted.insert(provider);
+                let mut carrier =
+                    crate::reference_identity_transport::PinnedIdentityTransport::new(
+                        &self.curl,
+                        &self.curl_sha,
+                    )
+                    .map_err(|_| bad("pinned authority catalog transport unavailable"))?;
+                let result = carrier.authority_catalog(
+                    &request,
+                    deadline.min(Instant::now() + Duration::from_secs(catalog::TIMEOUT_SECONDS)),
+                );
+                let report = match result {
+                    Ok(response) => serde_json::to_value(catalog::parse_catalog(
+                        &request,
+                        response.http_status,
+                        &response.body,
+                    ))
+                    .map_err(|_| bad("catalog report serialization"))?,
+                    Err(e) => json!({
+                        "schema":"tomoai.reference-authority-catalog/1","provider":provider,
+                        "state":match e { Fail::Timeout=>"timeout", Fail::TooLarge=>"too_large", Fail::Unavailable=>"transport_unavailable" },
+                        "http_status":null,"response_sha256":null,"reported_total":null,"candidates":[],
+                        "identity_verified":false,"rights_verified":false,"geometry_verified":false,
+                        "model_authorized":false,"source_bytes_acquired":false
+                    }),
+                };
+                Ok(json!({"schema":"tomoai.public-research-tool-receipt/1",
+                    "operation":"discover_authority","state":report["state"],
+                    "catalog_report":report,"disclosure_sha256":approval,
+                    "transport_attempts":1,"retry_allowed":false,
+                    "metadata_untrusted":true,"execution_authorized":false,
+                    "source_bytes_acquired":false}))
+            }
             Action::Search => {
                 if self.search_attempted {
                     return Err(bad("public search already consumed"));
