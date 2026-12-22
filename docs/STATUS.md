@@ -663,3 +663,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
 - 02:28 TOMOAI #64 新 exact-head 90e162f534623f2576bbcd81be6074ab8fe8a85a，CI51134760592 Linux/Windows success，已 squash 6120c61ea522f026866ee72454f40195ae7de339。02:29 TOMO3D #906 exact Windows CI51134272236 success，已 squash c420c000394aaf5a32ef1c0e343702da6914495f（非前端/WASM完整实跑，仅适用路径门禁）。
 - C3真复跑原prompt SHA b50fc5649425e09348981ead9319a41789cec464c0a5d1c5702857ad7dc73b05，local_route=concept_draft_intake、内置skill真加载；唯一provider attempt ~150084ms timeout，原始250B仅step_start、无正文/finish/usage，0报告token不表示无费用，unknown_no_replay；0 native，五项几何仍未验。已向用户如实报告。后继加强概念/实物冲突、保护原方案和明确禁联网不调用远程模型；尚待最终测试，不利用新的提示词预填方案。
 - 02:38 最终概念/离线候选全量实际 315 PASS（22 opt-in ignored、0失败），定向真MCP strict offline only ask、0远程模型调用；概念入口明确区分资料检索禁用和严格禁止联网，冲突现状/概念先澄清。C3真复跑未收到正文，用量未确认，未重试。#65待最新 main 6120c61... 独立提交及exact CI。DXF此前旧base全量未完成已中止，不算通过；重新基线最新 c420c00，bf72145，实际全量正在执行。
+
+## 2026-12-23 02:46 新概念与原生审阅增量
+
+- TOMOAI #65 Ready `f7ad5908b7d076df9677317e69f9176d755f389a`；5个远端文件逐一核对，315 本地 PASS、22 opt-in ignored、0失败。exact CI51138740971 Ubuntu成功、Windows尚未完；不得用旧CI。C3真模型路线已纠正，但唯一复跑超时，无正文、无实际几何，不重放。
+- 后继独立 OpenCode carrier 诊断候选：默认实际调用仅本地受控子进程/纯parser fixture，区分本地deadline、stdout cap、前置launch/trace失败、零退出无终局、非零退出、已明确拒绝、终局未被认可。9/9定向（6新增），全量321 PASS、22 opt-in ignored、0失败。未知费用/用量明确null；真实上游等待与取消状态未知，轮询文件预算不是OS硬配额。无真实外部provider后续重跑；保留已知拒绝策略、unknown no replay。待#65合并后独立PR。
+- TOMO3D DXF更新：已从 #906 main c420c00 重基线，先全量3367 PASS /2真实原件opt-in ignored。补读-only `dxf-inspect-attributed-review`，独立于创建审阅包，真实原件 495诊断片→494 原生逐片对账、7门弧、1 ellipse session omission（67 source omissions），固定原件、无工程提交。CLI 三项（合成初稿缺必要 DXF subclass 被正确拒后补真实字段复验）3/3，真实 exav核心2/2；最终新增命令后全量在途。TOMOAI 旧 `/2` 实际可读441，当前产品对新`/1`明确拒；仍待固定native+source pin的本地审阅接线，不称整图成功。
+- 任意整数毫米 dyadic 数值核心离线独立 Rust 4/4（包含名义接触变raw侵/缝的真实反例），暂未连接原生冷档，不称建模新增能力；待 actual box/ring/occurrence facts接线。独立UNESCO/Crossref目录与知识卡可信本地review接口正在设计/验证，仅候选，不授予建模/下载或隐私外发。
+- 02:47 #65 exact Linux/Windows CI51138740971 success，已 squash eb5f58b75a9e4e7f0cd87ce5508366b204f2d267。此次 OpenCode 诊断独立候选基于 #65，未含新目录/构造功能。所有unknown不重放。

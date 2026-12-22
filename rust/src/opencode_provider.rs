@@ -12,7 +12,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
@@ -183,7 +183,13 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
             }
         }
     }
-    if !ok || !start || text.is_empty() || text.len() > max_reply {
+    if ok && text.len() > max_reply {
+        return Err(fault(
+            ErrorCode::LimitExceeded,
+            "carrier decision byte cap; no replay",
+        ));
+    }
+    if !ok || !start || text.is_empty() {
         return Err(fault(
             ErrorCode::Unknown,
             "no bounded complete model decision",
@@ -218,6 +224,232 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
         json!({"state":"valid_response_carrier_receipt","carrier_session_id":session,"carrier_message_id":message,"provider_http_request_id":null,"tokens":{"input":input,"output":output,"reasoning":reasoning,"cache_read":u["cache"]["read"],"cache_write":u["cache"]["write"]},"reported_cost":cost,"transcript_sha256":hash(raw),"tool_events":0}),
     ))
 }
+#[derive(Clone, Copy)]
+enum LocalStop {
+    TraceCreate,
+    Launch,
+    Deadline,
+    OutputCap,
+    ProcessWait,
+    TraceIo,
+}
+impl LocalStop {
+    fn label(self) -> &'static str {
+        match self {
+            Self::TraceCreate => "trace_create_failed",
+            Self::Launch => "carrier_launch_failed",
+            Self::Deadline => "local_deadline",
+            Self::OutputCap => "local_output_cap",
+            Self::ProcessWait => "local_process_wait_unknown",
+            Self::TraceIo => "local_trace_io_unknown",
+        }
+    }
+}
+struct CaptureProblem {
+    class: LocalStop,
+    process_started: bool,
+    status: Option<ExitStatus>,
+    stdout_observed_bytes: Option<u64>,
+    prefix: Vec<u8>,
+}
+impl CaptureProblem {
+    fn fault(&self) -> Fault {
+        fault(
+            if matches!(self.class, LocalStop::OutputCap) {
+                ErrorCode::LimitExceeded
+            } else {
+                ErrorCode::Unknown
+            },
+            match self.class {
+                LocalStop::TraceCreate => "fresh carrier trace required; no replay",
+                LocalStop::Launch => "official carrier launch failed; no replay",
+                LocalStop::Deadline => "carrier local deadline elapsed; no replay",
+                LocalStop::OutputCap => "carrier stdout byte cap; no replay",
+                LocalStop::ProcessWait => "carrier process result unknown; no replay",
+                LocalStop::TraceIo => "carrier trace unavailable; no replay",
+            },
+        )
+    }
+}
+struct Captured {
+    raw: Vec<u8>,
+    status: ExitStatus,
+}
+
+fn capture_problem(
+    file: &Path,
+    class: LocalStop,
+    started: bool,
+    status: Option<ExitStatus>,
+    observed: Option<u64>,
+) -> CaptureProblem {
+    // Refusing create_new must not expose even diagnostics from an older file.
+    let inspect = !matches!(class, LocalStop::TraceCreate);
+    let stdout_observed_bytes = observed.or_else(|| {
+        inspect
+            .then(|| fs::metadata(file).ok().map(|m| m.len()))
+            .flatten()
+    });
+    let mut prefix = Vec::new();
+    if inspect {
+        if let Ok(f) = fs::File::open(file) {
+            let _ = f.take(MAX_EVENTS as u64).read_to_end(&mut prefix);
+        }
+    }
+    CaptureProblem {
+        class,
+        process_started: started,
+        status,
+        stdout_observed_bytes,
+        prefix,
+    }
+}
+
+// Poll the direct child only. A failed kill does not justify waiting forever
+// or claiming that a carrier/server descendant was cancelled upstream.
+fn stop_child(child: &mut std::process::Child) -> Option<ExitStatus> {
+    if child.kill().is_ok() {
+        child.wait().ok()
+    } else {
+        child.try_wait().ok().flatten()
+    }
+}
+
+/// File-backed bounded read; the observed file size is a local cap, not an OS quota.
+fn capture(
+    mut c: Command,
+    file: &Path,
+    until: Instant,
+) -> std::result::Result<Captured, CaptureProblem> {
+    let fail =
+        |class, started, status, observed| capture_problem(file, class, started, status, observed);
+    let f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(file)
+        .map_err(|_| fail(LocalStop::TraceCreate, false, None, None))?;
+    c.stdout(Stdio::from(f));
+    let mut child = c
+        .spawn()
+        .map_err(|_| fail(LocalStop::Launch, false, None, None))?;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {}
+            Err(_) => {
+                return Err(fail(
+                    LocalStop::ProcessWait,
+                    true,
+                    stop_child(&mut child),
+                    None,
+                ))
+            }
+        }
+        let size = match fs::metadata(file) {
+            Ok(m) => m.len(),
+            Err(_) => return Err(fail(LocalStop::TraceIo, true, stop_child(&mut child), None)),
+        };
+        if size > MAX_EVENTS as u64 {
+            return Err(fail(
+                LocalStop::OutputCap,
+                true,
+                stop_child(&mut child),
+                Some(size),
+            ));
+        }
+        if Instant::now() >= until {
+            return Err(fail(
+                LocalStop::Deadline,
+                true,
+                stop_child(&mut child),
+                Some(size),
+            ));
+        }
+        thread::sleep(Duration::from_millis(30));
+    };
+    let size = fs::metadata(file)
+        .map_err(|_| fail(LocalStop::TraceIo, true, Some(status), None))?
+        .len();
+    if size > MAX_EVENTS as u64 {
+        return Err(fail(LocalStop::OutputCap, true, Some(status), Some(size)));
+    }
+    let mut raw = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take((MAX_EVENTS + 1) as u64).read_to_end(&mut raw))
+        .map_err(|_| fail(LocalStop::TraceIo, true, Some(status), Some(size)))?;
+    if raw.len() > MAX_EVENTS {
+        return Err(fail(
+            LocalStop::OutputCap,
+            true,
+            Some(status),
+            Some(raw.len() as u64),
+        ));
+    }
+    Ok(Captured { raw, status })
+}
+
+fn diagnostic_events(raw: &[u8], full_capture: bool) -> [bool; 3] {
+    let mut events = [false; 3]; // start, step_finish, error: observed only, not trusted.
+    for row in raw.split_inclusive(|b| *b == b'\n') {
+        if !full_capture && !row.ends_with(b"\n") {
+            continue;
+        }
+        if let Ok(v) = strict_json_bounded(row, MAX_EVENTS) {
+            match v["type"].as_str() {
+                Some("step_start") => events[0] = true,
+                Some("step_finish") => events[1] = true,
+                Some("error") => events[2] = true,
+                _ => {}
+            }
+        }
+    }
+    events
+}
+fn unknown_diagnostic(
+    reason: &str,
+    started: bool,
+    status: Option<ExitStatus>,
+    observed: Option<u64>,
+    raw: &[u8],
+    full_capture: bool,
+) -> Value {
+    let [start, finish, error] = diagnostic_events(raw, full_capture);
+    json!({
+        "local_failure":reason,
+        "process_started":started,
+        "local_exit_observed":status.is_some(),
+        "local_exit_code":status.and_then(|s|s.code()),
+        "local_exit_success":status.map(|s|s.success()),
+        "stdout_observed_bytes":observed,
+        "stdout_diagnostic_bytes":raw.len(),
+        "stdout_diagnostic_sha256":(!raw.is_empty()).then(||hash(raw)),
+        "stdout_diagnostic_scope":if full_capture {"completed_capture"} else {"bounded_prefix_only"},
+        "step_start_event_observed":start,"step_finish_event_observed":finish,"error_event_observed":error,
+        "carrier_terminal_admitted":false,"provider_http_request_id":null,"tokens":null,"reported_cost":null,
+        "billed_cost":null,"retry_allowed":false
+    })
+}
+fn diagnose_completed_rejection(c: &Captured, error: &Fault) -> Value {
+    let [_, finish, refusal] = diagnostic_events(&c.raw, true);
+    let reason = if !c.status.success() {
+        "carrier_nonzero_exit"
+    } else if error.code == ErrorCode::LimitExceeded {
+        "local_decision_byte_cap"
+    } else if !finish && !refusal {
+        "carrier_exited_without_terminal_event"
+    } else {
+        "carrier_terminal_not_admitted"
+    };
+    unknown_diagnostic(
+        reason,
+        true,
+        Some(c.status),
+        Some(c.raw.len() as u64),
+        &c.raw,
+        true,
+    )
+}
+
 pub struct OpenCodeCarrier {
     cli: PathBuf,
     pin: String,
@@ -454,53 +686,6 @@ impl OpenCodeCarrier {
             .stderr(Stdio::null());
         Ok(command)
     }
-    /// File-backed bounded stdout prevents an official standalone server's
-    /// inherited pipe from holding an already-finished command's reader open.
-    fn capture(&self, mut c: Command, file: &Path, until: Instant) -> Result<(Vec<u8>, bool)> {
-        let f = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(file)
-            .map_err(|_| fault(ErrorCode::Unknown, "fresh carrier trace required"))?;
-        c.stdout(Stdio::from(f));
-        let mut child = c
-            .spawn()
-            .map_err(|_| fault(ErrorCode::Unknown, "official carrier launch"))?;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) => {}
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(fault(ErrorCode::Unknown, "carrier process result unknown"));
-                }
-            }
-            if Instant::now() >= until
-                || fs::metadata(file)
-                    .map(|m| m.len() > MAX_EVENTS as u64)
-                    .unwrap_or(true)
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(fault(
-                    ErrorCode::Unknown,
-                    "carrier timeout or output bound; no replay",
-                ));
-            }
-            thread::sleep(Duration::from_millis(30));
-        };
-        let f = fs::File::open(file)
-            .map_err(|_| fault(ErrorCode::Unknown, "carrier trace unavailable"))?;
-        let mut b = Vec::new();
-        f.take((MAX_EVENTS + 1) as u64)
-            .read_to_end(&mut b)
-            .map_err(|_| fault(ErrorCode::Unknown, "carrier trace read"))?;
-        if b.len() > MAX_EVENTS {
-            return Err(fault(ErrorCode::LimitExceeded, "carrier trace byte cap"));
-        }
-        Ok((b, status.success()))
-    }
     fn prime_catalog(&mut self, deadline: Instant) -> Result<()> {
         if self.catalog.is_some() {
             return Ok(());
@@ -513,12 +698,14 @@ impl OpenCodeCarrier {
         }
         let mut c = self.base_command()?;
         c.args(["--standalone", "models"]);
-        let (raw, ok) = self.capture(
+        let captured = capture(
             c,
             &self.home.join("official-model-catalog.txt"),
             deadline.min(Instant::now() + Duration::from_secs(60)),
-        )?;
-        if !ok || raw.len() > MAX_EVENTS {
+        )
+        .map_err(|e| e.fault())?;
+        let raw = captured.raw;
+        if !captured.status.success() {
             return Err(fault(ErrorCode::Unknown, "official model catalog refused"));
         }
         let text =
@@ -648,20 +835,35 @@ impl OpenCodeCarrier {
         let trace = self
             .home
             .join(format!("turn-{:03}.ndjson", self.receipts.len()));
-        let (raw, ok) = match self.capture(
+        let mut base = json!({"model":model,"requested_model_variant":requested_model,"input_sha256":hash(frame)});
+        let captured = match capture(
             command,
             &trace,
             deadline.min(start + Duration::from_secs(150)),
         ) {
             Ok(r) => r,
             Err(e) => {
-                self.receipts.push(json!({"model":model,"state":"unknown_no_replay","elapsed_ms":start.elapsed().as_millis(),"input_sha256":hash(frame)}));
-                return Err(e);
+                base["state"] = json!("unknown_no_replay");
+                base["elapsed_ms"] = json!(start.elapsed().as_millis());
+                base["diagnostic"] = unknown_diagnostic(
+                    e.class.label(),
+                    e.process_started,
+                    e.status,
+                    e.stdout_observed_bytes,
+                    &e.prefix,
+                    false,
+                );
+                self.receipts.push(base);
+                return Err(e.fault());
             }
         };
-        let parsed = parse(&raw, ok, max_reply);
+        let parsed = parse(&captured.raw, captured.status.success(), max_reply);
         match parsed {
             Ok(Parsed::Decision(reply, mut receipt)) => {
+                receipt["carrier_terminal_admitted"] = json!(true);
+                receipt["billed_cost"] = Value::Null;
+                receipt["local_exit_code"] = json!(captured.status.code());
+                receipt["stdout_observed_bytes"] = json!(captured.raw.len());
                 receipt["model"] = json!(model);
                 receipt["requested_model_variant"] = json!(requested_model);
                 receipt["elapsed_ms"] = json!(start.elapsed().as_millis());
@@ -687,6 +889,12 @@ impl OpenCodeCarrier {
                 Ok(Parsed::Decision(reply, receipt))
             }
             Ok(Parsed::Refused(mut receipt)) => {
+                receipt["carrier_terminal_admitted"] = json!(true);
+                receipt["billed_cost"] = Value::Null;
+                receipt["tokens"] = Value::Null;
+                receipt["reported_cost"] = Value::Null;
+                receipt["local_exit_code"] = json!(captured.status.code());
+                receipt["stdout_observed_bytes"] = json!(captured.raw.len());
                 receipt["model"] = json!(model);
                 receipt["elapsed_ms"] = json!(start.elapsed().as_millis());
                 receipt["input_sha256"] = json!(hash(frame));
@@ -694,7 +902,11 @@ impl OpenCodeCarrier {
                 Ok(Parsed::Refused(receipt))
             }
             Err(e) => {
-                self.receipts.push(json!({"state":"invalid_or_unknown_no_replay","model":model,"input_sha256":hash(frame),"transcript_sha256":hash(&raw),"elapsed_ms":start.elapsed().as_millis()}));
+                base["state"] = json!("invalid_or_unknown_no_replay");
+                base["transcript_sha256"] = json!(hash(&captured.raw));
+                base["elapsed_ms"] = json!(start.elapsed().as_millis());
+                base["diagnostic"] = diagnose_completed_rejection(&captured, &e);
+                self.receipts.push(base);
                 Err(e)
             }
         }
@@ -842,4 +1054,205 @@ mod tests {
                 .is_err()
         );
     }
+}
+
+#[cfg(all(test, unix))]
+mod local_subprocess_fixture {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    const START: &str =
+        r#"{"type":"step_start","sessionID":"fixture","part":{"messageID":"example"}}"#;
+    const TEXT: &str = r#"{"type":"text","sessionID":"fixture","part":{"messageID":"example","text":"{\"type\":\"stop\",\"reason\":\"need_evidence\"}"}}"#;
+    const FINISH: &str = r#"{"type":"step_finish","sessionID":"fixture","part":{"messageID":"example","reason":"stop","tokens":{"input":13,"output":2,"reasoning":3,"cache":{"read":0,"write":0}},"cost":0.25}}"#;
+    const REFUSE: &str = r#"{"type":"error","sessionID":"fixture","error":{"type":"provider.free-limit","status":429,"retryAfterMs":77}}"#;
+
+    fn setup() -> PathBuf {
+        for _ in 0..10 {
+            let p = std::env::temp_dir().join(format!(
+                "carrier-fixture-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst)
+            ));
+            if fs::create_dir(&p).is_ok() {
+                return p;
+            }
+        }
+        panic!("fresh fixture dir");
+    }
+    fn shell(s: &str, args: &[&str]) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.env_clear()
+            .arg("-c")
+            .arg(s)
+            .arg("fixture")
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        c
+    }
+    fn run(s: &str, args: &[&str], ms: u64) -> std::result::Result<Captured, CaptureProblem> {
+        let d = setup();
+        let r = capture(
+            shell(s, args),
+            &d.join("stdout.ndjson"),
+            Instant::now() + Duration::from_millis(ms),
+        );
+        fs::remove_dir_all(d).unwrap();
+        r
+    }
+    fn rejected(s: &str, args: &[&str], ms: u64) -> (Fault, Value) {
+        let Err(x) = run(s, args, ms) else {
+            panic!("capture unexpectedly succeeded");
+        };
+        let v = unknown_diagnostic(
+            x.class.label(),
+            x.process_started,
+            x.status,
+            x.stdout_observed_bytes,
+            &x.prefix,
+            false,
+        );
+        (x.fault(), v)
+    }
+    fn completed(s: &str, args: &[&str]) -> Captured {
+        run(s, args, 3000).ok().expect("local capture completed")
+    }
+    fn unknown(v: &Value) {
+        assert_eq!(v["carrier_terminal_admitted"], false);
+        assert_eq!(v["retry_allowed"], false);
+        for k in [
+            "provider_http_request_id",
+            "tokens",
+            "reported_cost",
+            "billed_cost",
+        ] {
+            assert!(v[k].is_null(), "{k} must not be fabricated");
+        }
+    }
+    #[test]
+    fn real_local_deadline_start_only() {
+        // Replace the shell with sleep: there is no orphan shell descendant.
+        let (e, v) = rejected("printf '%s\n' \"$1\"; exec /bin/sleep 10", &[START], 1500);
+        assert_eq!(e.code, ErrorCode::Unknown);
+        assert_eq!(v["local_failure"], "local_deadline");
+        assert_eq!(v["stdout_observed_bytes"], START.len() + 1);
+        assert_eq!(v["step_start_event_observed"], true);
+        assert_eq!(v["step_finish_event_observed"], false);
+        unknown(&v);
+    }
+    #[test]
+    fn real_local_output_cap_while_running_and_already_exited() {
+        for tail in ["exec /bin/sleep 10", "exit 0"] {
+            let program =
+                format!("printf '%s\n' \"$1\"; /bin/dd if=/dev/zero bs=270000 count=1; {tail}");
+            let (e, v) = rejected(&program, &[START], 4000);
+            assert_eq!(e.code, ErrorCode::LimitExceeded);
+            assert_eq!(v["local_failure"], "local_output_cap");
+            assert!(v["stdout_observed_bytes"].as_u64().unwrap() > MAX_EVENTS as u64);
+            assert_eq!(v["stdout_diagnostic_bytes"], MAX_EVENTS);
+            assert_eq!(v["step_start_event_observed"], true);
+            assert_eq!(v["step_finish_event_observed"], false);
+            unknown(&v);
+        }
+    }
+    #[test]
+    fn short_zero_exit_and_nonzero_are_locally_distinct() {
+        for (code, want) in [
+            (0, "carrier_exited_without_terminal_event"),
+            (17, "carrier_nonzero_exit"),
+        ] {
+            let c = completed(&format!("printf '%s\n' \"$1\"; exit {code}"), &[START]);
+            let e = parse(&c.raw, c.status.success(), 4096).err().unwrap();
+            let v = diagnose_completed_rejection(&c, &e);
+            assert_eq!(v["local_failure"], want);
+            assert_eq!(v["local_exit_code"], code);
+            assert_eq!(v["step_start_event_observed"], true);
+            unknown(&v);
+        }
+    }
+    #[test]
+    fn strict_terminal_and_explicit_refusal_stay_distinct() {
+        let c = completed("printf '%s\n' \"$1\" \"$2\" \"$3\"", &[START, TEXT, FINISH]);
+        let Parsed::Decision(decision, v) = parse(&c.raw, true, 4096).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&decision).unwrap()["type"],
+            "stop"
+        );
+        assert_eq!(v["tokens"]["input"], 13);
+        assert_eq!(v["tokens"]["output"], 2);
+        assert_eq!(v["reported_cost"], 0.25);
+        let e = parse(&c.raw, true, 8).err().unwrap();
+        assert_eq!(e.code, ErrorCode::LimitExceeded);
+        let v = diagnose_completed_rejection(&c, &e);
+        assert_eq!(v["local_failure"], "local_decision_byte_cap");
+        assert_eq!(v["step_finish_event_observed"], true);
+        unknown(&v);
+        let c = completed("printf '%s\n' \"$1\" \"$2\"; exit 19", &[START, REFUSE]);
+        assert!(matches!(
+            parse(&c.raw, c.status.success(), 4096).unwrap(),
+            Parsed::Refused(_)
+        ));
+        let c = completed(
+            "printf '%s\n' \"$1\" \"$2\" \"$3\"; exit 19",
+            &[START, TEXT, FINISH],
+        );
+        let v = diagnose_completed_rejection(&c, &parse(&c.raw, false, 4096).err().unwrap());
+        assert_eq!(v["step_finish_event_observed"], true);
+        assert_eq!(v["local_failure"], "carrier_nonzero_exit");
+        unknown(&v);
+    }
+    #[test]
+    fn create_collision_has_no_prior_trace_bytes_and_launch_failed_has_no_process() {
+        let d = setup();
+        let f = d.join("old.ndjson");
+        fs::write(&f, START).unwrap();
+        let n = Instant::now() + Duration::from_secs(1);
+        let e = capture(shell("exit 0", &[]), &f, n).err().unwrap();
+        assert!(matches!(e.class, LocalStop::TraceCreate));
+        assert!(!e.process_started && e.prefix.is_empty() && e.stdout_observed_bytes.is_none());
+        let e = capture(
+            Command::new(d.join("not-an-executable")),
+            &d.join("fresh"),
+            n,
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(e.class, LocalStop::Launch));
+        assert!(!e.process_started && e.prefix.is_empty());
+        fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn partial_trace_never_claims_admitted_terminal_or_billing() {
+    let raw = b"{\"type\":\"step_start\"}\n{\"type\":\"step_finish\"}";
+    let partial = unknown_diagnostic(
+        "local_deadline",
+        true,
+        None,
+        Some(raw.len() as u64),
+        raw,
+        false,
+    );
+    assert_eq!(partial["step_start_event_observed"], true);
+    assert_eq!(partial["step_finish_event_observed"], false);
+    assert_eq!(partial["carrier_terminal_admitted"], false);
+    assert_eq!(partial["retry_allowed"], false);
+    assert!(partial["reported_cost"].is_null() && partial["billed_cost"].is_null());
+    let full = unknown_diagnostic(
+        "carrier_terminal_not_admitted",
+        true,
+        None,
+        Some(raw.len() as u64),
+        raw,
+        true,
+    );
+    assert_eq!(full["step_finish_event_observed"], true);
+    assert_eq!(full["carrier_terminal_admitted"], false);
+    assert!(full["tokens"].is_null());
 }
