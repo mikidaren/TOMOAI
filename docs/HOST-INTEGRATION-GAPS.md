@@ -90,7 +90,7 @@ AP214/AP242 两次实际导出明确拒绝凸支持面证书。独立原生档�
 | --- | --- | --- |
 | HST1 | [#872](https://github.com/mikidaren/OpenRhino-RS/pull/872) 显式版本化上下文查询；无实时选集、CPlane、显示单位、文档 incarnation 或写权限。 | 既有 #867 owner 捕获真实选择、当前 revision、工作平面和单位版本；异步查询结束重新核对同一 owner/document/projection/epochs。 |
 | HST2 | [#873](https://github.com/mikidaren/OpenRhino-RS/pull/873) 可信单目录不可覆盖的持久开始/终局单槽、3 段依赖草稿一次原子提交、真实进程中断 Unknown 冻结。TOMOAI #24 只读回执解析。 | 当前工程的可信确认、权威共享 head/CAS、真实项目持久保存与原请求恢复；跨复制目录、断电未证。 |
-| HST3 | [#875](https://github.com/mikidaren/OpenRhino-RS/pull/875) 原生分叉式构件档案，原 W1 +600 mm 和真实 5×3 柱阵列整组移动，16 IDs，实际冷回读和撤销重做；[TOMOAI #25](https://github.com/mikidaren/TOMOAI/pull/25) 原档身份与 owner 绑定。 | 不可把该独立档当作桌面现有 .tomo 版本、共享唯一 head 或已确认项目写入。档内固定关系、整组平移，不承诺任意间距/关联编辑。原单孔新毫米 STEP [#876](https://github.com/mikidaren/OpenRhino-RS/pull/876) 待 CI；实际局部闭体/冷 STEP 通过，但 signed-zero 使原生档案字节不等。 |
+| HST3 | [#875](https://github.com/mikidaren/OpenRhino-RS/pull/875) 原生分叉式构件档案，原 W1 +600 mm 和真实 5×3 柱阵列整组移动，16 IDs，实际冷回读和撤销重做；[TOMOAI #25](https://github.com/mikidaren/TOMOAI/pull/25) 原档身份与 owner 绑定。 | 不可把该独立档当作桌面现有 .tomo 版本、共享唯一 head 或已确认项目写入。档内固定关系、整组平移，不承诺任意间距/关联编辑。原单孔新毫米 STEP [#876](https://github.com/mikidaren/OpenRhino-RS/pull/876) 已合入 9bc597b；实际局部闭体/冷 STEP 通过，但 signed-zero 使原生档案字节不等。 |
 | HST4 | [#874](https://github.com/mikidaren/OpenRhino-RS/pull/874) 同一原始 DXF/source audit/441 native IDs 原子局部导入包；TOMOAI #23/#26 来源与 raw ancestry。67 原遗漏+1 native ellipse 分开。 | 不完整图纸不允许沉默导入，不能从标注/图层凭空推断建筑语义、三维高度；真实宿主预览和确认独立。 |
 | HST5 | [#866](https://github.com/mikidaren/OpenRhino-RS/pull/866) 原始冻结 OSM 35/10 点概念棱柱 AP214/AP242 全4闭体、原环与冷回读验证。 | 只证明这两个实际来源边界概念体，不是实际建筑竣工模型/地面/层高。 |
 

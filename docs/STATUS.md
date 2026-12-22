@@ -347,3 +347,11 @@ TOMOAI_KERNEL_WASM_JS=/path/to/pinned/tomo_kernel_wasm.js node --test tests/kern
   来源身份/祖先链不等于导入资格或几何生成证明。当前受限 plain-name /
   canonical-handle carrier 对其他编码、BOM、补零句柄可能显式拒绝，不宣称
   全 DXF、外链、数组与 layout-block 的任意组合已验证。详见宿主接线缺口。
+
+## HST1–HST5 · 本轮收官与下一阶段验收入口（2026-12-22）
+
+- 最后两项已按 exact-head CI 逐一 squash：TOMO3D [#876](https://github.com/mikidaren/OpenRhino-RS/pull/876) → 9bc597b6a7b98226555469aa8611b0db8fc4a3b9，TOMOAI [#27](https://github.com/mikidaren/TOMOAI/pull/27) → e26cdf14acfd7da2d6eda46a4c8bef611df233bf。两仓 main 已核对；此前章节中的「待 CI」为当时历史记录。
+- HST 专项已合入本仓 #18–27、TOMO3D #872–876，并复用已合入 #866/#868。TOMO3D 实际纯 Rust 全量 3347/3347；本仓默认 254/254、all-features 256/256。CI 的适用步骤全绿；TOMO3D path-aware frontend 步骤跳过，不冒称已跑。
+- 本仓另外复核 27/28 all-feature opt-in 真用例，全部通过：此前固定 L2 实际产品 WASM 16/16（Node 24.24.0，342.55s）；原生实际库/FreeCAD/源文件/关系档 4/4；固定 debug CLI 4/4；固定 release CLI 名义体 1/1、OSM 拓扑 1/1；绑定真实构件档案 CLI 1/1。旧固定版 OSM 全 STEP 1 项未重新执行，已由 HST5 新版真实 4/4 STEP 验证覆盖其旧阻塞，不能称旧用例通过。非当前实时桌面 WASM 证据。
+- HST1 上下文、HST2 隔离单槽原子草稿与终局、HST3 固定构件关系/原毫米洞口与柱网、HST4 真实来源局部 CAD、HST5 凸/非凸来源概念棱柱证书均已交付受限原生切片。HST3 柱网 60/60 STEP + 180 探针，窗洞及置位原档 6/6 STEP + 270 探针；窗洞冷 STEP 字节一致，原始原生档案的 14 处 signed-zero 表示不同仍明确保留。
+- **产品门禁仍未完成**：实际桌面 owner/文档 incarnation/用户选择与 CPlane、渲染可见预览和可信确认、当前项目唯一共享 head 与持久事务、完整图纸/场地及真实建筑自动复原。下一阶段优先通过真实界面柱阵列→预览→确认→一次 Undo/Redo→保存重开；不要把 CLI/MCP 只读审阅或隔离测试当成用户工程写入。见 [真实宿主接线责任](HOST-INTEGRATION-GAPS.md)。
