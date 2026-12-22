@@ -54,6 +54,64 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("run-public-source-links") {
+        let c = if args.len() == 7
+            && args[1] == "--curl"
+            && args[3] == "--curl-sha256"
+            && args[5] == "--approve-disclosure-sha256"
+        {
+            raw_mode(
+                tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+                |b| {
+                    tomoai_core::reference_public_discovery::run_public_source_links(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                        })?,
+                        args[6].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid approval SHA")
+                        })?,
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-public-source-links --curl ABS --curl-sha256 SHA --approve-disclosure-sha256 SHA"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-public-reference-discovery") {
+        let c = if args.len() == 7
+            && args[1] == "--curl"
+            && args[3] == "--curl-sha256"
+            && args[5] == "--approve-disclosure-sha256"
+        {
+            raw_mode(
+                tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+                |b| {
+                    tomoai_core::reference_public_discovery::run_public_discovery(
+                        b,
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                        })?,
+                        args[6].to_str().ok_or_else(|| {
+                            Fault::new(ErrorCode::InvalidIntent, "invalid approval SHA")
+                        })?,
+                    )
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-public-reference-discovery --curl ABS --curl-sha256 SHA --approve-disclosure-sha256 SHA"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-isolated") {
         let c = if args.len() == 7
             && args[1] == "--native-cli"
@@ -109,6 +167,14 @@ fn main() {
         Some("review-reference-numeric-ledger") => raw_mode(
             tomoai_core::reference_numeric_ledger::MAX_NUMERIC_LEDGER_BYTES,
             tomoai_core::reference_numeric_ledger::review_numeric_ledger,
+        ),
+        Some("prepare-public-source-links") => raw_mode(
+            tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+            tomoai_core::reference_public_discovery::prepare_public_source_links,
+        ),
+        Some("prepare-public-reference-discovery") => raw_mode(
+            tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+            tomoai_core::reference_public_discovery::prepare_public_discovery,
         ),
         Some("prepare-reference-perception") => raw_mode(
             256 * 1024,

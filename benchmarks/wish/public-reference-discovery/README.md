@@ -1,0 +1,13 @@
+# Public discovery operator witness
+
+Rust `prepare-public-reference-discovery` takes a recognized public-reference natural request and derives only a short public subject candidate; the full prompt and any attachments are excluded from the outbound manifest. An explicit trusted operator reviews the exact recipient/query and passes its disclosure hash to `run-public-reference-discovery --curl ABS --curl-sha256 SHA --approve-disclosure-sha256 SHA`. No MCP remote execution path, no credential access. The CLI approval is an operator invocation, not a user-authentication token or a live CAD write authorization. Host UI must own real consent. Pinned curl must be trusted by the host, and existing required transport/egress policies continue to apply. The core does not certify the OS network environment.
+
+Fixed endpoints are Wikimedia REST search for zh/en/fr, at most 5 pages, 15s, 256 KiB; normal TLS, no redirect/retry/user config, fixed GET fields. A second operator-selected candidate can use `prepare-public-source-links` and the same CLI approval pattern with `run-public-source-links`, fixed Wikipedia API and exact page ID/title, at most 50 source leads; no automatic retrieval of linked sites. A previous search receipt is a caller-provided record, not cryptographic authentication. Link labels and registry-domain hints are not independent evidence. HTTP failure, unknown, malformed response and budget failure do not promote empty output to success.
+
+Live actual run on 2026-12-22:
+- Chinese public reference wish → locally extracted 马赛公寓 only; REST HTTP 200, 5 search leads, first page ID 4385426.
+- Operator explicitly selected page 4385426 → fixed Wiki API HTTP 200, 6 HTTPS source leads, one HTTP excluded. Candidate French Ministry of Culture registry domain located; not claimed as retrieved primary source or building measurement.
+- Independent public wish 朗香教堂 → HTTP 200, 5 search leads, first 廊香教堂. No Marseille hardcoding; no automatic identity certification.
+- An earlier development call of the same Marseille search also succeeded. Exact actual response byte counts and SHA256, times, and public returned metadata are in the JSON witness. Live results change and are not a fixed CI oracle. No original prompt, user picture, key, CAD write or model invocation sent. Actual app host still needs integration.
+
+Sources: [MediaWiki search REST docs](https://www.mediawiki.org/wiki/API:REST_API/Reference#Search_pages), [MediaWiki extlinks](https://www.mediawiki.org/wiki/API:Extlinks), [Wikimedia user-agent policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).

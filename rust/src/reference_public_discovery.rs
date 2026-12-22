@@ -1,0 +1,656 @@
+//! Public-reference discovery. The Rust planning stage is local and emits a
+//! minimal disclosure manifest. A separate operator-only pinned carrier can
+//! actually query an exact public Wikimedia endpoint without API credentials.
+//! Candidates are search leads, not authenticated building dimensions.
+use crate::{
+    ask::{ask, AskOutcome},
+    goal::{BudgetProfile, GoalKind, GoalSource},
+    request::strict_json_bounded,
+    types::{ErrorCode, Fault, Result},
+};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+    time::Instant,
+};
+pub const MAX_DISCOVERY_INPUT: usize = 32 * 1024;
+const MAX_RESPONSE: usize = 256 * 1024;
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn sha(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    schema: String,
+    prompt: String,
+    #[serde(default)]
+    public_subject: Option<String>,
+    #[serde(default)]
+    language: Option<Language>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Language {
+    Zh,
+    En,
+    Fr,
+}
+impl Language {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Zh => "zh",
+            Self::En => "en",
+            Self::Fr => "fr",
+        }
+    }
+}
+#[derive(Serialize)]
+struct Manifest {
+    schema: &'static str,
+    provider: &'static str,
+    language: Language,
+    public_query: String,
+    limit: u8,
+    max_response_bytes: usize,
+    timeout_seconds: u8,
+    endpoint: String,
+}
+fn public_label(s: &str) -> bool {
+    let t = s.trim();
+    if [
+        "我的项目",
+        "我们的项目",
+        "私有项目",
+        "内部项目",
+        "私人",
+        "我司",
+        "本项目",
+        "我的住宅",
+        "具体地址",
+        "身份证",
+        "联系方式",
+        "以及",
+        "、",
+        "分别",
+        "公寓和",
+        "教堂和",
+        "大厦和",
+        " and ",
+        " my project",
+        "our project",
+    ]
+    .iter()
+    .any(|needle| t.to_lowercase().contains(needle))
+    {
+        return false;
+    }
+    (2..=96).contains(&t.chars().count())
+        && t.len() <= 384
+        && !t.chars().any(char::is_control)
+        && !t.contains(['@', '/', '\\', '?', '#', '&', '<', '>', '{', '}', ':', '\n'])
+        && ![
+            "这栋建筑",
+            "这座建筑",
+            "这个建筑",
+            "这个楼",
+            "参考图",
+            "图2",
+            "图一",
+            "图二",
+            "建筑",
+            "一栋建筑",
+            "这张图",
+            "this building",
+            "the building",
+            "this reference",
+            "my project",
+            "我的项目",
+        ]
+        .iter()
+        .any(|a| t.eq_ignore_ascii_case(a))
+}
+fn extract_subject(prompt: &str) -> Option<String> {
+    let patterns = [
+        r"(?:把|将)\s*(?P<name>[^，。；！？,;]{2,48}?)\s*(?:建成|做成|重建为|还原为)",
+        r"(?:做一个|做一栋|建一个|重建|复原|还原)\s*(?P<name>[^，。；！？,;]{2,48}?)\s*(?:的(?:精确|详细|精细|三维|完整|可编辑)?(?:建筑)?(?:建模|模型)|(?:，|。|$))",
+        r"(?i)\b(?:reconstruct|rebuild|model)\s+(?:the\s+)?(?P<name>[^,;.!?]{2,80}?)\s+(?:using|from|with)\s+(?:public|online|web)",
+    ];
+    for p in patterns {
+        let re = Regex::new(p).expect("fixed public subject pattern");
+        if let Some(c) = re.captures(prompt) {
+            let name = c.name("name").unwrap().as_str().trim();
+            if public_label(name) {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
+    let v = strict_json_bounded(bytes, MAX_DISCOVERY_INPUT)
+        .map_err(|_| bad("strict discovery input"))?;
+    if !v.is_object() {
+        return Err(bad("named discovery request"));
+    }
+    let r: Input = serde_json::from_value(v).map_err(|_| bad("invalid discovery request"))?;
+    if r.schema != "tomoai.reference-public-discovery/1" {
+        return Err(bad("discovery schema"));
+    }
+    match ask(&r.prompt).outcome {
+        AskOutcome::GoalIntake { goal, .. }
+            if goal.goal_kind == GoalKind::ReferenceReconstruction
+                && goal.source == GoalSource::PublicResearch
+                && goal.budget_profile != BudgetProfile::LocalOnly => {}
+        _ => {
+            return Err(bad(
+                "recognized reference goal requesting public research required",
+            ))
+        }
+    }
+    let (name, basis) = match r.public_subject {
+        Some(s) if public_label(&s) => (s.trim().to_string(), "host_declared_public_subject"),
+        Some(_) => return Err(bad("invalid public subject")),
+        None => (
+            extract_subject(&r.prompt)
+                .ok_or_else(|| bad("public building identity needed; do not send whole prompt"))?,
+            "local_prompt_subject_hypothesis",
+        ),
+    };
+    let language = r.language.unwrap_or_else(|| {
+        if name.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)) {
+            Language::Zh
+        } else if name.chars().any(|c| "éèàçôùîû".contains(c)) {
+            Language::Fr
+        } else {
+            Language::En
+        }
+    });
+    let manifest = Manifest {
+        schema: "tomoai.public-discovery-disclosure/1",
+        provider: "wikimedia-encyclopedia-search-leads",
+        language,
+        public_query: name,
+        limit: 5,
+        max_response_bytes: MAX_RESPONSE,
+        timeout_seconds: 15,
+        endpoint: format!(
+            "https://{}.wikipedia.org/w/rest.php/v1/search/page",
+            language.label()
+        ),
+    };
+    let digest = sha(&serde_json::to_vec(&manifest).map_err(|_| bad("manifest serialization"))?);
+    Ok((manifest, digest, basis.into()))
+}
+pub fn prepare_public_discovery(bytes: &[u8]) -> Result<Value> {
+    let (m, d, basis) = prepare(bytes)?;
+    Ok(
+        json!({"schema":"tomoai.public-discovery-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"subject_basis":basis,"requires_operator_disclosure_approval":true,"full_prompt_not_in_disclosure":true,"actual_network_calls":0,"actual_model_calls":0,"execution_authorized":false}),
+    )
+}
+fn clean_text(s: &str, n: usize) -> bool {
+    !s.is_empty() && s.len() <= n && !s.chars().any(char::is_control)
+}
+fn percent_segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+fn candidate_rows(response: &[u8], m: &Manifest) -> Result<Vec<Value>> {
+    // Remote payload stays data. Only known small metadata fields are projected.
+    let v = strict_json_bounded(response, MAX_RESPONSE)
+        .map_err(|_| bad("invalid bounded public search response"))?;
+    let pages = v["pages"]
+        .as_array()
+        .ok_or_else(|| bad("missing public search pages"))?;
+    if pages.len() > m.limit as usize {
+        return Err(bad("unexpected public search count"));
+    }
+    let mut ids = BTreeSet::new();
+    let mut out = Vec::new();
+    for p in pages {
+        if !p.is_object() {
+            return Err(bad("invalid public search row"));
+        }
+        let id = p["id"]
+            .as_u64()
+            .filter(|x| *x > 0 && *x <= 9_007_199_254_740_991)
+            .ok_or_else(|| bad("invalid page ID"))?;
+        let title = p["title"]
+            .as_str()
+            .filter(|s| clean_text(s, 512))
+            .ok_or_else(|| bad("invalid title"))?;
+        let key = p["key"]
+            .as_str()
+            .filter(|s| clean_text(s, 512))
+            .ok_or_else(|| bad("invalid page key"))?;
+        if !ids.insert(id) {
+            return Err(bad("duplicate public page ID"));
+        }
+        // Descriptions are display-only personal/architecture metadata, not commands.
+        let desc = p["description"].as_str().filter(|s| clean_text(s, 1024));
+        if key == "." || key == ".." || key.contains("://") {
+            return Err(bad("invalid public page key"));
+        }
+        let page_url = format!(
+            "https://{}.wikipedia.org/wiki/{}",
+            m.language.label(),
+            percent_segment(key)
+        );
+        out.push(json!({"page_id":id,"title":title,"page_key":key,"page_url":page_url,"description":desc,"language":m.language,"candidate_only":true,"source_identity_verified":false}));
+    }
+    Ok(out)
+}
+enum HttpAttempt {
+    Success(Vec<u8>, u128),
+    Failed(&'static str, u128),
+}
+// Only fixed endpoint and typed internal query builders call this helper.
+fn pinned_public_get(
+    curl: &Path,
+    curl_sha256: &str,
+    endpoint: &str,
+    params: &[String],
+) -> Result<HttpAttempt> {
+    if !curl.is_absolute() {
+        return Err(bad("absolute pinned curl required"));
+    }
+    let canonical = fs::canonicalize(curl).map_err(|_| bad("curl unavailable"))?;
+    let meta = fs::metadata(&canonical).map_err(|_| bad("curl metadata unavailable"))?;
+    if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
+        return Err(bad("curl binary bounds"));
+    }
+    let bin = fs::read(&canonical).map_err(|_| bad("curl binary unavailable"))?;
+    if sha(&bin) != curl_sha256 {
+        return Err(bad("curl binary SHA mismatch"));
+    }
+    drop(bin);
+    let start = Instant::now();
+    let mut command = Command::new(&canonical);
+    command.args([
+        "--disable",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "15",
+        "--connect-timeout",
+        "8",
+        "--proto",
+        "=https",
+        "--globoff",
+        "--max-redirs",
+        "0",
+        "--max-filesize",
+        "262144",
+        "--user-agent",
+        "TOMOAI-Research/0.1 (https://github.com/mikidaren/TOMOAI)",
+        "--get",
+    ]);
+    for param in params {
+        command.args(["--data-urlencode", param.as_str()]);
+    }
+    let mut child = command
+        .args(["--write-out", "\nTOMOAI_HTTP:%{http_code}"])
+        .arg(endpoint)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            Fault::new(
+                ErrorCode::Unsupported,
+                "public discovery transport could not start",
+            )
+        })?;
+    let mut output = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .ok_or_else(|| bad("missing transport stdout"))?
+        .take((MAX_RESPONSE + 64) as u64)
+        .read_to_end(&mut output);
+    if read.is_err() || output.len() > MAX_RESPONSE + 32 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(HttpAttempt::Failed(
+            "response_budget_or_read_failure",
+            start.elapsed().as_millis(),
+        ));
+    }
+    let status = child.wait().map_err(|_| bad("transport wait failed"))?;
+    let marker = b"\nTOMOAI_HTTP:200";
+    let elapsed = start.elapsed().as_millis();
+    if !status.success() || !output.ends_with(marker) {
+        return Ok(HttpAttempt::Failed("failed_or_unknown_no_replay", elapsed));
+    }
+    output.truncate(output.len() - marker.len());
+    Ok(HttpAttempt::Success(output, elapsed))
+}
+
+/// Operator-only test carrier. Owner supplies and pins trusted curl; not MCP.
+pub fn run_public_discovery(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha256: &str,
+    approved_sha256: &str,
+) -> Result<Value> {
+    let (m, d, basis) = prepare(bytes)?;
+    if d != approved_sha256 {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "exact public disclosure manifest not approved",
+        ));
+    }
+    let (body, elapsed) = match pinned_public_get(
+        curl,
+        curl_sha256,
+        &m.endpoint,
+        &[format!("q={}", m.public_query), "limit=5".into()],
+    )? {
+        HttpAttempt::Success(body, elapsed) => (body, elapsed),
+        HttpAttempt::Failed(state, elapsed) => {
+            return Ok(
+                json!({"schema":"tomoai.public-discovery-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
+            )
+        }
+    };
+    let candidates = match candidate_rows(&body, &m) {
+        Ok(v) => v,
+        Err(_) => {
+            return Ok(
+                json!({"schema":"tomoai.public-discovery-report/1","state":"invalid_response_no_replay","disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
+            )
+        }
+    };
+    Ok(
+        json!({"schema":"tomoai.public-discovery-report/1","state":if candidates.is_empty(){"no_candidates"}else{"search_leads"},"disclosure_manifest":m,"disclosure_sha256":d,"subject_basis":basis,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"curl_sha256":curl_sha256,"candidates":candidates,"actual_model_calls":0,"primary_source_retrieval_performed":false,"retry_allowed":false,"execution_authorized":false}),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkRequest {
+    schema: String,
+    search_report_json: String,
+    selected_page_id: u64,
+}
+#[derive(Serialize)]
+struct LinkManifest {
+    schema: &'static str,
+    language: Language,
+    page_id: u64,
+    expected_title: String,
+    search_response_sha256: String,
+    endpoint: String,
+    limit: u8,
+    timeout_seconds: u8,
+    max_response_bytes: usize,
+}
+fn link_manifest(bytes: &[u8]) -> Result<(LinkManifest, String)> {
+    let v = strict_json_bounded(bytes, MAX_DISCOVERY_INPUT)
+        .map_err(|_| bad("strict source link request"))?;
+    if !v.is_object() {
+        return Err(bad("named source link request"));
+    }
+    let r: LinkRequest =
+        serde_json::from_value(v).map_err(|_| bad("invalid source link request"))?;
+    if r.schema != "tomoai.public-source-link-request/1"
+        || r.selected_page_id == 0
+        || r.selected_page_id > 9_007_199_254_740_991
+    {
+        return Err(bad("invalid selected page"));
+    }
+    let report = strict_json_bounded(r.search_report_json.as_bytes(), MAX_DISCOVERY_INPUT)
+        .map_err(|_| bad("invalid prior search receipt"))?;
+    if report["schema"] != "tomoai.public-discovery-report/1"
+        || report["state"] != "search_leads"
+        || report["verified_http_successes"] != 1
+        || report["http_status"] != 200
+    {
+        return Err(bad("prior search lead receipt needed"));
+    }
+    let hash = report["response_sha256"]
+        .as_str()
+        .filter(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .ok_or_else(|| bad("search response digest"))?;
+    let language: Language =
+        serde_json::from_value(report["disclosure_manifest"]["language"].clone())
+            .map_err(|_| bad("source link language"))?;
+    let candidates = report["candidates"]
+        .as_array()
+        .filter(|a| a.len() <= 5)
+        .ok_or_else(|| bad("search candidates missing"))?;
+    let selected = candidates
+        .iter()
+        .filter(|a| a["page_id"].as_u64() == Some(r.selected_page_id))
+        .collect::<Vec<_>>();
+    if selected.len() != 1 || selected[0]["language"] != report["disclosure_manifest"]["language"] {
+        return Err(bad("page not uniquely selected from prior receipt"));
+    }
+    let title = selected[0]["title"]
+        .as_str()
+        .filter(|s| clean_text(s, 512))
+        .ok_or_else(|| bad("selected title"))?;
+    let m = LinkManifest {
+        schema: "tomoai.public-source-link-disclosure/1",
+        language,
+        page_id: r.selected_page_id,
+        expected_title: title.into(),
+        search_response_sha256: hash.into(),
+        endpoint: format!("https://{}.wikipedia.org/w/api.php", language.label()),
+        limit: 50,
+        timeout_seconds: 15,
+        max_response_bytes: MAX_RESPONSE,
+    };
+    let d = sha(&serde_json::to_vec(&m).map_err(|_| bad("link manifest encoding"))?);
+    Ok((m, d))
+}
+pub fn prepare_public_source_links(bytes: &[u8]) -> Result<Value> {
+    let (m, d) = link_manifest(bytes)?;
+    Ok(
+        json!({"schema":"tomoai.public-source-link-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"requires_operator_disclosure_approval":true,"prior_receipt_not_authenticated":true,"execution_authorized":false,"actual_network_calls":0}),
+    )
+}
+fn link_rows(bytes: &[u8], m: &LinkManifest) -> Result<(Vec<Value>, usize, bool)> {
+    let v = strict_json_bounded(bytes, MAX_RESPONSE).map_err(|_| bad("invalid link response"))?;
+    let pages = v["query"]["pages"]
+        .as_array()
+        .filter(|a| a.len() == 1)
+        .ok_or_else(|| bad("page response shape"))?;
+    let p = &pages[0];
+    if p["pageid"].as_u64() != Some(m.page_id) || p["title"].as_str() != Some(&m.expected_title) {
+        return Err(bad("source page identity differs from selected candidate"));
+    }
+    let empty = Vec::new();
+    let urls = match p.get("extlinks") {
+        None => &empty,
+        Some(v) => v
+            .as_array()
+            .filter(|a| a.len() <= 50)
+            .ok_or_else(|| bad("link result cap"))?,
+    };
+    let mut out = Vec::new();
+    let mut rejected = 0;
+    let mut seen = BTreeSet::new();
+    for x in urls {
+        let Some(url) = x["url"]
+            .as_str()
+            .filter(|v| clean_text(v, 2048) && v.starts_with("https://"))
+        else {
+            rejected += 1;
+            continue;
+        };
+        if url.contains(['\\', '\n', '\r', '<', '>', ' ']) {
+            rejected += 1;
+            continue;
+        }
+        let host = url
+            .strip_prefix("https://")
+            .unwrap()
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("");
+        if host.is_empty()
+            || host.contains(['@', ':', '%'])
+            || !host.contains('.')
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            rejected += 1;
+            continue;
+        }
+        if seen.insert(url) {
+            out.push(json!({"url":url,"host":host,"candidate_only":true,"registry_domain_hint":host.ends_with(".gouv.fr")||host.ends_with(".gov")||host=="unesco.org"||host.ends_with(".unesco.org"),"not_fetched":true}));
+        }
+    }
+    Ok((out, rejected, v.get("continue").is_some()))
+}
+pub fn run_public_source_links(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha256: &str,
+    approved_sha256: &str,
+) -> Result<Value> {
+    let (m, d) = link_manifest(bytes)?;
+    if d != approved_sha256 {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "exact public source link disclosure not approved",
+        ));
+    }
+    let params = [
+        "action=query".into(),
+        "prop=extlinks".into(),
+        format!("pageids={}", m.page_id),
+        "ellimit=50".into(),
+        "format=json".into(),
+        "formatversion=2".into(),
+    ];
+    let (body, elapsed) = match pinned_public_get(curl, curl_sha256, &m.endpoint, &params)? {
+        HttpAttempt::Success(b, e) => (b, e),
+        HttpAttempt::Failed(state, e) => {
+            return Ok(
+                json!({"schema":"tomoai.public-source-link-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":e,"retry_allowed":false,"execution_authorized":false}),
+            )
+        }
+    };
+    let (links, rejected, more) = match link_rows(&body, &m) {
+        Ok(v) => v,
+        Err(_) => {
+            return Ok(
+                json!({"schema":"tomoai.public-source-link-report/1","state":"invalid_response_no_replay","disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
+            )
+        }
+    };
+    Ok(
+        json!({"schema":"tomoai.public-source-link-report/1","state":if links.is_empty(){"no_https_leads"}else{"source_leads"},"manifest":m,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":elapsed,"links":links,"excluded_non_https_or_invalid":rejected,"has_more":more,"primary_source_retrieval_performed":false,"execution_authorized":false,"retry_allowed":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn req(prompt: &str) -> Vec<u8> {
+        json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt})
+            .to_string()
+            .into_bytes()
+    }
+    fn prompt() -> Vec<u8> {
+        req("请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。")
+    }
+    #[test]
+    fn minimal_disclosure_not_whole_prompt_and_unbound_private_refusal() {
+        let p = prepare_public_discovery(&prompt()).unwrap();
+        assert_eq!(p["disclosure_manifest"]["public_query"], "示例图书馆");
+        assert_eq!(
+            p["disclosure_manifest"]["endpoint"],
+            "https://zh.wikipedia.org/w/rest.php/v1/search/page"
+        );
+        assert!(!p["disclosure_manifest"].to_string().contains("架空柱"));
+        assert_eq!(p["actual_network_calls"], 0);
+        for text in [
+            "用公开资料把这栋建筑建成模型",
+            "用公开资料把我的项目A建成模型",
+            "上网搜寻资料把内部项目建成模型",
+            "用参考照片把这栋建筑做成模型",
+            "请按CAD图纸重建建筑",
+            "上网搜寻资料把马赛公寓和朗香教堂建成模型",
+            "请根据公开资料把马赛公寓建成模型，不要联网",
+        ] {
+            assert!(prepare_public_discovery(&req(text)).is_err(), "{text}");
+        }
+    }
+    #[test]
+    fn search_parser_uses_metadata_not_html_and_rejects_duplicate() {
+        let (m, _, _) = prepare(&prompt()).unwrap();
+        let row = json!({"id":77,"key":"Example_Library","title":"Example Library","description":"Public candidate","excerpt":"<script>untrusted</script>","thumbnail":{"url":"https://example.invalid/private"}});
+        let result =
+            candidate_rows(json!({"pages":[row.clone()]}).to_string().as_bytes(), &m).unwrap();
+        assert_eq!(
+            result[0]["page_url"],
+            "https://zh.wikipedia.org/wiki/Example_Library"
+        );
+        assert!(result[0].get("excerpt").is_none());
+        assert!(result[0].get("thumbnail").is_none());
+        assert_eq!(result[0]["description"], "Public candidate");
+        assert_eq!(result[0]["source_identity_verified"], false);
+        assert!(candidate_rows(
+            json!({"pages":[row.clone(),row]}).to_string().as_bytes(),
+            &m
+        )
+        .is_err());
+    }
+    fn search_report() -> Value {
+        json!({"schema":"tomoai.public-discovery-report/1","state":"search_leads","verified_http_successes":1,"http_status":200,"response_sha256":"a".repeat(64),"disclosure_manifest":{"language":"zh"},"candidates":[{"page_id":77,"title":"Public fixture","language":"zh"}]})
+    }
+    fn link_req() -> Vec<u8> {
+        json!({"schema":"tomoai.public-source-link-request/1","search_report_json":search_report().to_string(),"selected_page_id":77}).to_string().into_bytes()
+    }
+    #[test]
+    fn selected_source_link_is_bound_and_not_auto_fetched() {
+        let (m, _) = link_manifest(&link_req()).unwrap();
+        let rsp = json!({"query":{"pages":[{"pageid":77,"title":"Public fixture","extlinks":[{"url":"https://example.gov/register"},{"url":"http://example.org"},{"url":"https://a@evil.example/path"},{"url":"https://example.gov/register"}]}]}});
+        let (r, n, more) = link_rows(rsp.to_string().as_bytes(), &m).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(n, 2);
+        assert!(!more);
+        assert_eq!(r[0]["not_fetched"], true);
+        let mut bad = rsp;
+        bad["query"]["pages"][0]["pageid"] = json!(78);
+        assert!(link_rows(bad.to_string().as_bytes(), &m).is_err());
+    }
+    #[test]
+    fn wrong_approval_or_missing_selection_denies_before_transport() {
+        let fake = Path::new("not-a-curl");
+        let e = run_public_discovery(&prompt(), fake, "invalid", "wrong").unwrap_err();
+        assert_eq!(e.code, ErrorCode::WriteNotAuthorized);
+        let e = run_public_source_links(&link_req(), fake, "invalid", "wrong").unwrap_err();
+        assert_eq!(e.code, ErrorCode::WriteNotAuthorized);
+        let bad = json!({"schema":"tomoai.public-source-link-request/1","search_report_json":search_report().to_string(),"selected_page_id":78});
+        assert!(prepare_public_source_links(bad.to_string().as_bytes()).is_err());
+    }
+}

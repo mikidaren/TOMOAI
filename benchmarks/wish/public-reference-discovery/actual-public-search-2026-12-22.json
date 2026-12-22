@@ -1,0 +1,236 @@
+{
+  "schema": "tomoai.public-discovery-witness/1",
+  "date": "2026-12-22",
+  "notes": "Three actual successful operator-authorized public calls on fixed Wikimedia endpoints; an earlier identical development search also succeeded. Search leads are not source identity, facts, or primary source retrieval. No raw response/hidden model or private prompt.",
+  "cases": [
+    {
+      "actual_model_calls": 0,
+      "candidates": [
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 4385426,
+          "page_key": "馬賽公寓",
+          "page_url": "https://zh.wikipedia.org/wiki/%E9%A6%AC%E8%B3%BD%E5%85%AC%E5%AF%93",
+          "source_identity_verified": false,
+          "title": "馬賽公寓"
+        },
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 7843367,
+          "page_key": "居住单元",
+          "page_url": "https://zh.wikipedia.org/wiki/%E5%B1%85%E4%BD%8F%E5%8D%95%E5%85%83",
+          "source_identity_verified": false,
+          "title": "居住单元"
+        },
+        {
+          "candidate_only": true,
+          "description": "世界上的七個國家的系列世界遺產",
+          "language": "zh",
+          "page_id": 6253192,
+          "page_key": "勒·柯布西耶的建筑作品",
+          "page_url": "https://zh.wikipedia.org/wiki/%E5%8B%92%C2%B7%E6%9F%AF%E5%B8%83%E8%A5%BF%E8%80%B6%E7%9A%84%E5%BB%BA%E7%AD%91%E4%BD%9C%E5%93%81",
+          "source_identity_verified": false,
+          "title": "勒·柯布西耶的建筑作品"
+        },
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 6238116,
+          "page_key": "光辉城市",
+          "page_url": "https://zh.wikipedia.org/wiki/%E5%85%89%E8%BE%89%E5%9F%8E%E5%B8%82",
+          "source_identity_verified": false,
+          "title": "光辉城市"
+        },
+        {
+          "candidate_only": true,
+          "description": "瑞士-法國建築師（1887－1965）",
+          "language": "zh",
+          "page_id": 50865,
+          "page_key": "勒·柯布西耶",
+          "page_url": "https://zh.wikipedia.org/wiki/%E5%8B%92%C2%B7%E6%9F%AF%E5%B8%83%E8%A5%BF%E8%80%B6",
+          "source_identity_verified": false,
+          "title": "勒·柯布西耶"
+        }
+      ],
+      "curl_sha256": "52e9ceef96bd7c7dd4c2c9d8ac4c5f466c563dc0d16817720518b430da7a94b7",
+      "disclosure_manifest": {
+        "endpoint": "https://zh.wikipedia.org/w/rest.php/v1/search/page",
+        "language": "zh",
+        "limit": 5,
+        "max_response_bytes": 262144,
+        "provider": "wikimedia-encyclopedia-search-leads",
+        "public_query": "马赛公寓",
+        "schema": "tomoai.public-discovery-disclosure/1",
+        "timeout_seconds": 15
+      },
+      "disclosure_sha256": "722e1ecae48ee04c4022be21c6c0174a3df6877c1907802711953608b4cede60",
+      "elapsed_ms": 5239,
+      "execution_authorized": false,
+      "http_status": 200,
+      "primary_source_retrieval_performed": false,
+      "response_bytes": 4421,
+      "response_sha256": "58b296d04aaa6558a529ade7c5e9114bff63f81bab0658155fec9039302f3adf",
+      "retry_allowed": false,
+      "schema": "tomoai.public-discovery-report/1",
+      "state": "search_leads",
+      "subject_basis": "local_prompt_subject_hypothesis",
+      "transport_attempts": 1,
+      "verified_http_successes": 1
+    },
+    {
+      "disclosure_sha256": "8fde6e51256f86aaf57fc6896fd239f2983fe5aa4d929ff8653bedfc9780449a",
+      "elapsed_ms": 6171,
+      "excluded_non_https_or_invalid": 1,
+      "execution_authorized": false,
+      "has_more": false,
+      "http_status": 200,
+      "links": [
+        {
+          "candidate_only": true,
+          "host": "web.archive.org",
+          "not_fetched": true,
+          "registry_domain_hint": false,
+          "url": "https://web.archive.org/web/20160604073700/http://www.marseille-citeradieuse.org/"
+        },
+        {
+          "candidate_only": true,
+          "host": "viaf.org",
+          "not_fetched": true,
+          "registry_domain_hint": false,
+          "url": "https://viaf.org/viaf/234754713"
+        },
+        {
+          "candidate_only": true,
+          "host": "id.oclc.org",
+          "not_fetched": true,
+          "registry_domain_hint": false,
+          "url": "https://id.oclc.org/worldcat/entity/E39PBJqFKp87tkqt3C3CHdjwG3"
+        },
+        {
+          "candidate_only": true,
+          "host": "d-nb.info",
+          "not_fetched": true,
+          "registry_domain_hint": false,
+          "url": "https://d-nb.info/gnd/4342551-3"
+        },
+        {
+          "candidate_only": true,
+          "host": "www.pop.culture.gouv.fr",
+          "not_fetched": true,
+          "registry_domain_hint": true,
+          "url": "https://www.pop.culture.gouv.fr/notice/merimee/PA00081373"
+        },
+        {
+          "candidate_only": true,
+          "host": "structurae.net",
+          "not_fetched": true,
+          "registry_domain_hint": false,
+          "url": "https://structurae.net/structures/20003307"
+        }
+      ],
+      "manifest": {
+        "endpoint": "https://zh.wikipedia.org/w/api.php",
+        "expected_title": "馬賽公寓",
+        "language": "zh",
+        "limit": 50,
+        "max_response_bytes": 262144,
+        "page_id": 4385426,
+        "schema": "tomoai.public-source-link-disclosure/1",
+        "search_response_sha256": "58b296d04aaa6558a529ade7c5e9114bff63f81bab0658155fec9039302f3adf",
+        "timeout_seconds": 15
+      },
+      "primary_source_retrieval_performed": false,
+      "response_bytes": 523,
+      "response_sha256": "905ebaebca9376aeb8bdfb420c9a9766a958543a4cb889e48bbad4babf550b77",
+      "retry_allowed": false,
+      "schema": "tomoai.public-source-link-report/1",
+      "state": "source_leads",
+      "transport_attempts": 1,
+      "verified_http_successes": 1
+    },
+    {
+      "actual_model_calls": 0,
+      "candidates": [
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 619858,
+          "page_key": "廊香教堂",
+          "page_url": "https://zh.wikipedia.org/wiki/%E5%BB%8A%E9%A6%99%E6%95%99%E5%A0%82",
+          "source_identity_verified": false,
+          "title": "廊香教堂"
+        },
+        {
+          "candidate_only": true,
+          "description": "西班牙格拉纳达宫殿",
+          "language": "zh",
+          "page_id": 372969,
+          "page_key": "阿尔罕布拉宫",
+          "page_url": "https://zh.wikipedia.org/wiki/%E9%98%BF%E5%B0%94%E7%BD%95%E5%B8%83%E6%8B%89%E5%AE%AB",
+          "source_identity_verified": false,
+          "title": "阿尔罕布拉宫"
+        },
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 8292490,
+          "page_key": "人生三阶段_(提香)",
+          "page_url": "https://zh.wikipedia.org/wiki/%E4%BA%BA%E7%94%9F%E4%B8%89%E9%98%B6%E6%AE%B5_%28%E6%8F%90%E9%A6%99%29",
+          "source_identity_verified": false,
+          "title": "人生三阶段 (提香)"
+        },
+        {
+          "candidate_only": true,
+          "description": "法国勃艮第-弗朗什-孔泰大区省份",
+          "language": "zh",
+          "page_id": 185668,
+          "page_key": "上索恩省",
+          "page_url": "https://zh.wikipedia.org/wiki/%E4%B8%8A%E7%B4%A2%E6%81%A9%E7%9C%81",
+          "source_identity_verified": false,
+          "title": "上索恩省"
+        },
+        {
+          "candidate_only": true,
+          "description": null,
+          "language": "zh",
+          "page_id": 5498575,
+          "page_key": "私立公東高級工業職業學校教堂",
+          "page_url": "https://zh.wikipedia.org/wiki/%E7%A7%81%E7%AB%8B%E5%85%AC%E6%9D%B1%E9%AB%98%E7%B4%9A%E5%B7%A5%E6%A5%AD%E8%81%B7%E6%A5%AD%E5%AD%B8%E6%A0%A1%E6%95%99%E5%A0%82",
+          "source_identity_verified": false,
+          "title": "私立公東高級工業職業學校教堂"
+        }
+      ],
+      "curl_sha256": "52e9ceef96bd7c7dd4c2c9d8ac4c5f466c563dc0d16817720518b430da7a94b7",
+      "disclosure_manifest": {
+        "endpoint": "https://zh.wikipedia.org/w/rest.php/v1/search/page",
+        "language": "zh",
+        "limit": 5,
+        "max_response_bytes": 262144,
+        "provider": "wikimedia-encyclopedia-search-leads",
+        "public_query": "朗香教堂",
+        "schema": "tomoai.public-discovery-disclosure/1",
+        "timeout_seconds": 15
+      },
+      "disclosure_sha256": "5103734eabadc8558d48a8aeed8f6d38c8fd9e14dd3ff1ea0f6c44e3d173c1ff",
+      "elapsed_ms": 4241,
+      "execution_authorized": false,
+      "http_status": 200,
+      "primary_source_retrieval_performed": false,
+      "response_bytes": 5149,
+      "response_sha256": "4d027c5f74ca71b76f85aa64445e147d67e2c8c72561feef0d0525f84d778699",
+      "retry_allowed": false,
+      "schema": "tomoai.public-discovery-report/1",
+      "state": "search_leads",
+      "subject_basis": "local_prompt_subject_hypothesis",
+      "transport_attempts": 1,
+      "verified_http_successes": 1
+    }
+  ]
+}
