@@ -39,7 +39,7 @@ struct Request {
     roi_id: String,
     rect_xywh: [usize; 4],
 }
-fn decoded_jpeg(raw: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
+pub(crate) fn decoded_jpeg(raw: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
     if raw.len() > MAX_JPEG || !raw.starts_with(&[0xff, 0xd8]) || !raw.ends_with(&[0xff, 0xd9]) {
         return Err(bad("bounded complete JPEG required"));
     }

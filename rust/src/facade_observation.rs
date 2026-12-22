@@ -87,7 +87,7 @@ fn nibble(b: u8) -> Option<u8> {
         _ => None,
     }
 }
-fn homography(q: [[f64; 2]; 4], w: usize, h: usize) -> Result<[f64; 8]> {
+pub(crate) fn homography(q: [[f64; 2]; 4], w: usize, h: usize) -> Result<[f64; 8]> {
     if q.iter().any(|p| {
         !p[0].is_finite()
             || !p[1].is_finite()
