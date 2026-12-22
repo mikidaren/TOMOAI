@@ -1,0 +1,7 @@
+{
+  "power_loss_certified": false,
+  "reason": "command made no edit",
+  "retry_allowed": false,
+  "schema": "tomo.cli.durable-request-terminal/1",
+  "status": "refused"
+}

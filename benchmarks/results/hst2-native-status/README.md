@@ -25,3 +25,13 @@ one revision, protected raw bodies and no unknown-result replay. The output
 is only a review of supplied isolated native records; not an independent
 geometry solver, producer authentication, a trusted live host binding,
 permission to write, cross-store deduplication or power-loss proof.
+
+The additional actual local native negative fixture
+(refused-terminal.json / refused-status.json) was generated from the
+same one-body original native checkpoint in a separate new isolated store
+by the composed native CLI SHA-256
+44943c1b00ed4254286595e66891d3f6a889bc83f6b46fb4d5023f43db20ce0a.
+A zero displacement returned the real refusal "command made no edit";
+the actual status and initial response were byte-identical. The real
+native-review CLI test checks the refusal presentation and no retry or
+write authority, distinct from Unknown.

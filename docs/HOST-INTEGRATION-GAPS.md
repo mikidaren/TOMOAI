@@ -80,3 +80,38 @@ AP214/AP242 两次实际导出明确拒绝凸支持面证书。独立原生档�
 写读端判据一致、完整冷回读所有 topology bits；用已有
 [真实原生 checkpoint 与失败收据](../benchmarks/results/marseille-osm-prism/README.md)
 作为外部 35 点实体验收输入。未认证则仍拒绝，禁止简化、填洞或外接矩形代替。
+
+## 2026-12-22 HST1–HST5 阶段性交接（覆盖上方历史阻塞状态）
+
+纯 Rust/CLI 隔离组合已经实证推进，未宣称实时桌面或跨存储 exactly-once。
+真实产品接线仍需拥有 desktop/WASM 的宿主负责人；本轮 DOT2 不改这些文件。
+
+| 项 | 已实际交付的 Rust/CLI 范围 | 仍需实际产品宿主验收 |
+| --- | --- | --- |
+| HST1 | [#872](https://github.com/mikidaren/OpenRhino-RS/pull/872) 显式版本化上下文查询；无实时选集、CPlane、显示单位、文档 incarnation 或写权限。 | 既有 #867 owner 捕获真实选择、当前 revision、工作平面和单位版本；异步查询结束重新核对同一 owner/document/projection/epochs。 |
+| HST2 | [#873](https://github.com/mikidaren/OpenRhino-RS/pull/873) 可信单目录不可覆盖的持久开始/终局单槽、3 段依赖草稿一次原子提交、真实进程中断 Unknown 冻结。TOMOAI #24 只读回执解析。 | 当前工程的可信确认、权威共享 head/CAS、真实项目持久保存与原请求恢复；跨复制目录、断电未证。 |
+| HST3 | [#875](https://github.com/mikidaren/OpenRhino-RS/pull/875) 原生分叉式构件档案，原 W1 +600 mm 和真实 5×3 柱阵列整组移动，16 IDs，实际冷回读和撤销重做；[TOMOAI #25](https://github.com/mikidaren/TOMOAI/pull/25) 原档身份与 owner 绑定。 | 不可把该独立档当作桌面现有 .tomo 版本、共享唯一 head 或已确认项目写入。档内固定关系、整组平移，不承诺任意间距/关联编辑。原单孔新毫米 STEP [#876](https://github.com/mikidaren/OpenRhino-RS/pull/876) 待 CI；实际局部闭体/冷 STEP 通过，但 signed-zero 使原生档案字节不等。 |
+| HST4 | [#874](https://github.com/mikidaren/OpenRhino-RS/pull/874) 同一原始 DXF/source audit/441 native IDs 原子局部导入包；TOMOAI #23/#26 来源与 raw ancestry。67 原遗漏+1 native ellipse 分开。 | 不完整图纸不允许沉默导入，不能从标注/图层凭空推断建筑语义、三维高度；真实宿主预览和确认独立。 |
+| HST5 | [#866](https://github.com/mikidaren/OpenRhino-RS/pull/866) 原始冻结 OSM 35/10 点概念棱柱 AP214/AP242 全4闭体、原环与冷回读验证。 | 只证明这两个实际来源边界概念体，不是实际建筑竣工模型/地面/层高。 |
+
+### 宿主接线最小责任和门禁
+
+1. 使用既有实际 owner/渲染预览控制器，不让模型或外部 CLI 构造权限票据。宿主在同一个
+   native session 借用下捕获 worker/app/document incarnation、revision、真实整实体选集
+   epoch、工作平面 epoch；若尚无显示单位 epoch，则明确 unknown，而非伪造。实际 query
+   返回仍是只读；空选、不可获选集和子对象选择区分。跨 doc/owner/重启、ABA、异步
+   状态变动必须拒绝旧草稿。
+2. 对用户实际可见的 PreviewOutputsLease 逐体证实全部输出已画；只有同一 owner
+   真人确认后才持同一 lease 执行，单次 revision/undo history 增量。所有未确认、取消、
+   stale、外部换文档、部分渲染的控制案例不得写入。
+3. 正式项目保存与恢复使用项目所有者的同一持久事务/CAS，原请求、原 checkpoint
+   世代和终局回执不可分割；不知道终局只查状态，不允许重发。单槽离线 proof 不是
+   项目文件服务。作者关系/selection proof、不能伪造的确认与写入授权彼此独立。
+4. 必做真实用户测试：选择一根柱后要求阵列、现有墙窗洞移动、真实部分图纸
+   导入/高度澄清、用户取消、跨工程 stale 恢复、冷重开与一次 Undo/Redo。分别记录
+   native 结果、真实视口选集/显示、独立回读，不得把本仓模拟或载体当成 UI 验收。
+
+本仓新增只读 tomoai native-review stdin JSON 和小包 MCP
+tomoai_review_native_evidence，把显式上下文、隔离终局/未知、构件清单/原档、
+局部 CAD 证据呈现成真实状态与下一步；大包由 CLI stdin，MCP 仍受原帧上限。
+不读取任意路径、不联网、不执行建模、不自动重试或授予写入。
