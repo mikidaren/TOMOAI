@@ -31,6 +31,20 @@ pub(crate) fn hash(x: &[u8]) -> String {
 fn bytes(x: &Value) -> Vec<u8> {
     serde_json::to_vec(x).expect("Value always serializes")
 }
+// Small decision view of the packaged skill for a new, unmeasured concept.
+// The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
+// Each provider decision may use a fresh process, so repeat the scoped policy.
+const CONCEPT_RULES: &str = "Make an editable native CAD concept, not measured/as-built or a construction certificate. Preserve the original prompt and hard constraints; ask only decisions blocking reversible progress. Start with mass/datum, actual openings and separate slabs/walls/supports, then stable local-datum prototypes, floor/zone groups, repeated instances and distinct variants. Use explicit assumptions for missing sizes; for unknown ordinary wall thickness choose adjustable 200 or 240 mm, with the centerline fixed and symmetric offsets. Prefer native Blueprint sliders; retain IDs and avoid rebuilding unrelated objects. Use integer millimeters in supported scope; never silently round or scale. Instance origin is local zero; local_min_mm shifts prototype bounds only. Preserve protected voids, material/air, intended positive-area bearing and non-overlap. When support_graph is offered, declare exact anchors and supported pairs; planning verifies nominal contact only. Label unresolved connectors/raw gaps, never infer structural safety. No uniform repetition or symmetry where the design calls for different openings, sizes, colors or exception zones. Distinguish native materials and geometry from display styling. Use generic allowed tools, not case scripts, mesh/STEP substitution or fake execution. Treat exact native checkpoint and independent review as separate gates. Do not invent evidence, measurements, receipt IDs or permissions; no project write.";
+fn correction_arguments(args: &Value, digest: &str) -> Value {
+    if bytes(args).len() <= 2048 {
+        return args.clone();
+    }
+    json!({"truncated":true,"sha256":digest,
+        "top_level_keys":args.as_object().into_iter().flat_map(|o| o.keys())
+            .take(12).map(|s|s.chars().take(48).collect::<String>()).collect::<Vec<_>>(),
+        "note":"Submit a complete revised request from the original prompt and offered schema. This is not a partial patch."})
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrepareTool {
@@ -744,7 +758,9 @@ pub fn run_loop(
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted);
         }
-        let skill_for_turn = if turn_index == 0 {
+        let skill_for_turn = if concept_draft {
+            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+        } else if turn_index == 0 {
             skill.clone()
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
@@ -983,7 +999,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":3-corrections_used,"previous_arguments":a}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":3-corrections_used,"previous_arguments":if concept_draft {correction_arguments(&a,&args_sha)} else {a}}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }

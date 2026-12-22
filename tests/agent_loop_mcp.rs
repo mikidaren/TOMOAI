@@ -17,6 +17,8 @@ struct Harness {
     calls: u8,
     consent: bool,
     mode: u8,
+    catalog: Option<Value>,
+    concept_measurement: Option<(usize, usize)>,
 }
 impl Harness {
     fn new(consent: bool, mode: u8) -> Self {
@@ -35,6 +37,8 @@ impl Harness {
             calls: 0,
             consent,
             mode,
+            catalog: None,
+            concept_measurement: None,
         }
     }
 }
@@ -59,6 +63,10 @@ impl LoopHost for Harness {
         }
         let mut line = String::new();
         self.stdout.read_line(&mut line).unwrap();
+        if v["method"] == "tools/list" {
+            let response: Value = serde_json::from_str(&line).unwrap();
+            self.catalog = Some(response["result"]["tools"].clone());
+        }
         Ok(Some(line.into_bytes()))
     }
     fn allow_provider_payload(&mut self, _: &[u8]) -> bool {
@@ -67,8 +75,12 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if self.mode == 4 || self.mode == 5 || self.mode == 12 {
+        if matches!(self.mode, 4 | 5 | 12 | 13 | 14) {
             assert_eq!(turn["localRoute"], "concept_draft_intake");
+            assert_eq!(
+                turn["original"],
+                "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。"
+            );
             let offered = turn["offers"].as_array().unwrap();
             assert!(!offered.is_empty());
             assert!(offered.iter().all(|o| matches!(
@@ -80,6 +92,69 @@ impl LoopHost for Harness {
                         | "architectural_assembly"
                 )
             )));
+            assert_eq!(turn["builtinSkill"]["projection"], "concept-decision/1");
+            if self.calls == 1 {
+                let catalog = self.catalog.as_ref().unwrap().as_array().unwrap();
+                let full_skill =
+                    tomoai_core::reference_skill::load_skill(tomoai_core::reference_skill::ID)
+                        .unwrap();
+                assert_eq!(
+                    turn["builtinSkill"]["sha256"],
+                    full_skill["instruction_sha256"]
+                );
+                assert_eq!(offered.len(), 4);
+                for offer in offered {
+                    let t: PrepareTool = serde_json::from_value(offer["tool"].clone()).unwrap();
+                    let actual = catalog.iter().find(|x| x["name"] == t.name()).unwrap();
+                    assert_eq!(offer["inputSchema"], actual["inputSchema"]);
+                    assert_eq!(offer["description"], actual["description"]);
+                }
+                // Reconstruct the prior full-skill frame with the same real catalog,
+                // original request, observations and reply contract; no model call.
+                let mut prior = turn.clone();
+                prior["builtinSkill"] = json!({
+                    "id":tomoai_core::reference_skill::ID,
+                    "sha256":full_skill["instruction_sha256"],"instructions":full_skill["instructions"]});
+                let baseline = serde_json::to_vec(&prior).unwrap().len();
+                assert!(exact.len() * 100 < baseline * 60);
+                self.concept_measurement = Some((baseline, exact.len()));
+            }
+            if self.mode == 14 && self.calls == 2 {
+                return Err(Fault::new(
+                    ErrorCode::Unknown,
+                    "synthetic unknown after valid receipt",
+                ));
+            }
+            if self.mode == 13 {
+                if self.calls == 1 {
+                    let mut args = generated_args(2750);
+                    // Unknown field makes a genuinely invalid typed tool request;
+                    // marker stays only in the rejected provider arguments.
+                    args["unrecognized_fixture_field"] = json!("FIXTURE_REJECTED_ONLY".repeat(200));
+                    return Ok(serde_json::to_vec(
+                        &json!({"type":"call","tool":"component_layout","arguments":args}),
+                    )
+                    .unwrap());
+                }
+                if self.calls == 2 {
+                    let old = &turn["observations"].as_array().unwrap().last().unwrap()
+                        ["previous_arguments"];
+                    assert_eq!(old["truncated"], true);
+                    use sha2::{Digest, Sha256};
+                    let mut rejected = generated_args(2750);
+                    rejected["unrecognized_fixture_field"] =
+                        json!("FIXTURE_REJECTED_ONLY".repeat(200));
+                    let expected = Sha256::digest(serde_json::to_vec(&rejected).unwrap())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>();
+                    assert_eq!(old["sha256"], expected);
+                    assert!(!std::str::from_utf8(exact)
+                        .unwrap()
+                        .contains("FIXTURE_REJECTED_ONLY"));
+                    return Ok(serde_json::to_vec(&json!({"type":"call","tool":"component_layout","arguments":generated_args(3000)})).unwrap());
+                }
+            }
             if self.mode == 5 {
                 return Ok(serde_json::to_vec(&json!({"type":"call","tool":"reference_plan","arguments":{"schema":"tomoai.reference-plan/1","prompt":turn["original"]}})).unwrap());
             }
@@ -331,6 +406,9 @@ fn new_concept_route_offers_only_draft_tools_and_rejects_hidden_reference() {
         false
     );
     assert_eq!(j.mcp_tool_attempts, 3); // ask + built-in skill + component layout
+    assert_eq!(j.provider_attempts, 2);
+    let (before, after) = h.concept_measurement.unwrap();
+    println!("first concept decision bytes: prior={before}, actual={after}");
     let mut h = Harness::new(true, 5);
     let mut j = Journal::default();
     assert!(run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j).is_err());
@@ -366,4 +444,48 @@ fn native_support_declaration_stays_nominal_in_real_mcp_agent_observation() {
     assert_eq!(r["declared_support"]["raw_geometry_verified"], false);
     assert_eq!(r["execution_authorized"], false);
     assert_eq!(j.provider_attempts, 2);
+}
+
+#[test]
+fn bounded_concept_revision_and_unknown_receipt_do_not_authorize_execution() {
+    let input = "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。";
+    let mut h = Harness::new(true, 13);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, input, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    assert_eq!(j.provider_attempts, 3);
+    assert_eq!(
+        j.local_result(receipt_id).unwrap()["execution_authorized"],
+        false
+    );
+    let mut h = Harness::new(true, 14);
+    let mut j = Journal::default();
+    assert_eq!(
+        run_loop(&mut h, input, &PrepareTool::ALL, &mut j)
+            .err()
+            .expect("unknown must stop")
+            .code,
+        ErrorCode::Unknown
+    );
+    assert_eq!(j.provider_attempts, 2);
+    assert_eq!(j.mcp_tool_attempts, 3);
+    let id = j
+        .events
+        .iter()
+        .rev()
+        .find(|e| e["event"] == "mcp_tool_receipt")
+        .and_then(|e| e["receipt_id"].as_u64())
+        .unwrap() as u32;
+    assert!(j.local_result(id).is_some());
+    let nonexistent = std::env::temp_dir().join("never-executed-fixture-path");
+    let out = std::env::temp_dir().join("never-executed-fixture-output");
+    assert_eq!(
+        j.execute_prepared_isolated(id, &nonexistent, &"0".repeat(64), &out)
+            .unwrap_err()
+            .code,
+        ErrorCode::WriteNotAuthorized
+    );
 }
