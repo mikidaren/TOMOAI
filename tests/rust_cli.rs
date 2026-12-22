@@ -1101,3 +1101,30 @@ fn reference_skill_selected_and_loaded_by_real_cli_and_mcp_without_authority() {
         assert!(out[i]["result"]["isError"] == true || out[i]["error"].is_object());
     }
 }
+
+#[test]
+fn concept_grid_mapping_repositions_geometry_not_observed_pixels() {
+    let mut q = synthetic_facade();
+    let (_, base) = invoke("review-facade", q.to_string().as_bytes());
+    q["facade"]["horizontal_concept_mapping"] = json!({"basis":"source_compatible_grid_concept_not_survey","active_end_px":16,"mapped_active_end_mm":2200});
+    let (code, updated) = invoke("review-facade", q.to_string().as_bytes());
+    assert_eq!(code, 0, "{updated:?}");
+    assert_eq!(base[0]["regions"], updated[0]["regions"]);
+    assert_eq!(
+        base[0]["candidate_opening_pixels"],
+        updated[0]["candidate_opening_pixels"]
+    );
+    let cmd = updated[0]["assembly"]["batches"][0]["commands"]
+        .as_array()
+        .unwrap();
+    let pane = cmd
+        .iter()
+        .find(|c| c["id"].as_str().unwrap().starts_with("fa-pane-0000"))
+        .unwrap();
+    assert_eq!(pane["placement"]["origin"]["x"], 0.688);
+    assert_eq!(pane["width"], 0.962);
+    assert_eq!(updated[0]["execution_authorized"], false);
+    q["facade"]["horizontal_concept_mapping"]["mapped_active_end_mm"] = json!(3200);
+    let (code, _) = invoke("review-facade", q.to_string().as_bytes());
+    assert_ne!(code, 0);
+}
