@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const ID: &str = "reference-architecture-modeling";
-pub const VERSION: &str = "5";
+pub const VERSION: &str = "6";
 const BODY: &str = include_str!("../../skills/reference-architecture-modeling/SKILL.md");
 const REFERENCE: &str =
     include_str!("../../skills/reference-architecture-modeling/references/host-workflow.md");

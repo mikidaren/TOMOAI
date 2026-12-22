@@ -145,3 +145,5 @@ pub mod public_research_mcp;
 pub(crate) mod commons_image;
 
 pub mod opencode_provider;
+
+mod architectural_dyadic;

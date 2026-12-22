@@ -98,7 +98,164 @@ struct Request {
     materials: Vec<Material>,
     prototypes: Vec<Prototype>,
     instances: Vec<Instance>,
+    #[serde(default)]
+    support_graph: Option<SupportGraph>,
 }
+const SUPPORT_SCHEMA: &str = "tomoai.component-support-graph/1";
+const SUPPORT_BODIES: usize = 128;
+const SUPPORT_EDGES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SupportLeaf {
+    instance: String,
+    part: String,
+    repeat_index: usize,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SupportKind {
+    VerticalBearing,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupportEdge {
+    kind: SupportKind,
+    support: SupportLeaf,
+    supported: SupportLeaf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupportGraph {
+    schema: String,
+    anchors: Vec<SupportLeaf>,
+    relations: Vec<SupportEdge>,
+}
+
+struct SupportBody {
+    body: String,
+    low: V3,
+    high: V3,
+}
+
+fn support_pair(a: &SupportLeaf, b: &SupportLeaf) -> (SupportLeaf, SupportLeaf) {
+    if a < b {
+        (a.clone(), b.clone())
+    } else {
+        (b.clone(), a.clone())
+    }
+}
+
+// Model-declared only. Uses planned integer-mm boxes, not kernel archives.
+fn compile_support(g: &SupportGraph, bodies: &BTreeMap<SupportLeaf, SupportBody>) -> Result<Value> {
+    if g.schema != SUPPORT_SCHEMA
+        || !(2..=SUPPORT_BODIES).contains(&bodies.len())
+        || g.anchors.is_empty()
+        || g.anchors.len() > bodies.len()
+        || !(1..=SUPPORT_EDGES).contains(&g.relations.len())
+    {
+        return Err(bad(
+            "support_scope: expected bounded complete rectangular graph",
+        ));
+    }
+    let anchors: BTreeSet<_> = g.anchors.iter().cloned().collect();
+    if anchors.len() != g.anchors.len() || anchors.iter().any(|k| !bodies.contains_key(k)) {
+        return Err(bad(
+            "support_anchor: duplicate or unknown occurrence selector",
+        ));
+    }
+    let mut degree: BTreeMap<_, usize> = bodies.keys().cloned().map(|k| (k, 0)).collect();
+    let mut next: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let mut declared = BTreeSet::new();
+    let mut edges: Vec<_> = g.relations.iter().collect();
+    edges.sort_by(|a, b| (&a.support, &a.supported).cmp(&(&b.support, &b.supported)));
+    for e in &edges {
+        if e.support == e.supported
+            || !bodies.contains_key(&e.support)
+            || !bodies.contains_key(&e.supported)
+            || !declared.insert(support_pair(&e.support, &e.supported))
+        {
+            return Err(bad(
+                "support_edge: foreign, self, duplicate or reversed edge",
+            ));
+        }
+        *degree.get_mut(&e.supported).expect("known endpoint") += 1;
+        next.entry(e.support.clone())
+            .or_default()
+            .push(e.supported.clone());
+    }
+    let roots: BTreeSet<_> = degree
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut work: Vec<_> = roots.iter().cloned().collect();
+    let mut visited = 0;
+    while let Some(k) = work.pop() {
+        visited += 1;
+        for to in next.get(&k).into_iter().flatten() {
+            let n = degree.get_mut(to).expect("known endpoint");
+            *n -= 1;
+            if *n == 0 {
+                work.push(to.clone());
+            }
+        }
+    }
+    if visited != bodies.len() {
+        return Err(bad("support_cycle: declared bearing graph is cyclic"));
+    }
+    if roots != anchors {
+        return Err(bad(
+            "support_anchor: every graph root must be explicitly founded",
+        ));
+    }
+    let resolve = |k: &SupportLeaf| json!({"selector":k,"definition_body":bodies[k].body});
+    let mut contacts = Vec::new();
+    for e in edges {
+        let (a, b) = (&bodies[&e.support], &bodies[&e.supported]);
+        let gap = b.low[2] - a.high[2];
+        if gap != 0 {
+            return Err(bad(format!(
+                "support_level: {}.{} -> {}.{} signed gap {gap} mm",
+                e.support.instance, e.support.part, e.supported.instance, e.supported.part
+            )));
+        }
+        let lo = [a.low[0].max(b.low[0]), a.low[1].max(b.low[1])];
+        let hi = [a.high[0].min(b.high[0]), a.high[1].min(b.high[1])];
+        if (0..2).any(|axis| hi[axis] <= lo[axis]) {
+            return Err(bad("support_area: disjoint or point/line contact only"));
+        }
+        let area = i128::from(hi[0] - lo[0]) * i128::from(hi[1] - lo[1]);
+        contacts.push(json!({"kind":e.kind,"support":resolve(&e.support),"supported":resolve(&e.supported),
+            "nominal_contact_z_mm": a.high[2],"nominal_clip_mm":[lo[0],lo[1],hi[0],hi[1]],"nominal_area_mm2":area.to_string()}));
+    }
+    let keys: Vec<_> = bodies.keys().collect();
+    for (i, &a) in keys.iter().enumerate() {
+        for &b in &keys[i + 1..] {
+            if declared.contains(&support_pair(a, b)) {
+                continue;
+            }
+            let (u, v) = (&bodies[a], &bodies[b]);
+            let spans: [i64; 3] =
+                std::array::from_fn(|j| u.high[j].min(v.high[j]) - u.low[j].max(v.low[j]));
+            if spans.iter().all(|&n| n >= 0) && spans.iter().filter(|&&n| n == 0).count() == 1 {
+                return Err(bad(format!(
+                    "support_undeclared_contact: {}.{} with {}.{}",
+                    a.instance, a.part, b.instance, b.part
+                )));
+            }
+        }
+    }
+    Ok(
+        json!({"schema":SUPPORT_SCHEMA,"state":"declared_nominal_geometry_checked",
+        "coverage":"complete_bounded_rectangular_layout","anchors":anchors.iter().map(resolve).collect::<Vec<_>>(),
+        "relations":contacts,"raw_geometry_verified":false,"structural_safety_assessed":false}),
+    )
+}
+
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -188,7 +345,7 @@ fn named_rows(a: &Value, k: &str) -> bool {
 struct Seed {
     stage: V3,
     members: Vec<String>,
-    parts: Vec<(String, String, Rect)>,
+    parts: Vec<(String, String, usize, Rect)>,
     local_min: V3,
     voids: Vec<Rect>,
 }
@@ -245,6 +402,19 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         })
     {
         return Err(bad("named component layout records required"));
+    }
+    if let Some(g) = v.get("support_graph") {
+        if !g.is_object()
+            || !named_rows(g, "anchors")
+            || !named_rows(g, "relations")
+            || g["relations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| !r["support"].is_object() || !r["supported"].is_object())
+        {
+            return Err(bad("named support graph records required"));
+        }
     }
     let mut r: Request =
         serde_json::from_value(v).map_err(|_| bad("invalid component layout fields"))?;
@@ -388,7 +558,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 }
                 families.push(json!({"key":f,"role":part.role,"origin_mm":staged.origin_mm,"shape":{"kind":"box","size_mm":staged.size_mm},"repeats":[],"claims":[c],"appearance_hint":"neutral"}));
                 bindings.push(json!({"body":body,"material":part.material}));
-                seed.parts.push((body.clone(), part.key.clone(), rect));
+                seed.parts.push((body.clone(), part.key.clone(), idx, rect));
                 seed.members.push(body);
             }
         }
@@ -401,6 +571,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut voids: Vec<Solid> = Vec::new();
     let mut world = Vec::new();
     let mut world_voids = Vec::new();
+    let mut support_bodies = BTreeMap::new();
     for i in &r.instances {
         if !key(&i.key)
             || !key(&i.group)
@@ -432,7 +603,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             world_voids.push(json!({"instance":i.key,"bounds_mm":placed}));
             voids.push(solid);
         }
-        for (id, part, rect) in &a.parts {
+        for (id, part, repeat_index, rect) in &a.parts {
             let rect = rect.moved(i.origin_mm);
             let solid = Solid::new(format!("{instance_context} part '{part}' ({id})"), rect)?;
             if let Some(other) = solids.iter().find(|b| solid.intersects(b)) {
@@ -440,6 +611,21 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                     "positive volume overlap: {} with {}",
                     solid.name, other.name
                 )));
+            }
+            if r.support_graph.is_some() {
+                let k = SupportLeaf {
+                    instance: i.key.clone(),
+                    part: part.clone(),
+                    repeat_index: *repeat_index,
+                };
+                let b = SupportBody {
+                    body: id.clone(),
+                    low: rect.origin_mm,
+                    high: solid.hi,
+                };
+                if support_bodies.insert(k, b).is_some() {
+                    return Err(bad("support_scope: duplicate realized leaf"));
+                }
             }
             world.push(
                 json!({"instance":i.key,"definition_body":id,"bounds_mm":rect,"group":i.group}),
@@ -470,6 +656,11 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if 2 + material_rows.len() + prototype_rows.len() + r.instances.len() + group_rows.len() > 256 {
         return Err(bad("existing native document batch budget exceeded"));
     }
+    let declared_support = r
+        .support_graph
+        .as_ref()
+        .map(|g| compile_support(g, &support_bodies))
+        .transpose()?;
     let req = json!({"schema":"tomoai.arch-assembly/2","coordinate_policy":"integer_mm_to_binary64_m","destination":"new_isolated_checkpoint","claims":claims,"families":families});
     let assembly = prepare_assembly(req.to_string().as_bytes())?;
     let compiled = assembly["components"]
@@ -485,9 +676,11 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if compiled != body_ids.iter().map(String::as_str).collect::<BTreeSet<_>>() {
         return Err(bad("assembly body mapping differs"));
     }
-    Ok(
-        json!({"schema":"tomoai.component-layout-plan/1","evidence":evidence,"survey_verified":false,"scope":"orthogonal_component_concept","assembly_plan":assembly,"world_components":world,"world_protected_voids":world_voids,"document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},"native_document_written":false,"actual_geometry_generated":false,"execution_authorized":false}),
-    )
+    let mut plan = json!({"schema":"tomoai.component-layout-plan/1","evidence":evidence,"survey_verified":false,"scope":"orthogonal_component_concept","assembly_plan":assembly,"world_components":world,"world_protected_voids":world_voids,"document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},"native_document_written":false,"actual_geometry_generated":false,"execution_authorized":false});
+    if let Some(s) = declared_support {
+        plan["declared_support"] = s;
+    }
+    Ok(plan)
 }
 pub fn layout_schema() -> Value {
     fn obj(p: Value) -> Value {
@@ -521,7 +714,12 @@ pub fn layout_schema() -> Value {
         json!({"kind":{"const":"declared_photo"},"source_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,96}$"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}),
     );
     let concept = obj(json!({"kind":{"const":"explicit_concept"}}));
-    obj(
+    let leaf = obj(json!({"instance":key.clone(),"part":key.clone(),"repeat_index":int(0,1023)}));
+    let mut r = obj(
         json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,16),"instances":arr(placed,1,128)}),
-    )
+    );
+    r["properties"]["support_graph"] = obj(json!({"schema":{"const":SUPPORT_SCHEMA},
+        "anchors":arr(leaf.clone(),1,SUPPORT_BODIES),
+        "relations":arr(obj(json!({"kind":{"const":"vertical_bearing"},"support":leaf.clone(),"supported":leaf})),1,SUPPORT_EDGES)}));
+    r
 }

@@ -1012,3 +1012,7 @@ pub fn run_analytic_native(
 #[cfg(test)]
 #[path = "analytic_native_runner_tests.rs"]
 mod tests;
+
+#[path = "native_support_graph.rs"]
+mod native_support_graph;
+pub(crate) use native_support_graph::verify_native_support;
