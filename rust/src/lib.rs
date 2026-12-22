@@ -134,6 +134,7 @@ pub mod desktop_plan;
 pub mod analytic_native_runner;
 pub mod component_layout;
 pub mod component_layout_analytic;
+pub mod reference_building_plan;
 
 pub mod agent_cad_binding;
 pub mod agent_loop;
