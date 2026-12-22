@@ -1,0 +1,7 @@
+# Public observed surface grid, Marseille
+
+No image, original drawing, architectural model or personal project has been copied. This numeric derived grid was constructed from public numeric IGN LiDAR HD MNS/MNT WMS and the already frozen OpenStreetMap way 5051212 v26. The source MNS/MNT bytes remained separate and the source SHA256s are in the request. Derived grid is a local major-axis nearest-neighbor 0.5 m raster sampling of the source, masked to the OSM interior (2 m edge erosion). The geographic orientation matrix includes source reference. Integer mm is encoding resolution, not acquisition accuracy.
+
+- IGN, Licence Ouverte 2.0: https://www.data.gouv.fr/datasets/mns-lidar-hd ; acquisition 2021-06-26–2021-10-17, dataset tile 0894-6244, IGN69. Data service https://data.geopf.fr/wms-r, WMS 1.3.0 GetMap, layers `IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93` and corresponding MNT, format image/geotiff, EPSG:2154, bbox 894508.75,6243039.75,894802.25,6243337.75, width 587 height 596. 
+- OpenStreetMap contributors, ODbL 1.0: https://www.openstreetmap.org/copyright ; way 5051212 version 26. Derived database mask subject to ODbL 1.0. Refer to the existing real-site-marseille provenance. 
+- The meter-height mask and transformation do not establish a verified survey or semantic building equipment. Independent tools GDAL 3.10.3/PROJ performed source raster and coordinate decoding; the Rust planner performs the connected-cell search and disjoint rectangle candidate planning. See status for actual independent native verification.

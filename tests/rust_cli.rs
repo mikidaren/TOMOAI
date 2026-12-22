@@ -75,7 +75,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 14);
     assert_eq!(tools[0]["name"], "tomoai_plan");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[1]["name"], "tomoai_goal_intake");
@@ -92,6 +92,7 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(tools[10]["name"], "tomoai_review_native_evidence");
     assert_eq!(tools[11]["name"], "tomoai_prepare_isolated_draft");
     assert_eq!(tools[12]["name"], "tomoai_prepare_architectural_assembly");
+    assert_eq!(tools[13]["name"], "tomoai_review_roof_grid");
     assert_eq!(tools[9]["annotations"]["readOnlyHint"], true);
     let result: Value =
         serde_json::from_str(out[3]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -684,4 +685,130 @@ fn decimal_mm_policy_is_explicit_and_does_not_round_source_to_coarse_grid() {
     p["schema"] = json!("tomoai.arch-assembly/2");
     p["coordinate_policy"] = Value::Null;
     assert_eq!(invoke("prepare-assembly", p.to_string().as_bytes()).0, 2);
+}
+
+#[test]
+fn actual_public_lidar_grid_derives_disjoint_sampled_roof_candidates() {
+    let bytes = include_bytes!("../benchmarks/wish/ign-roof-grid/roof-grid.json");
+    let source: Value = serde_json::from_slice(bytes).unwrap();
+    let (code, out) = invoke("review-roof-grid", bytes);
+    assert_eq!(code, 0, "{out:?}");
+    let v = &out[0];
+    assert_eq!(v["baseline_mm"], 64630);
+    assert_eq!(v["valid_cells"], 10715);
+    assert_eq!(v["candidate_cells"], 3089);
+    assert_eq!(v["small_patch_excluded_cells"], 371);
+    assert_eq!(v["rectangles"], 214);
+    assert_eq!(v["patches"].as_array().unwrap().len(), 17);
+    let mut covered = std::collections::BTreeSet::new();
+    let w = source["width"].as_u64().unwrap() as usize;
+    let heights = source["surface_mm"].as_array().unwrap();
+    for p in v["patches"].as_array().unwrap() {
+        let mut count = 0;
+        let band = p["band"].as_i64().unwrap();
+        for r in p["rectangles"].as_array().unwrap() {
+            let a = r
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i.as_u64().unwrap() as usize)
+                .collect::<Vec<_>>();
+            for y in a[1]..a[3] {
+                for x in a[0]..a[2] {
+                    let i = y * w + x;
+                    assert!(covered.insert(i));
+                    let z = heights[i].as_i64().unwrap();
+                    assert!(z >= 64630 + 1500);
+                    assert_eq!((z - 64630) / 2000, band);
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, p["cells"].as_u64().unwrap());
+    }
+    assert_eq!(covered.len(), 3089);
+    assert_eq!(v["assembly"]["component_count"], 214);
+    assert_eq!(v["source_bytes_verified"], false);
+    assert_eq!(v["actual_geometry_generated"], false);
+    assert_eq!(v["execution_authorized"], false);
+    assert_eq!(v["observed_surface_not_semantic_roof_objects"], true);
+}
+fn small_roof() -> Value {
+    let mut z = vec![Some(64000); 48];
+    for (i, h) in [
+        (1, 67000),
+        (2, 67000),
+        (9, 67000),
+        (10, 67000),
+        (17, 67000),
+        (29, 70000),
+        (30, 70000),
+        (37, 70000),
+        (38, 70000),
+        (47, 68000),
+    ] {
+        z[i] = Some(h);
+    }
+    z[0] = None;
+    json!({"schema":"tomoai.roof-grid/1","source":{"source_sha256":"a".repeat(64),"ground_sha256":"b".repeat(64),"footprint_sha256":"c".repeat(64),"source_label":"supplied test raster","vertical_datum":"test datum","transform_label":"sample grid","origin_lambert93_m":[0.,0.],"local_x_direction":[1.,0.],"local_y_direction":[0.,1.]},"width":8,"height":6,"cell_mm":500,"surface_mm":z,"min_patch_cells":4,"threshold_above_median_mm":1500,"band_mm":2000})
+}
+#[test]
+fn roof_connected_regions_keep_nonrectangular_hole_and_mcp_agrees() {
+    let p = small_roof();
+    let (code, o) = invoke("review-roof-grid", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    let v = &o[0];
+    assert_eq!(v["candidate_cells"], 9);
+    assert_eq!(v["small_patch_excluded_cells"], 1);
+    assert_eq!(v["unknown_cells"], 1);
+    assert_eq!(v["patches"].as_array().unwrap().len(), 2);
+    assert_eq!(v["rectangles"], 3);
+    assert_eq!(v["assembly"]["component_count"], 3);
+    let frames = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_review_roof_grid","arguments":p}}),
+    ];
+    let wire = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let (_, m) = invoke("mcp", wire.as_bytes());
+    let v2: Value =
+        serde_json::from_str(m[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v, &v2);
+}
+#[test]
+fn roof_bad_grid_or_source_refuses_and_rectangular_budget_never_discards_selected_cells() {
+    let p = small_roof();
+    for (k, v) in [
+        ("width", json!(999999999)),
+        ("surface_mm", json!([64000])),
+        ("source", json!({})),
+        ("execution_authorized", json!(true)),
+    ] {
+        let mut q = p.clone();
+        q[k] = v;
+        assert_eq!(invoke("review-roof-grid", q.to_string().as_bytes()).0, 2);
+    }
+    let mut q = p.clone();
+    q["source"]["local_y_direction"] = json!([1., 0.]);
+    assert_eq!(invoke("review-roof-grid", q.to_string().as_bytes()).0, 2);
+    let mut q = p.clone();
+    let (w, h) = (160, 80);
+    let mut z = vec![Some(64000); w * h];
+    // A comb-like connected patch with >256 disjoint rectangles. Background
+    // dominates baseline. Program must keep evidence and not publish subset.
+    for y in 0..h {
+        for x in 0..80 {
+            if y % 2 == 0 || x % 2 == 0 {
+                z[y * w + x] = Some(68000);
+            }
+        }
+    }
+    q["width"] = json!(w);
+    q["height"] = json!(h);
+    q["surface_mm"] = json!(z);
+    let (code, o) = invoke("review-roof-grid", q.to_string().as_bytes());
+    assert_eq!(code, 0);
+    assert_eq!(o[0]["assembly_state"], "evidence_only_rectangle_cap");
+    assert!(o[0]["assembly"].is_null());
+    assert_eq!(o[0]["candidate_cells"], 4800);
 }

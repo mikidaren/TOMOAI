@@ -67,6 +67,10 @@ fn main() {
         Some("workflow") => json_mode(run_workflow_request, bad_workflow_request),
         Some("report") => json_mode(run_delivery_request, bad_delivery_request),
         Some("review") => json_mode(run_model_review_request, bad_model_review_request),
+        Some("review-roof-grid") => raw_mode(
+            tomoai_core::roof_evidence::MAX_ROOF_GRID_BYTES,
+            tomoai_core::roof_evidence::review_roof_grid,
+        ),
         Some("prepare-assembly") => raw_mode(
             tomoai_core::architectural_assembly::MAX_ASSEMBLY_BYTES,
             tomoai_core::architectural_assembly::prepare_assembly,

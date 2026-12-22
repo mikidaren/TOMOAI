@@ -59,3 +59,5 @@ pub mod site_profile_batch;
 pub mod source_receipt;
 
 pub mod architectural_assembly;
+
+pub mod roof_evidence;
