@@ -1,4 +1,25 @@
-# TOMO3D 桌面 P0：在现有助手中接入只读 Rust 规划
+# TOMO3D 面板与 Rust 只读规划
+
+## 当前组合构建
+
+在两个隔离目录检出待验版本。记录两端 `git rev-parse HEAD`、工作区差异、Rust 工具链和产物 SHA-256。下列命令从 TOMOAI 根目录运行，要求已有 Node、Rust 及 `wasm32-unknown-unknown` 标准库。宿主需要本次适配和既有前端依赖。路径参数指向对应的宿主检出目录。
+
+```sh
+cargo build --locked --bin tomoai
+cargo build --locked --example desktop_plan --release --target wasm32-unknown-unknown
+node tools/pair-desktop.mjs ../OpenRhino-RS
+```
+
+配对命令先对照本机 CLI 与无外部导入的 WASM，再将产物放入消费端已忽略的 `apps/desktop/src/ai/generated/desktop_plan.wasm`。所有输入都走同一个 `desktop_plan::review`。固定缓冲区为 16 KiB，输入文本上限 4096 字节。返回长度为零表示拒绝无效包。模型、网络、工程和几何写入均未授权。更换任一版本后重新构建、配对并重启 Vite。不要将私有模块提交到宿主或随公开构建发布。
+
+在宿主 `apps/desktop` 运行 `node node_modules/vite/bin/vite.js --host 127.0.0.1`。输入 `TomoAI`，进入“生成 & 预览”，输入[原始试点](../benchmarks/pilot/TOMO-AI-pilot.json)的 prompt，点击“TOMOAI 只读规划”。未配对的版本不显示这个按钮。原“生成 Plan”保留既有路径，两者不能混用验收结果。
+
+- C1 和 C2 分别显示 X 方向 8000 和 6000 mm，含原件 8 个。C3 是 −7500 mm，含原件 5 个。C4 位移为世界坐标 [600, 0, 0] mm。
+- N1 追问方向、间距、数量和计数口径，N2 拒绝超限。单盒 `box 3x4x5m` 只显示尺寸。追加 `then move it` 不得拆开执行。
+- 以上均保持 Run 禁用。修改提示、关闭面板或切换工程时丢弃过期回包。未配对、无效包或加载错误不能触发执行、联网推理或回退到旧规划器。
+- 这一步仅验证浏览器中的真实面板与规划器。后续宿主流程见[当前状态](STATUS.md)。不把旧版 Tauri 接线设想作为并行实现任务。
+
+## 历史方案 · Tauri 原生接线与来源审阅
 
 **交接方案，不是已接通桌面的声明。** 核查的是 TOMO3D GitHub 主线
 [`a401dfc4a6a1be046890f65eac3f4201bf0d9177`](https://github.com/mikidaren/OpenRhino-RS/commit/a401dfc4a6a1be046890f65eac3f4201bf0d9177)

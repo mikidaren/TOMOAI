@@ -11,6 +11,11 @@ path = "rust/src/lib.rs"
 name = "tomoai"
 path = "rust/src/bin/tomoai.rs"
 
+[[example]]
+name = "desktop_plan"
+path = "rust/wasm/desktop_plan.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

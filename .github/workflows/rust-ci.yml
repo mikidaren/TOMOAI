@@ -10,6 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  handoff:
+    name: Check current handoff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test tools/check-handoff.test.mjs
+      - run: node tools/check-handoff.mjs
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
@@ -31,6 +40,13 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Default Rust gate
         run: cargo test --locked
+      - name: Compare embedded and native planning
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --bin tomoai
+          cargo build --locked --example desktop_plan --release --target wasm32-unknown-unknown
+          node tools/check-desktop-plan.mjs
       - name: Test optional fixture transport
         # Actual product-WASM fixtures are intentionally ignored unless
         # separately supplied with exact pinned artifacts and --ignored.

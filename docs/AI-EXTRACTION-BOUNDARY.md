@@ -79,5 +79,7 @@ verified. An expired/changed/unpainted/duplicate receipt or unknown transaction
 outcome must not publish or auto-retry. The previous desktop text-only receipt
 is not a native preview. Legacy mesh move is not an exact root move.
 
-This first route is tested via actual local Rust CLI/MCP, not yet connected
-to desktop; it is a migration interface, not a claim of completed extraction.
+The [paired desktop build](RUST-EMBEDDING.md) now exposes this route as a
+read-only panel action through embedded Rust/WASM. The original plan button
+still uses the prior engine. Native preview, confirmation, persistence and
+removal of the previous engine remain separate acceptance steps.

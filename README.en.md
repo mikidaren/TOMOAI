@@ -32,7 +32,8 @@
 
 | Path | Description |
 | --- | --- |
-| [DOT playbook](docs/DOT-PLAYBOOK.md) · [Status](docs/STATUS.md) | Coordinator brief, six work assignments, progress cadence and next acceptance case |
+| [DOT playbook](docs/DOT-PLAYBOOK.md) · [Status](docs/STATUS.md) | Current acceptance case, ownership, evidence and recovery |
+| [Paired desktop build](docs/RUST-EMBEDDING.md) | Check local Rust planning in the TOMO3D panel. This action cannot read a selection, preview geometry or write to the project. |
 | [`AGENTS.md`](AGENTS.md) | Development responsibilities, cross-repository handoffs and evidence requirements |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries, proposed host protocol, recovery, persistent editing and M0–M4 delivery criteria |
 | [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | Engineering review & 5-stage pilot delivery plan referencing `TOMO-AI-pilot.json` |

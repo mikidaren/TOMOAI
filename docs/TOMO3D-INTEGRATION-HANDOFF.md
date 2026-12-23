@@ -1,4 +1,8 @@
-# TOMOAI Rust → TOMO3D 真实产品接入交接（设计与源码核查）
+# TOMOAI Rust → TOMO3D 接入交接
+
+当前入口见[配对构建](RUST-EMBEDDING.md)与[交接页](STATUS.md)。宿主 `1adf1bf` 的 `apps/desktop/src/app/exactAuthoringV2.ts` 已有 `previewOutputs`、`markPreviewOutputsRendered`、`cancelPreviewOutputs` 和 `commitPreviewOutputs`。先用实际选集、当前版本和渲染回执核验这些接口。下文的单体限制和权限描述仅对应历史基线。
+
+## 历史核查
 
 本轮只读观察主线 [e0eba89e](https://github.com/mikidaren/OpenRhino-RS/commit/e0eba89ea8d29f6c4a340322c34df7678010295d)
 (#862，v0.3、原生项目存储 #859、混合视口 #861 之后)。现有隔离真实 WASM

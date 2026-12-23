@@ -32,7 +32,7 @@
 
 | 路径 | 内容说明 |
 | --- | --- |
-| [DOT 操作指令](docs/DOT-PLAYBOOK.md) · [当前状态](docs/STATUS.md) | 可直接交给主 DOT 的启动指令、六路分工、半小时汇报与断点续做 |
+| [DOT 操作指令](docs/DOT-PLAYBOOK.md) · [当前状态](docs/STATUS.md) | 双仓分工、当前验收动作、阻塞处理和恢复条件 |
 | [`AGENTS.md`](AGENTS.md) | 开发职责、双仓协作、验收证据与交付要求 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 双仓分工、意图契约、宿主接口、事务恢复、持续编辑与 M0–M4 验收 |
 | [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | **《建筑改模试点设计与工程评审方案》**——主线复用清单、5 阶段交付与停止条件、公平对比与独立验收协议 |
@@ -55,6 +55,8 @@
 后续方向包括 Blueprint 联动、图纸与算量更新、方案求解和研究评测。精确几何和工程状态由 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 管理。
 
 ## 开发入口
+
+[TOMO3D 配对构建与复现](docs/RUST-EMBEDDING.md)使用同一份 Rust 规划器。配对后进入面板，点击“TOMOAI 只读规划”检查尺寸、阵列方向、数量和拒绝原因。该入口不读取当前选集，不生成或提交几何。
 
 TOMOAI 默认采用 Rust，与 TOMO3D 深度协作。运行 `cargo test --locked`；Rust CLI 先提供只读规划提案，不能直接改模。Node/TypeScript 源码及测试是历史 M0 对照和真实 WASM 回读夹具，不是另一个生产核心。见 [当前状态](docs/STATUS.md)。
 
