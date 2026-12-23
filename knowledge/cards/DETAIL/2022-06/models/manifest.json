@@ -1,0 +1,343 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "detail-2022-06-wood-screen",
+      "model_file": "detail-2022-06-wood-screen.3dm",
+      "source": {
+        "authors": [
+          "Sabine Drey"
+        ],
+        "book_title": "DETAIL — Zeitschrift für Architektur + Baudetail",
+        "edition": "6.2022 — Einfach und kostengünstig / Simple and Affordable",
+        "year": 2022,
+        "publisher": "DETAIL Business Information GmbH",
+        "isbn": null,
+        "printed_page": "69",
+        "pdf_page_index": 70,
+        "pdf_sha256": "b5233dd15ab860e59f41319a525b90428de7f657fd173e3a649f73342013e7ba",
+        "figure_detail_id": "Vertical section / Horizontal section 1:20，标注 4",
+        "citation": "Workshop Building in Mechelen（项目设计：dmvA architecten），DETAIL 6.2022，印刷页 69；Vertical section / Horizontal section 1:20，标注 4。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "cladding": "cladding",
+        "screen-batten": "screen-batten"
+      },
+      "reference_parameters": [
+        {
+          "role": "cladding",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "22",
+              "22"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              22000,
+              22000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "screen-batten",
+          "key": "section-a",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "90",
+              "90"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              90000,
+              90000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "screen-batten",
+          "key": "section-b",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "45",
+              "45"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              45000,
+              45000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "cross-rails",
+          "key": "batten-width",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "22",
+              "22"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              22000,
+              22000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "cross-rails",
+          "key": "batten-depth",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "22",
+              "22"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              22000,
+              22000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "fibre-panel",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "12",
+              "12"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              12000,
+              12000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "wool",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "180",
+              "180"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              180000,
+              180000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "ply",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "18",
+              "18"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              18000,
+              18000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "No fin fastening, timber species for sub-battens, fixing schedule, junction flashing, air-flow rate or wind/fire rating is specified. Window reveal, frame and wall anchorage are not modelled."
+      ],
+      "assumptions": [
+        "Interpretation of two crossed batten courses follows callout 4 horizontal and vertical sections. Discrete rails meet at crossing planes; their count, spacing and clip boundaries are illustrative.",
+        "Vapour retarder is an editable zero-gauge surface. Boarding joints and clipped bay dimensions are illustrative and are not setting-out data."
+      ],
+      "verification": {
+        "readback": true,
+        "sha256": "55a4fb146a9a465808a6b15283b4131357d730a60f9b41070009d8d9eada10de",
+        "bytes": 53047,
+        "objects": 38,
+        "layers": 9,
+        "archive_version": 80,
+        "geometry_counts": {
+          "physical component": 15,
+          "inspection-profile": 13,
+          "interface surface / no assigned gauge": 1,
+          "inspection-line": 1,
+          "dimension-baseline": 4,
+          "source-dimension": 4
+        },
+        "solid_geometry_measurements_mm": {
+          "fin depth": 90.0,
+          "fin width": 45.0,
+          "board depth": 22.0,
+          "outer rail depth": 22.0,
+          "outer rail height": 22.0,
+          "inner batten depth": 22.0,
+          "inner batten width": 22.0,
+          "sheathing": 12.0,
+          "wool": 180.0,
+          "plywood": 18.0
+        },
+        "dimension_line_readback_mm": {
+          "Fin projection 90 mm": 90.0,
+          "Cladding 22 mm": 22.0,
+          "Mineral wool 180 mm": 180.0,
+          "Fin face 45 mm": 45.0
+        },
+        "preview_file": "detail-2022-06-wood-screen-preview.png",
+        "preview_sha256": "8bd55d704aed896236fc3593a82f1352918ec059f5baf274a313650be1f5ea7f",
+        "scope": "OpenNURBS 8 .3dm reopened. All geometry valid. Sections and axonometry drawn from reopened geometry; no desktop application or engineering validation."
+      },
+      "preview_file": "detail-2022-06-wood-screen-preview.png"
+    },
+    {
+      "card_id": "detail-2022-06-tube-roof",
+      "model_file": "detail-2022-06-tube-roof.3dm",
+      "source": {
+        "authors": [
+          "Frank Kaltenbach"
+        ],
+        "book_title": "DETAIL — Zeitschrift für Architektur + Baudetail",
+        "edition": "6.2022 — Einfach und kostengünstig / Simple and Affordable",
+        "year": 2022,
+        "publisher": "DETAIL Business Information GmbH",
+        "isbn": null,
+        "printed_page": "44",
+        "pdf_page_index": 45,
+        "pdf_sha256": "b5233dd15ab860e59f41319a525b90428de7f657fd173e3a649f73342013e7ba",
+        "figure_detail_id": "Section 1:20，标注 1",
+        "citation": "Residential Complex near Porto（项目设计：Summary Architecture），DETAIL 6.2022，印刷页 44；Section 1:20，标注 1。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "inner-shell": "inner-shell",
+        "insulation": "insulation",
+        "outer-shell": "outer-shell",
+        "seal": "seal"
+      },
+      "reference_parameters": [
+        {
+          "role": "inner-shell",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "160",
+              "160"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              160000,
+              160000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "insulation",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "50",
+              "50"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              50000,
+              50000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "outer-shell",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "70",
+              "70"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              70000,
+              70000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "Roof slope, exact step offsets, seam width, edge inset, sample lengths and depth are unspecified; model coordinates for these items are not measurements.",
+        "Plastic membrane and joint-sealant thickness, continuity treatment over seam, detailing of steel, shear connectors and waterproofing performance are not established by this reconstruction. Structural and envelope checks are project-specific."
+      ],
+      "assumptions": [
+        "The inclined roof is normalized to a local level datum to communicate only the printed nominal thicknesses; this excerpt sets no drainage pitch.",
+        "The section shows a concrete closure where XPS ends near the free edge; for editable geometry the closure is grouped with the outer leaf, not asserted to be a separate pour or bonded in a particular sequence.",
+        "Adjacent callout 2 identifies liquid asphalt at the stepped interface. Two local slab units meet on a zero-gauge reference surface; no joint width, sealant volume or reliable physical contact is asserted."
+      ],
+      "verification": {
+        "readback": true,
+        "sha256": "a9e90430d5bce0280786c0aa36c10238beb8a8eb0c012bdd0a4b1c6267b99e5f",
+        "bytes": 42001,
+        "objects": 28,
+        "layers": 7,
+        "archive_version": 80,
+        "geometry_counts": {
+          "physical component": 6,
+          "inspection-profile": 6,
+          "interface surface / no assigned gauge": 5,
+          "inspection-line": 5,
+          "dimension-baseline": 3,
+          "source-dimension": 3
+        },
+        "solid_geometry_measurements_mm": {
+          "inner field nominal thickness": 160.0,
+          "XPS field thickness": 50.0,
+          "outer field nominal thickness": 70.0
+        },
+        "dimension_line_readback_mm": {
+          "Inner RC 160 mm": 160.0,
+          "XPS 50 mm": 50.0,
+          "Outer RC 70 mm": 70.0
+        },
+        "preview_file": "detail-2022-06-tube-roof-preview.png",
+        "preview_sha256": "2ab7f74fac11321186c76081ce8dc349fa7aabd97faf5b0fe959e946b3f52adc",
+        "scope": "OpenNURBS 8 .3dm reopened. All geometry valid. Sections and axonometry drawn from reopened geometry; no desktop application or engineering validation."
+      },
+      "preview_file": "detail-2022-06-tube-roof-preview.png"
+    }
+  ]
+}

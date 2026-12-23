@@ -1,0 +1,130 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "ad-veneer-drip",
+      "model_file": "ad-veneer-drip.3dm",
+      "source": {
+        "authors": [
+          "Edward Allen",
+          "Patrick Rand"
+        ],
+        "book_title": "Architectural Detailing: Function, Constructibility, Aesthetics",
+        "edition": "Third Edition",
+        "year": 2016,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": null,
+        "printed_page": "18",
+        "pdf_page_index": 33,
+        "pdf_sha256": "9f4084f2566f927103eb59acff3ecebc7033a7e60c6cde19b448cdd53847e269",
+        "figure_detail_id": "6. Flashing Drip Detail",
+        "citation": "Allen & Rand, Architectural Detailing, 3rd ed., p. 18, local item 6."
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "footing": "footing",
+        "veneer": "veneer",
+        "backing": "backing",
+        "flashing": "flashing",
+        "cavity": "cavity"
+      },
+      "reference_parameters": [
+        {
+          "key": "approx-projection",
+          "model_mm": 19.05000000000001,
+          "source_text": "Approx. 3/4 in = 19.05 mm",
+          "note": "几何采用原书英制值精确换算；书内并列公制为另一印刷表达，不据此反向校正。"
+        }
+      ],
+      "unknown_geometry": [
+        "砌块尺寸和模数、板厚、插入深度、后侧薄层材料均无确证；未画锚固件或图6未标出的泄水孔。",
+        "砌体单元之间留下灰缝位置，未显式生成砂浆体或绘制砌体配筋。"
+      ],
+      "assumptions": [
+        "两叶截取长度、基座尺寸、砖错缝与金属片厚度为可视化截取假定。",
+        "图6滴边端至外墙面水平投影约3/4 in；正文配19 mm、图配20 mm，非三个叠加尺寸。"
+      ],
+      "verification": {
+        "readback": true,
+        "sha256": "7e17fa0c362fd750c7cffe62423484233e1961a6eb2fc0be0e151d08fac30a01",
+        "bytes": 332280,
+        "objects": 40,
+        "readback_valid_solid_breps": 18,
+        "readback_dimension_mm": 19.05000000000001,
+        "unit_system": "Millimeters",
+        "archive_version": 80,
+        "preview_size_px": [
+          1960,
+          1190
+        ],
+        "preview_sha256": "3ab6867ef24803adbaac7aca2817e2bc95df919e0dd22837926dadf202b98a0b"
+      },
+      "preview_file": "ad-veneer-drip.png",
+      "evidence": "印刷p18有编号6且有下折轮廓和45°引线；只重构该节点，不嫁接p19的洞口。"
+    },
+    {
+      "card_id": "ad-stud-thermal-break",
+      "model_file": "ad-stud-thermal-break.3dm",
+      "source": {
+        "authors": [
+          "Edward Allen",
+          "Patrick Rand"
+        ],
+        "book_title": "Architectural Detailing: Function, Constructibility, Aesthetics",
+        "edition": "Third Edition",
+        "year": 2016,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": null,
+        "printed_page": "54",
+        "pdf_page_index": 69,
+        "pdf_sha256": "9f4084f2566f927103eb59acff3ecebc7033a7e60c6cde19b448cdd53847e269",
+        "figure_detail_id": "1. Thermal Resistance of a Steel Stud Wall",
+        "citation": "Allen & Rand, Architectural Detailing, 3rd ed., p. 54, local item 1."
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "stud": "stud",
+        "foam": "foam",
+        "cladding": "cladding",
+        "batt": "batt",
+        "screw": "screw",
+        "lining": "lining"
+      },
+      "reference_parameters": [
+        {
+          "key": "thickness",
+          "model_mm": 25.4,
+          "source_text": "Foam 1 in = 25.4 mm",
+          "note": "几何采用原书英制值精确换算；书内并列公制为另一印刷表达，不据此反向校正。"
+        }
+      ],
+      "unknown_geometry": [
+        "未标龙骨壁厚、翼缘和间距，紧固件型号、螺纹、穿透深度及布点均未知；不建立性能或合规结论。",
+        "外侧层仅表达总轮廓，不推定其中各层材质；玻纤纹理是剖切符号。"
+      ],
+      "assumptions": [
+        "原图为双方案对比，仅重构有隔热条的一例。各层有意采用不同的截断长度以显露内层。",
+        "固定件用可编辑旋转实体示意点状贯通，不冒充认证螺钉。"
+      ],
+      "verification": {
+        "readback": true,
+        "sha256": "2a1967051abe467716b3bb11d189854e5bad6da256d89595fefbe726ca06d4cd",
+        "bytes": 220976,
+        "objects": 44,
+        "readback_valid_solid_breps": 9,
+        "readback_dimension_mm": 25.4,
+        "unit_system": "Millimeters",
+        "archive_version": 80,
+        "preview_size_px": [
+          1960,
+          1190
+        ],
+        "preview_sha256": "7cb79a7fe58119160d273e820a6588066833b1dec5329f64635d3e41645ae9fd"
+      },
+      "preview_file": "ad-stud-thermal-break.png",
+      "evidence": "印刷p54图1下部剖面，龙骨处泡沫条与点式贯穿图证。"
+    }
+  ]
+}

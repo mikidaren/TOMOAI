@@ -1,0 +1,192 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "bcs-lower-deck-weld",
+      "model_file": "bcs-lower-deck-weld.3dm",
+      "source": {
+        "authors": [
+          "杨维菊（主编）"
+        ],
+        "book_title": "建筑构造设计（下册）",
+        "edition": "第二版",
+        "year": 2017,
+        "publisher": "中国建筑工业出版社",
+        "isbn": "978-7-112-20765-7",
+        "printed_page": "182",
+        "pdf_page_index": 198,
+        "pdf_sha256": "366d660840555517300389fca2fa65b9357fc729acf28a40224a4da4753f1b28",
+        "figure_detail_id": "图15-52",
+        "citation": "杨维菊主编，《建筑构造设计》下册，第二版，中国建筑工业出版社，2017，第182页，图15-52。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "beam": "beam",
+        "deck": "deck",
+        "weld": "weld"
+      },
+      "reference_parameters": [
+        {
+          "role": "deck",
+          "parameter": "minimum-bearing",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "50",
+              "50"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              50000,
+              50000
+            ],
+            "canonical_unit": "um"
+          },
+          "representation": "书中下限 50 mm；示意用此下限，不当作设计取值。",
+          "witness": "D1 | witness",
+          "readback_marker_mm": 50.0
+        },
+        {
+          "role": "weld",
+          "parameter": "diameter",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "15",
+              "15"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              15000,
+              15000
+            ],
+            "canonical_unit": "um"
+          },
+          "representation": "图例熔焊点 Ø15 mm；不表示焊缝深度。",
+          "witness": "D2 | witness",
+          "readback_marker_mm": 15.0
+        }
+      ],
+      "unknown_geometry": [
+        "波形及肋距、钢板厚度、梁截面、钢板有效跨度、焊接熔深、余高和焊缝承载力未知。"
+      ],
+      "assumptions": [
+        "原创裁切样段的未标注尺寸与几何仅为区分构件，不能测量后用于项目。"
+      ],
+      "preview_file": "bcs-lower-deck-weld.png",
+      "verification": {
+        "bytes": 478753,
+        "sha256": "28e21f1e4787cb9df4b4ce82400d2fcaa9d6192b7911ae74bd98dfabb084f09a",
+        "readback": true,
+        "archive_version": 80,
+        "objects": 42,
+        "solid_manifold_breps": 15,
+        "geometric_checks": {
+          "as_built_sheet_bearing_mm": [
+            50,
+            50
+          ],
+          "bearing_is_source_lower_bound_not_project_value": true,
+          "actual_weld_diameters_mm": [
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15
+          ],
+          "welds_in_contact_troughs": 12,
+          "corrugated_deck_to_flange_contact_z_mm": 0
+        },
+        "preview_sha256": "4d1d79778e7324ff24ce2bb71bf7bb917cb770c280551a8a5f4e82e9d56f96c9",
+        "rendering": "预览由同一组独立几何及其剖面生成；未嵌入书页。",
+        "limits": "仅API回读；未实机打开，未校核受力、防火或防水。"
+      }
+    },
+    {
+      "card_id": "bcs-lower-outside-gutter",
+      "model_file": "bcs-lower-outside-gutter.3dm",
+      "source": {
+        "authors": [
+          "杨维菊（主编）"
+        ],
+        "book_title": "建筑构造设计（下册）",
+        "edition": "第二版",
+        "year": 2017,
+        "publisher": "中国建筑工业出版社",
+        "isbn": "978-7-112-20765-7",
+        "printed_page": "300",
+        "pdf_page_index": 316,
+        "pdf_sha256": "366d660840555517300389fca2fa65b9357fc729acf28a40224a4da4753f1b28",
+        "figure_detail_id": "图18-62",
+        "citation": "杨维菊主编，《建筑构造设计》下册，第二版，中国建筑工业出版社，2017，第300页，图18-62。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "gutter": "gutter",
+        "support": "support",
+        "pipe": "pipe",
+        "drip": "drip"
+      },
+      "reference_parameters": [
+        {
+          "role": "gutter",
+          "parameter": "sheet-thickness",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3",
+              "3"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              3000,
+              3000
+            ],
+            "canonical_unit": "um"
+          },
+          "representation": "3 mm，檐沟钢板厚；不是防腐涂层或屋面板厚。",
+          "witness": "D1 | witness",
+          "readback_marker_mm": 3.0,
+          "readback_body_thickness_mm": 3
+        }
+      ],
+      "unknown_geometry": [
+        "沟宽深及全长、雨水量、管径、溢流口尺寸、格栅孔距、角部折弯和防腐体系均未定。"
+      ],
+      "assumptions": [
+        "原创裁切样段的未标注尺寸与几何仅为区分构件，不能测量后用于项目。"
+      ],
+      "preview_file": "bcs-lower-outside-gutter.png",
+      "verification": {
+        "bytes": 560853,
+        "sha256": "b064e8443346af2215b023a99f2b119b1456fb7cf9bf575899f33abfd64f7cf3",
+        "readback": true,
+        "archive_version": 80,
+        "objects": 67,
+        "solid_manifold_breps": 27,
+        "geometric_checks": {
+          "actual_floor_plate_thickness_mm": 3,
+          "actual_primary_opening": true,
+          "unobstructed_drain_trim_checked_in_both_solids": true,
+          "overflow_above_floor": true,
+          "support_top_equals_tray_base": true
+        },
+        "preview_sha256": "4adac679b3d5e3709804d5d88166cb3811a55868ad18bc5049b716818db972b4",
+        "rendering": "预览由同一组独立几何及其剖面生成；未嵌入书页。",
+        "limits": "仅API回读；未实机打开，未校核受力、防火或防水。"
+      }
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "cn-detail-terrazzo-strip",
+      "model_file": "cn-detail-terrazzo-strip.3dm",
+      "preview_file": "cn-detail-terrazzo-strip.png",
+      "source": {
+        "authors": [
+          "杨维菊（主编）"
+        ],
+        "book_title": "建筑构造设计 上册",
+        "edition": "第二版，2016年9月",
+        "year": 2016,
+        "publisher": "中国建筑工业出版社",
+        "isbn": "978-7-112-19667-8",
+        "printed_page": "91",
+        "pdf_page_index": 99,
+        "pdf_sha256": "8d1bea29ac8bc9ce3c1234d6486f9376ea2bcff090c722c0f1f5966dbff33d6d",
+        "figure_detail_id": "4-15",
+        "citation": "杨维菊主编，《建筑构造设计 上册》第二版，第91页，图4-15。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "strip": "01-glass-divider",
+        "bed": "02-fixing-haunch",
+        "surface": "03-terrazzo"
+      },
+      "context_layers": {
+        "level": "04-levelling-bed",
+        "base": "05-concrete-base",
+        "grade-interface": "06-subgrade-interface"
+      },
+      "reference_parameters": [
+        {
+          "role": "strip",
+          "parameter": "strip-thickness",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3",
+              "3"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              3000,
+              3000
+            ],
+            "canonical_unit": "um"
+          },
+          "actual_readback_mm": 3.0,
+          "source_context": "图4-15右下放大节点玻璃条选项，非1.5厚金属替代"
+        },
+        {
+          "role": "surface",
+          "parameter": "finish-layer-thickness",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "10",
+              "10"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              10000,
+              10000
+            ],
+            "canonical_unit": "um"
+          },
+          "actual_readback_mm": 10.0,
+          "source_context": "图4-15左侧层次图"
+        },
+        {
+          "role": "level",
+          "parameter": "level-thickness",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "15",
+              "15"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              15000,
+              15000
+            ],
+            "canonical_unit": "um"
+          },
+          "actual_readback_mm": 15.0,
+          "source_context": "图4-15左侧层次图，1:3水泥砂浆"
+        },
+        {
+          "role": "base",
+          "parameter": "base-thickness",
+          "source_quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "60",
+              "60"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              60000,
+              60000
+            ],
+            "canonical_unit": "um"
+          },
+          "actual_readback_mm": 60.0,
+          "source_context": "图4-15左侧层次图，C10混凝土"
+        }
+      ],
+      "unknown_geometry": [
+        "嵌固砂浆楔的宽、高、坡度及现场形态未标数值。",
+        "样段在平面截取的宽度、进深，未给出工程分格范围与实际边界；土体只标界面。"
+      ],
+      "assumptions": [
+        "水平样段110×70mm、两侧嵌固示意各宽8.5mm高4mm，均非来源尺寸，不用于计量。",
+        "玻璃条与水磨石齐平、落在找平层上；不把备选1.5厚铝或铜条同时画入。",
+        "模型材质颜色及高亮标注仅作区分。本剖切样段不是可直接施工的详图。"
+      ],
+      "verification": {
+        "sha256": "3e2d605d738df2777c0442aa6c50283a7c2529ec557edc1965a6682757a37eb0",
+        "bytes": 146883,
+        "objects": 33,
+        "readback": true,
+        "archive_version": 80,
+        "library": "rhino3dm 8.17.0",
+        "units_readback": "millimeters",
+        "valid_closed_breps": 7,
+        "editable_closed_profiles": 7,
+        "role_layer_object_counts": {
+          "01-glass-divider": 1,
+          "07-cut-contours": 7,
+          "02-fixing-haunch": 2,
+          "03-terrazzo": 2,
+          "04-levelling-bed": 1,
+          "05-concrete-base": 1,
+          "06-subgrade-interface": 1,
+          "09-scope-notes": 6,
+          "08-dimension-witness": 12
+        },
+        "measured_mm": {
+          "strip-thickness": 3.0,
+          "finish-layer-thickness": 10.0,
+          "level-thickness": 15.0,
+          "base-thickness": 60.0
+        },
+        "flush_top_checked": true,
+        "section_sweep": "11个剖切高度下检验各实体在前剖面互不重叠且无间隙；轮廓顶点对应前后两端BRep顶点。",
+        "preview_sha256": "7006d21c43a4c7ba3a58768b9c4e4152f46d37721a0e21ccc52496499cbba848",
+        "preview_resolution": [
+          1800,
+          1090
+        ],
+        "desktop_import": "未在Rhino或TOMO3D桌面实机检验"
+      }
+    }
+  ]
+}

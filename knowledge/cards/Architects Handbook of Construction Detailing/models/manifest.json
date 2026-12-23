@@ -1,0 +1,379 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "ballast-handbook-brick-base-drain",
+      "model_file": "ballast-handbook-brick-base-drain.3dm",
+      "preview_file": "ballast-handbook-brick-base-drain.png",
+      "source": {
+        "authors": [
+          "David Kent Ballast"
+        ],
+        "book_title": "Architect’s Handbook of Construction Detailing",
+        "edition": "2000年平装重印本（版权页未列版次序号）",
+        "year": 2000,
+        "publisher": "BNI Publications, Inc.",
+        "isbn": "1-55701-370-5",
+        "printed_page": "71",
+        "pdf_page_index": 84,
+        "pdf_sha256": "ecd378f2a0f22703f54b21ef31c1472a8ed2c89577c455be514d77f8f62fbe66",
+        "figure_detail_id": "04211",
+        "citation": "印刷第71页对应PDF索引84，编号04211；同一节点原图在紧前图版（PDF索引83，图版本身未标印刷页号）。"
+      },
+      "additional_source": {
+        "detail": "04211",
+        "diagram_pdf_index": 83,
+        "description_pdf_indices": [
+          84,
+          85,
+          86
+        ],
+        "printed_pages": [
+          "71",
+          "72",
+          "73"
+        ],
+        "evidence": "图版明确标注2英寸最小净空与24英寸泄水孔中心距；印刷第73页给出泛水搭接不小于6英寸、挑出至少1/4英寸并折45度；同页给出多种泛水可选材料。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "veneer": "veneer",
+        "backup": "backup",
+        "flashing": "flashing",
+        "footing": "footing"
+      },
+      "extra_roles": {
+        "mortar": "灰缝与留空泄水头缝，图号04211",
+        "reinforcement": "节间梯型拉结筋、CMU芯筋，图注04157/03210",
+        "insulation": "室内侧绝热，图注07210",
+        "finish": "室内饰面，仅示意层"
+      },
+      "reference_parameters": [
+        {
+          "parameter": "veneer.min-cavity",
+          "original": "2",
+          "unit": "in",
+          "mm": 50.8,
+          "basis": "source lower bound used as a model boundary",
+          "source": "Fig.04211",
+          "geometry_witness": {
+            "objects": [
+              "brick-r02-b01",
+              "cmu-r0-b0"
+            ],
+            "bounds": [
+              "Max",
+              "Min"
+            ],
+            "axis": "X"
+          },
+          "readback_mm": 50.8
+        },
+        {
+          "parameter": "veneer.weep-spacing",
+          "original": "24",
+          "unit": "in",
+          "mm": 609.6,
+          "basis": "source example oc; measured equal-width head joints by matching faces",
+          "source": "Fig.04211",
+          "geometry_witness": {
+            "objects": [
+              "brick-r00-b00",
+              "brick-r00-b03"
+            ],
+            "bounds": [
+              "Max",
+              "Max"
+            ],
+            "axis": "Y"
+          },
+          "readback_mm": 609.6
+        },
+        {
+          "parameter": "flashing.minimum-sheet-lap",
+          "original": "6",
+          "unit": "in",
+          "mm": 152.4,
+          "basis": "source minimum lap",
+          "source": "p.73 / execution, 07620",
+          "geometry_witness": {
+            "objects": [
+              "flash-left",
+              "flash-right"
+            ],
+            "bounds": [
+              "Max",
+              "Min"
+            ],
+            "axis": "Y"
+          },
+          "readback_mm": 152.4
+        },
+        {
+          "parameter": "reinforcement.vertical-spacing",
+          "original": "16",
+          "unit": "in",
+          "mm": 406.4,
+          "basis": "source recommendation, selected example",
+          "source": "p.72 / 04157",
+          "geometry_witness": {
+            "objects": [
+              "longitudinal-0-0",
+              "longitudinal-1-0"
+            ],
+            "bounds": [
+              "Max",
+              "Max"
+            ],
+            "axis": "Z"
+          },
+          "readback_mm": 406.4
+        }
+      ],
+      "unknown_geometry": [
+        "模数、墙宽、基础尺寸及局部钢筋大小/锚固、芯孔/灌浆方案、灰缝与排水头缝孔径未由此节点精确确定。",
+        "示意筋特意采用可见的小截面；实际配筋和拉结件间距、连接须经结构及抗震复核。",
+        "室内饰面性能、热阻、土压、荷载、耐候密封与项目防水须另核。"
+      ],
+      "assumptions": [
+        "以6个砖模数为截段，采用8英寸长模数及通缝错半模数示例；砖、砌块及灰缝实际尺寸均非原图数据。",
+        "选择内保温方案，使2英寸净腔对应外叶背面至砌块外表面；示例取最小值并非固定设计值。",
+        "墙根两张同形折边泛水片沿纵向相搭；薄板选书中列的镀锌板最小厚度0.015英寸，不代表材料唯一选择。",
+        "边缘用平切截取，局部缩短内饰及绝热层以露出背墙。三维只建真水路的几何条件，未模拟流体。"
+      ],
+      "verification": {
+        "sha256": "1202ab50e680c3fa6db0b54fc2bb188152b0991d06351324ca9cc62fc126cb9f",
+        "bytes": 3058595,
+        "objects": 162,
+        "objects_per_role": {
+          "footing": 1,
+          "veneer": 58,
+          "mortar": 74,
+          "backup": 10,
+          "flashing": 2,
+          "reinforcement": 15,
+          "insulation": 1,
+          "finish": 1
+        },
+        "valid_closed_breps": 162,
+        "readback": true,
+        "readback_library": "rhino3dm 8.17.0",
+        "tomo3d_import_tested": false,
+        "geometry_witnesses": 4,
+        "preview": {
+          "from_reopened_3dm": true,
+          "input_sha256": "1202ab50e680c3fa6db0b54fc2bb188152b0991d06351324ca9cc62fc126cb9f",
+          "sha256": "74afcc787d2276c7f4d652773d2f50a3c466676d1e2c5c653c4a3017e21d4fc6",
+          "bytes": 201804,
+          "image_size_px": [
+            2180,
+            1350
+          ],
+          "projection": "software z-buffer axonometric; section polygons from intersecting reopened trimmed BRep tessellation with Y plane",
+          "cut_y_mm": 203.201,
+          "solids_cut": 36,
+          "tessellation_triangles": 3016
+        }
+      },
+      "supplementary_role_layers": {
+        "mortar": {
+          "layer": "mortar",
+          "source_evidence": "灰缝与留空泄水头缝，图号04211"
+        },
+        "reinforcement": {
+          "layer": "reinforcement",
+          "source_evidence": "节间梯型拉结筋、CMU芯筋，图注04157/03210"
+        },
+        "insulation": {
+          "layer": "insulation",
+          "source_evidence": "室内侧绝热，图注07210"
+        },
+        "finish": {
+          "layer": "finish",
+          "source_evidence": "室内饰面，仅示意层"
+        }
+      },
+      "supplementary_role_note": "额外图证构件由相同节点原图支持；不冒充当前卡片既有role；可用于视觉/装配参考，导入关系层仍以卡内role为准。"
+    },
+    {
+      "card_id": "ballast-handbook-steel-pan-tread",
+      "model_file": "ballast-handbook-steel-pan-tread.3dm",
+      "preview_file": "ballast-handbook-steel-pan-tread.png",
+      "source": {
+        "authors": [
+          "David Kent Ballast"
+        ],
+        "book_title": "Architect’s Handbook of Construction Detailing",
+        "edition": "2000年平装重印本（版权页未列版次序号）",
+        "year": 2000,
+        "publisher": "BNI Publications, Inc.",
+        "isbn": "1-55701-370-5",
+        "printed_page": "185",
+        "pdf_page_index": 198,
+        "pdf_sha256": "ecd378f2a0f22703f54b21ef31c1472a8ed2c89577c455be514d77f8f62fbe66",
+        "figure_detail_id": "05515",
+        "citation": "印刷第185页对应PDF索引198，编号05515；同一节点原图在紧前图版（PDF索引197，图版本身未标印刷页号）。"
+      },
+      "additional_source": {
+        "detail": "05515",
+        "diagram_pdf_index": 197,
+        "description_pdf_indices": [
+          198
+        ],
+        "printed_pages": [
+          "185"
+        ],
+        "evidence": "图版示1 1/2英寸填层、1 1/4×1 1/4英寸角钢、11英寸最小踏面、1英寸鼻口投影与底脚焊接/锚固关系。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "pan": "pan",
+        "fill": "fill",
+        "angle": "angle",
+        "stringer": "stringer"
+      },
+      "extra_roles": {
+        "anchors": "底脚焊接角件、地脚螺栓、螺母与垫片",
+        "floor": "楼面基材局部截段，图中底脚锚栓入楼板"
+      },
+      "reference_parameters": [
+        {
+          "parameter": "fill.example-thickness",
+          "original": "1 1/2",
+          "unit": "in",
+          "mm": 38.1,
+          "basis": "source-drawn fill thickness",
+          "source": "Fig.05515",
+          "geometry_witness": {
+            "objects": [
+              "concrete-infill-0",
+              "concrete-infill-0"
+            ],
+            "bounds": [
+              "Min",
+              "Max"
+            ],
+            "axis": "Z"
+          },
+          "readback_mm": 38.1
+        },
+        {
+          "parameter": "angle.horizontal-leg",
+          "original": "1 1/4",
+          "unit": "in",
+          "mm": 31.75,
+          "basis": "source example steel support angle",
+          "source": "Fig.05515",
+          "geometry_witness": {
+            "objects": [
+              "tread-seat-0-0",
+              "tread-seat-0-0"
+            ],
+            "bounds": [
+              "Min",
+              "Max"
+            ],
+            "axis": "Y"
+          },
+          "readback_mm": 31.75
+        },
+        {
+          "parameter": "angle.vertical-leg",
+          "original": "1 1/4",
+          "unit": "in",
+          "mm": 31.75,
+          "basis": "source example steel support angle",
+          "source": "Fig.05515",
+          "geometry_witness": {
+            "objects": [
+              "tread-seat-0-0",
+              "tread-seat-0-0"
+            ],
+            "bounds": [
+              "Min",
+              "Max"
+            ],
+            "axis": "Z"
+          },
+          "readback_mm": 31.75
+        },
+        {
+          "parameter": "pan.nosing-to-nosing",
+          "original": "11",
+          "unit": "in",
+          "mm": 279.4,
+          "basis": "source lower bound demonstrated—not a code certificate",
+          "source": "Fig.05515",
+          "geometry_witness": {
+            "objects": [
+              "riser-nose-0",
+              "riser-nose-1"
+            ],
+            "bounds": [
+              "Min",
+              "Min"
+            ],
+            "axis": "X"
+          },
+          "readback_mm": 279.4
+        }
+      ],
+      "unknown_geometry": [
+        "梯段宽度、净空、实楼层总高、梯梁系列、焊缝长度及承载、螺栓选型和锚固深度均未证实。",
+        "扶手、栏杆、楼板构造与耐火保护不在本图证据范围；不表示实际安全或疏散合规。",
+        "折弯的小圆转折使用离散面，仅解释截面与材料分层；不可据此下料。"
+      ],
+      "assumptions": [
+        "三步梯段是原创建模范围；进深取原图11英寸下限(279.4 mm)作演示，踏高165 mm人为选择，未把原图7英寸上限当作本工程值。",
+        "按图将预制踢面及鼻口、承托钢盘、钢角件、混凝土分成独立实体。图纸的12 gauge作为规格标识；未从gauge推算实际钢厚，显示厚度仅示意。",
+        "侧梯梁为开口朝梯段外侧的槽形截面，模型端部按裁切平面结束，不宣称真实楼层接头。",
+        "底脚角件、孔、锚栓垫圈及螺母仅表达装配关系，采用示例位置/几何；不代表受力设计。"
+      ],
+      "verification": {
+        "sha256": "eba2a7f4df85142a128d2d2793d0768f79809cdb7551f490559ad34641443bcc",
+        "bytes": 1608510,
+        "objects": 46,
+        "objects_per_role": {
+          "stringer": 6,
+          "floor": 1,
+          "anchors": 12,
+          "pan": 6,
+          "fill": 3,
+          "angle": 18
+        },
+        "valid_closed_breps": 46,
+        "readback": true,
+        "readback_library": "rhino3dm 8.17.0",
+        "tomo3d_import_tested": false,
+        "geometry_witnesses": 4,
+        "preview": {
+          "from_reopened_3dm": true,
+          "input_sha256": "eba2a7f4df85142a128d2d2793d0768f79809cdb7551f490559ad34641443bcc",
+          "sha256": "6206b1286dacf65521b722fe984247b73fb9cfb34ac138cd0bc5d21429ec57f3",
+          "bytes": 203737,
+          "image_size_px": [
+            2180,
+            1350
+          ],
+          "projection": "software z-buffer axonometric; section polygons from intersecting reopened trimmed BRep tessellation with Y plane",
+          "cut_y_mm": 17.103,
+          "solids_cut": 13,
+          "tessellation_triangles": 1628
+        }
+      },
+      "supplementary_role_layers": {
+        "anchors": {
+          "layer": "anchors",
+          "source_evidence": "底脚焊接角件、地脚螺栓、螺母与垫片"
+        },
+        "floor": {
+          "layer": "floor",
+          "source_evidence": "楼面基材局部截段，图中底脚锚栓入楼板"
+        }
+      },
+      "supplementary_role_note": "额外图证构件由相同节点原图支持；不冒充当前卡片既有role；可用于视觉/装配参考，导入关系层仍以卡内role为准。"
+    }
+  ]
+}

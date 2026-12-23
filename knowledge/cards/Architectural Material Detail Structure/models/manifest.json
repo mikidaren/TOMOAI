@@ -1,0 +1,118 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "amd-lancaster-roof",
+      "model_file": "amd-lancaster-roof.3dm",
+      "source": {
+        "authors": [
+          "埃克哈德·盖博（编）"
+        ],
+        "book_title": "建筑材料与细部结构：新材料",
+        "edition": "2016年3月第1版",
+        "year": 2016,
+        "publisher": "辽宁科学技术出版社",
+        "isbn": "978-7-5381-9379-4",
+        "printed_page": "052",
+        "pdf_page_index": 58,
+        "pdf_sha256": "7cf8c465d9abced3a7ee1339ce00b6674e22c77376f1ec47ed3693085cdc1e45",
+        "figure_detail_id": null,
+        "citation": "Lancaster Institute for the Contemporary Arts，第052页，东墙剖面，标注2–5。常文心译。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "deck": "deck",
+        "vapour-layer": "vapour-layer",
+        "insulation": "insulation",
+        "membrane": "membrane"
+      },
+      "reference_parameters": [
+        {
+          "role": "deck",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "90",
+              "90"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              90000,
+              90000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "insulation",
+          "key": "ply-thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "100",
+              "100"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              100000,
+              100000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "membrane",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "1.5",
+              "1.5"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              1500,
+              1500
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "女儿墙高度、边木截面、竖向和顶部保温厚度、檐口坡度和压顶折边尺寸均未给；模型只表达原页所示位置。",
+        "隔汽层与铝压顶厚度不详，用无厚曲面；屋面膜的收头方式、泛水搭接、固定件规格及间距不详，未绘出。",
+        "未建玻璃幕墙系统、屋面下部、保温板排版。"
+      ],
+      "assumptions": [
+        "局部展开后的正交截段，屋面找坡归平；X、Y截取范围和女儿墙的比例仅为阅读，不能量作实测或加工尺寸。",
+        "图层 context-wood 的填充只指原图所示边部衬托区，木种和紧固连接未定；剖面排线均为材料识别符号。"
+      ],
+      "context_layers": {
+        "context-flashing": "p.052 注1，粉末涂层铝压顶；偏置和金属厚度不详。",
+        "context-wood": "原图边部衬托区域，非独立知识卡构件。"
+      },
+      "preview_file": "amd-lancaster-roof-section-axon.png",
+      "verification": {
+        "sha256": "2632867d65668880331c3f058af5e11d4465191a422276b070c848657f45ff3f",
+        "bytes": 237044,
+        "objects": 111,
+        "readback": true,
+        "readback_via": "rhino3dm.File3dm.Read; not Rhino GUI",
+        "valid_geometry": true,
+        "readback_field_thickness_mm": {
+          "D / CLT field": 90.0,
+          "I1 / lower roof insulation": 100.0,
+          "I2 / upper roof insulation": 100.0,
+          "M / single-ply roof field": 1.5
+        },
+        "editable_role_solids_plus_context": 9,
+        "file_version": 8
+      }
+    }
+  ]
+}

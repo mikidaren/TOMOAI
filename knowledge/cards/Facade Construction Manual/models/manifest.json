@@ -1,0 +1,426 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "fcm-fibre-cement-battens",
+      "model_file": "fcm-fibre-cement-battens.3dm",
+      "source": {
+        "authors": [
+          "Thomas Herzog",
+          "Roland Krippner",
+          "Werner Lang"
+        ],
+        "book_title": "Facade Construction Manual",
+        "edition": "2004 English translation of the 1st German edition",
+        "year": 2004,
+        "publisher": "Birkhäuser – Publisher for Architecture",
+        "isbn": "3-7643-7109-9",
+        "printed_page": "119",
+        "pdf_page_index": 119,
+        "pdf_sha256": "535a5c5b847f39701833c3156d1ea4502555929667ceffb374c0c0dd10d022b0",
+        "figure_detail_id": "剖面 b–b、c–c，图内编号 4",
+        "citation": "印刷页 119，Ulm 工程学校，剖面 b–b、c–c，图内编号 4。原册：https://drive.google.com/file/d/1TBzDPvgiDPsO_0Fu8n4u4OStV1hYZPus/view"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "batten": "batten",
+        "sheet": "sheet",
+        "cover": "cover",
+        "sheathing": "sheathing",
+        "wool": "wool",
+        "vapour": "vapour",
+        "lining": "lining"
+      },
+      "reference_parameters": [
+        {
+          "role": "cover",
+          "key": "width",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "66",
+              "66"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              66000,
+              66000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "cover.width"
+        },
+        {
+          "role": "cover",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "22",
+              "22"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              22000,
+              22000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "cover.thickness"
+        },
+        {
+          "role": "sheet",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "10",
+              "10"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              10000,
+              10000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "sheet.thickness"
+        },
+        {
+          "role": "batten",
+          "key": "side-a",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "20",
+              "20"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              20000,
+              20000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "batten.side-a"
+        },
+        {
+          "role": "batten",
+          "key": "side-b",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "30",
+              "30"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              30000,
+              30000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "batten.side-b"
+        },
+        {
+          "role": "sheathing",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "10",
+              "10"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              10000,
+              10000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "sheathing.thickness"
+        },
+        {
+          "role": "wool",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "100",
+              "100"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              100000,
+              100000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "wool.thickness"
+        },
+        {
+          "role": "lining",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "10",
+              "10"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              10000,
+              10000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "lining.thickness"
+        }
+      ],
+      "unknown_geometry": [
+        "板缝净宽、支承间距、连接件及隔汽厚度均未标，不建螺钉。"
+      ],
+      "assumptions": [
+        "原创板边盖缝截段；局部取景和龙骨站位只便于观察。",
+        "+Y 由室外到室内，+Z 向上；水平剖过盖条。"
+      ],
+      "verification": {
+        "sha256": "705df38e96e416b3bbfe9a0e2b827ef5b1126ee64d5e5d65cb42efb2a1bdf1c5",
+        "bytes": 175138,
+        "objects": 52,
+        "readback": true,
+        "validated_geometry_extents_mm": [
+          [
+            "盖条｜盖缝截面 66×22",
+            "x",
+            66.0
+          ],
+          [
+            "盖条｜盖缝截面 66×22",
+            "y",
+            22.0
+          ],
+          [
+            "左｜纤维水泥面板",
+            "y",
+            10.0
+          ],
+          [
+            "通风木条 1",
+            "y",
+            20.0
+          ],
+          [
+            "通风木条 1",
+            "x",
+            30.0
+          ],
+          [
+            "背衬｜刨花板",
+            "y",
+            10.0
+          ],
+          [
+            "矿物纤维｜外尺寸截段",
+            "y",
+            100.0
+          ],
+          [
+            "内衬｜海岸松板",
+            "y",
+            10.0
+          ]
+        ],
+        "validated_dimension_curves": 8,
+        "solid_breps": 8,
+        "editable_surfaces": 1,
+        "notes": "rhino3dm 8 回读独立几何与图层，未声称已在 Rhino GUI 或 TOMO3D 导入。",
+        "preview_sha256": "315700aa642662e400b4c426b395efc3dadbe7f175fa1bac285750b4e7f68e57"
+      },
+      "preview_file": "fcm-fibre-cement-battens-preview.png"
+    },
+    {
+      "card_id": "fcm-acrylic-adhesive-carrier",
+      "model_file": "fcm-acrylic-adhesive-carrier.3dm",
+      "source": {
+        "authors": [
+          "Thomas Herzog",
+          "Roland Krippner",
+          "Werner Lang"
+        ],
+        "book_title": "Facade Construction Manual",
+        "edition": "2004 English translation of the 1st German edition",
+        "year": 2004,
+        "publisher": "Birkhäuser – Publisher for Architecture",
+        "isbn": "3-7643-7109-9",
+        "printed_page": "219",
+        "pdf_page_index": 219,
+        "pdf_sha256": "535a5c5b847f39701833c3156d1ea4502555929667ceffb374c0c0dd10d022b0",
+        "figure_detail_id": "竖剖 a–a，图内编号 1、2、4、5",
+        "citation": "印刷页 219，Espoo 休闲工作室，竖剖 a–a，图内编号 1、2、4、5。原册：https://drive.google.com/file/d/1TBzDPvgiDPsO_0Fu8n4u4OStV1hYZPus/view"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "sheet": "sheet",
+        "strip": "strip",
+        "batten": "batten",
+        "tape": "tape",
+        "screw": "screw",
+        "cap": "cap"
+      },
+      "reference_parameters": [
+        {
+          "role": "strip",
+          "key": "width",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "40",
+              "40"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              40000,
+              40000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "strip.width"
+        },
+        {
+          "role": "strip",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "8",
+              "8"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              8000,
+              8000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "strip.thickness"
+        },
+        {
+          "role": "batten",
+          "key": "side",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "45",
+              "45"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              45000,
+              45000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "batten.side"
+        },
+        {
+          "role": "sheet",
+          "key": "thickness",
+          "source_value": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "16",
+              "16"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              16000,
+              16000
+            ],
+            "canonical_unit": "um"
+          },
+          "dimension_curve": "sheet.thickness"
+        }
+      ],
+      "unknown_geometry": [
+        "板壁、肋型/间距、胶带厚度、缝宽、螺钉规格均未标；不生成假型腔或假螺纹。"
+      ],
+      "assumptions": [
+        "截取板端与横向支承；外板建双面包络，接合带与封端膜仅作可编辑基准面。",
+        "+Y 由外到内；+Z 向上；竖剖由板外表面向木底座。"
+      ],
+      "verification": {
+        "sha256": "3cc3637bcb79dfaedc369ca4ca84aae02a5e5ba0f8fcf610eb94c88ecae8d917",
+        "bytes": 85861,
+        "objects": 38,
+        "readback": true,
+        "validated_geometry_extents_mm": [
+          [
+            "亚克力连接条｜40 × 8",
+            "z",
+            40.0
+          ],
+          [
+            "亚克力连接条｜40 × 8",
+            "y",
+            8.0
+          ],
+          [
+            "方木｜45 × 45",
+            "y",
+            45.0
+          ],
+          [
+            "方木｜45 × 45",
+            "z",
+            45.0
+          ],
+          [
+            "上部板｜室外界面",
+            "y",
+            0.0
+          ],
+          [
+            "上部板｜背面界面",
+            "y",
+            0.0
+          ],
+          [
+            "下部板｜室外界面",
+            "y",
+            0.0
+          ],
+          [
+            "下部板｜背面界面",
+            "y",
+            0.0
+          ]
+        ],
+        "validated_dimension_curves": 4,
+        "solid_breps": 2,
+        "editable_surfaces": 7,
+        "notes": "rhino3dm 8 回读独立几何与图层，未声称已在 Rhino GUI 或 TOMO3D 导入。",
+        "hollow_sheet_envelope_depth_mm": [
+          16,
+          16
+        ],
+        "preview_sha256": "a345fc75b73055a6335806699829b4e0910ef39571bb9c3a098ae3567bbc6b19"
+      },
+      "preview_file": "fcm-acrylic-adhesive-carrier-preview.png"
+    }
+  ]
+}

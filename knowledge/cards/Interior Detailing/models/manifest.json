@@ -1,0 +1,383 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "edition": "v2, source-figure-gated",
+  "items": [
+    {
+      "card_id": "idt-low-wall-baseplate",
+      "model_file": "idt-low-wall-baseplate.3dm",
+      "source": {
+        "authors": [
+          "David Kent Ballast"
+        ],
+        "book_title": "Interior Detailing: Concept to Construction",
+        "edition": null,
+        "year": 2010,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-50497-0",
+        "printed_page": "128",
+        "pdf_page_index": 155,
+        "pdf_sha256": "2fd6ec68533a2d6865012a8c33988c4a07ae19db9fc2f6217498b594e71efff7",
+        "figure_detail_id": "5-16",
+        "citation": "印刷第128页，图5-16。书名页与版权页确认2010年版；未见版次编号。ISBN取版权页所列精装版。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "floor": "floor",
+        "plate": "plate",
+        "tube": "tube",
+        "stud": "stud"
+      },
+      "context_layers": {
+        "context-lining": "原图实际显示的墙板，卡中未作定尺构件，模型里作为可隐藏上下文。",
+        "interfaces": "连接关系与锚固区非定尺符号，不是硬件。",
+        "annotations": "独立可隐藏注记。"
+      },
+      "reference_parameters": [
+        {
+          "key": "plate.width-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "100",
+              "100"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              100000,
+              100000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "4",
+              "4"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              101600,
+              101600
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 100.0
+        },
+        {
+          "key": "plate.length-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "200",
+              "200"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              200000,
+              200000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "8",
+              "8"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              203200,
+              203200
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 200.0
+        },
+        {
+          "key": "plate.thickness-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "6",
+              "6"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              6000,
+              6000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "1/4",
+              "1/4"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              6350,
+              6350
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 6.0
+        },
+        {
+          "key": "tube.outside-width-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "89",
+              "89"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              89000,
+              89000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3 1/2",
+              "3 1/2"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              88900,
+              88900
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 89.0
+        },
+        {
+          "key": "tube.outside-depth-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "89",
+              "89"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              89000,
+              89000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3 1/2",
+              "3 1/2"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              88900,
+              88900
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 89.0
+        },
+        {
+          "key": "tube.wall-thickness-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "5",
+              "5"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              5000,
+              5000
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "unspecified",
+            "reason": "原页 3/16 in 不能精确表示为整数微米；不舍入。"
+          },
+          "model_mm": 5.0
+        },
+        {
+          "key": "stud.depth-printed-si",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "92.1",
+              "92.1"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              92100,
+              92100
+            ],
+            "canonical_unit": "um"
+          },
+          "paired_original": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3 5/8",
+              "3 5/8"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              92075,
+              92075
+            ],
+            "canonical_unit": "um"
+          },
+          "model_mm": 92.1
+        }
+      ],
+      "unknown_geometry": [
+        "地脚螺栓直径、布置、板孔、埋深及钢底板安装细节",
+        "连接龙骨的紧固件形式/间隔、焊缝形式与尺寸",
+        "钢管全长、圆角、真实墙高和墙板厚度",
+        "龙骨翼缘/卷边尺寸、料厚、品牌、原项目坐标均未知。"
+      ],
+      "assumptions": [
+        "只采用同一张图的括注公制组；与英制原标有出版舍入差，不混合计算。",
+        "底板和管截面按无圆角正交公称外包；管在板上居中仅为表达。图中3/16 in不能无损记成整数µm，不用其近似值代替。",
+        "单根龙骨开口方向按此示意视角布置；示意翼宽32、卷边9.05 mm，不代表标准件。龙骨中面不据此求料厚或用量。",
+        "管和龙骨高度截取175 mm；楼板及衬板是裁切面，横向展示边界、锚固与紧固符号位置不是实物尺寸。",
+        "J01只提示有焊接，不证明满焊、焊脚类别/长度；J02/J03仅表明底板有锚固，不给孔位。"
+      ],
+      "qualified_review": [
+        "此为书中实例，管柱、焊缝、底板与锚固抗弯均须由结构专业复核。"
+      ],
+      "source_figure_gate": {
+        "passed": true,
+        "evidence": "印刷页128图5-16有真实构造轴测、方管中空截面、龙骨侧接、底板焊接、底板锚到混凝土的引注，并标公英两组尺寸。并非由文字反推外形。",
+        "interpretation": "出版物示例，不宣称竣工实测或试验。",
+        "non_copy": "全新空间坐标及观察方向；PNG由模型回读几何独立投影，未包含任何原书图片或扫描裁片。"
+      },
+      "objects": [
+        {
+          "key": "P01",
+          "role": "plate",
+          "representation": "editable-extrusion",
+          "description": "P01 | 底板毛坯 / 不含未知锚孔",
+          "notes": "图5-16作者公制100×200×6 mm。矩形钢底板是钻孔前名义毛坯，不给净重。"
+        },
+        {
+          "key": "T01",
+          "role": "tube",
+          "representation": "editable-extrusion",
+          "description": "T01 | 方钢管 / 中空型材，显示截段",
+          "notes": "图5-16作者公制89×89×5 mm，内部79×79为直角公称截面算得；截取高度175仅作观察；实物转角半径、实际长度未知。"
+        },
+        {
+          "key": "S01",
+          "role": "stud",
+          "representation": "editable-folded-midsurface",
+          "description": "S01 | 侧接龙骨 / 折边中面，不给虚构料厚",
+          "notes": "按图示金属龙骨的开口、腹板、翼缘与两条内翻边构造；仅92.1 mm名义深度有图证；翼宽32 mm、卷边9.05 mm为展示参数，不是产品数据。龙骨实际壁厚未知，故用可折展中面。"
+        },
+        {
+          "key": "F01",
+          "role": "floor",
+          "representation": "cropped-interface",
+          "description": "F01 | 混凝土楼板上表面 / 非楼板整体",
+          "notes": "仅局部裁切界面；非实体或材料厚度。"
+        },
+        {
+          "key": "B01",
+          "role": "context-lining",
+          "representation": "cropped-interface",
+          "description": "B01 | 石膏板背面 / 展示受限范围",
+          "notes": "仅局部裁切界面；非实体或材料厚度。"
+        },
+        {
+          "key": "B02",
+          "role": "context-lining",
+          "representation": "cropped-interface",
+          "description": "B02 | 近侧石膏板背面 / 局部剖去",
+          "notes": "仅局部裁切界面；非实体或材料厚度。"
+        },
+        {
+          "key": "J01",
+          "role": "interfaces",
+          "representation": "joint-witness",
+          "description": "J01 | 管脚与板顶的焊接关系 / 非焊脚尺寸",
+          "notes": "图示参考位置，非零件、孔中心或焊缝连续范围。"
+        },
+        {
+          "key": "J02",
+          "role": "interfaces",
+          "representation": "joint-witness",
+          "description": "J02 | 左侧锚固区符号 / 非孔位",
+          "notes": "图示参考位置，非零件、孔中心或焊缝连续范围。"
+        },
+        {
+          "key": "J03",
+          "role": "interfaces",
+          "representation": "joint-witness",
+          "description": "J03 | 右侧锚固区符号 / 非孔位",
+          "notes": "图示参考位置，非零件、孔中心或焊缝连续范围。"
+        },
+        {
+          "key": "J04",
+          "role": "interfaces",
+          "representation": "joint-witness",
+          "description": "J04 | 龙骨腹板至方管连接 / 不画未标注紧固件",
+          "notes": "图示参考位置，非零件、孔中心或焊缝连续范围。"
+        }
+      ],
+      "preview": {
+        "file": "idt-low-wall-baseplate-preview.png",
+        "sha256": "f472948cfd84ac7dc38e9315725c2f408bbc88e615b8456296b0aad19aac82f6",
+        "size_px": [
+          2402,
+          1395
+        ],
+        "views": [
+          "装配轴测",
+          "穿方管及龙骨的水平剖面",
+          "柱脚局部竖剖"
+        ],
+        "source": "File3dm.Read then sample native extrusion profiles, actual bounds, surfaces and joint witnesses, no original book image."
+      },
+      "verification": {
+        "sha256": "a9841ca958ca360623e493ae35a796b27e48c5f114a6d1d7016ca218ce072731",
+        "bytes": 34184,
+        "objects": 14,
+        "readback": true,
+        "archive_version": 80,
+        "rhino_reader": "rhino3dm 8.17.0",
+        "model_units_verified": true,
+        "native_material_bindings_verified": true,
+        "role_layers_verified": true,
+        "all_native_geometry_valid": true,
+        "checks": [
+          "RHS native extrusion contains 2 closed opposite-winding loops; manifold capped BRep; outer 89×89, inner 79×79, nominal thickness 5 mm, nominal steel section area 1680 mm² excluding corner radii.",
+          "Steel plate gross stock 200 × 100 × 6 mm, bottom at slab top; RHS bottom at plate top. No anchor drilling fabricated.",
+          "Open six-vertex lipped-C stud profile spans 92.1 mm; both lips return inward, web coplanar with tube side. Web thickness, flange lengths, fixing details not certified.",
+          "Original source_hash and PDF index 155 present as file metadata; printed page 128, figure 5-16 verified."
+        ],
+        "actual_capped_extrusions": 2,
+        "capped_extrusions_meaning": "1 cut-length hollow section and 1 undrilled gross plate. Not complete fabrication solids. No project BOQ.",
+        "TOMO_or_Rhino_GUI_tested": false
+      }
+    }
+  ]
+}
