@@ -8,9 +8,9 @@ P = pathlib.Path
 MAX_SAFE = 2**53 - 1
 VALUES = {"--provider", "--model", "--curl", "--curl-sha256", "--timeout-seconds",
           "--local-port", "--expected-model", "--cancel-file", "--research-root",
-          "--pdf-text-tool", "--pdf-text-tool-sha256", "--native-cli", "--native-sha256", "--out"}
+          "--pdf-text-tool", "--pdf-text-tool-sha256", "--native-cli", "--native-sha256", "--out", "--preview-out"}
 SWITCHES = {"--allow-public-text", "--allow-public-research", "--allow-isolated-draft",
-            "--allow-researched-assumption-draft"}
+            "--allow-researched-assumption-draft", "--allow-local-render"}
 COUNTERS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
@@ -38,6 +38,7 @@ def checked_argv(cmd):
             vals[flag] = cmd[i]
             i += 1
     require("--out" in vals, "explicit new draft path required")
+    require(("--preview-out" in vals) == ("--allow-local-render" in seen), "paired local preview flags required")
     return P(vals["--out"]), vals.get("--provider")
 
 
@@ -85,6 +86,24 @@ def usage_summary(rows, attempts):
     return attempts, total, complete
 
 
+def trace_summary(result):
+    outcome = result.get("outcome")
+    outcome = outcome if isinstance(outcome, dict) else {}
+    journal = result.get("mcp_journal")
+    events = journal.get("events", []) if isinstance(journal, dict) else []
+    events = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+    faults = [{k: e.get(k) for k in ("tool", "code", "receipt_id", "dispatch_boundary_entered", "args_sha256")}
+              for e in events if e.get("event") == "tool_request_not_admitted"]
+    return {"outcome_state": outcome.get("state"), "stop_reason": outcome.get("reason"),
+            "fault_code": outcome.get("fault", {}).get("code") if isinstance(outcome.get("fault"), dict) else None,
+            "selected_receipt_id": outcome.get("receipt_id"),
+            "mcp_tool_dispatches": sum(e.get("event") == "mcp_tool_attempt" for e in events),
+            "mcp_tool_admitted_receipts": sum(e.get("event") == "mcp_tool_receipt" for e in events),
+            "mcp_tool_not_admitted": faults,
+            "mcp_corrections_requested": sum(e.get("event") == "correction_requested" for e in events),
+            "mcp_failure_diagnostics_present": bool(faults)}
+
+
 def artifact_summary(out, nd, ph, outcome):
     """Only independently bound known product artifact contracts; no path discovery."""
     specs = [
@@ -109,6 +128,11 @@ def artifact_summary(out, nd, ph, outcome):
               "original_prompt_sha256_matches": binding.get("original_prompt_sha256") == ph,
               "selected_receipt_id_matches": binding.get("receipt_id") == outcome.get("receipt_id"),
               "raw_arguments_sha256_independently_verified": None}
+        doc = native.get("native_document", {})
+        ok.update({"native_graph_verified_reported": doc.get("native_graph_verified"),
+                   "nested_occurrence_query_verified_reported": doc.get("native_occurrence_query_verified"),
+                   "expanded_leaf_count_reported": doc.get("expanded_leaf_count"),
+                   "native_root_instance_count_reported": doc.get("native_root_instance_count")})
         if plan.is_file():
             psha = digest(bounded_bytes(plan, 8 * 1024 * 1024))
             ok["plan_sha256_matches"] = (binding.get("plan_sha256") == psha
@@ -142,6 +166,11 @@ def main():
     require(out.is_absolute() and not out.exists() and not out.is_symlink()
             and out != cap and cap not in out.parents and out not in cap.parents,
             "separate new local draft")
+    preview = P(cmd[cmd.index("--preview-out")+1]) if "--preview-out" in cmd else None
+    if preview is not None:
+        require(preview.is_absolute() and not preview.exists() and not preview.is_symlink(), "fresh preview path required")
+        roots=[cap,out]+[P(cmd[cmd.index(flag)+1]) for flag in ("--research-root","--cancel-file") if flag in cmd]
+        require(all(preview != root and preview not in root.parents and root not in preview.parents for root in roots), "separate preview, capture and draft required")
     cli_sha = cli_digest(P(cmd[0]))
     require(expected_cli is None or cli_sha == expected_cli, "CLI pin mismatch before launch")
     os.umask(0o077)
@@ -166,14 +195,15 @@ def main():
         after = cli_digest(P(cmd[0]))
     except (RuntimeError, OSError):
         after = None
-    raw = bounded_bytes(cap / "run.stdout.json", 8 * 1024 * 1024)
+    raw = None
     try:
+        raw = bounded_bytes(cap / "run.stdout.json", 8 * 1024 * 1024)
         r = json.loads(raw)
         require(isinstance(r, dict), "not object")
-    except Exception:
+    except (RuntimeError, OSError, ValueError, TypeError):
         save("terminal.json", {"state": "result_unparseable_no_replay", "exit_code": rc,
-                               "elapsed_ms": elapsed_ms, "stdout_sha256": digest(raw),
-                               "actual_geometry_generated": None})
+                               "elapsed_ms": elapsed_ms, "stdout_sha256": digest(raw) if raw is not None else None,
+                               "actual_geometry_generated": None, "automatic_replay_authorized": False})
         raise SystemExit(rc or 2)
     rows = r.get("provider_http_receipts")
     attempts = r.get("provider_boundary_attempts", r.get("actual_provider_attempts"))
@@ -190,12 +220,40 @@ def main():
                                  "source": "actual CLI stdout; journal hashes and IDs, not raw model replies"})
     n = r.get("native_draft")
     nd = n if isinstance(n, dict) else {}
-    actual = artifact_summary(out, nd, ph, r.get("outcome") or {})
+    try:
+        actual = artifact_summary(out, nd, ph, r.get("outcome") or {})
+        artifact_state = "no_known_report" if actual is None else "artifact_contract_unverified" if actual.get("known_contract") is False else "known_report_checked"
+    except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
+        actual = None
+        artifact_state = "artifact_readback_unverified"
+    preview_check = None
+    if preview is not None:
+        pv = r.get("native_preview") or {}
+        preview_check = {"reported_state": pv.get("state"), "completion_verified": False}
+        if pv.get("state") == "captured":
+            try:
+                c = json.loads(bounded_bytes(preview/"complete.json", 16*1024))
+                require(c == pv.get("receipt") and pv.get("completion_verified") is True and c.get("schema") == "tomoai.native-preview/1" and c.get("actual_carrier_started") is True, "preview receipt mismatch")
+                require(actual and actual.get("matches_cli_native_draft") is True and actual.get("native_checkpoint_sha256_matches") is True and c.get("checkpoint_sha256") == actual.get("checkpoint_sha256") == digest(bounded_bytes(preview/"checkpoint.json",64*1024*1024)), "preview checkpoint mismatch")
+                require(c.get("renderer_sha256") == cmd[cmd.index("--native-sha256")+1], "preview renderer mismatch")
+                png=bounded_bytes(preview/"preview.png",4*1024*1024)
+                require(c.get("started_sha256") == digest(bounded_bytes(preview/"started.json",16*1024)) and c.get("report_sha256") == digest(bounded_bytes(preview/"report.json",16*1024)) and c.get("png_sha256") == digest(png) and c.get("png_bytes")==len(png), "preview image mismatch")
+                preview_check.update({"completion_verified":True,"png_sha256":c["png_sha256"],"checkpoint_sha256":c["checkpoint_sha256"]})
+            except (RuntimeError,OSError,ValueError,TypeError,AttributeError):
+                preview_check["state"]="preview_readback_unverified"
+    transport_matches = r.get("transport_scope") == ("configured_loopback_service" if provider == "local" else "configured_https_service")
+    if attempts and not transport_matches:
+        classification = "transport_scope_unverified"
     save("terminal.json", {"state": "observed_cli_exit", "exit_code": rc, "elapsed_ms": elapsed_ms,
                            "stdout_sha256": digest(raw), "cli_sha256_after": after,
                            "cli_pin_verified": expected_cli is not None and expected_cli == cli_sha == after,
                            "cli_bytes_changed": after != cli_sha, "cli_mode": r.get("mode"),
                            "run_classification": classification, "provider_boundary_attempts": attempts,
+                           "transport_scope_matches_selected": transport_matches,
+                           "provider_streams_complete": r.get("provider_streams_complete") is True,
+                           "provider_receipt_count": len(rows) if observed_rows else None,
+                           "unobserved_provider_boundaries": attempts-len(rows) if observed_rows and attempts is not None and attempts>=len(rows) else None,
+                           "tool_trace": trace_summary(r), "artifact_state": artifact_state, "preview_readback":preview_check,
                            "carrier_started_observed": sum(x.get("carrier_started") is True for x in rows) if observed_rows else None,
                            "valid_replies": sum(x.get("state") == "valid_reply" for x in rows) if observed_rows else None,
                            "transport_scope": r.get("transport_scope"),
@@ -227,14 +285,22 @@ def self_test():
         assert usage_summary(rows, attempts) == want
     base = [str(P.cwd() / "not-run"), "agent-compatible-build", "--out", str(P.cwd() / "new-draft")]
     assert checked_argv(base)[0].name == "new-draft"
-    for suffix in [["--api-key", "synthetic"], ["--endpoint", "http://invalid"], ["--out", "duplicate"], ["--model"]]:
+    assert checked_argv(base+["--preview-out",str(P.cwd()/"preview"),"--allow-local-render"])[0].name == "new-draft"
+    for suffix in [["--preview-out",str(P.cwd()/"preview")],["--allow-local-render"],["--api-key", "synthetic"], ["--endpoint", "http://invalid"], ["--out", "duplicate"], ["--model"]]:
         try:
             checked_argv(base + suffix)
         except RuntimeError:
             pass
         else:
             raise AssertionError("invalid argv admitted")
-    print("offline usage and argv checks passed; provider calls=0")
+    for dispatched in [False, True]:
+        event = {"event":"tool_request_not_admitted","tool":"component_layout","code":"invalid_intent","receipt_id":5 if dispatched else None,"dispatch_boundary_entered":dispatched,"args_sha256":"a"*64,"private_parameter":"not in summary"}
+        events = ([{"event":"mcp_tool_attempt"}] if dispatched else []) + [event,{"event":"correction_requested"}]
+        trace = trace_summary({"outcome":{"state":"stopped","reason":"unsupported"},"mcp_journal":{"events":events}})
+        assert trace["mcp_tool_dispatches"] == int(dispatched)
+        assert trace["mcp_tool_admitted_receipts"] == 0 and trace["mcp_tool_not_admitted"][0]["dispatch_boundary_entered"] is dispatched
+        assert "private_parameter" not in json.dumps(trace)
+    print("offline usage, argv and tool trace checks passed; provider calls=0")
 
 
 if __name__ == "__main__":
