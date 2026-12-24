@@ -47,7 +47,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // Small decision view of the packaged skill for a new, unmeasured concept.
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
-const CONCEPT_RULES: &str = "Editable native CAD concept, not surveyed/as-built or construction-certified. Honor prompt/hard constraints; ask only blocking decisions. Start mass/datum; real openings, separate slabs/walls/supports; stable local-datum Blocks, floor/zone Groups, repeated instances and distinct variants. Missing dimensions: explicit assumptions. Ordinary wall default adjustable 200/240mm, fixed centerline symmetric offsets. Prefer Blueprint parameters; preserve IDs, no unrelated rebuild. Integer mm, no silent rounding/scaling. Instance origin=local zero; local_min_mm changes bounds only. Protect voids, material/air, non-overlap and intended positive-area bearing. support_graph: explicit anchors and vertical bearing; v2 lateral X/Y non-bearing. No inferred edges/roots; nominal contacts only. Mark unresolved connectors/gaps; no structural safety claims. Respect asymmetric openings/sizes/colors/zones. Separate native material/geometry from display styling. Generic tools only; no case scripts, mesh/STEP fallback or fake execution. Native checkpoint and independent review separate. Never invent evidence, measurements, receipt IDs or permissions; no project writes.";
+const CONCEPT_RULES: &str = "Editable native CAD concept, not survey/as-built/construction certification. Honor prompt and hard constraints; ask blockers only. Mass/datum; real openings; separate slabs/walls/supports; local-datum Blocks, floor/zone Groups, repeats and distinct variants. Missing dimensions explicit; adjustable 200/240mm wall, symmetric fixed centerline. Prefer Blueprint; retain IDs, no unrelated rebuild. Integer mm, no rounding/scaling; instance origin=local zero; local_min_mm only bounds. Protect voids, material/air, non-overlap and positive-area bearing. support_graph explicit anchors and vertical bearing; v2 lateral X/Y non-bearing. No inferred edges/roots; nominal only. Mark unresolved connectors/gaps; no structural claims. Preserve asymmetric openings/sizes/colors/zones. Material/geometry separate from display. Generic tools; no case scripts, mesh/STEP fallback or fake execution. Native checkpoint and independent review separate. Never invent evidence, measurement, receipt IDs or permissions; no project writes.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -685,6 +685,10 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     .is_some_and(|a| !a.is_empty()) =>
         {
             let mut info = json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()});
+            if v["document_manifest_template"]["schema"] == "tomoai.reference-document-assembly/2" {
+                let m = &v["document_manifest_template"]["module"];
+                info["nested_module"] = json!({"state":"nested_module_prepared","slot_count":m["slots"].as_array().map(Vec::len),"root_count":m["roots"].as_array().map(Vec::len),"actual_geometry_generated":false,"render_supported":false,"execution_authorized":false});
+            }
             if let Some(scope) = v.get("spatial_scope_receipt") {
                 if scope["schema"] != "tomoai.component-spatial-scope/1"
                     || scope["nominal_only"] != true
