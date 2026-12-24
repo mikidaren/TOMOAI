@@ -34,6 +34,8 @@ pub enum CompatibleProvider {
     DeepSeek,
     Gemini,
     OpenRouter,
+    OpenCode,
+    OpenCodeGo,
     /// An explicitly configured test/development model on numeric IPv4 loopback.
     Local {
         port: u16,
@@ -46,6 +48,8 @@ impl CompatibleProvider {
             Self::DeepSeek => "deepseek",
             Self::Gemini => "gemini",
             Self::OpenRouter => "openrouter",
+            Self::OpenCode => "opencode",
+            Self::OpenCodeGo => "opencode-go",
             Self::Local { .. } => "local",
         }
     }
@@ -57,6 +61,10 @@ impl CompatibleProvider {
                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into()
             }
             Self::OpenRouter => "https://openrouter.ai/api/v1/chat/completions".into(),
+            Self::OpenCode => "https://opencode.ai/inference/openai/v1/chat/completions".into(),
+            Self::OpenCodeGo => {
+                "https://opencode.ai/inference/go/openai/v1/chat/completions".into()
+            }
             Self::Local { port } => format!("http://127.0.0.1:{port}/v1/chat/completions"),
         }
     }
@@ -66,6 +74,7 @@ impl CompatibleProvider {
             Self::DeepSeek => Some("DEEPSEEK_API_KEY"),
             Self::Gemini => Some("GEMINI_API_KEY"),
             Self::OpenRouter => Some("OPENROUTER_API_KEY"),
+            Self::OpenCode | Self::OpenCodeGo => Some("OPENCODE_API_KEY"),
             Self::Local { .. } => None,
         }
     }
@@ -1285,6 +1294,22 @@ mod tests {
         assert_eq!(
             CompatibleProvider::Gemini.credential_env(),
             Some("GEMINI_API_KEY")
+        );
+        assert_eq!(
+            CompatibleProvider::OpenCode.endpoint(),
+            "https://opencode.ai/inference/openai/v1/chat/completions"
+        );
+        assert_eq!(
+            CompatibleProvider::OpenCode.credential_env(),
+            Some("OPENCODE_API_KEY")
+        );
+        assert_eq!(
+            CompatibleProvider::OpenCodeGo.endpoint(),
+            "https://opencode.ai/inference/go/openai/v1/chat/completions"
+        );
+        assert_eq!(
+            CompatibleProvider::OpenCodeGo.credential_env(),
+            Some("OPENCODE_API_KEY")
         );
         assert!(
             CompatibleConfig::new(CompatibleProvider::Local { port: 0 }, "fixture", None, 10)
