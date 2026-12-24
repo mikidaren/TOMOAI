@@ -468,3 +468,86 @@ fn actual_connected_wall_parameter_successor_can_cold_advance_twice() {
         old_receipt
     );
 }
+
+#[test]
+fn cold_control_inspection_rejects_non_named_or_wrong_schema_before_native() {
+    let mut c = cli();
+    c.args([
+        "inspect-parametric-wall-controls",
+        "--native-cli",
+        "/not-a-real-carrier",
+        "--native-sha256",
+        &"0".repeat(64),
+    ]);
+    let o = call(c, b"{\"schema\":\"wrong\",\"original\":{},\"stages\":[]}");
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(value(&o)["ok"], false);
+}
+#[test]
+#[ignore = "requires actual P10 isolated chain and pinned native carrier"]
+fn actual_cold_controls_recover_two_native_revisions_without_writes() {
+    let root = PathBuf::from(std::env::var_os("TOMOAI_CONTROLS_CHAIN_ROOT").unwrap())
+        .canonicalize()
+        .unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let h = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let inspect = |q: &Value| {
+        let mut c = cli();
+        c.arg("inspect-parametric-wall-controls")
+            .arg("--native-cli")
+            .arg(&native)
+            .arg("--native-sha256")
+            .arg(&pin);
+        call(c, &serde_json::to_vec(q).unwrap())
+    };
+    for (dir, mm, rev) in [("t220", 220, 69), ("t240-return", 240, 79)] {
+        let d = root.join(dir);
+        let cp = d.join("successor.checkpoint.json");
+        let plan = d.join("next-building-plan.json");
+        let receipt = d.join("result.json");
+        let req = d.join("advance-request.json");
+        let pins = [h(&cp), h(&plan), h(&receipt), h(&req)];
+        let entries = std::fs::read_dir(&d).unwrap().count();
+        let mut q: Value = serde_json::from_slice(&std::fs::read(&req).unwrap()).unwrap();
+        q.as_object_mut().unwrap().remove("thickness_mm");
+        q["schema"] = json!("tomoai.parametric-wall-controls/1");
+        q["stages"].as_array_mut().unwrap().push(json!({"dir":d,"plan_sha256":pins[1],"checkpoint_sha256":pins[0],"receipt_sha256":pins[2],"seed_report_sha256":h(&d.join("selected-seeds/run-report.json")),"revision":rev}));
+        let o = inspect(&q);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        let v = value(&o);
+        assert_eq!(v["state"], "verified_isolated_control_state");
+        assert_eq!(v["revision"], rev);
+        assert_eq!(v["wall_thickness_mm"], mm);
+        assert_eq!(v["checkpoint_sha256"], pins[0]);
+        assert_eq!(v["plan_sha256"], pins[1]);
+        assert_eq!(
+            v["slider"],
+            json!({"key":"wall_thickness_mm","current_mm":mm,"minimum_mm":20,"maximum_mm":400,"step_mm":2})
+        );
+        assert_eq!(
+            v["advance_availability_scope"],
+            "stage_count_only_not_preview_or_permission"
+        );
+        assert_eq!(
+            v["controls_request_sha256"],
+            digest(&serde_json::to_vec(&q).unwrap())
+        );
+        assert_eq!(v["execution_authorized_by_status"], false);
+        assert_eq!(v["native_invocations"], 0);
+        assert_eq!(v["model_calls"], 0);
+        assert_eq!(v["project_write_authorized"], false);
+        assert_eq!(v["native_associative_graph_persisted"], false);
+        assert_eq!(v["single_native_undo"], false);
+        let end = q["stages"].as_array().unwrap().len() - 1;
+        q["stages"][end]["revision"] = json!(rev - 1);
+        let stale = inspect(&q);
+        assert_eq!(stale.status.code(), Some(2));
+        assert_eq!(
+            value(&stale)["message"],
+            "pinned stage receipt or recipe differs"
+        );
+        assert_eq!([h(&cp), h(&plan), h(&receipt), h(&req)], pins);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), entries);
+    }
+}

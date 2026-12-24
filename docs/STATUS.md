@@ -1,35 +1,31 @@
 # TOMOAI 当前交接
 
-本页只记录当前动作、证据与恢复条件。远端最多一个开放 PR（含 Draft）。
+只保留可执行入口、验证与恢复条件；运行日志在对应 PR。远端最多一个开放 PR（含 Draft）。
 
 ## 用户动作
 
-真实模型入口与独立披露授权具备后，输入自然语言发起概念研究。原始请求明确允许可调概念假设，且宿主同时选中 public text、research、isolated draft 和 `--allow-researched-assumption-draft` 后，可将同轮公开来源词法证据用于共享墙 /2 或显式名义空间约束的 component_layout。真实照片、实测、严格原貌、施工和矛盾要求不静默降级。只输出全新隔离原生档，不写当前工程。
+TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责自研 Rust 精确几何与原生档。真实模型须显式选择端点/模型、凭据、公开文本授权与独立输出。研究概念另需当前请求明确允许可调假设与宿主 research/isolated-draft 授权；源、图、实测、施工与原貌约束不静默降级。无实际模型回执时不冒称 live。STEP 仅独立验收。
 
-component_layout 可组合不同宽度、材质、开洞和局部楼板的可复用 Block；spatial_scope 表达名义包络、楼层组Z跨高、保护空区。可选 instance_patterns 紧凑表达明确步距和编号实例、固定/编号组，对展开的实例仍执行原128/1024等上限与全部几何门禁；原始输入在同轮信收据中保留。可选 physical_levels 只需递增Z边界，派生实体及空区物理层带，保留原有跨层 Block、Group，不进行原生组重绑。它不是实测、结构、通行或完整建筑证明。
+通用几何：`component_layout` 可组合不同宽度、材料、开洞和局部楼板，`instance_patterns` 压缩重复实例；可选 `module_repeat` 在同一编号组/轴/count/pitch 下组织共享嵌套 Block，不复制原始 B-Rep。当前嵌套只允许显式概念、平移及二进制精确组合，不支持混合显式实例、照片或 support_graph。物理层关联是名义分带，不是原生楼层组重绑。源体/保护空区及实际 occurrence 查询独立核验。
 
-本机知识：`tomoai construction-knowledge-catalog-help-local` 查看命令。实际查询固定 `--host-manifest ABS --host-manifest-sha256 SHA`；`construction-knowledge-catalog-tags-local --limit 8 --tag TERM` 精确检索，人工 alias 可选。选定卡后使用 construction-knowledge-catalog-parameter-local、construction-knowledge-catalog-application-local、construction-knowledge-catalog-relationship-local 查询原声明；模型 locate 与 bind 分开独立选择清单、实际3DM。缺项保持未知，关联不等于原生几何导入，未确认权利的资料不发送给模型。
+隔离本机参数：`inspect-parametric-wall-controls --native-cli ABS --native-sha256 SHA`（固定前档请求 stdin）冷读经验证的当前厚度、范围、revision、checkpoint/plan SHA 和侧墙图。状态的 advance_available 仅阶段容量，不是预览审批。用户选择新厚度并明确授权后用 `advance-parametric-wall-thickness --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft`；完整前序 pin 再验证。每次生成新独立档，不覆盖旧档；当前不是实时桌面 Blueprint/一次 Undo。
+
+本机视觉：`capture-native-preview-local` 使用明确选择的原生档、固定 renderer SHA、当前修订/构件数和 NEW 目录，真实四视图及完整回执。`review-visual-revision-local --manifest ABS --manifest-sha256 SHA` 仅核验当前 checkpoint、真实图像及宿主来源声明，输出局部建议或拒绝；不冒称视觉语义已匹配或授权模型外发。嵌套原生渲染由 TOMO3D #955 提供。
+
+本机知识：`tomoai construction-knowledge-catalog-help-local`；显式选择目录 manifest/pin、标签、卡片、参数/应用/关系；模型 locate 与 bind 分开，关联不等于几何导入。未知权利不外发、不虚构。普通模型 MCP 不注册这些 owner-local 工具。
 
 ## 当前证据
 
-- [#93](https://github.com/mikidaren/TOMOAI/pull/93)：20册568张可本机结构化读取；24份实际3DM字节与声明绑定，正式严格库仍0/20原册通过。既有独立原生诊断5/24可解析参考视图，非编辑或全面导入。未知权利不改造、不外发/公开再分发、不授权执行。
-- [#94](https://github.com/mikidaren/TOMOAI/pull/94) 通用公开来源策略与同轮附件任务。[#95](https://github.com/mikidaren/TOMOAI/pull/95) 真正共享分户墙/每层整板：37构件；240→200选10/16定义再生、6保留、真实10步Undo/Redo，双厚度独立FreeCAD验证。历史分离轴线仅本地兼容；非一笔撤销、非连续同档滑杆。
-- [#96](https://github.com/mikidaren/TOMOAI/pull/96) 模拟模型选择实际MCP，69原生构件、7 Block/30实例/5 Group，独立FreeCAD。[#97](https://github.com/mikidaren/TOMOAI/pull/97) 两种宽度/4实例/8实体/4空区。[#98](https://github.com/mikidaren/TOMOAI/pull/98) 同轮合成源词法证据动态选2/3m假设，五项来源pin与原生校验。实际本机，不是远端推理或命名建筑匹配。
-- [#99](https://github.com/mikidaren/TOMOAI/pull/99) 2类复式/4实例、12实际摆放/6定义体、12空区，双格式FreeCAD 10.5m³，同区非二进制浮点残差2.18e-17m³。非完整住宅。
-- [#100](https://github.com/mikidaren/TOMOAI/pull/100) [52941b7](https://github.com/mikidaren/TOMOAI/commit/52941b787a1a578a29718c8e9f7037ff08ac0f89) 双平台、Native/WASM 全绿合并，本机知识工具：真实中文标签、人工同义提示、独立选卡、模型清单定位及实际文件绑定，错pin/重复关键词/越权拒绝。定向10通过、0失败，1原生opt-in未重跑；基于相同主线树全量517/519通过、0失败（67/83 ignored，50 suites）。普通模型MCP不注册这些本机工具；用户授权范围不自动扩大。
-
-- [#101](https://github.com/mikidaren/TOMOAI/pull/101) [0eb0987](https://github.com/mikidaren/TOMOAI/commit/0eb09870bb73dd54f48d1f47be0364bb03f9b2f4) 双平台与 Native/WASM 全绿；固定 OpenCode / OpenCode Go 端点和凭据授权门禁，缺 Key 明确 offline_fallback；尚未实际外部模型调用。
-
-- [#102](https://github.com/mikidaren/TOMOAI/pull/102) [24b726b](https://github.com/mikidaren/TOMOAI/commit/24b726b21bc2a461c5b65ac50cbcef52f7657e6f) 双平台及 Native/WASM 全绿；真实 MCP：32实例两种复用母件、16组、96原生计划实体、96保护空区；紧凑表达6996B与显式9154B展开后的计划逐字节相同，输入减少23.57%（不是实测token）。另真实本地 Agent 两种输入各4实例，实际原生 geometry/document checkpoint、document-plan.json 逐字节相同，仍与 #99 原生输出相同。原始 arguments SHA 不同且分别绑定；旧保护空区、物理层带与组保留。越界、重复ID、实例超限等实际 MCP 负向拒绝。仍为平铺 Block，未宣称嵌套或实际世界更大容量。
-
-- [#103](https://github.com/mikidaren/TOMOAI/pull/103) [a1c2a5e](https://github.com/mikidaren/TOMOAI/commit/a1c2a5ea2558f869a399871998d122d5b2aa991a) 双平台及 Native/WASM 全绿；连续隔离调参：原共享墙240→200、再220、返240，实际原生rev49→59→69→79，每步仅10/16原生定义体更新、6保留、37摆放/8保护空区，返回240的真实文档图与原rev49一致；冷Undo/Redo各10步，不是一次撤销或原生持久图。FreeCAD AP214/AP242 两个新厚度分别各16闭体、37摆放、666材料对、296空区、68接触、12探针；220为82.85345m³，返回240为85.97055m³。新后继入口绑定完整前序档、原始请求与source，不改旧档；本机实际62.64秒含两次编辑、冷Undo/Redo、10项提前拒绝。默认521/523全过、0失败。实际产品桌面滑杆仍未接通。
-
-- [#104](https://github.com/mikidaren/TOMOAI/pull/104) [47ae7a2](https://github.com/mikidaren/TOMOAI/commit/47ae7a2ee4ae2fc7c6b196b0d9018baf618954e6) 双平台及 Native/WASM 全绿；Provider 回执：两种 OpenCode 路由分离，无凭据时选定路由、授权及零请求清楚；真实本机 SSE/HTTP 429/503 advisory、缺使用量/超时/取消/终端失效无自动重试。首轮真实返回30 fixture token 后替换测试 curl，第二次边界2但实际HTTP回执仅1，streams/token complete=false、无第二TCP连接、无原生执行。真实本机fixture，不是远端模型调用或计费证明。
-
-- 本批通用共享嵌套：可选 module_repeat 自动派生根和槽，不改变原平铺世界计划；同组全覆盖、精确二进制平移、原始源体/历史/颜色保留。真本机模拟 Agent 决策→MCP→原生6定义体叶、3 Block定义/2根/2槽/2 Group、12放置叶；2次实际原生 cold query 对12路径逐一比对。21个实际MCP测试、0失败，native opt-in 1/1（10.85秒）；10种偏离模块的MCP拒绝，独立operator正例非零父子平移，4种错误请求实际拒收。未访问外部模型。默认旧renderer不支持嵌套；TOMO3D 独立最新源码的本机渲染补丁可真实产生与flat逐字节一致的PNG，TOMO3D #955仅两文件原生渲染 PR（获授权）待Windows CI。直接宿主规模正控16根/2槽、96放置叶、6源体、16次冷query、84m³，4560材料对零，普通浮点空区残余最大2.18e-17m³；实际96构件原生PNG。非模型自主96实例。最新全量525/527，0失败。
+- [#93](https://github.com/mikidaren/TOMOAI/pull/93)、[#100](https://github.com/mikidaren/TOMOAI/pull/100) 20册568卡可本机结构化读取，24份3DM实际字节绑定，5/24参考视图诊断，正式严格库0/20（权利未知等）；中文标签与选择门禁真测。没有可编辑导入/外发证明。
+- [#94](https://github.com/mikidaren/TOMOAI/pull/94)–[#99](https://github.com/mikidaren/TOMOAI/pull/99)：通用公开来源/五项来源 pin/实际本机模拟 Agent→MCP→native，合成来源概念，不是测绘或真实外部模型。两类复式4实例12摆放体/6定义体，独立 FreeCAD AP214/AP242 10.5m³，浮点空区微残余约2.18e-17m³。
+- [#101](https://github.com/mikidaren/TOMOAI/pull/101)、[#104](https://github.com/mikidaren/TOMOAI/pull/104) OpenCode 两个固定兼容端点及凭据门禁；HTTP回执、明确拒绝/未知/超时与使用量分离，缺 Key offline_fallback，不擅自换路/重放。真实本机 TCP/SSE 5/5；先回1次再改测试carrier，边界2但HTTP仅1、streams/usage不完整。全524/526过；远端模型实际未调用。
+- [#102](https://github.com/mikidaren/TOMOAI/pull/102) 实际MCP 32实例16组96计划体；紧凑6996B/显式9154B，计划同字节（省23.57%字节，非token）。实际4实例两种表达原生档同字节。
+- [#103](https://github.com/mikidaren/TOMOAI/pull/103) 连续隔离墙240→200→220→240 rev49→59→69→79；每次10/16定义再生、6保留、37构件/8空区，回240当前graph同原始（历史文件不同）。10步原生Undo/Redo 200↔220；实际62.64s含两次编辑、负控及历史。独立FreeCAD 220/返240各16闭体37体/666材料对/296空区/68接触/12探针，体积82.85345/85.97055m³。无live桌面。
+- [#105](https://github.com/mikidaren/TOMOAI/pull/105) 双平台及Native/WASM已合入：通用共享嵌套从真实本机模拟Agent/MCP到12实际叶、2根2槽/3定义2组，6源BRep未改，2次原生cold query逐路径匹配；全525/527、0失败，21MCP通过；11.83s实际opt-in。独立host-only规模96叶/16根/2槽/6源体，16次真实cold query，84m³，4560材料对零，私空对零，普通浮点空区微残余2.18e-17m³；非模型自主96实例、非整栋建筑。TOMO3D [#955](https://github.com/mikidaren/OpenRhino-RS/pull/955) 通用原生renderer已获授权并合入，3421项全过、Native/WASM三档CP一致，Windows CI绿；小例嵌套PNG与平铺逐字节相同，96体真实PNG。
+- 本批冷控件/预览：已有真 rev69/220 与 rev79/240状态冷读及陈旧修订拒绝；真实rev79新四视图，rev49虽active graph同却精确pin拒、陈旧rev、旧PNG重新pin及遮挡修改均拒，正向advice-only。真实本机图像验证，不是真模型视觉理解或目标几何已渲染。重基全528/530、0失败；冷控件actual1/1 20.89s；fresh视觉1正4负均真实。本机 full-offer OpenAI-compatible CLI 2次实际SSE模拟决策，8原生叶、2根、2真冷查询，fixture reported60 token（非真实模型计量），12.875s；另真实新原生预览。
 
 ## 下一步
 
-继续真实嵌套 Block 与原生回读，完善复式、公共层、不同端部通用构件；不得预填名作答案。真实获准服务做独立裸提示盲测。继续知识入口、桌面 desktop-session/1、连续隔离参数改动和多图复检；尚未接通真实桌面一笔Undo/持久Blueprint与实际构件支持面身份绑定。STEP仅独立验收。每批 latest main exact-head Linux/Windows、Native/WASM全绿后 squash-merge。
+完成本批重基后的全量与真实CLI确认，再合入单一 PR。下一步实际同轮 PDF/零数值公开来源、可信本机知识 manifest maker、当前预览绑定一次隔离批准→参数后继→新预览。只有在实际获准服务通道运行裸提示盲测，才声明真实模型自主规划；不得预填名作或称示意为测绘。与 DOT1 的桌面持久参数/事务接口仍待真实联调，不把CLI冒称完整桌面体验。
 
-[此前交接](https://github.com/mikidaren/TOMOAI/blob/47ae7a2ee4ae2fc7c6b196b0d9018baf618954e6/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[上一交接](https://github.com/mikidaren/TOMOAI/blob/c3d8ae32b6bce26a1c49b770e407eb6685a69f76/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
