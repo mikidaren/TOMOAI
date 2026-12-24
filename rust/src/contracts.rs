@@ -93,7 +93,7 @@ fn counter(value: u64) -> bool {
 /// fields only: unknown optional response fields are not authorization and
 /// must never be read by the planning path. The host must independently
 /// check the proposed count, geometry budget and fresh document binding.
-pub fn validate_context(cap: &Capability, snapshot: &Snapshot) -> Result<()> {
+pub(crate) fn validate_context_base(cap: &Capability, snapshot: &Snapshot) -> Result<()> {
     if !counter(cap.protocol_major)
         || !counter(cap.max_new)
         || !nonempty(&cap.host_version)
@@ -116,6 +116,11 @@ pub fn validate_context(cap: &Capability, snapshot: &Snapshot) -> Result<()> {
     if cap.protocol_major != 1 || !cap.preview || !cap.undo {
         return Err(incompatible("宿主缺少兼容协议或可预览、可撤销保障。"));
     }
+    Ok(())
+}
+
+pub fn validate_context(cap: &Capability, snapshot: &Snapshot) -> Result<()> {
+    validate_context_base(cap, snapshot)?;
     if !cap.operations.iter().any(|op| op == "array_linear") {
         return Err(Fault::new(
             ErrorCode::Unsupported,

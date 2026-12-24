@@ -20,6 +20,10 @@ node tools/check-handoff.mjs
 
 如宿主负责人已明确选择兼容的独立本地 checkout，可使用 `node tools/pair-desktop.mjs <canonical-host-checkout> --wasm-sha256 <wasm-sha256> --native-sha256 <native-sha256>`。仅核验并配对生成模块到已忽略的未跟踪目标，既有不同内容拒绝覆盖；不拉取或修改宿主跟踪文件，不属于 CI 跨仓门。实际浏览器面板、Tauri/WebView、原生几何、提交分别验收。当前进度见 [STATUS](STATUS.md)。
 
+## 桌面原生事务接线（阶段 2）
+
+当前宿主接口、同一文件预览/确认/取消/冷恢复/一次撤销以及 C1 实际桌面验收见 [原生宿主交接](NATIVE-OWNER-DESKTOP.md)。这些是明确的消费方接线任务，不是已完成的桌面写入声明。
+
 ## 历史交接方案（供追溯）
 
 

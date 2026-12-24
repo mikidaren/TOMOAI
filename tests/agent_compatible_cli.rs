@@ -403,17 +403,81 @@ fn actual_cli_research_offer_selects_returned_source_with_no_external_model() {
 #[test]
 #[ignore = "requires pinned local curl and native CLI, allowed loopback, fresh isolated output"]
 fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
-    run_parametric_cli(None);
+    run_parametric_cli(None, false, PARAMETRIC_PROMPT);
 }
 #[test]
 #[ignore = "requires pinned native and curl, fresh native and preview output"]
 fn actual_cli_sse_parametric_auto_preview() {
     let preview = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_SSE_PREVIEW_OUT").unwrap());
-    run_parametric_cli(Some(preview));
+    run_parametric_cli(Some(preview), false, PARAMETRIC_PROMPT);
 }
-fn run_parametric_cli(preview: Option<PathBuf>) {
+#[test]
+#[ignore = "actual pinned CLI/native and local synthetic provider; desktop background bridge"]
+fn actual_desktop_agent_run_parametric_preview() {
+    run_parametric_cli(None, true, PARAMETRIC_PROMPT);
+}
+const PARAMETRIC_PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
+#[test]
+#[ignore = "pinned local curl and native, synthetic decisions only"]
+fn actual_cli_plain_new_home_uses_parametric_offer() {
+    run_parametric_cli(None, false, "帮我做一栋两层共享墙的住宅");
+}
+#[test]
+fn actual_cli_designer_natural_wish_routes_without_model_consent() {
+    for (prompt, kind, fields) in [
+        (
+            "帮我做一栋两层共享墙的住宅",
+            "concept_draft_intake",
+            json!(null),
+        ),
+        (
+            "我有大概照片，先出可编辑概念",
+            "goal_clarify",
+            json!(["input_source"]),
+        ),
+        (
+            "严格按实景还原",
+            "goal_clarify",
+            json!(["reference_subject", "input_source"]),
+        ),
+    ] {
+        let (rc, ask) = invoke(child(&["ask".into()]), prompt);
+        assert_eq!(rc, 0, "{ask}");
+        assert_eq!(ask["outcome"]["kind"], kind);
+        if !fields.is_null() {
+            assert_eq!(ask["outcome"]["fields"], fields);
+        }
+        let a = basic("deepseek", dummy(), &"0".repeat(64));
+        let (rc, r) = invoke(child(&a), prompt);
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["mode"], "offline_fallback");
+        assert_eq!(r["actual_provider_attempts"], 0);
+        assert_eq!(r["local_outcome"], ask);
+    }
+}
+#[test]
+#[ignore = "requires pinned local curl; clarification must not call even the local service"]
+fn actual_cli_photo_and_strict_goal_clarification_is_visible_without_model() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    for q in ["我有大概照片，先出可编辑概念", "严格按实景还原"] {
+        let (_, ask) = invoke(child(&["ask".into()]), q);
+        let a = loopback_args(l.local_addr().unwrap().port());
+        let (rc, r) = invoke(child(&a), q);
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["mode"], "local_only");
+        assert_eq!(r["provider_boundary_attempts"], 0);
+        assert_eq!(r["actual_geometry_generated"], false);
+        let c = &r["mcp_journal"]["local_clarification"];
+        assert_eq!(c["question"], ask["outcome"]["message"]);
+        assert_eq!(c["fields"], ask["outcome"]["fields"]);
+        assert_eq!(c["candidate"], "reference_reconstruction");
+        assert_eq!(c["execution_authorized"], false);
+        assert!(matches!(l.accept(),Err(ref e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    }
+}
+fn run_parametric_cli(preview: Option<PathBuf>, bridge: bool, prompt: &'static str) {
     use sha2::{Digest, Sha256};
-    const PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
     let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
     let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
     let out = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_SSE_OUT").unwrap());
@@ -431,7 +495,8 @@ fn run_parametric_cli(preview: Option<PathBuf>) {
     assert_eq!(digest(&fs::read(&native).unwrap()), pin);
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     l.set_nonblocking(true).unwrap();
-    let mut a = loopback_args(l.local_addr().unwrap().port());
+    let port = l.local_addr().unwrap().port();
+    let mut a = loopback_args(port);
     a[0] = "agent-compatible-build".into();
     a.extend([
         "--native-cli".into(),
@@ -468,7 +533,7 @@ fn run_parametric_cli(preview: Option<PathBuf>) {
             };
             s.set_nonblocking(false).unwrap();
             let f = request(&s);
-            assert_eq!(f["original"], PROMPT);
+            assert_eq!(f["original"], prompt);
             let decision = if turn == 0 {
                 let tool = f["offers"]
                     .as_array()
@@ -509,7 +574,69 @@ fn run_parametric_cli(preview: Option<PathBuf>) {
         }
         selected.unwrap()
     });
-    let (rc, r) = invoke(child(&a), PROMPT);
+    if bridge {
+        use tomoai_core::{
+            agent_provider::compatible::CompatibleProvider,
+            desktop_agent_run::{DesktopAgentConfig, DesktopAgentGrant, DesktopAgentRun},
+        };
+        let cli = PathBuf::from(env!("CARGO_BIN_EXE_tomoai"))
+            .canonicalize()
+            .unwrap();
+        let config = DesktopAgentConfig {
+            cli_sha: digest(&fs::read(&cli).unwrap()),
+            cli,
+            native: native.clone(),
+            native_sha: pin.clone(),
+            curl: PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap()),
+            curl_sha: std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap(),
+            provider: CompatibleProvider::Local { port },
+            model: "fixture".into(),
+            pdf: None,
+        };
+        let grant = DesktopAgentGrant {
+            public_text: true,
+            public_research: false,
+            researched_concept: false,
+            isolated_draft: true,
+            preview: true,
+        };
+        let mut job = DesktopAgentRun::start(&config, &grant, &out, prompt).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let status = loop {
+            let v = job.poll();
+            if v["state"] != "running" {
+                break v;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(25));
+        };
+        server.join().unwrap();
+        assert_eq!(
+            status["state"], "isolated_native_draft_verified",
+            "{status}"
+        );
+        assert_eq!(status["provider_mode"], "loopback_response");
+        assert_eq!(status["reported_tokens"], 40);
+        assert_eq!(status["native_preview_state"], "captured");
+        assert_eq!(status["project_write_authorized"], false);
+        let cp = out.join(status["checkpoint_leaf"].as_str().unwrap());
+        let png = out.join(status["preview_leaf"].as_str().unwrap());
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(out.join("draft/result.json")).unwrap()).unwrap();
+        assert_eq!(
+            receipt["native_result"]["actual_occurrence_bounds_checked"],
+            37
+        );
+        assert_eq!(receipt["native_result"]["protected_voids_checked"], 8);
+        let preview: Value =
+            serde_json::from_slice(&fs::read(out.join("preview/complete.json")).unwrap()).unwrap();
+        assert_eq!(preview["checkpoint_sha256"], digest(&fs::read(cp).unwrap()));
+        assert_eq!(preview["png_sha256"], digest(&fs::read(png).unwrap()));
+        assert_eq!(job.poll(), status);
+        assert!(DesktopAgentRun::start(&config, &grant, &out, prompt).is_err());
+        return;
+    }
+    let (rc, r) = invoke(child(&a), prompt);
     let receipt_id = server.join().unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["outcome"]["state"], "prepared_draft");
@@ -528,7 +655,7 @@ fn run_parametric_cli(preview: Option<PathBuf>) {
     assert_eq!(n["journal_binding"]["tool"], "parametric_building");
     assert_eq!(
         n["journal_binding"]["original_prompt_sha256"],
-        digest(PROMPT.as_bytes())
+        digest(prompt.as_bytes())
     );
     assert_eq!(n["model_calls"], Value::Null);
     assert_eq!(n["native_executor_provider_calls"], 0);
@@ -594,7 +721,7 @@ fn run_parametric_cli(preview: Option<PathBuf>) {
             .map(|name| digest(&fs::read(p.join(name)).unwrap()))
             .collect::<Vec<_>>()
     });
-    assert_eq!(invoke(child(&a), PROMPT).0, 2);
+    assert_eq!(invoke(child(&a), prompt).0, 2);
     assert_eq!(
         before_preview,
         preview.as_ref().map(|p| preview_files
@@ -1398,7 +1525,87 @@ fn actual_cli_named_concept_without_explicit_url_researches_then_builds() {
     run_researched_pdf_fixture(5);
 }
 #[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local source/native; explicit host grant, no fixed prompt phrase"]
+fn actual_cli_natural_adjustable_host_grant() {
+    run_researched_pdf_fixture(6);
+    run_researched_pdf_fixture(7);
+    run_researched_pdf_fixture(8);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned local source/native, synthetic model only"]
+fn actual_cli_natural_subject_choice_and_empty_search() {
+    run_researched_pdf_fixture(10);
+    run_researched_pdf_fixture(11);
+}
+#[test]
+#[ignore = "requires pinned local curl, no model or external request"]
+fn actual_cli_natural_missing_subject_asks_once_before_provider() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let tmp = Temp::new();
+    let research = tmp.0.join("research");
+    fs::create_dir(&research).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a.extend([
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        research.clone().into_os_string(),
+    ]);
+    for q in [
+        "上网找资料，帮我做可调概念模型。",
+        "请上网查找公开资料，帮我做中央图书馆的可编辑概念模型。",
+    ] {
+        let (rc, v) = invoke(child(&a), q);
+        assert_eq!(rc, 2, "{v}");
+        assert_eq!(v["code"], "invalid_intent");
+        assert_eq!(
+            v["message"],
+            "请说明要查找的公开建筑名称；如果同名，请补充所在城市或国家。"
+        );
+        assert_eq!(fs::read_dir(&research).unwrap().count(), 0);
+        assert!(matches!(l.accept(),Err(ref e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    }
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned local source/native, explicit fresh public research fixture"]
+fn actual_cli_natural_city_followup_uses_fresh_candidates() {
+    use std::collections::BTreeMap;
+    fn snapshot(root: &std::path::Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(p: &std::path::Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for row in fs::read_dir(p).unwrap() {
+                let path = row.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out)
+                } else {
+                    out.insert(path.clone(), fs::read(path).unwrap());
+                }
+            }
+        }
+        let mut result = BTreeMap::new();
+        walk(root, &mut result);
+        result
+    }
+    run_researched_pdf_fixture_scoped(10, "-city");
+    let base = PathBuf::from(std::env::var_os("TOMOAI_RESEARCHED_BUILDING_WITNESS_OUT").unwrap());
+    let prior = base.with_file_name(format!(
+        "{}-city-pdf-10",
+        base.file_name().unwrap().to_str().unwrap()
+    ));
+    let before = snapshot(&prior);
+    run_researched_pdf_fixture_scoped(12, "-city");
+    run_researched_pdf_fixture_scoped(13, "-city");
+    assert_eq!(snapshot(&prior), before);
+    assert!(!prior.join("draft").exists());
+}
+#[cfg(unix)]
 fn run_researched_pdf_fixture(mode: u8) {
+    run_researched_pdf_fixture_scoped(mode, "")
+}
+#[cfg(unix)]
+fn run_researched_pdf_fixture_scoped(mode: u8, scope: &str) {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
     let sha = |b: &[u8]| {
@@ -1422,7 +1629,7 @@ fn run_researched_pdf_fixture(mode: u8) {
     assert_eq!(sha(&fs::read(&pdf_tool).unwrap()), pdf_tool_pin);
     let root = PathBuf::from(std::env::var_os("TOMOAI_RESEARCHED_BUILDING_WITNESS_OUT").unwrap());
     let root = root.with_file_name(format!(
-        "{}-pdf-{mode}",
+        "{}{scope}-pdf-{mode}",
         root.file_name().unwrap().to_str().unwrap()
     ));
     assert!(root.is_absolute() && !root.exists());
@@ -1440,26 +1647,51 @@ fn run_researched_pdf_fixture(mode: u8) {
     let pdf = width_level_pdf_fixture();
     fs::write(root.join("pdf"), &pdf).unwrap();
     fs::write(root.join("search"),serde_json::to_vec(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]})).unwrap()).unwrap();
-    fs::write(root.join("links"),serde_json::to_vec(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}})).unwrap()).unwrap();
+    if mode >= 10 {
+        let pages = if mode == 10 {
+            json!([{"id":77,"key":"Blue_River_A","title":"蓝河市立图书馆","description":"Synthetic A"},{"id":78,"key":"Blue_River_B","title":"蓝河市立图书馆","description":"Synthetic B"}])
+        } else if mode >= 12 {
+            json!([{"id":88,"key":"Blue_River_Qualified","title":"青湖市蓝河市立图书馆","description":"Synthetic clarified candidate"}])
+        } else {
+            json!([])
+        };
+        fs::write(
+            root.join("search"),
+            serde_json::to_vec(&json!({"pages":pages})).unwrap(),
+        )
+        .unwrap();
+    }
+    let (link_id, link_title) = if mode >= 12 {
+        (88, "青湖市蓝河市立图书馆")
+    } else {
+        (77, "Example Gallery")
+    };
+    fs::write(root.join("links"),serde_json::to_vec(&json!({"query":{"pages":[{"pageid":link_id,"title":link_title,"extlinks":[{"url":source}]}]}})).unwrap()).unwrap();
     for p in [&root, &curl] {
         assert!(!p.to_str().unwrap().contains(['\'', '\n', '\r']));
     }
     let wrapper = root.join("local-fixture-carrier");
+    let query_guard = if mode >= 12 {
+        r#"found=no; for arg in "$@"; do if [ "$arg" = 'q=青湖市蓝河市立图书馆' ]; then found=yes; fi; done; [ "$found" = yes ] || exit 64;"#
+    } else {
+        ""
+    };
     let command = format!(
         r#"#!/bin/sh
 if [ "$#" = 3 ] && [ "$1" = -q ] && [ "$2" = --config ] && [ "$3" = - ]; then exec '{0}' "$@"; fi
 case "$*" in
-*prop=extlinks*) /bin/cat '{1}/links'; printf '\nTOMOAI_HTTP:200';;
+*prop=extlinks*) printf x >> '{1}/links-attempted'; /bin/cat '{1}/links'; printf '\nTOMOAI_HTTP:200';;
 *{3}*) /bin/cat '{1}/pdf'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:application/pdf';;
 *{2}*) /bin/cat '{1}/html'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html';;
-*/search/page*) /bin/cat '{1}/search'; printf '\nTOMOAI_HTTP:200';;
+*/search/page*) {4} /bin/cat '{1}/search'; printf '\nTOMOAI_HTTP:200';;
 *) exit 63;;
 esac
 "#,
         curl.display(),
         root.display(),
         source,
-        pdf_url
+        pdf_url,
+        query_guard
     );
     fs::write(&wrapper, command).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1467,7 +1699,13 @@ esac
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     l.set_nonblocking(true).unwrap();
-    let prompt = if mode == 5 {
+    let prompt = if mode >= 12 {
+        "请上网查找公开资料，帮我做青湖市蓝河市立图书馆的可调概念模型。"
+    } else if matches!(mode, 6 | 8 | 10 | 11) {
+        "上网找资料，帮我做蓝河市立图书馆的可调概念模型。"
+    } else if mode == 7 {
+        "上网找资料，帮我做蓝河市立图书馆的可调概念模型。不需要现场丈量。"
+    } else if mode == 5 {
         "把蓝河市立图书馆做成可编辑建筑模型。请做一个可编辑的概念模型。允许使用可调概念假设。"
     } else {
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。"
@@ -1475,8 +1713,14 @@ esac
     let retained = research.clone();
     let server = thread::spawn(move || {
         let (mut html_id, mut pdf_id) = (0u64, 0u64);
-        for step in 0..if mode == 1 {
+        for step in 0..if mode == 13 {
+            3
+        } else if matches!(mode, 10 | 11) {
+            2
+        } else if mode == 1 {
             6
+        } else if mode == 8 {
+            4
         } else if mode >= 3 {
             5
         } else {
@@ -1509,6 +1753,26 @@ esac
                 |tool: &str, args: Value| json!({"type":"call","tool":tool,"arguments":args});
             let decision = match step {
                 0 => call("public_research", json!({"operation":"search"})),
+                1 if matches!(mode, 10 | 11) => {
+                    assert_eq!(
+                        last["candidates"].as_array().unwrap().len(),
+                        if mode == 10 { 2 } else { 0 }
+                    );
+                    json!({"type":"stop","reason":"need_user_choice"})
+                }
+                1 if mode >= 12 => {
+                    assert_eq!(last["candidates"].as_array().unwrap().len(), 1);
+                    assert_eq!(last["candidates"][0]["page_id"], 88);
+                    call(
+                        "public_research",
+                        json!({"operation":"source_links","page_id":if mode==13 {json!(77)} else {last["candidates"][0]["page_id"].clone()}}),
+                    )
+                }
+                2 if mode == 13 => {
+                    assert_eq!(row["status"], "rejected", "{row}");
+                    assert_eq!(row["message"], "page not in this session actual search");
+                    json!({"type":"stop","reason":"need_user_choice"})
+                }
                 1 => call(
                     "public_research",
                     json!({"operation":"source_links","page_id":last["candidates"][0]["page_id"]}),
@@ -1524,7 +1788,14 @@ esac
                     assert_eq!(last["lead_id"], html_id);
                     assert_eq!(last["numeric_observations"], json!([]));
                     assert_eq!(last["numeric_context"], "no_admitted_numeric_observations");
-                    if mode >= 3 {
+                    if mode == 8 {
+                        assert!(f["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|r| r["tool"] == "public_research"));
+                        json!({"type":"stop","reason":"unsupported"})
+                    } else if mode >= 3 {
                         assert!(f["offers"]
                             .as_array()
                             .unwrap()
@@ -1665,21 +1936,73 @@ esac
         out.clone().into_os_string(),
         "--allow-researched-assumption-draft".into(),
     ]);
+    if mode == 8 {
+        assert_eq!(args.pop().unwrap(), "--allow-researched-assumption-draft");
+    }
     let (rc, r) = invoke(child(&args), prompt);
     let pdf_id = server.join().unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["actual_remote_model_calls"], 0);
     assert_eq!(
         r["provider_boundary_attempts"],
-        if mode == 1 {
+        if mode == 13 {
+            3
+        } else if matches!(mode, 10 | 11) {
+            2
+        } else if mode == 1 {
             6
+        } else if mode == 8 {
+            4
         } else if mode >= 3 {
             5
         } else {
             8
         }
     );
-    if matches!(mode, 1 | 2 | 4) {
+    if matches!(mode, 10 | 11 | 13) {
+        assert_eq!(
+            r["outcome"],
+            json!({"state":"stopped","reason":"need_user_choice"})
+        );
+        assert_eq!(r["actual_geometry_generated"], false);
+        assert!(r["native_draft"].is_null() && !out.exists());
+        if mode == 13 {
+            assert!(!root.join("links-attempted").exists());
+            assert!(r["mcp_journal"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |e| e["event"] == "tool_request_not_admitted" && e["tool"] == "public_research"
+                ));
+            assert_eq!(
+                r["mcp_journal"]["source_clarification"]["candidates"][0]["page_id"],
+                88
+            );
+            return;
+        }
+        let c = &r["mcp_journal"]["source_clarification"];
+        assert_eq!(
+            c["state"],
+            if mode == 10 {
+                "subject_choice_requested"
+            } else {
+                "no_search_candidates"
+            }
+        );
+        assert_eq!(
+            c["candidates"].as_array().unwrap().len(),
+            if mode == 10 { 2 } else { 0 }
+        );
+        assert_eq!(c["search_http_success_observed"], true);
+        assert_eq!(c["execution_authorized"], false);
+        let ev = r["mcp_journal"]["events"].as_array().unwrap();
+        assert!(ev.iter().any(|e| e["event"] == "mcp_tool_receipt"
+            && e["receipt_id"] == c["search_receipt_id"]
+            && e["sha256"] == c["search_receipt_sha256"]));
+        return;
+    }
+    if matches!(mode, 1 | 2 | 4 | 8) {
         assert_eq!(r["actual_geometry_generated"], false, "{r}");
         assert!(!out.exists());
         if matches!(mode, 2 | 4) {
@@ -1693,8 +2016,15 @@ esac
     }
     assert_eq!(
         r["total_reported_tokens"],
-        if matches!(mode, 3 | 5) { 100 } else { 160 }
+        if matches!(mode, 3 | 5 | 6 | 7 | 12) {
+            100
+        } else {
+            160
+        }
     );
+    if mode == 12 {
+        assert_eq!(fs::read(root.join("links-attempted")).unwrap(), b"x");
+    }
     assert_eq!(r["actual_geometry_generated"], true, "{r}");
     assert_eq!(r["outcome"]["state"], "prepared_draft");
     let n = &r["native_draft"];
@@ -1723,7 +2053,7 @@ esac
         assert_eq!(e[k], false, "{k}");
     }
     let pins = e["source_pins"].as_array().unwrap();
-    if matches!(mode, 3 | 5) {
+    if matches!(mode, 3 | 5 | 6 | 7 | 12) {
         assert_eq!(pins.len(), 1);
         let pin = &pins[0];
         assert_eq!(pin["source_url"], source);
@@ -1785,4 +2115,78 @@ esac
         *b
     );
     assert!(out.join("document/master.checkpoint.json").is_file());
+}
+
+#[test]
+#[ignore = "actual pinned CLI/native and local interrupted synthetic provider"]
+fn actual_desktop_agent_run_cancel_never_replays() {
+    use sha2::{Digest, Sha256};
+    use tomoai_core::{
+        agent_provider::compatible::CompatibleProvider,
+        desktop_agent_run::{DesktopAgentConfig, DesktopAgentGrant, DesktopAgentRun},
+    };
+    let temp = Temp::new();
+    let root = temp.0.join("run");
+    let cli = PathBuf::from(env!("CARGO_BIN_EXE_tomoai"))
+        .canonicalize()
+        .unwrap();
+    let cli_sha = Sha256::digest(fs::read(&cli).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let config = DesktopAgentConfig {
+        cli,
+        cli_sha,
+        native: PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap()),
+        native_sha: std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap(),
+        curl: PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap()),
+        curl_sha: std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap(),
+        provider: CompatibleProvider::Local { port },
+        model: "fixture".into(),
+        pdf: None,
+    };
+    let grant = DesktopAgentGrant {
+        public_text: true,
+        public_research: false,
+        researched_concept: false,
+        isolated_draft: true,
+        preview: true,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        request(&s);
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{}",
+            chunk("{", Value::Null)
+        )
+        .unwrap();
+        s.flush().unwrap();
+        tx.send(()).unwrap();
+        thread::sleep(Duration::from_millis(300));
+    });
+    let mut job = DesktopAgentRun::start(&config, &grant, &root, PROMPT).unwrap();
+    rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    job.cancel().unwrap();
+    assert!(job.cancel().is_err());
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        let s = job.poll();
+        if s["state"] != "running" && s["state"] != "cancellation_requested" {
+            break s;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(25));
+    };
+    server.join().unwrap();
+    assert_eq!(status["state"], "unknown_no_replay", "{status}");
+    assert_eq!(status["usage_unavailable"], true);
+    assert_eq!(status["automatic_replay_authorized"], false);
+    assert!(root.join("cancel").is_file());
+    assert!(!root.join("draft").exists());
+    assert!(!root.join("preview").exists());
+    assert!(DesktopAgentRun::start(&config, &grant, &root, PROMPT).is_err());
 }

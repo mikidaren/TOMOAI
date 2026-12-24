@@ -10,7 +10,7 @@ const wasm = readFileSync(process.argv[2] ?? new URL("target/wasm32-unknown-unkn
 const cli = process.argv[3] ?? fileURLToPath(new URL("target/debug/tomoai" + (process.platform === "win32" ? ".exe" : ""), root));
 const module = new WebAssembly.Module(wasm);
 assert.deepEqual(WebAssembly.Module.imports(module), []);
-const {memory, tomoai_buffer_v1: buffer, tomoai_review_v1: review} = new WebAssembly.Instance(module).exports;
+const {memory, tomoai_buffer_v1: buffer, tomoai_review_v1: review, tomoai_session_review_v1: sessionReview} = new WebAssembly.Instance(module).exports;
 const cases = JSON.parse(readFileSync(new URL("benchmarks/pilot/TOMO-AI-pilot.json", root))).cases;
 let seq = 0;
 function run(input) {
@@ -50,3 +50,53 @@ new Uint8Array(memory.buffer, buffer(), forged.length).set(forged);
 assert.equal(review(forged.length), 0);
 assert.ok(new Uint8Array(memory.buffer, buffer(), 16384).every(n => n === 0));
 console.log(seq, "native/WASM pairs passed, invalid packets refused. SHA-256", createHash("sha256").update(wasm).digest("hex"));
+
+// Actual embedded and CLI carriers, not a native CAD owner.
+assert.equal(typeof sessionReview,"function");
+let sessionSeq=0;
+function sessionRequest(id){
+  return {schema:"tomoai.desktop-session/1",request_id:"session-"+(++sessionSeq),input:cases.find(c=>c.id===id).prompt,
+    capability:{protocolMajor:1,hostVersion:"fixture-owner",operations:["array_linear","move","move_mm"],maxNew:256,preview:true,undo:true,writeAuthorized:true},
+    snapshot:{session:"fixture-session",document:"fixture-doc",revision:12,selectionVersion:3,planeVersion:1,selectionCount:1,selectionEditable:true,selectionExact:true},selection_scope:{kind:"loose_body",layer_state:"not_applicable"}};
+}
+function sessionPair(q){
+ const bytes=Buffer.from(JSON.stringify(q));assert.ok(bytes.length<=16384);
+ new Uint8Array(memory.buffer,buffer(),bytes.length).set(bytes);
+ const n=sessionReview(bytes.length);assert.ok(n>0&&n<=16384);
+ const got=Buffer.from(new Uint8Array(memory.buffer,buffer(),n));
+ const native=spawnSync(cli,["desktop-session"],{input:bytes});assert.equal(native.status,0,String(native.error?.message??native.stderr));
+ assert.equal(native.stdout.at(-1),10);assert.deepEqual(got,native.stdout.subarray(0,-1));
+ const r=JSON.parse(got);assert.equal(r.schema,"tomoai.desktop-session-result/1");assert.equal(r.request_id,q.request_id);
+ for(const k of ["host_context_authenticated","native_preview_present","execution_authorized"])assert.equal(r[k],false);
+ assert.deepEqual([r.native_invocations,r.model_calls],[0,0]);return r.proposal;
+}
+for(const [id,step,total,last] of [["C1",8000,8,56],["C2",6000,8,42],["C3",-7500,5,-30]]){
+ const q=sessionRequest(id),p=sessionPair(q);assert.equal(p.kind,"host_preview_required");assert.equal(p.intent.operation,"array_linear");assert.deepEqual(p.intent.intent.step_mm,[step,0,0]);assert.equal(p.intent.intent.total_including_source,total);assert.equal(p.summary.newCount,total-1);assert.deepEqual(p.summary.stepM,[step/1000,0,0]);assert.deepEqual(p.summary.lastOffsetM,[last,0,0]);assert.deepEqual(p.expected_context,q.snapshot);assert.deepEqual(p.requires,{native_preview:true,explicit_confirmation:true,single_undo:true});
+}
+const m=sessionPair(sessionRequest("C4"));assert.equal(m.kind,"host_preview_required");assert.equal(m.intent.operation,"move");assert.deepEqual(m.summary.displacementM,[.6,0,0]);assert.equal(m.summary.updatedCount,1);assert.equal(m.summary.newCount,0);
+assert.equal(m.summary.nativeBinding.command,"move_mm");assert.deepEqual(m.summary.nativeBinding.world_displacement_mm,[600,0,0]);const oldMove=sessionRequest("C4");oldMove.capability.operations=["move"];assert.equal(sessionPair(oldMove).fault.code,"unsupported");
+assert.equal(sessionPair(sessionRequest("N1")).kind,"clarification_required");
+const n2=sessionPair(sessionRequest("N2"));assert.equal(n2.kind,"refused");assert.equal(n2.fault.code,"limit_exceeded");
+for(const [mutate,code] of [
+ [q=>q.snapshot.selectionCount=0,"selection_required"],
+ [q=>q.selection_scope.layer_state="locked","selection_locked"],
+ [q=>q.selection_scope.layer_state="hidden","selection_locked"],
+ [q=>q.selection_scope={kind:"authored_body",layer_state:"visible_unlocked"},"unsupported"],
+ [q=>q.capability.undo=false,"incompatible_host"],
+ [q=>q.capability.maxNew=6,"limit_exceeded"]]){
+ const q=sessionRequest("C1");mutate(q);const r=sessionPair(q);assert.equal(r.kind,"refused");assert.equal(r.fault.code,code);
+}
+console.log("desktop-session",sessionSeq,"real carrier inputs checked; proposal-only, no native CAD calls");
+
+// New independent box and bounded window: actual proposal carriers only.
+const box=sessionRequest("C1");box.input="请做一个长方体，宽4000毫米，进深200厘米，高3米。";
+box.capability.operations=["simple_box"];box.snapshot.selectionCount=0;box.snapshot.selectionEditable=false;box.snapshot.selectionExact=false;box.selection_scope.kind="empty";
+const b=sessionPair(box);assert.equal(b.kind,"host_preview_required");assert.deepEqual(b.intent,{operation:"simple_box",width_m:4,depth_m:2,height_m:3});assert.equal(b.summary.newCount,1);assert.equal(b.summary.placementRequiredByHost,true);
+const noBox=structuredClone(box);noBox.capability.operations=[];assert.equal(sessionPair(noBox).fault.code,"unsupported");
+const window=sessionRequest("C1");window.input="在选中的墙上开窗洞，左距900mm，底距1200mm，宽1500mm，高1500mm";window.capability.operations=["cut_planar_wall_opening_mm"];
+const w=sessionPair(window);assert.equal(w.kind,"host_preview_required");assert.deepEqual(w.intent,{operation:"create_planar_wall_opening_mm",schema:"tomoai.intent/1",source:"single_selected_wall",frame:"host_selected_entry_face_left_bottom",left_mm:900,bottom_mm:1200,width_mm:1500,height_mm:1500});
+const noWindow=structuredClone(window);noWindow.capability.operations=["move_opening"];assert.equal(sessionPair(noWindow).fault.code,"unsupported");
+const noWall=structuredClone(window);noWall.snapshot.selectionCount=0;assert.deepEqual(sessionPair(noWall).fields,["wall_selection"]);
+const noDimensions=structuredClone(window);noDimensions.input="在选中的墙上开窗洞";assert.deepEqual(sessionPair(noDimensions).fields,["left_mm"]);
+const door=structuredClone(window);door.input="给现有墙开门洞";assert.equal(sessionPair(door).fault.code,"unsupported");
+console.log("box/window: actual CLI/WASM proposal bytes agree; no CAD host invoked");

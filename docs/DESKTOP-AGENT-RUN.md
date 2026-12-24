@@ -1,0 +1,35 @@
+# Desktop Agent background execution
+
+Keep the existing native project owner responsible for selection, preview lease,
+confirmation, persistence, and history. For a concept-building request, the
+host can start the real compatible Agent CLI in a new isolated workspace instead.
+
+- Use `desktop_agent_run::DesktopAgentConfig` with the installed CLI, native
+  renderer/CLI, curl, and requested provider/model; supply hashes from the
+  installation configuration, not model output. The host owns the private run
+  directory and its access permissions. On Windows the host must manage its ACL.
+- Build `DesktopAgentGrant` from the actual user's choices: public text, public
+  research, explicitly permitted researched concept, isolated draft, local preview.
+  Do not infer these from a model's reply. Configure the service credential in the
+  operator environment, never in the prompt or project.
+- `DesktopAgentRun::start(config, grant, new_root, original_prompt)` launches the
+  existing verified CLI on a worker thread. Poll during UI updates. `cancel()`
+  signals the same run. On loss of process/report, no automatic repeat; an
+  already-sent model request can have unconfirmed billing or outcome.
+- Display the returned outcome and fault directly: not-yet-generated is different
+  from result-unknown. Show reported usage as partial/unavailable when appropriate;
+  loopback response is not proof of remote inference.
+- Only an actual verified draft enables **Open new draft**; the returned fixed
+  checkpoint leaf is under the new run root. A captured local preview can be
+  shown independently. A PNG failure doesn't discard a verified native draft.
+  Never treat an isolated draft as a modification of the active project.
+- A source-clarification question shows actual MCP candidates as unverified
+  candidates. User can identify the building or add its city in a fresh
+  authorized request. Do not pass an old candidate ID as a new-session receipt.
+
+Acceptance: run one two-storey concept from the host, show a real native draft and
+four-view preview, cancel an actual in-progress request, and make the active
+project's native revision unchanged. Compare the existing CLI and the desktop
+runner with the same controlled local provider fixture. This is a software
+transport test, not an external model benchmark. Then verify in the actual
+desktop and configured provider. No mock GUI or simulated model is live evidence.

@@ -234,6 +234,10 @@ pub struct Journal {
     pub provider_attempts: u8,
     pub mcp_tool_attempts: u8,
     pub events: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_clarification: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_clarification: Option<Value>,
     #[serde(skip)]
     local_results: Vec<(u32, Value)>,
     #[serde(skip)]
@@ -242,6 +246,72 @@ pub struct Journal {
     prepared_inputs: Vec<(u32, PrepareTool, Value, Option<Value>)>,
     #[serde(skip)]
     original_prompt_sha256: Option<String>,
+}
+fn public_source_clarification(
+    reason: StopReason,
+    observations: &[Value],
+    source_ready: bool,
+    photo_required: bool,
+) -> Option<Value> {
+    if !matches!(
+        reason,
+        StopReason::NeedEvidence | StopReason::NeedUserChoice
+    ) || (source_ready && !photo_required)
+    {
+        return None;
+    }
+    let search = observations.iter().rev().find(|o| {
+        o["tool"] == "public_research"
+            && o["observation"]["operation"] == "search"
+            && o["receipt_id"].is_u64()
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    let options = search
+        .into_iter()
+        .flat_map(|o| {
+            o["observation"]["candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|x| {
+            let id = x["page_id"].as_u64()?;
+            let title = x["title"]
+                .as_str()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect::<String>();
+            (id > 0 && !title.trim().is_empty() && seen.insert(id))
+                .then(|| json!({"page_id":id,"title":title,"candidate_only":true}))
+        })
+        .take(5)
+        .collect::<Vec<_>>();
+    let success = search.is_some_and(|o| {
+        o["observation"]["verified_http_successes"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    });
+    let (state, question) = if photo_required {
+        (
+            "required_photo_unverified",
+            "尚未核到要求的实体照片；请补充可用的公开照片来源或明确另做概念草案。",
+        )
+    } else if reason == StopReason::NeedUserChoice && !options.is_empty() {
+        (
+            "subject_choice_requested",
+            "请确认这些公开搜索候选中哪一座是目标；也可补充所在城市或国家。",
+        )
+    } else if success && options.is_empty() {
+        ("no_search_candidates","此次公开搜索未返回可用候选。请补充建筑全名、城市或公开资料线索；如不需要依赖资料，可另发纯概念设计愿望。")
+    } else if success {
+        ("source_not_admitted","已取得候选，但尚无可用来源证据。请确认建筑或补充公开资料；也可明确另做不依赖这些来源的概念设计。")
+    } else {
+        ("source_search_unverified","尚未获得已核对的公开搜索回执。请补充公开建筑名称或来源线索；如不需要依赖资料，可另发纯概念设计愿望。")
+    };
+    Some(
+        json!({"schema":"tomoai.public-source-clarification/1","state":state,"question":question,"candidates":options,"search_receipt_id":search.and_then(|o|o["receipt_id"].as_u64()),"search_receipt_sha256":search.and_then(|o|o["receipt_sha256"].as_str()),"search_http_success_observed":success,"identity_verified":false,"measurement_verified":false,"execution_authorized":false,"automatic_replay_authorized":false}),
+    )
 }
 fn researched_geometry(t: PrepareTool) -> bool {
     matches!(
@@ -1091,24 +1161,43 @@ pub fn run_loop(
         return Ok(End::LocalOnly);
     }
 
+    let reference_goal =
+        route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
+    let requested_sha = hash(input.as_bytes());
+    let natural_subject = if explicitly_offline {
+        None
+    } else {
+        crate::reference_public_discovery::natural_adjustable_subject(input)?
+    };
+    let natural_public_intent = natural_subject.is_some()
+        && ((reference_goal && a["outcome"]["goal"]["source"] == "public_research")
+            || matches!(route, "concept_draft_intake" | "unrecognized")
+            || (route == "goal_clarify"
+                && a["outcome"]["fields"] == json!(["goal_kind"])
+                && a["outcome"]["candidate"].is_null()));
+    let natural_concept_grant = natural_public_intent
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && h.allows_researched_assumption_draft(&requested_sha)
+        && researched_assumption_goal_check(input, false);
     let named_clarification = !explicitly_offline
         && route == "goal_clarify"
         && a["outcome"]["fields"] == json!(["goal_kind"])
         && a["outcome"]["candidate"].is_null()
         && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
-    let named_public_clarification =
-        named_clarification && allowed.contains(&PrepareTool::PublicResearch);
-    let reference_goal =
-        route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
-    let requested_sha = hash(input.as_bytes());
+    let named_public_clarification = named_clarification
+        && !natural_public_intent
+        && allowed.contains(&PrepareTool::PublicResearch);
     let named_concept_research = route == "concept_draft_intake"
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
         && explicit_researched_assumption_goal(input)
         && h.allows_researched_assumption_draft(&requested_sha)
-        && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
-    let named_public_reference = named_clarification || reference_goal || named_concept_research;
-    let admission = if (named_clarification || reference_goal)
+        && crate::reference_public_discovery::named_public_subject_fallback(input).is_some()
+        || natural_concept_grant;
+    let named_public_reference =
+        named_clarification || reference_goal || named_concept_research || natural_public_intent;
+    let admission = if !natural_public_intent
+        && (named_clarification || reference_goal)
         && reference_observation::explicit_source_concept(input)
     {
         h.take_reference_observation()
@@ -1126,7 +1215,8 @@ pub fn run_loop(
         });
     }
     let observed_concept = admission.is_some();
-    let assumption_preview = !observed_concept
+    let assumption_preview = !natural_public_intent
+        && !observed_concept
         && (reference_goal || named_clarification)
         && h.allows_isolated_assumption_preview(&requested_sha)
         && admits_assumption_preview(input);
@@ -1173,8 +1263,18 @@ pub fn run_loop(
     }
     match route {
         "goal_intake" | "unrecognized" | "concept_draft_intake" => {}
-        "goal_clarify" if named_public_clarification || assumption_preview || observed_concept => {}
+        "goal_clarify"
+            if named_public_clarification
+                || assumption_preview
+                || observed_concept
+                || natural_public_intent => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
+            if route == "goal_clarify" {
+                let c = &a["outcome"];
+                j.local_clarification = Some(
+                    json!({"schema":"tomoai.local-goal-clarification/1","candidate":c["candidate"],"fields":c["fields"],"question":c["message"],"execution_authorized":false}),
+                );
+            }
             return Ok(End::LocalOnly);
         }
         _ => return Err(invalid("unknown local ask result")),
@@ -1186,6 +1286,7 @@ pub fn run_loop(
         || route == "unrecognized"
         || named_public_clarification
         || named_concept_research
+        || natural_public_intent
         || assumption_preview
         || observed_concept
     {
@@ -1210,14 +1311,15 @@ pub fn run_loop(
             .push(json!({"event":"builtin_skill_loaded","sha256":s["instruction_sha256"]}));
         skill = json!({"id":reference_skill::ID,"sha256":s["instruction_sha256"],"instructions":s["instructions"]});
     }
-    let concept_draft = route == "concept_draft_intake" && !named_concept_research;
+    let concept_draft =
+        route == "concept_draft_intake" && !named_concept_research && !natural_public_intent;
     let research_eligible = (reference_goal || named_concept_research)
         && !named_public_clarification
         && !assumption_preview
         && !observed_concept
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
-        && explicit_researched_assumption_goal(input)
+        && (explicit_researched_assumption_goal(input) || natural_concept_grant)
         && h.allows_researched_assumption_draft(&requested_sha);
     let offers: Vec<_> = allowed
         .iter()
@@ -1274,7 +1376,10 @@ pub fn run_loop(
         && !observed_concept
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
-        && (route == "goal_intake" || named_public_clarification || named_concept_research);
+        && (route == "goal_intake"
+            || named_public_clarification
+            || named_concept_research
+            || natural_public_intent);
     let mut primary_source_bytes_acquired = false;
     let mut secondary_concept_context = false;
     let mut last_prepared_tool = None;
@@ -1515,6 +1620,14 @@ pub fn run_loop(
                         );
                         continue;
                     }
+                }
+                if public_required {
+                    j.source_clarification = public_source_clarification(
+                        reason,
+                        &observations,
+                        source_ready,
+                        photo_required,
+                    );
                 }
                 return Ok(End::Stopped { reason });
             }
@@ -1851,6 +1964,9 @@ pub(crate) fn hard_field_measurement(text: &str) -> bool {
 }
 
 fn admits_assumption_preview(input: &str) -> bool {
+    assumption_preview_check(input, true)
+}
+fn assumption_preview_check(input: &str, require_affirmative: bool) -> bool {
     let norm: String = input
         .chars()
         .map(|c| match c as u32 {
@@ -1901,7 +2017,8 @@ fn admits_assumption_preview(input: &str) -> bool {
     )).expect("fixed conservative assumption boundary")).is_match(&clauses) {
         return false;
     }
-    explicit_concept_output(input)
+    !require_affirmative
+        || explicit_concept_output(input)
         || [
             "可编辑",
             "继续编辑",
@@ -1923,7 +2040,12 @@ fn admits_assumption_preview(input: &str) -> bool {
 }
 
 pub(crate) fn explicit_researched_assumption_goal(input: &str) -> bool {
-    if !explicit_concept_output(input) || !admits_assumption_preview(input) {
+    researched_assumption_goal_check(input, true)
+}
+fn researched_assumption_goal_check(input: &str, require_phrase: bool) -> bool {
+    if !concept_output_check(input, require_phrase)
+        || !assumption_preview_check(input, require_phrase)
+    {
         return false;
     }
     let norm: String = input
@@ -1965,15 +2087,16 @@ pub(crate) fn explicit_researched_assumption_goal(input: &str) -> bool {
     {
         return false;
     }
-    if !norm
-        .split(['。', '，', ',', '；', '！', '？', '!', '?', '.', ';', '\n'])
-        .map(str::trim)
-        .any(|s| {
-            matches!(
-                s,
-                "允许使用可调概念假设" | "allow adjustable conceptual assumptions"
-            )
-        })
+    if require_phrase
+        && !norm
+            .split(['。', '，', ',', '；', '！', '？', '!', '?', '.', ';', '\n'])
+            .map(str::trim)
+            .any(|s| {
+                matches!(
+                    s,
+                    "允许使用可调概念假设" | "allow adjustable conceptual assumptions"
+                )
+            })
     {
         return false;
     }
@@ -1981,6 +2104,9 @@ pub(crate) fn explicit_researched_assumption_goal(input: &str) -> bool {
     !DENY.get_or_init(||regex::Regex::new(r"(?:不允许|不许|不得|不能|不可|不接受|拒绝|禁止|不采用|不使用|不要|不做|不应)[^。！？；，\n]{0,24}(?:假设|推断|估计|猜测|概念)|(?:假设|推断|估计)[^。！？；，\n]{0,16}(?:不被允许|不允许|禁止|不得|不可接受)|\b(?:no|never|do not|don't|must not|cannot|can't|without|not allowed to)\b[^.!?;\n]{0,48}\b(?:assumptions?|assume|inference|infer|estimates?|estimate|approximate|concept)\b|\b(?:assumptions?|estimates?)\b[^.!?;\n]{0,35}\b(?:not allowed|not permitted|forbidden|prohibited)\b|施工级|可施工|结构安全|承载认证|(?:必须|须|务必|保证)[^。！？；，\n]{0,32}(?:符合|满足|通过)[^。！？；，\n]{0,24}(?:规范|法规|审查|验收)|\b(?:code[- ]compliant|construction[- ]ready|structural safety certified)\b").expect("fixed conflicting concept scope")).is_match(&norm)
 }
 pub(crate) fn explicit_concept_output(input: &str) -> bool {
+    concept_output_check(input, true)
+}
+fn concept_output_check(input: &str, require_affirmative: bool) -> bool {
     use std::sync::OnceLock;
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
     static NEGATIVE: OnceLock<regex::Regex> = OnceLock::new();
@@ -2020,7 +2146,7 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
     {
         return false;
     }
-    clauses.iter().any(|c| accept.is_match(c))
+    !require_affirmative || clauses.iter().any(|c| accept.is_match(c))
 }
 
 #[cfg(test)]
