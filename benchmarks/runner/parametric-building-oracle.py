@@ -92,14 +92,28 @@ def translation(row):
     m=row['metre_transform'];require(len(m)==4 and all(len(r)==4 for r in m),'matrix shape')
     require(all(m[i][j]==int(i==j) for i in range(4) for j in range(4) if j!=3 or i==3),'not pure native translation')
     q=tuple(1000*m[i][3] for i in range(3));require(all(math.isfinite(x) for x in q),'bad native translation');return q
-def audit(draft,out,cli,pin):
+def audit(draft,out,cli,pin,edit=None):
+    edits=[] if edit is None else ([edit] if isinstance(edit,pathlib.Path) else edit);require(len(edits)<=8,"edit chain cap")
     report=read(draft/'result.json');recipe_raw=(draft/'recipe.json').read_bytes();recipe=json.loads(recipe_raw);plan_raw=(draft/'building-plan.json').read_bytes()
     require(report['state']=='isolated_native_document_verified' and report['native_cli_sha256']==pin and report['recipe_sha256']==sha(recipe_raw) and report['building_plan_sha256']==sha(plan_raw),'result bytes not bound')
     require((report['model_calls']==0 or report['model_calls'] is None and report.get('planning_origin')=='selected_agent_receipt' and report.get('native_executor_provider_calls')==0) and not report['project_write_authorized'],'wrong execution scope')
-    wants,voids,groups,protos,materials,contacts=expected(recipe)
     seed_path=draft/'native/geometry/master.checkpoint.json';doc_path=draft/'native/document/master.checkpoint.json';seed_bytes=seed_path.read_bytes();doc_bytes=doc_path.read_bytes();seed=seed_archives(json.loads(seed_bytes));graph=current_graph(json.loads(doc_bytes))
     native=report['native_result'];require(native['native_document']['native_checkpoint_sha256']==sha(doc_bytes) and native['native_document']['native_graph_verified'] is True,'cold native receipt mismatch')
+    inputs={draft/'result.json':(draft/'result.json').read_bytes(),draft/'recipe.json':recipe_raw,draft/'building-plan.json':plan_raw,seed_path:seed_bytes,doc_path:doc_bytes};require(native['geometry']['checkpoint_sha256']==sha(seed_bytes),'source seed pin');seed_paths={bid:seed_path for bid in seed};edit_sha=None
+    for edit in edits:
+        def take(p):
+            b=p.read_bytes();inputs[p]=b;return b
+        eraw=take(edit/'result.json');e=json.loads(eraw);edit_sha=sha(eraw)
+        require(e['schema']=='tomoai.parametric-wall-edit/1' and e['state']=='isolated_same_history_parameter_successor_verified' and not e['project_write_authorized'] and not e['new_full_document_generated'] and e['original_source_unchanged'],'edit scope')
+        require(e['source_checkpoint_sha256']==sha(doc_bytes) and e['source_plan_sha256']==sha(plan_raw) and take(edit/'source.checkpoint.json')==doc_bytes,'edit source binding')
+        nxt=take(edit/'next-building-plan.json');require(sha(nxt)==e['next_plan_sha256'],'next plan pin');nr=json.loads(nxt)['recipe'];require({k:v for k,v in recipe.items() if k!='wall_thickness_mm'}=={k:v for k,v in nr.items() if k!='wall_thickness_mm'} and nr['wall_thickness_mm']!=recipe['wall_thickness_mm'],'not thickness-only');recipe=nr
+        sp=edit/'selected-seeds/master.checkpoint.json';sb=take(sp);sr=json.loads(take(edit/'selected-seeds/run-report.json'));selected=seed_archives(json.loads(sb));require(sha(sb)==e['selected_seed_checkpoint_sha256']==sr['checkpoint_sha256'] and sr['native_cli_sha256']==pin,'selected seed pin');require(set(selected)==set(e['selected_body_ids']) and len(selected)==len(e['selected_body_ids'])==e['selected_native_seed_count'] and set(selected)<=set(seed) and len(seed)-len(selected)==e['retained_seed_count'] and all(seed[k]!=v for k,v in selected.items()),'selected partition')
+        for k in selected:seed[k]=selected[k];seed_paths[k]=sp
+        successor=take(edit/'successor.checkpoint.json');require(sha(successor)==e['successor_checkpoint_sha256'],'successor pin');oldcp=json.loads(doc_bytes);newcp=json.loads(successor);require(oldcp['revision']==e['source_revision'] and newcp['revision']==e['successor_revision'] and newcp['edits'][:oldcp['cursor']]==oldcp['edits'][:oldcp['cursor']],'history binding');ng=current_graph(newcp)
+        require({k:v for k,v in graph.items() if k!='objects'}=={k:v for k,v in ng.items() if k!='objects'},'other graph tables drift');oo={o['id']:o for o in graph['objects']};no={o['id']:o for o in ng['objects']};require(set(oo)==set(no) and all({k:v for k,v in oo[i].items() if k!='geometry'}=={k:v for k,v in no[i].items() if k!='geometry'} for i in oo),'object metadata drift');graph=ng;doc_bytes=successor;plan_raw=nxt
+    wants,voids,groups,protos,materials,contacts=expected(recipe)
     require(native['actual_occurrence_bounds_checked']==len(wants) and native['protected_voids_checked']==len(voids),'actual occurrence receipt count')
+    if edits:require(e['world_occurrences_checked']==len(wants) and e['protected_voids_checked']==len(voids),'edit world coverage')
     objs=unique(graph['objects'],lambda o:o['id']);defs=unique(graph['definitions'],lambda d:d['id']);ins=unique(graph['instances'],lambda i:i['id']);mats=unique(graph['materials'],lambda m:m['id']);ags=unique(graph['groups'],lambda g:g['name'])
     mat_names=unique(mats.values(),lambda m:m['name']);require(set(mat_names)==set(materials),'unexpected materials')
     for k,rgb in materials.items():require(mat_names[k]['diffuse'][:3]==rgb,'RGB differs')
@@ -115,8 +129,8 @@ def audit(draft,out,cli,pin):
     for schema in ('ap214','ap242'):
         solids={}
         for n,bid in enumerate(sorted(seed)):
-            f=out/f'{schema}-{n:03}.step';cmd=[str(cli),'kernel','step',str(seed_path),'--body-id',bid,'--schema',schema,'--out',str(f)]
-            run=subprocess.run(cmd,capture_output=True,timeout=120,check=False);require(run.returncode==0,f'actual STEP export failed for {bid}: {run.stderr[:1000]!r}');data=f.read_bytes();header=data.split(b'DATA;',1)[0];token=b'AUTOMOTIVE_DESIGN' if schema=='ap214' else b'AP242_MANAGED_MODEL_BASED';require(token in header,'wrong STEP schema');solids[bid]=actual_solid(f);receipts[f.name]={'sha256':sha(data),'body':bid}
+            f=out/f'{schema}-{n:03}.step';cmd=[str(cli),'kernel','step',str(seed_paths[bid]),'--body-id',bid,'--schema',schema,'--out',str(f)]
+            run=subprocess.run(cmd,capture_output=True,timeout=120,check=False);require(run.returncode==0,f'actual STEP export failed for {bid}: {run.stderr[:1000]!r}');data=f.read_bytes();header=data.split(b'DATA;',1)[0];token=b'AUTOMOTIVE_DESIGN' if schema=='ap214' else b'AP242_MANAGED_MODEL_BASED';require(token in header,'wrong STEP schema');solids[bid]=actual_solid(f);receipts[f.name]={'sha256':sha(data),'body':bid,'seed_checkpoint_sha256':sha(inputs[seed_paths[bid]])}
         placed={};ids={}
         for name,i in im.items():
             tr=translation(i)
@@ -145,13 +159,13 @@ def audit(draft,out,cli,pin):
                         n=sum(solid.isInside(App.Vector(X,Y,z),EPS,False) for solid,_ in placed.values());require(n==want,'party wall actual material/air probe failed');probe_count+=1
         vv=sum(s.Volume for s,_ in placed.values());require(math.isclose(vv,sum(volume(b) for b,_ in wants.values()),rel_tol=1e-10,abs_tol=1.0),'aggregate volume mismatch')
         per_schema[schema]={'definition_solids':len(solids),'placed_solids':len(placed),'pair_count':pair_count,'protected_voids':len(voids),'void_checks':void_count,'contact_checks':len(contacts),'party_wall_material_air_probes':probe_count,'volume_m3':vv/1e9,'area_m2':sum(s.Area for s,_ in placed.values())/1e6}
-    require(seed_path.read_bytes()==seed_bytes and doc_path.read_bytes()==doc_bytes and (draft/'recipe.json').read_bytes()==recipe_raw and (draft/'building-plan.json').read_bytes()==plan_raw,'input changed during readback')
-    result={'scope':'actual FreeCAD STEP readback of isolated concept; numeric contact tolerance, not structural or exact-Q proof','freecad':App.Version()[:3],'native_cli_sha256':pin,'recipe_sha256':sha(recipe_raw),'checkpoint_sha256':sha(doc_bytes),'schemas':per_schema,'definitions':len(defs),'instances':len(ins),'groups':len(ags),'materials':len(mats),'max_boundary_separation_mm':max_gap,'max_nonnegative_bbox_intersection_mm3':max_pen,'tolerance_mm':EPS,'step_artifacts':receipts}
+    require(all(p.read_bytes()==b for p,b in inputs.items()),'inputs changed')
+    result={'scope':'actual FreeCAD STEP readback of isolated concept; numeric contact tolerance, not structural or exact-Q proof','freecad':App.Version()[:3],'native_cli_sha256':pin,'source_recipe_sha256':sha(recipe_raw),'next_plan_sha256':sha(plan_raw),'edit_result_sha256':edit_sha,'checkpoint_sha256':sha(doc_bytes),'schemas':per_schema,'definitions':len(defs),'instances':len(ins),'groups':len(ags),'materials':len(mats),'max_boundary_separation_mm':max_gap,'max_nonnegative_bbox_intersection_mm3':max_pen,'tolerance_mm':EPS,'step_artifacts':receipts}
     (out/'receipt.json').write_text(json.dumps(result,indent=2),encoding='utf8');return result,recipe,wants,ids
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--native-cli',type=pathlib.Path,required=True);p.add_argument('--native-sha256',required=True);p.add_argument('--draft',type=pathlib.Path,required=True);p.add_argument('--other-draft',type=pathlib.Path);p.add_argument('--out',type=pathlib.Path,required=True);a=p.parse_args();cli=a.native_cli.resolve(strict=True);pin=a.native_sha256
+    p=argparse.ArgumentParser();p.add_argument('--native-cli',type=pathlib.Path,required=True);p.add_argument('--native-sha256',required=True);p.add_argument('--draft',type=pathlib.Path,required=True);p.add_argument('--other-draft',type=pathlib.Path);p.add_argument('--edit-successor',type=pathlib.Path,action='append');p.add_argument('--out',type=pathlib.Path,required=True);a=p.parse_args();cli=a.native_cli.resolve(strict=True);pin=a.native_sha256
     require(sha(cli.read_bytes())==pin,'pinned native mismatch');a.out.mkdir(parents=False,exist_ok=False)
-    result,r,w,ids=audit(a.draft.resolve(strict=True),a.out/'first',cli,pin);out={'first':result}
+    result,r,w,ids=audit(a.draft.resolve(strict=True),a.out/'first',cli,pin,[v.resolve(strict=True) for v in a.edit_successor] if a.edit_successor else None);out={'first':result}
     if a.other_draft:
         second,r2,w2,ids2=audit(a.other_draft.resolve(strict=True),a.out/'second',cli,pin);require(r['wall_thickness_mm']!=r2['wall_thickness_mm'],'no parameter change');require({k:v for k,v in r.items() if k!='wall_thickness_mm'}=={k:v for k,v in r2.items() if k!='wall_thickness_mm'},'other recipe parameter changed');require(ids==ids2 and set(w)==set(w2),'stable logical native IDs differ');unchanged=[k for k in w if k[1] in ('slab','deck','roof','post-a','post-b','beam')];require(all(w[k]==w2[k] for k in unchanged),'nonwall shape changed');out.update(second=second,parameter_comparison={'same_ids':len(ids),'unchanged_nonwall_roles':len(unchanged),'not_live_document_edit':True})
     require(sha(cli.read_bytes())==pin,'native binary changed');(a.out/'comparison.json').write_text(json.dumps(out,indent=2),encoding='utf8');print(json.dumps(out))

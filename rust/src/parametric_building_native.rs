@@ -230,3 +230,20 @@ pub fn edit_wall_thickness(
         out,
     )
 }
+
+/// Trusted local continuation of pinned isolated parameter history.
+pub fn advance_wall_thickness(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allow: bool,
+) -> Result<Value> {
+    if !allow {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "explicit isolated parameter advance required",
+        ));
+    }
+    crate::reference_runner::parametric_delta::run_advance(raw, native, pin, out)
+}

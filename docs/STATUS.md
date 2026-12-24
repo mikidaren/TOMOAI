@@ -20,10 +20,12 @@ component_layout 可组合不同宽度、材质、开洞和局部楼板的可复
 
 - [#101](https://github.com/mikidaren/TOMOAI/pull/101) [0eb0987](https://github.com/mikidaren/TOMOAI/commit/0eb09870bb73dd54f48d1f47be0364bb03f9b2f4) 双平台与 Native/WASM 全绿；固定 OpenCode / OpenCode Go 端点和凭据授权门禁，缺 Key 明确 offline_fallback；尚未实际外部模型调用。
 
-- 本批真实 MCP：32实例两种复用母件、16组、96原生计划实体、96保护空区；紧凑表达6996B与显式9154B展开后的计划逐字节相同，输入减少23.57%（不是实测token）。另真实本地 Agent 两种输入各4实例，实际原生 geometry/document checkpoint、document-plan.json 逐字节相同，仍与 #99 原生输出相同。原始 arguments SHA 不同且分别绑定；旧保护空区、物理层带与组保留。越界、重复ID、实例超限等实际 MCP 负向拒绝。仍为平铺 Block，未宣称嵌套或实际世界更大容量。
+- [#102](https://github.com/mikidaren/TOMOAI/pull/102) [24b726b](https://github.com/mikidaren/TOMOAI/commit/24b726b21bc2a461c5b65ac50cbcef52f7657e6f) 双平台及 Native/WASM 全绿；真实 MCP：32实例两种复用母件、16组、96原生计划实体、96保护空区；紧凑表达6996B与显式9154B展开后的计划逐字节相同，输入减少23.57%（不是实测token）。另真实本地 Agent 两种输入各4实例，实际原生 geometry/document checkpoint、document-plan.json 逐字节相同，仍与 #99 原生输出相同。原始 arguments SHA 不同且分别绑定；旧保护空区、物理层带与组保留。越界、重复ID、实例超限等实际 MCP 负向拒绝。仍为平铺 Block，未宣称嵌套或实际世界更大容量。
+
+- 连续隔离调参：原共享墙240→200、再220、返240，实际原生rev49→59→69→79，每步仅10/16原生定义体更新、6保留、37摆放/8保护空区，返回240的真实文档图与原rev49一致；冷Undo/Redo各10步，不是一次撤销或原生持久图。FreeCAD AP214/AP242 两个新厚度分别各16闭体、37摆放、666材料对、296空区、68接触、12探针；220为82.85345m³，返回240为85.97055m³。新后继入口绑定完整前序档、原始请求与source，不改旧档；本机实际62.64秒含两次编辑、冷Undo/Redo、10项提前拒绝。默认521/523全过、0失败。实际产品桌面滑杆仍未接通。
 
 ## 下一步
 
 继续真实嵌套 Block 与原生回读，完善复式、公共层、不同端部通用构件；不得预填名作答案。真实获准服务做独立裸提示盲测。继续知识入口、桌面 desktop-session/1、连续隔离参数改动和多图复检；尚未接通真实桌面一笔Undo/持久Blueprint与实际构件支持面身份绑定。STEP仅独立验收。每批 latest main exact-head Linux/Windows、Native/WASM全绿后 squash-merge。
 
-[此前交接](https://github.com/mikidaren/TOMOAI/blob/0eb09870bb73dd54f48d1f47be0364bb03f9b2f4/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[此前交接](https://github.com/mikidaren/TOMOAI/blob/24b726b21bc2a461c5b65ac50cbcef52f7657e6f/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
