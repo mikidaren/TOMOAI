@@ -22,6 +22,7 @@ struct Harness {
     catalog: Option<Value>,
     concept_measurement: Option<(usize, usize)>,
     assumption_sha: Option<String>,
+    research_sha: Option<String>,
 }
 impl Harness {
     fn new(consent: bool, mode: u8) -> Self {
@@ -45,6 +46,7 @@ impl Harness {
             catalog: None,
             concept_measurement: None,
             assumption_sha: None,
+            research_sha: None,
         }
     }
 }
@@ -54,6 +56,8 @@ impl Drop for Harness {
         let _ = self.process.wait();
     }
 }
+const PHOTO_FALLBACK_WISH: &str = "请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。";
+
 fn generated_args(z: i64) -> Value {
     let part = |key: &str, origin, size| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"unmeasured conceptual fixture"});
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
@@ -75,8 +79,20 @@ impl LoopHost for Harness {
         self.assumption_sha.as_deref() == Some(goal_sha)
     }
 
+    fn allows_researched_assumption_draft(&self, goal_sha: &str) -> bool {
+        self.research_sha.as_deref() == Some(goal_sha)
+    }
+
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if self.mode == 48 && v["params"]["name"] == "tomoai_public_research" {
+            // Synthetic receipt with no raw/derived source pins. Real intake,
+            // skill and ordinary geometry tools still go through the MCP child.
+            assert_eq!(v["params"]["arguments"]["operation"], "acquire");
+            let fixture = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","lead_id":1,"execution_authorized":false,
+                "receipt":{"state":"source_bytes_acquired","verified_http_successes":1}});
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+        }
         if self.mode == 47 && v["params"]["name"] == "tomoai_public_research" {
             let args = &v["params"]["arguments"];
             let op = args["operation"].as_str().unwrap();
@@ -152,7 +168,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47) {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -209,6 +225,32 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 48 {
+            assert_eq!(turn["original"], PHOTO_FALLBACK_WISH);
+            assert!(turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["tool"] == "public_research"));
+            if self.research_sha.is_some() {
+                assert_eq!(
+                    turn["provisional_reference_scope"]["editable_concept_only"],
+                    true
+                );
+                assert_eq!(
+                    turn["provisional_reference_scope"]["public_text_context_retained"],
+                    false
+                );
+            } else {
+                assert!(turn["provisional_reference_scope"].is_null());
+            }
+            let decision = if self.calls == 1 {
+                json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
+            } else {
+                json!({"type":"stop","reason":"unsupported"})
+            };
+            return Ok(decision.to_string().into_bytes());
         }
         if self.mode == 47 {
             let args = match self.calls {
@@ -611,6 +653,35 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
     }
 }
+#[test]
+fn named_photo_fallback_keeps_actual_mcp_research_only_until_source_pinned() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    for grant in [false, true] {
+        let mut h = Harness::new(true, 48);
+        if grant {
+            h.research_sha = Some(digest.clone());
+        }
+        let mut j = Journal::default();
+        let outcome = run_loop(
+            &mut h,
+            PHOTO_FALLBACK_WISH,
+            &PrepareTool::WITH_PUBLIC_RESEARCH,
+            &mut j,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(outcome).unwrap(),
+            json!({"state":"stopped","reason":"unsupported"})
+        );
+        assert_eq!(j.provider_attempts, 2);
+        assert_eq!(j.mcp_tool_attempts, 3);
+    }
+}
+
 #[test]
 fn ordinary_download_decode_and_one_registry_do_not_bind_named_identity() {
     for mode in [28, 29, 30] {

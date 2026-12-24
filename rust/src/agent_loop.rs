@@ -1245,7 +1245,9 @@ pub fn run_loop(
     } else {
         crate::reference_public_discovery::natural_adjustable_subject(input)?
     };
-    let natural_public_intent = natural_subject.is_some()
+    let media_subject = !explicitly_offline
+        && crate::reference_public_discovery::public_media_reference_subject(input).is_some();
+    let natural_public_intent = (natural_subject.is_some() || media_subject)
         && ((reference_goal && a["outcome"]["goal"]["source"] == "public_research")
             || matches!(route, "concept_draft_intake" | "unrecognized")
             || (route == "goal_clarify"
@@ -1461,6 +1463,9 @@ pub fn run_loop(
     let mut observations = Vec::new();
     if let Some(binding) = &preview_binding {
         observations.push(json!({"status":"isolated_assumption_preview","binding":binding}));
+    } else if needs_independent_binding && provisional_concept_grant {
+        observations.push(json!({"status":"provisional_reference_context_required",
+            "message":"Acquire relevant public reference material first. Ordinary credible architecture sources may guide an editable concept; no official registry or measured identity is required. Do not claim photo observation or visual fidelity without admitted evidence."}));
     } else if needs_independent_binding {
         observations.push(json!({"status":"exact_building_evidence_required",
             "message":"Catalogs and local downloads are leads. Supply independent evidence for the exact building and asset permissions, or authorize a separate editable concept."}));
@@ -1627,12 +1632,12 @@ pub fn run_loop(
         if research_ready {
             frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence and spatial_scope; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
-        if research_ready && provisional_concept_grant {
+        if research_eligible && provisional_concept_grant {
             frame_value["provisional_reference_scope"] = json!({
-                "editable_concept_only":true,"public_text_context_retained":true,
+                "editable_concept_only":true,"public_text_context_retained":research_ready,
                 "photo_requested_as_reference":photo_requested,"photo_observation_verified":false,
                 "visual_likeness_verified":false,"survey_verified":false,
-                "instruction":"Use actual retained public textual context and admitted descriptive cues; unresolved form, dimensions and appearance are adjustable concept assumptions. Do not claim a photo was seen or the original appearance reconstructed."
+                "instruction":"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained textual context and admitted descriptive cues. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."
             });
         }
         if let Some(a) = &admission {
@@ -1886,7 +1891,7 @@ pub fn run_loop(
                         });
                     }
                     source_gate_reminded = true;
-                    observations.push(json!({"status":"source_required_before_draft","message":"This named public building request requires actual source bytes. A registry entry or local download does not bind the exact building. Supply independent evidence or authorize a separate editable concept."}));
+                    observations.push(json!({"status":"source_required_before_draft","message":if provisional_concept_grant {"A provisional reference concept still requires actual retained public text. Search and acquire relevant sources; leads or failed downloads alone are insufficient."} else {"This named public building request requires actual source bytes. A registry entry or local download does not bind the exact building. Supply independent evidence or authorize a separate editable concept."}}));
                     j.events.push(json!({"event":"source_gate_reminder"}));
                     continue;
                 }
@@ -2321,6 +2326,11 @@ fn provisional_reference_concept(input: &str) -> bool {
     let assumptions = ASSUMPTION.get_or_init(|| regex::Regex::new(
         r"^(?:允许|可以|可)(?:使用|采用|做出|作出|进行)?(?:有依据的|合理的|必要的|明确的)?(?:可调|可调整|可编辑的?)?概念假设$"
     ).expect("fixed affirmative assumption clauses"));
+    // Use the same complete subject and clause admission as public discovery;
+    // only that route may omit its explicit research/fallback clauses from the
+    // legacy hard-fidelity classifier. The original prompt itself is untouched.
+    let admitted_media_subject =
+        crate::reference_public_discovery::public_media_reference_subject(input).is_some();
     let mut photo_preference = false;
     let mut permits_assumptions = false;
     let mut remaining = Vec::new();
@@ -2328,7 +2338,23 @@ fn provisional_reference_concept(input: &str) -> bool {
         .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
         .map(str::trim)
     {
-        if reference.is_match(clause) {
+        if admitted_media_subject
+            && crate::reference_public_discovery::public_named_research_clause(clause).is_some()
+        {
+            // Complete public query, not a requirement to match the actual image.
+        } else if admitted_media_subject
+            && crate::reference_public_discovery::photo_fallback_reference_clause(clause)
+        {
+            photo_preference = true;
+            permits_assumptions = true;
+        } else if admitted_media_subject
+            && crate::reference_public_discovery::relaxed_reference_fidelity_clause(clause)
+        {
+            // A complete explicit exclusion of precision, not arbitrary negation.
+        } else if reference.is_match(clause)
+            || admitted_media_subject
+                && crate::reference_public_discovery::public_media_reference_clause(clause)
+        {
             photo_preference = true;
         } else if assumptions.is_match(clause) {
             permits_assumptions = true;
@@ -2488,6 +2514,28 @@ mod decision_tests {
         assert!(!provisional_reference_concept(
             &p.replace("允许有依据的可调概念假设，", "")
         ));
+    }
+
+    #[test]
+    fn public_named_photo_fallback_preserves_provisional_scope() {
+        let p = "请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。";
+        assert!(crate::reference_public_discovery::public_media_reference_subject(p).is_some());
+        assert!(provisional_reference_concept(p));
+        assert!(!explicit_researched_assumption_goal(p));
+        let q = "请搜集海湾音乐厅的可信公开照片和资料，制作一份可编辑建筑概念模型，参照可用公开照片和公开图纸。允许合理的概念假设，无需精确还原。如果没有足够的公开照片仍可以依据已获得的公开资料生成可编辑概念模型。";
+        assert!(crate::reference_public_discovery::public_media_reference_subject(q).is_some());
+        assert!(provisional_reference_concept(q));
+        for suffix in [
+            "没有照片先别建模。",
+            "必须按真实照片原貌还原。",
+            "不允许任何假设。",
+            "请覆盖当前工程。",
+        ] {
+            assert!(
+                !provisional_reference_concept(&format!("{p}{suffix}")),
+                "{suffix}"
+            );
+        }
     }
 
     #[test]
