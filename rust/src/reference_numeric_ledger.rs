@@ -48,6 +48,9 @@ enum Role {
     GlazingHeight,
     SlabLevelCount,
     BuildingDepth,
+    StoreysBelowTerrace,
+    InteriorStreetCount,
+    FloorsServedPerInteriorStreet,
 }
 impl Role {
     fn key(self) -> &'static str {
@@ -69,6 +72,9 @@ impl Role {
             Self::GlazingHeight => "glazing_height",
             Self::SlabLevelCount => "slab_level_count",
             Self::BuildingDepth => "building_depth",
+            Self::StoreysBelowTerrace => "storeys_below_terrace",
+            Self::InteriorStreetCount => "interior_street_count",
+            Self::FloorsServedPerInteriorStreet => "floors_served_per_interior_street",
         }
     }
     fn count(self) -> bool {
@@ -79,6 +85,9 @@ impl Role {
                 | Self::LevelCount
                 | Self::PortalFrameCount
                 | Self::SlabLevelCount
+                | Self::StoreysBelowTerrace
+                | Self::InteriorStreetCount
+                | Self::FloorsServedPerInteriorStreet
         )
     }
 }
@@ -193,7 +202,58 @@ fn rational_value(
     let b = denom.checked_mul(d)?;
     Some((a, b, factor))
 }
+const SMALL_COUNTS: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const COUNT_TENS: [&str; 8] = [
+    "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+fn spelled_count(raw: &str) -> Option<i64> {
+    let words = raw.to_ascii_lowercase().replace(['-', '‐', '‑'], " ");
+    let items = words.split_ascii_whitespace().collect::<Vec<_>>();
+    match items.as_slice() {
+        [a] => SMALL_COUNTS
+            .iter()
+            .position(|s| s == a)
+            .filter(|&n| n > 0)
+            .map(|n| n as i64)
+            .or_else(|| {
+                COUNT_TENS
+                    .iter()
+                    .position(|s| s == a)
+                    .map(|n| (n as i64 + 2) * 10)
+            }),
+        [a, b] => Some(
+            (COUNT_TENS.iter().position(|s| s == a)? as i64 + 2) * 10
+                + SMALL_COUNTS[1..10].iter().position(|s| s == b)? as i64
+                + 1,
+        ),
+        _ => None,
+    }
+}
 fn parse_value(raw: &str, style: DecimalStyle, unit: &str, is_count: bool) -> Option<i64> {
+    if is_count && raw.chars().any(char::is_alphabetic) {
+        return spelled_count(raw);
+    }
     let (a, b, _) = rational_value(raw, style, unit, is_count)?;
     if a % b != 0 {
         return None;
@@ -228,13 +288,42 @@ fn invalid_context(text: &str, n: usize, u_end: usize) -> bool {
     // Explicit exponent / area / volume and numeric ranges cannot be length.
     let trailing_exp = matches!(first, Some('²' | '³' | '^' | '2' | '3'))
         || tail.trim_start().starts_with(['²', '³', '^']);
-    let range = preceding.ends_with(['–', '—', '~', '-', '−'])
+    let bad_prefix = preceding.ends_with([
+        '+', '-', '−', '–', '—', '~', '＋', '－', '⁺', '⁻', '₊', '₋', '^', '/', '⁄', '÷', '×', '*',
+        '负', '正',
+    ]);
+    let separated_decimal_or_ratio = preceding.ends_with(['.', ',', ':', '：'])
         && preceding[..preceding.len() - preceding.chars().last().unwrap().len_utf8()]
             .trim_end()
             .chars()
             .last()
             .is_some_and(|c| c.is_ascii_digit());
-    trailing_exp || range
+    let prev_word = preceding
+        .split(|c: char| !c.is_alphabetic())
+        .next_back()
+        .unwrap_or("")
+        .to_lowercase();
+    let incompatible_word = matches!(
+        prev_word.as_str(),
+        "minus"
+            | "negative"
+            | "plus"
+            | "moins"
+            | "négatif"
+            | "negatif"
+            | "or"
+            | "to"
+            | "between"
+            | "负"
+            | "正"
+    );
+    let mut range_start = preceding.len().saturating_sub(96);
+    while !preceding.is_char_boundary(range_start) {
+        range_start += 1;
+    }
+    static RANGE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let between=RANGE.get_or_init(||Regex::new(r"(?i)\bbetween\s+[0-9]{1,9}(?:[.,][0-9]{1,6})?\s+(?:(?:mm|cm|m|feet|foot|inches|inch|meters?|metres?)\s+)?and$").expect("fixed range regex")).is_match(&preceding[range_start..]);
+    trailing_exp || bad_prefix || separated_decimal_or_ratio || incompatible_word || between
 }
 fn entity_scope(
     text: &str,
@@ -249,6 +338,15 @@ fn entity_scope(
     let mut hi = (start + 96).min(text.len());
     while !text.is_char_boundary(hi) {
         hi -= 1;
+    }
+    let scoped = match role {
+        Role::StoreysBelowTerrace => Some("storeys_below_terrace_lexical_scope"),
+        Role::InteriorStreetCount => Some("interior_street_lexical_scope"),
+        Role::FloorsServedPerInteriorStreet => Some("interior_street_service_lexical_scope"),
+        _ => None,
+    };
+    if let Some(scope) = scoped {
+        return (scope, [lo, hi]);
     }
     if !matches!(
         role,
@@ -387,6 +485,37 @@ fn patterns() -> Vec<Pattern> {
             r"(?i)\bbâtiment\b\s+mesure\s+[0-9]{{1,9}}(?:[.,][0-9]{{1,6}})?\s*m\.?\s*de\s*longueur\s*et\s*{num}\s*{unit}\.?\s*d['’]épaisseur\b"
         ),
     );
+    let cardinal = format!(
+        r"(?P<num>[0-9]{{1,9}}|(?:{})(?:(?:[ \t]+|[-‐‑])(?:{}))?|(?:{}))",
+        COUNT_TENS.join("|"),
+        SMALL_COUNTS[1..10].join("|"),
+        SMALL_COUNTS[1..].join("|")
+    );
+    let street = r"(?:each[ \t]+interior[ \t]+street[ \t]+serves|interior[ \t]+streets[ \t]+which(?:,[ \t]*(?:given|because[ \t]+of|owing[ \t]+to)\b[^,;.!?\r\n]{1,144},)?[ \t]+each[ \t]+serve)";
+    for (role, p) in [
+        (
+            Role::StoreysBelowTerrace,
+            format!(
+                r"(?i)\b{cardinal}(?:[ \t]+|[-‐‑])(?P<unit>storeys?|stor(?:y|ies))[ \t]+below[ \t]+(?:(?:the|a)[ \t]+)?(?:roof[ \t]+)?terrace\b"
+            ),
+        ),
+        (
+            Role::InteriorStreetCount,
+            format!(r"(?i)\b{cardinal}[ \t]+(?P<unit>interior[ \t]+streets?)\b"),
+        ),
+        (
+            Role::FloorsServedPerInteriorStreet,
+            format!(r"(?i)\b{street}[ \t]+{cardinal}[ \t]+(?P<unit>floors?)\b"),
+        ),
+        (
+            Role::PortalFrameCount,
+            format!(
+                r"(?i)\b{cardinal}[ \t]+(?P<unit>(?:concrete[ \t]+)?(?:portal|portico)[ \t]+frames?)\b"
+            ),
+        ),
+    ] {
+        push(role, p);
+    }
     for (role, after) in [
         (
             Role::ColumnCount,
@@ -403,7 +532,7 @@ fn patterns() -> Vec<Pattern> {
         ),
         (
             Role::PortalFrameCount,
-            r"portal frames?\b|portiques?\b|门架",
+            r"(?:concrete[ \t]+)?(?:portal|portico)[ \t]+frames?\b|portiques?\b|门架",
         ),
     ] {
         push(
@@ -477,11 +606,74 @@ pub fn review_numeric_ledger(bytes: &[u8]) -> Result<Value> {
             _ => return Err(bad("partial derivation provenance")),
         };
         let mut seen = BTreeSet::new();
+        let scoped_floor_spans = ps
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.role,
+                    Role::StoreysBelowTerrace | Role::FloorsServedPerInteriorStreet
+                )
+            })
+            .flat_map(|p| {
+                p.re.captures_iter(&s.text)
+                    .filter_map(|v| v.name("num").map(|m| (m.start(), m.end())))
+            })
+            .collect::<BTreeSet<_>>();
         for pat in &ps {
             for c in pat.re.captures_iter(&s.text) {
                 let n = c.name("num").unwrap();
                 let u = c.name("unit").unwrap();
                 let mention = c.get(0).unwrap();
+                if pat.role == Role::FloorCount
+                    && scoped_floor_spans.contains(&(n.start(), n.end()))
+                {
+                    continue;
+                }
+                if pat.role.count() {
+                    let before = &s.text[..n.start()];
+                    let preceding = before.trim_end();
+                    if preceding.ends_with(['+', '-', '−', '–', '—', '~']) {
+                        continue;
+                    }
+                    if preceding
+                        .split(|c: char| !c.is_alphabetic())
+                        .next_back()
+                        .is_some_and(|x| {
+                            matches!(
+                                x.to_ascii_lowercase().as_str(),
+                                "minus" | "negative" | "plus" | "or" | "to" | "between"
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                    if before
+                        .chars()
+                        .last()
+                        .is_some_and(|x| matches!(x, '.' | ',' | '+' | '-' | '−'))
+                        && before
+                            .trim_end_matches(['.', ',', '+', '-', '−'])
+                            .chars()
+                            .last()
+                            .is_some_and(|x| x.is_ascii_digit())
+                    {
+                        continue;
+                    }
+                    if n.as_str().chars().any(char::is_alphabetic)
+                        && before
+                            .trim_end()
+                            .split(|c: char| !c.is_alphabetic())
+                            .next_back()
+                            .is_some_and(|x| {
+                                matches!(
+                                    x.to_ascii_lowercase().as_str(),
+                                    "hundred" | "thousand" | "million" | "and"
+                                )
+                            })
+                    {
+                        continue;
+                    }
+                }
                 if !seen.insert((pat.role, n.start(), n.end())) {
                     continue;
                 }
@@ -598,6 +790,9 @@ pub fn review_numeric_ledger(bytes: &[u8]) -> Result<Value> {
         Role::GlazingHeight,
         Role::SlabLevelCount,
         Role::BuildingDepth,
+        Role::StoreysBelowTerrace,
+        Role::InteriorStreetCount,
+        Role::FloorsServedPerInteriorStreet,
     ]
     .into_iter()
     .filter(|role| !observations.iter().any(|o| o.role == *role))

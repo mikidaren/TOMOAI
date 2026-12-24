@@ -384,6 +384,9 @@ fn pinned_public_get(
     drop(bin);
     let start = Instant::now();
     let mut command = Command::new(&canonical);
+    crate::public_source_acquisition::configure_research_process(&mut command, true, |name| {
+        std::env::var_os(name)
+    });
     command.args([
         "--disable",
         "--fail",

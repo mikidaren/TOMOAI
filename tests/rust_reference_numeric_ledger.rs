@@ -57,7 +57,10 @@ fn numeric_offsets_units_and_approximate_dual_unit() {
             "glazing_width",
             "glazing_height",
             "slab_level_count",
-            "building_depth"
+            "building_depth",
+            "storeys_below_terrace",
+            "interior_street_count",
+            "floors_served_per_interior_street"
         ])
     );
     assert_eq!(run(&p).unwrap(), r);
@@ -275,5 +278,132 @@ fn same_building_source_feature_size_not_promoted_to_overall_dimensions() {
             .find(|r| r["entity_scope_hint"] == "feature_lexical_context")
             .unwrap()["alternatives"][0]["normalized_value"],
         300000
+    );
+}
+
+#[test]
+fn scoped_construction_and_access_counts_are_distinct_not_geometry() {
+    let text="The gallery has four concrete portico frames. Six storeys below the roof terrace. Two interior streets. Each interior street serves three floors.";
+    let r = run(&request(vec![source(
+        "fixture", text, "dot", "historic", "nominal",
+    )]))
+    .unwrap();
+    let rows = r["observations"].as_array().unwrap();
+    for (role, val, scope) in [
+        (
+            "portal_frame_count",
+            4,
+            "named_component_or_structural_lexical_role",
+        ),
+        (
+            "storeys_below_terrace",
+            6,
+            "storeys_below_terrace_lexical_scope",
+        ),
+        ("interior_street_count", 2, "interior_street_lexical_scope"),
+        (
+            "floors_served_per_interior_street",
+            3,
+            "interior_street_service_lexical_scope",
+        ),
+    ] {
+        let hits = rows
+            .iter()
+            .filter(|r| r["role"] == role)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1, "{r}");
+        assert_eq!(hits[0]["normalized_value"], val);
+        assert_eq!(hits[0]["entity_scope_hint"], scope);
+    }
+    assert!(!rows.iter().any(|r| r["role"] == "floor_count"));
+    assert_eq!(r["values_not_survey_certified"], true);
+    let invalid = run(&request(vec![source(
+        "fixture",
+        "There are 3.5 concrete portal frames.",
+        "dot",
+        "historic",
+        "nominal",
+    )]))
+    .unwrap();
+    assert!(!invalid["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["role"] == "portal_frame_count"));
+}
+
+#[test]
+fn negative_exponent_and_ambiguous_counts_never_become_positive() {
+    for text in [
+        "-4 concrete portal frames",
+        "−4 concrete portal frames",
+        "1e-4 concrete portal frames",
+        "minus four concrete portal frames",
+        "negative 4 concrete portal frames",
+    ] {
+        let r = run(&request(vec![source(
+            "fixture", text, "dot", "historic", "nominal",
+        )]))
+        .unwrap();
+        assert!(
+            !r["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["role"] == "portal_frame_count"),
+            "{text}: {r}"
+        );
+    }
+    for (text, expected) in [
+        ("four concrete portal frames", 4),
+        ("twenty-one concrete portal frames", 21),
+    ] {
+        let r = run(&request(vec![source(
+            "fixture", text, "dot", "historic", "nominal",
+        )]))
+        .unwrap();
+        assert!(
+            r["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["role"] == "portal_frame_count" && v["normalized_value"] == expected),
+            "{text}: {r}"
+        );
+    }
+}
+
+#[test]
+fn signed_exponential_and_fractional_dimension_tails_are_not_positive_measures() {
+    for text in [
+        "Building −4 m high.",
+        "Building - 4 m long.",
+        "Building 1e−4 m wide.",
+        "Building 1e - 4 m long.",
+        "Building 1 × 10 ^ 4 m long.",
+        "Building 1/2 m long.",
+        "Building 1 / 2 m wide.",
+        "Building minus 4 m high.",
+        "Building 1:4 m long.",
+        "Building 1 . 5 m wide.",
+        "建筑−4米高。",
+        "建筑负 4米高。",
+        "Building 3 to 4 m long.",
+        "Building between 3 and 4 m long.",
+        "Building between 3 m and 4 m long.",
+    ] {
+        let r = run(&request(vec![source("one", text, "dot", "epoch", "datum")])).unwrap();
+        assert_eq!(r["observations"], json!([]), "{text}: {r}");
+    }
+    let t = "Building length: 4 m, 10 m wide, and 15 m high.";
+    let r = run(&request(vec![source("one", t, "dot", "epoch", "datum")])).unwrap();
+    assert_eq!(
+        r["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["normalized_value"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [4000, 10000, 15000]
     );
 }

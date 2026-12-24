@@ -86,10 +86,9 @@ impl PinnedIdentityTransport {
             return Err(Fail::Unavailable);
         }
         let mut c = Command::new(&self.curl);
-        c.env_remove("TOMOAI_OPENCODE_API_KEY")
-            .env_remove("OPENCODE_API_KEY")
-            .env_remove("OPENCODE_GO_API_KEY")
-            .env_remove("OPENAI_API_KEY");
+        crate::public_source_acquisition::configure_research_process(&mut c, true, |name| {
+            std::env::var_os(name)
+        });
         c.args([
             "--disable",
             "--silent",
