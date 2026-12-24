@@ -566,7 +566,7 @@ fn layout_schema_expected(schema: &Value) -> String {
     "the offered schema type".into()
 }
 
-fn layout_schema_issue(
+pub(crate) fn layout_schema_issue(
     value: &Value,
     schema: &Value,
     path: &str,
@@ -720,8 +720,9 @@ fn layout_parse_fault(value: &Value, prefix: &str) -> Fault {
 }
 
 pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
-    let v = strict_json_bounded(bytes, MAX_INPUT)
+    let mut v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict component layout JSON required"))?;
+    let window_families = crate::window_family::expand(&mut v)?;
     if !v.is_object()
         || !v["evidence"].is_object()
         || !["materials", "prototypes", "instances"]
@@ -1173,6 +1174,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if let Some(s) = scope_receipt {
         plan["spatial_scope_receipt"] = s;
     }
+    if let Some(s) = window_families {
+        plan["fixed_window_families"] = s;
+    }
     Ok(plan)
 }
 fn derive_module_repeat(r: &Request, photo: bool) -> Result<Option<Value>> {
@@ -1467,7 +1471,9 @@ pub fn layout_schema() -> Value {
         1,
         32,
     );
-    r["allOf"] = json!([{"if":{"not":{"required":["instance_patterns"]}},"then":{"properties":{"instances":{"minItems":1}}}}]);
+    r["properties"]["hosted_window_families"] = crate::window_family::schema();
+    r["properties"]["prototypes"]["minItems"] = json!(0);
+    r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"required":["hosted_window_families"]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
     r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. Expanded total <=128; ordinary geometry checks apply.");
     r["properties"]["module_repeat"] = obj(
         json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),

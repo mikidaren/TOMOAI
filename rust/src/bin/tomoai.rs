@@ -227,6 +227,40 @@ fn main() {
             Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         });
     }
+    if args.first().and_then(|s| s.to_str()) == Some("window-family-catalog") {
+        let c = if args.len() == 1 {
+            emit(&tomoai_core::window_family::catalog(), 0)
+        } else {
+            emit(
+                &json!({"ok":false,"message":"window-family-catalog takes no arguments"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-window-family") {
+        let c = if args.len() == 8
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && args[7] == "--allow-isolated-draft"
+        {
+            raw_mode(tomoai_core::component_layout::MAX_INPUT, |b| {
+                tomoai_core::window_family::run_local(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-window-family --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; typed component layout containing hosted_window_families via stdin; local operator only"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-parametric-building") {
         let c = if args.len() == 8
             && args[1] == "--native-cli"

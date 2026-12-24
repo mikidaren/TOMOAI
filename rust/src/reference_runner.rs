@@ -1477,6 +1477,7 @@ pub(crate) fn run_agent_draft(
             }
         }
         let mut placed = Vec::new();
+        let mut family_actual = BTreeMap::new();
         for w in candidate["world_components"]
             .as_array()
             .ok_or_else(|| bad("placed component witness missing"))?
@@ -1506,6 +1507,13 @@ pub(crate) fn run_agent_draft(
                 (0..3).all(|k| b[k].min(h[k]) - a[k].max(l[k]) > 1e-8)
             }) {
                 return Err(bad("actual placed component overlap"));
+            }
+            if candidate.get("fixed_window_families").is_some()
+                && family_actual
+                    .insert((instance.to_owned(), id.to_owned()), (a, b))
+                    .is_some()
+            {
+                return Err(bad("duplicate actual hosted family occurrence"));
             }
             placed.push((a, b));
         }
@@ -1556,6 +1564,16 @@ pub(crate) fn run_agent_draft(
         result["native_document"] = doc;
         result["actual_occurrence_bounds_checked"] = json!(placed.len());
         result["protected_voids_checked"] = json!(voids.len());
+        if candidate.get("fixed_window_families").is_some() {
+            let raw = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            if result["native_document"]["native_checkpoint_sha256"] != digest(&raw) {
+                return Err(bad("native family document pin changed"));
+            }
+            let cp: Value =
+                serde_json::from_slice(&raw).map_err(|_| bad("native family document JSON"))?;
+            result["fixed_window_family_proof"] =
+                crate::window_family::verify_native(candidate, &family_actual, &cp)?;
+        }
         if let Some(scope) = candidate.get("spatial_scope_receipt") {
             result["nominal_spatial_scope"] = scope.clone();
             result["nominal_spatial_scope"]["actual_world_exact_private_occupancy_verified"] =
