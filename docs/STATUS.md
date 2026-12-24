@@ -2,6 +2,11 @@
 
 只保留可执行入口、验证与恢复条件；运行日志在对应 PR。远端最多一个开放 PR（含 Draft）。
 
+## 当前 P0 实测（2026-12-25）
+
+- 已用用户配置的 OpenCode Go `deepseek-v4.1-flash` 真实 HTTPS API（非 CLI、非 loopback）驱动通用 `component_layout`。输出上限 32,768 tokens，整轮预算 80,000；端点及 Key 由宿主配置，不放入仓库。
+- 一次独立自然语言单层建筑愿望：1 个 HTTP 200 有效决策、3,954 input / 10,661 completion / 14,615 total tokens，40.429s 模型、101.563s 端到端，服务报告 Go allowance 0.00419382。真实 MCP 选中本次准备回执，TOMO3D 原生生成 20 体、1 Block 定义/实例、1 Group、4 材质，rev29、20 个 occurrence bounds、1 个保护空区；原生档冷读回、1200×600 四视图 PNG 完成。独立归档读回重算全部20体世界范围与候选一致，190对材料无正体积相交；入口实际净1.2×2.4 m、两窗各3×2 m，棚柱与棚顶有正面积接触。独立 pinned CLI `kernel context` 冷读 revision29、`lint` 20个源体全部闭合；但 `kernel 3dm-occurrences` 对实际 Block 的矩阵组合拒绝（3个叶体局部 Y=0.2m 与实例 Y=-3m 合成值需56位有效数，binary64 无法精确表示；须由宿主以因子分离/精确变换查询，禁止静默舍入），不能宣称原生世界 occurrence oracle 已过。入口仍有50 mm台阶、无坡道，未证明无障碍/承载、审美、现状还原或桌面集成。
+- 已修复实际 Windows 原生路径入口、早到 SSE usage、输出 token 截断、普通概念误分流和通用工具字段诊断；不再默认套固定建筑配方。标准 JSON 决策保持严格，Go 原生 function-call 多调用实验未纳入发布；无自动重放。下一步：真实连续改模和多层/复杂建筑盲测，改参原生事务与桌面接入。不将该次测试加入案例库。
 ## 用户动作
 
 TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责自研 Rust 精确几何与原生档。真实模型须显式选择端点/模型、凭据、公开文本授权与独立输出。研究概念另需当前请求明确允许可调假设与宿主 research/isolated-draft 授权；源、图、实测、施工与原貌约束不静默降级。无实际模型回执时不冒称 live。STEP 仅独立验收。

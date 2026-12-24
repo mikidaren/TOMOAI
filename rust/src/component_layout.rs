@@ -541,6 +541,184 @@ fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3
     }
     Ok(out)
 }
+// Explain only a rejected request, using the same public tool schema. Never
+// replace serde or geometric validation, and never echo untrusted values/keys.
+fn layout_schema_expected(schema: &Value) -> String {
+    if let Some(t) = schema["type"].as_str() {
+        return t.to_owned();
+    }
+    if let Some(v) = schema["const"].as_str() {
+        return format!("the literal {v}");
+    }
+    if let Some(values) = schema["enum"].as_array() {
+        return format!(
+            "one of {}",
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if schema["oneOf"].is_array() {
+        return "a named schema variant".into();
+    }
+    "the offered schema type".into()
+}
+
+fn layout_schema_issue(
+    value: &Value,
+    schema: &Value,
+    path: &str,
+    depth: usize,
+    fuel: &mut usize,
+) -> Option<String> {
+    if depth > 24 || *fuel == 0 {
+        return None;
+    }
+    *fuel -= 1;
+    if let Some(branches) = schema["oneOf"].as_array() {
+        // All current unions have a public string discriminator. Select only
+        // the matching known branch, so a missing member is not obscured by
+        // errors from an unrelated union variant.
+        if let Some(discriminator) = ["kind", "schema"].into_iter().find(|key| {
+            !branches.is_empty()
+                && branches
+                    .iter()
+                    .all(|b| b["properties"][*key]["const"].is_string())
+        }) {
+            if value.is_object() {
+                let next = format!("{path}.{discriminator}");
+                if let Some(branch) = branches
+                    .iter()
+                    .find(|b| value[discriminator] == b["properties"][discriminator]["const"])
+                {
+                    return layout_schema_issue(value, branch, path, depth + 1, fuel);
+                }
+                let expected = branches
+                    .iter()
+                    .filter_map(|b| b["properties"][discriminator]["const"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Some(format!("{next}: expected one of {expected}"));
+            }
+            return Some(format!("{path}: expected object"));
+        }
+        return Some(format!("{path}: expected named schema variant"));
+    }
+    if let Some(t) = schema["type"].as_str() {
+        let matches = match t {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "number" => value.is_number(),
+            "boolean" => value.is_boolean(),
+            _ => true,
+        };
+        if !matches {
+            return Some(format!("{path}: expected {t}"));
+        }
+    }
+    if let Some(expected) = schema.get("const") {
+        if value != expected {
+            return Some(format!(
+                "{path}: expected {}",
+                layout_schema_expected(schema)
+            ));
+        }
+    }
+    if let Some(values) = schema["enum"].as_array() {
+        if !values.contains(value) {
+            return Some(format!(
+                "{path}: expected {}",
+                layout_schema_expected(schema)
+            ));
+        }
+    }
+    if let Some(properties) = schema["properties"].as_object() {
+        if let Some(object) = value.as_object() {
+            if let Some(required) = schema["required"].as_array() {
+                for key in required.iter().filter_map(Value::as_str) {
+                    if !object.contains_key(key) {
+                        return Some(format!(
+                            "{path}.{key}: missing, expected {}",
+                            layout_schema_expected(&schema["properties"][key])
+                        ));
+                    }
+                }
+            }
+            if schema["additionalProperties"] == false
+                && object.keys().any(|key| !properties.contains_key(key))
+            {
+                return Some(format!(
+                    "{path}: unexpected field; allowed fields: {}",
+                    properties
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            for (key, child) in properties {
+                if let Some(v) = object.get(key) {
+                    if let Some(issue) =
+                        layout_schema_issue(v, child, &format!("{path}.{key}"), depth + 1, fuel)
+                    {
+                        return Some(issue);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(array) = value.as_array() {
+        if schema["minItems"]
+            .as_u64()
+            .is_some_and(|n| (array.len() as u64) < n)
+            || schema["maxItems"]
+                .as_u64()
+                .is_some_and(|n| (array.len() as u64) > n)
+        {
+            return Some(format!(
+                "{path}: expected array length {}..{}",
+                schema["minItems"].as_u64().unwrap_or(0),
+                schema["maxItems"].as_u64().unwrap_or(u64::MAX)
+            ));
+        }
+        if let Some(items) = schema.get("items") {
+            for (i, item) in array.iter().enumerate() {
+                if let Some(issue) =
+                    layout_schema_issue(item, items, &format!("{path}[{i}]"), depth + 1, fuel)
+                {
+                    return Some(issue);
+                }
+                if *fuel == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(n) = value.as_f64() {
+        let lo = schema["minimum"].as_f64();
+        let hi = schema["maximum"].as_f64();
+        if lo.is_some_and(|v| n < v) || hi.is_some_and(|v| n > v) {
+            return Some(format!(
+                "{path}: expected number in schema range {}..{}",
+                schema["minimum"], schema["maximum"]
+            ));
+        }
+    }
+    None
+}
+
+fn layout_parse_fault(value: &Value, prefix: &str) -> Fault {
+    let mut fuel = 16_384;
+    match layout_schema_issue(value, &layout_schema(), "$", 0, &mut fuel) {
+        Some(issue) => bad(format!("{prefix}: {issue}")),
+        None => bad(prefix),
+    }
+}
+
 pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict component layout JSON required"))?;
@@ -559,13 +737,16 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                     .any(|part| !part["rect"].is_object() || !named_rows(part, "repeats"))
         })
     {
-        return Err(bad("named component layout records required"));
+        return Err(layout_parse_fault(
+            &v,
+            "named component layout records required",
+        ));
     }
     if v.get("instance_patterns").is_some() && !named_rows(&v, "instance_patterns") {
-        return Err(bad("named instance patterns required"));
+        return Err(layout_parse_fault(&v, "named instance patterns required"));
     }
     if v.get("module_repeat").is_some_and(|x| !x.is_object()) {
-        return Err(bad("named repeated module required"));
+        return Err(layout_parse_fault(&v, "named repeated module required"));
     }
     if let Some(scope) = v.get("spatial_scope") {
         if !scope.is_object()
@@ -574,7 +755,10 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             || !named_rows(scope, "group_z_spans")
             || scope.get("physical_levels").is_some_and(|v| !v.is_array())
         {
-            return Err(bad("named spatial scope and reference records required"));
+            return Err(layout_parse_fault(
+                &v,
+                "named spatial scope and reference records required",
+            ));
         }
     }
     if let Some(g) = v.get("support_graph") {
@@ -596,17 +780,23 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 .iter()
                 .any(|r| !r["support"].is_object() || !r["supported"].is_object())
         {
-            return Err(bad("named support graph records required"));
+            return Err(layout_parse_fault(
+                &v,
+                "named support graph records required",
+            ));
         }
     }
-    let mut r: Request =
-        serde_json::from_value(v).map_err(|_| bad("invalid component layout fields"))?;
+    let mut r: Request = serde_json::from_value(v.clone())
+        .map_err(|_| layout_parse_fault(&v, "invalid component layout fields"))?;
     if r.schema != "tomoai.component-layout/1"
         || r.destination != "new_isolated_checkpoint"
         || r.units != "mm"
         || !key(&r.building_key)
     {
-        return Err(bad("unsupported schema, destination or unit"));
+        return Err(layout_parse_fault(
+            &v,
+            "unsupported schema, destination or unit",
+        ));
     }
     let (source_ref, evidence, photo_declared) = match &r.evidence {
         Evidence::ExplicitConcept => (
@@ -1308,4 +1498,85 @@ pub fn layout_schema() -> Value {
         "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
         "oneOf":[v1,v2]});
     r
+}
+
+#[cfg(test)]
+mod parse_diagnostics_tests {
+    use super::*;
+
+    fn request() -> Value {
+        json!({
+            "schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint",
+            "units":"mm","building_key":"parse-test","evidence":{"kind":"explicit_concept"},
+            "materials":[{"key":"m","rgb":[1,2,3]}],
+            "prototypes":[{"key":"p","extent_mm":[1000,1000,1000],
+                "parts":[{"key":"leaf","role":"wall","rect":{"origin_mm":[0,0,0],"size_mm":[1000,100,1000]},
+                    "repeats":[],"material":"m","basis":"explicit_concept_assumption",
+                    "photo_region_note":"assumption"}],"protected_voids":[]}],
+            "instances":[{"key":"i","prototype":"p","group":"g","origin_mm":[0,0,0]}]
+        })
+    }
+    fn refused(v: &Value) -> String {
+        let f = prepare_component_layout(&serde_json::to_vec(v).unwrap()).unwrap_err();
+        assert_eq!(f.code, ErrorCode::InvalidIntent);
+        f.message
+    }
+    #[test]
+    fn exact_known_missing_and_invalid_field_types() {
+        let mut v = request();
+        assert!(prepare_component_layout(&serde_json::to_vec(&v).unwrap()).is_ok());
+        v["prototypes"][0]["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("material");
+        let msg = refused(&v);
+        assert!(
+            msg.contains("$.prototypes[0].parts[0].material: missing, expected string"),
+            "{msg}"
+        );
+        let mut v = request();
+        v["prototypes"][0]["parts"][0]["rect"]["size_mm"][1] = json!("private-value");
+        let msg = refused(&v);
+        assert!(
+            msg.contains("$.prototypes[0].parts[0].rect.size_mm[1]: expected integer"),
+            "{msg}"
+        );
+        assert!(!msg.contains("private-value"));
+    }
+
+    #[test]
+    fn wrong_enum_unknown_key_and_discriminator_do_not_echo_input() {
+        let mut v = request();
+        v["prototypes"][0]["parts"][0]["role"] = json!("private-value");
+        let msg = refused(&v);
+        assert!(
+            msg.contains("$.prototypes[0].parts[0].role: expected one of"),
+            "{msg}"
+        );
+        assert!(!msg.contains("private-value"));
+        let mut v = request();
+        v["instances"][0]["private-unknown-key"] = json!("private-value");
+        let msg = refused(&v);
+        assert!(
+            msg.contains("$.instances[0]: unexpected field; allowed fields:"),
+            "{msg}"
+        );
+        assert!(!msg.contains("private-unknown-key") && !msg.contains("private-value"));
+        let mut v = request();
+        v["evidence"]["kind"] = json!("private-value");
+        let msg = refused(&v);
+        assert!(msg.contains("$.evidence.kind: expected one of"), "{msg}");
+        assert!(!msg.contains("private-value"));
+    }
+
+    #[test]
+    fn strict_named_record_rejection_reports_the_schema_field() {
+        let mut v = request();
+        v["prototypes"][0]["parts"][0]["rect"] = json!([]);
+        let msg = refused(&v);
+        assert!(
+            msg.contains("$.prototypes[0].parts[0].rect: expected object"),
+            "{msg}"
+        );
+    }
 }

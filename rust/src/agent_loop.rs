@@ -48,7 +48,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
 const RESEARCH_CONCEPT_RULES: &str = "Find public context, not a survey. Search and acquire returned source IDs; follow returned PDF/image attachments, then derive PDF text or inspect images. Keep sources separate: reported numbers are not measurements and pixels are not dimensions. Never invent evidence or permissions. Use missing dimensions as adjustable assumptions only within the explicit concept scope. No project writes or original file disclosure.";
-const CONCEPT_RULES: &str = "Editable native CAD concept, not survey or structural certification. Honor constraints; ask blockers only. Slabs/walls/supports, true openings; local-datum Blocks, floor/zone Groups, distinct repeats. Missing dims adjustable; 200/240mm walls symmetric to fixed centerline. Blueprint and stable IDs; no unrelated rebuild. Integer mm; no scaling; instance origin=local zero, local_min_mm=bounds. Protect voids and material/air; positive-area bearing, explicit anchors, X/Y contacts nonbearing; no inferred roots/edges. Mark unresolved joints; preserve asymmetry and colors. Choose parametric_building for repeated rooms, component_layout for rectilinear Blocks, analytic_component_layout for rings, parametric_wall_blueprint for walls, architectural_assembly for separate parts. No case scripts, mesh/STEP fallback, fake measurements, receipt IDs or project writes. Native checkpoint and independent review separate.";
+const CONCEPT_RULES: &str = "Design one complete editable native CAD concept, not survey or structural certification. Use the actual offered schema. For component_layout: schema/destination/units are their exact constants; evidence={kind:explicit_concept}; materials use key/rgb; prototypes use key/extent_mm/parts/protected_voids; instances use key/prototype/group/origin_mm (places local zero). Each part requires key, role, rect={origin_mm,size_mm}, repeats (empty array if none), material (material key), basis=explicit_concept_assumption and a short nonempty photo_region_note explaining the assumption. No invented fields. Use short lowercase ASCII keys; integer mm, positive sizes, no overlapping solids. Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline. Split wall pieces around actual door/window gaps; protected_voids contains the intentional air rectangles, not solids. Include floors, roof, relevant supports and requested spaces; groups by floor/zone, reusable Blocks. Omit optional support/spatial/module fields unless needed; never send null or additional keys; no inferred load certification. For the complete proposal set finish_if_prepared=true so the host validates and executes the isolated draft. End only with one exact call/finish/stop object, not extra prose. If analytic_component_layout is offered, only use supported exact circular vertical geometry. No fake evidence or mesh/STEP fallback.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -1462,11 +1462,43 @@ pub fn run_loop(
         } else {
             offers.clone()
         };
+        // The legacy templates remain available only as explicit workflows;
+        // ordinary new architectural wishes use the generic building grammar.
+        let explicit_template = input.contains("明确使用 parametric_building/2")
+            || input
+                .to_lowercase()
+                .contains("explicitly use parametric_building/2");
+        let generic_available = offered
+            .iter()
+            .any(|v| v["tool"] == json!(PrepareTool::ComponentLayout));
+        let offered = if concept_draft
+            && !public_required
+            && !assumption_preview
+            && !observed_concept
+            && generic_available
+        {
+            let curved = ["弧", "曲", "圆", "curve", "circular", "ring"]
+                .iter()
+                .any(|term| input.to_lowercase().contains(*term));
+            offered
+                .into_iter()
+                .filter(|v| {
+                    if explicit_template {
+                        v["tool"] == json!(PrepareTool::ParametricBuilding)
+                    } else {
+                        v["tool"] == json!(PrepareTool::ComponentLayout)
+                            || curved && v["tool"] == json!(PrepareTool::AnalyticComponentLayout)
+                    }
+                })
+                .collect::<Vec<_>>()
+        } else {
+            offered
+        };
         let offered = if research_ready {
             offered
                 .into_iter()
                 .filter(|v| {
-                    v["tool"] == json!(PrepareTool::ParametricBuilding)
+                    (explicit_template && v["tool"] == json!(PrepareTool::ParametricBuilding))
                         || v["tool"] == json!(PrepareTool::PublicResearch)
                         || v["tool"] == json!(PrepareTool::ComponentLayout)
                 })
@@ -1490,7 +1522,7 @@ pub fn run_loop(
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
         }
         if research_ready {
-            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose parametric_building /2 or component_layout with explicit_concept evidence and spatial_scope. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
+            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence and spatial_scope; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
@@ -1498,7 +1530,15 @@ pub fn run_loop(
             frame_value["workflow_rule"]=json!("No public retrieval in this admitted observation run. Use the observed cues to propose a bounded isolated layout, or report unsupported requirements.");
         }
         if inline_finish_route {
-            frame_value["reply_contract"]["exactly_one_json_object"][0]["finish_if_prepared"]=json!("Optional boolean, default false. True selects only this call's host-verified prepared concept; no receipt ID, writes or execution authority. Refused plans cannot finish.");
+            let mut actions = vec![
+                json!({"type":"call","tool":"choose an exact offered tool","arguments":"complete object matching its inputSchema","finish_if_prepared":true}),
+            ];
+            if !ready.is_empty() {
+                actions.push(json!({"type":"finish","receipt_id":ready.iter().next_back().copied().unwrap_or_default()}));
+            }
+            actions.push(json!({"type":"stop","reason":"unsupported"}));
+            frame_value["reply_contract"]["exactly_one_json_object"] = json!(actions);
+            frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         let frame = bytes(&frame_value);
         provider_bytes += frame.len();
@@ -2106,7 +2146,7 @@ fn researched_assumption_goal_check(input: &str, require_phrase: bool) -> bool {
 pub(crate) fn explicit_concept_output(input: &str) -> bool {
     concept_output_check(input, true)
 }
-fn concept_output_check(input: &str, require_affirmative: bool) -> bool {
+pub(crate) fn concept_output_check(input: &str, require_affirmative: bool) -> bool {
     use std::sync::OnceLock;
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
     static NEGATIVE: OnceLock<regex::Regex> = OnceLock::new();
