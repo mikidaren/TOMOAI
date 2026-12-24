@@ -134,6 +134,33 @@ fn main() {
             }
         }
     }
+    if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review-legacy-local") {
+        let pin = if args.len() == 3 && args[1] == "--sha256" {
+            args[2].to_str().filter(|pin| {
+                pin.len() == 64
+                    && pin
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        } else {
+            None
+        };
+        let code = match pin {
+            Some(pin) => raw_mode(
+                tomoai_core::construction_knowledge::MAX_LIBRARY_BYTES,
+                |raw| {
+                    tomoai_core::construction_knowledge::local_review::review_legacy_local_cards(
+                        raw, pin,
+                    )
+                },
+            ),
+            None => emit(
+                &json!({"ok":false,"message":"construction-knowledge-review-legacy-local --sha256 SHA ; bounded original legacy JSONL stdin; local metadata diagnostics only, no active import, retrieval, model egress or execution"}),
+                2,
+            ),
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-review-local") {
         let code = if args.len() == 3 && args[1] == "--sha256" {
             raw_mode(

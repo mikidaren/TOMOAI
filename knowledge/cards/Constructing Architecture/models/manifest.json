@@ -1,0 +1,361 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "ca-slimfloor-plank-seat",
+      "model_file": "ca-slimfloor-plank-seat.3dm",
+      "source": {
+        "authors": [
+          "Andrea Deplazes (editor)"
+        ],
+        "book_title": "Constructing Architecture: Materials Processes Structures. A Handbook",
+        "edition": "English-language issue, ©2005; no edition number stated",
+        "year": 2005,
+        "publisher": "Birkhäuser – Publishers for Architecture",
+        "isbn": null,
+        "printed_page": "130",
+        "pdf_page_index": 127,
+        "pdf_sha256": "9d8c1e5b67d4b991aab6092ae32ebf5fd04522c687917cadc9506d12b856d207",
+        "figure_detail_id": "Fig. 46, detail D6",
+        "citation": "Deplazes (ed.), 2005, p. 130, Fig. 46, detail D6"
+      },
+      "node_evidence": {
+        "fig": "Fig.46 D6",
+        "printed_page": "130",
+        "pdf_index": 127,
+        "confirmation": "Original axon shows hollow planks and wider lower flange; D6 text defines support and layer schedule; Fig.46 labels beam HEA 200.",
+        "secondary_profile_source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "beam": "beam",
+        "flange": "flange",
+        "plank": "plank"
+      },
+      "supplementary_layers": [
+        "impact-isolation",
+        "screed",
+        "weld-location",
+        "dimensions",
+        "sections",
+        "notes"
+      ],
+      "reference_parameters": [
+        {
+          "key": "plank-depth",
+          "original": [
+            "220",
+            "220"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            220000,
+            220000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.130, D6",
+          "qualifier": null
+        },
+        {
+          "key": "impact-insulation",
+          "original": [
+            "20",
+            "20"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            20000,
+            20000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.130, D6",
+          "qualifier": null
+        },
+        {
+          "key": "screed",
+          "original": [
+            "80",
+            "80"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            80000,
+            80000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.130, D6",
+          "qualifier": null
+        },
+        {
+          "key": "profile-depth",
+          "original": [
+            "190",
+            "190"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            190000,
+            190000
+          ],
+          "canonical_unit": "um",
+          "source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16",
+          "qualifier": null
+        },
+        {
+          "key": "profile-width",
+          "original": [
+            "200",
+            "200"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            200000,
+            200000
+          ],
+          "canonical_unit": "um",
+          "source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16",
+          "qualifier": null
+        },
+        {
+          "key": "web-thickness",
+          "original": [
+            "6.5",
+            "6.5"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            6500,
+            6500
+          ],
+          "canonical_unit": "um",
+          "source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16",
+          "qualifier": null
+        },
+        {
+          "key": "flange-thickness",
+          "original": [
+            "10",
+            "10"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            10000,
+            10000
+          ],
+          "canonical_unit": "um",
+          "source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16",
+          "qualifier": null
+        },
+        {
+          "key": "root-radius",
+          "original": [
+            "18",
+            "18"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            18000,
+            18000
+          ],
+          "canonical_unit": "um",
+          "source": "ArcelorMittal Orange Book, HE 200 A nominal row (not the source of project dimensions): https://orangebook.arcelormittal.com/node/16",
+          "qualifier": null
+        }
+      ],
+      "unknown_geometry": [
+        "截段面内宽度与跨度、具体孔径/数量/排布、托板外伸及板厚、真实承压长度、封孔/灌缝、预应力筋及焊缝尺寸均未由原图确定。"
+      ],
+      "assumptions": [
+        "原图 D6 的钢梁两侧可承板。本模型仅取一侧板端与可看清的空侧钢托板，不还原整跨；楼面两层逐级后退以便辨读。",
+        "板端只与另焊的加宽托板接触；焊缝只标位置。无强度、耐火或施工设计承诺。"
+      ],
+      "preview_file": "ca-slimfloor-plank-seat.png",
+      "verification": {
+        "sha256": "e02ba67a3b07f2a1aaa23704801b4c0c5e148e48b6ef55cfab28e918a706cc59",
+        "bytes": 48967,
+        "objects": 33,
+        "readback": true,
+        "units": "mm",
+        "archive_version": 80,
+        "valid_closed_extrusions": 5,
+        "profile_counts": {
+          "Rolled HE 200 A": 1,
+          "Wider welded support plate": 1,
+          "Prestressed slab segment": 4,
+          "Impact sound layer": 1,
+          "Cement screed": 1
+        },
+        "checks": {
+          "four_true_root_arcs_mm": 18,
+          "through_void_count": 3,
+          "void_end_circles_match_both_ends": true,
+          "slab_bears_on_wider_plate_not_rolled_flange": true,
+          "slab_and_finish_total_mm": 320
+        },
+        "previews": [
+          {
+            "file": "ca-slimfloor-plank-seat.png",
+            "sha256": "ab409b0fc4f7bd3a7f85805de04205d57fd85cf0631923aeacf99b53263278ea",
+            "generated_from_reopened_3dm": true
+          },
+          {
+            "file": "ca-slimfloor-plank-seat-section.png",
+            "sha256": "360045763df9a9758a58ab32277205fbc28f957e51afbae83dbe2bf210d06b4b",
+            "generated_from_reopened_3dm": true
+          }
+        ]
+      },
+      "section_preview": "ca-slimfloor-plank-seat-section.png",
+      "preview_files": [
+        "ca-slimfloor-plank-seat.png",
+        "ca-slimfloor-plank-seat-section.png"
+      ]
+    },
+    {
+      "card_id": "ca-stone-panel-edge-dowel",
+      "model_file": "ca-stone-panel-edge-dowel.3dm",
+      "source": {
+        "authors": [
+          "Andrea Deplazes (editor)"
+        ],
+        "book_title": "Constructing Architecture: Materials Processes Structures. A Handbook",
+        "edition": "English-language issue, ©2005; no edition number stated",
+        "year": 2005,
+        "publisher": "Birkhäuser – Publishers for Architecture",
+        "isbn": null,
+        "printed_page": "71",
+        "pdf_page_index": 68,
+        "pdf_sha256": "9d8c1e5b67d4b991aab6092ae32ebf5fd04522c687917cadc9506d12b856d207",
+        "figure_detail_id": "Figs. 44–46",
+        "citation": "Deplazes (ed.), 2005, p. 71, Figs. 44–46"
+      },
+      "node_evidence": {
+        "fig": "Fig.45 (not the Fig.44 vertical joint alternative)",
+        "printed_page": "71",
+        "pdf_index": 68,
+        "confirmation": "Original section shows two edge holes, upper cast-in pin A, lower sleeved pin B with reserve beyond its end, continuous transverse pin through the short lug, and a broadening anchor stem. This is a free cutaway of that panel-edge node, not a redrawing of the plate."
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "panel": "panel",
+        "dowel": "dowel",
+        "sleeve": "sleeve"
+      },
+      "supplementary_layers": [
+        "cast-grout",
+        "joint-anchor",
+        "dimensions",
+        "sections",
+        "notes"
+      ],
+      "reference_parameters": [
+        {
+          "key": "dowel-engagement",
+          "original": [
+            "30",
+            "30"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            30000,
+            30000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.71, Figs.45/46 and text next to Fig.46",
+          "qualifier": "approximately; not a tolerance or a design prescription"
+        },
+        {
+          "key": "hole-minus-pin-diameter",
+          "original": [
+            "3",
+            "3"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            3000,
+            3000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.71, Figs.45/46 and text next to Fig.46",
+          "qualifier": "approximately; difference of diameters, not radial clearance"
+        },
+        {
+          "key": "stone-thickness-minimum",
+          "original": [
+            "30",
+            "30"
+          ],
+          "original_unit": "mm",
+          "canonical": [
+            30000,
+            30000
+          ],
+          "canonical_unit": "um",
+          "source": "Deplazes (ed.), p.71, Figs.45/46 and text next to Fig.46",
+          "qualifier": "minimum described for this book detail, not the modelled 32 mm sample or a current code requirement"
+        }
+      ],
+      "unknown_geometry": [
+        "实际销径、石板品种及板厚、孔底深度、开缝宽度、套管材料尺寸与可用行程、固定件截面、墙端锚固与耐风性能均未被图45量化。"
+      ],
+      "assumptions": [
+        "仅取原图45水平缝的上固定 A、下滑套 B；两片石材均在销轴中心剖开以展示真实圆弧盲孔，销与套仍是实体。",
+        "石材分件在盲孔末端的同材拼面只是构形区分，不是施工接缝；不锈钢杆、固定侧灌浆和下侧可滑套管分别可编辑。",
+        "3 mm 是书中近似直径差，不是单边滑隙或加工公差；未绘墙端植入及灌浆锚固。"
+      ],
+      "preview_file": "ca-stone-panel-edge-dowel.png",
+      "verification": {
+        "sha256": "4cbe95da36cd76fd248f135353ff91f7c80a9451281b38763ba05102262fda5d",
+        "bytes": 46104,
+        "objects": 28,
+        "readback": true,
+        "units": "mm",
+        "archive_version": 80,
+        "valid_closed_extrusions": 11,
+        "profile_counts": {
+          "upper solid behind bore": 1,
+          "lower solid behind bore": 1,
+          "upper blind-bore zone": 1,
+          "lower blind-bore zone": 1,
+          "Stainless dowel": 1,
+          "Grout collar upper fixed end A": 1,
+          "Grout pocket beyond upper pin": 1,
+          "Plastic sleeve hollow wall": 2,
+          "Plastic sleeve closed end": 1,
+          "Anchor tongue with true cross-pin bore": 2,
+          "Anchor tapered shoulder and stem": 1
+        },
+        "checks": {
+          "physical_groups": 5,
+          "approximate_dowel_engagement_each_side_mm": 30,
+          "approximate_hole_minus_pin_diameter_mm": 3,
+          "one_sleeved_side_only": true,
+          "axially_free_below_pin": true,
+          "pin_passes_through_coaxial_anchor_bore": true,
+          "stone_edge_bores_are_blind_not_through_panel": true,
+          "stone_is_sectioned_at_pin_axis": true,
+          "unverified_capacity": true
+        },
+        "previews": [
+          {
+            "file": "ca-stone-panel-edge-dowel.png",
+            "sha256": "9fb1a25d3bee3024da0d82757947481d4c61b4b27da33942573f1342ec869a04",
+            "generated_from_reopened_3dm": true
+          },
+          {
+            "file": "ca-stone-panel-edge-dowel-section.png",
+            "sha256": "bb65ee4c621f7961c41a70ef83c89c45faf9a59b137a174eec34615d174237eb",
+            "generated_from_reopened_3dm": true
+          }
+        ]
+      },
+      "section_preview": "ca-stone-panel-edge-dowel-section.png",
+      "preview_files": [
+        "ca-stone-panel-edge-dowel.png",
+        "ca-stone-panel-edge-dowel-section.png"
+      ]
+    }
+  ]
+}

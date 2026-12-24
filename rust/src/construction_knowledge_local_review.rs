@@ -236,3 +236,176 @@ pub fn review_local_cards(data: &[u8], expected_sha: &str) -> Result<LocalReview
     out.books = books.len();
     Ok(out)
 }
+
+/// Host-local raw legacy inventory only; no semantic admission or search handles.
+pub fn review_legacy_local_cards(data: &[u8], expected_sha: &str) -> Result<Value> {
+    if data.is_empty() || data.len() > MAX_LIBRARY_BYTES {
+        return Err(cap("legacy inventory byte budget"));
+    }
+    if !sha(expected_sha) || hash(data) != expected_sha {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "legacy knowledge source byte pin mismatch",
+        ));
+    }
+    let raw = std::str::from_utf8(data).map_err(|_| bad("legacy UTF-8 JSONL required"))?;
+    const CARD_FIELDS: &[&str] = &[
+        "schema",
+        "version",
+        "card_id",
+        "title",
+        "system",
+        "assembly_type",
+        "tags",
+        "source",
+        "application",
+        "components",
+        "relations",
+        "modeling_strategy",
+        "verification",
+        "limitations",
+    ];
+    const SOURCE_FIELDS: &[&str] = &[
+        "authors",
+        "book_title",
+        "edition",
+        "year",
+        "publisher",
+        "isbn",
+        "printed_page",
+        "pdf_page_index",
+        "pdf_sha256",
+        "figure_detail_id",
+        "citation",
+        "rights_status",
+    ];
+    let atom = |v: &Value| {
+        v.is_null()
+            || v.is_boolean()
+            || v.is_number()
+            || v.as_str()
+                .is_some_and(|s| s.len() <= 1024 && !s.chars().any(char::is_control))
+    };
+    let state = |v: Option<&Value>| match v {
+        None => "missing",
+        Some(Value::Null) => "null",
+        Some(Value::Array(a)) if a.is_empty() => "empty",
+        Some(Value::Array(_)) => "present_unverified",
+        Some(_) => "unrecognized_shape",
+    };
+    let mut ids = BTreeSet::new();
+    let mut cards = Vec::new();
+    for (i, record) in raw.split_inclusive('\n').enumerate() {
+        let nth = i + 1;
+        let line = record.strip_suffix('\n').unwrap_or(record);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if i >= MAX_CARDS || line.len() > MAX_LINE {
+            return Err(cap("legacy inventory row/line budget"));
+        }
+        let v = strict_json_bounded_depth(line.as_bytes(), MAX_LINE, 24)
+            .map_err(|_| bad(format!("invalid strict legacy JSONL row {nth}")))?;
+        let o = v
+            .as_object()
+            .ok_or_else(|| bad(format!("legacy row {nth} requires named object")))?;
+        let card_id = o
+            .get("card_id")
+            .and_then(Value::as_str)
+            .filter(|s| id(s))
+            .ok_or_else(|| bad(format!("invalid legacy card id at row {nth}")))?;
+        if !ids.insert(card_id.to_owned()) {
+            return Err(bad(format!("duplicate legacy card id at row {nth}")));
+        }
+        let src = o.get("source").and_then(Value::as_object).ok_or_else(|| {
+            bad(format!(
+                "legacy source metadata object required at row {nth}"
+            ))
+        })?;
+        if o.len() > 64 || src.len() > 32 || o.keys().chain(src.keys()).any(|k| !txt(k, 96)) {
+            return Err(cap("legacy metadata field budget"));
+        }
+        for key in ["schema", "version"] {
+            if o.get(key).is_some_and(|x| !atom(x)) {
+                return Err(bad("unsupported legacy version metadata shape"));
+            }
+        }
+        let mut source = serde_json::Map::new();
+        let mut missing = Vec::new();
+        let mut nulls = Vec::new();
+        for &key in SOURCE_FIELDS {
+            match src.get(key) {
+                None => missing.push(key),
+                Some(value) => {
+                    if !(atom(value)
+                        || (key == "authors"
+                            && value
+                                .as_array()
+                                .is_some_and(|a| a.len() <= 32 && a.iter().all(atom))))
+                    {
+                        return Err(bad(format!(
+                            "legacy source metadata exceeds supported shape at row {nth}"
+                        )));
+                    }
+                    if value.is_null() {
+                        nulls.push(key);
+                    }
+                    source.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        let unknown_source = src
+            .keys()
+            .filter(|k| !SOURCE_FIELDS.contains(&k.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        let unknown_card = o
+            .keys()
+            .filter(|k| !CARD_FIELDS.contains(&k.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        let no_geom = state(
+            v.get("verification")
+                .and_then(|x| x.get("geometric_limits")),
+        );
+        let no_order = state(
+            v.get("modeling_strategy")
+                .and_then(|x| x.get("construction_order")),
+        );
+        let mut unspecified_quantities = 0usize;
+        if let Some(components) = v["components"].as_array() {
+            for c in components {
+                if let Some(ps) = c["parameters"].as_array() {
+                    unspecified_quantities += ps
+                        .iter()
+                        .filter(|p| p["quantity"]["state"] == "unspecified")
+                        .count();
+                }
+            }
+        }
+        if let Some(relations) = v["relations"].as_array() {
+            unspecified_quantities += relations
+                .iter()
+                .filter(|r| r["gap_or_offset"]["state"] == "unspecified")
+                .count();
+        }
+        cards.push(json!({
+            "row_1based":nth,"raw_record_sha256":hash(record.as_bytes()),"card_id":card_id,
+            "declared_schema":o.get("schema"),"declared_version":o.get("version"),
+            "has_declared_schema":o.contains_key("schema"),"has_declared_version":o.contains_key("version"),
+            "source":source,"source_missing_fields":missing,"source_null_fields":nulls,
+            "unknown_card_fields":unknown_card,"unknown_source_fields":unknown_source,
+            "omissions":{"construction_order":no_order,"geometric_limits":no_geom,
+                "application_materials":state(v.get("application").and_then(|x|x.get("materials"))),
+                "components":state(o.get("components")),"relations":state(o.get("relations")),
+                "declared_unspecified_quantity_count":unspecified_quantities},
+            "card_semantics_verified":false,"source_publication_verified":false,"rights_verified":false
+        }));
+    }
+    Ok(json!({
+        "schema":"tomoai.construction-knowledge-legacy-local-inventory/1",
+        "state":"raw_metadata_only","sha256":expected_sha,"source_bytes":data.len(),
+        "card_count":cards.len(),"cards":cards,"card_semantics_verified":false,
+        "source_publication_verified":false,"dimension_truth_verified":false,"rights_verified":false,
+        "formal_library_admitted":false,"search_index_authorized":false,"model_egress_authorized":false,
+        "execution_authorized":false,"project_write_authorized":false
+    }))
+}

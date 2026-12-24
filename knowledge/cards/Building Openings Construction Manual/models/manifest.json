@@ -1,0 +1,102 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "bocm-eps-opening-three-sided-fire-band",
+      "model_file": "bocm-eps-opening-three-sided-fire-band.3dm",
+      "source": {
+        "authors": [
+          "Jan Cremers (editor)"
+        ],
+        "book_title": "Building Openings Construction Manual: Windows, Vents, Exterior Doors",
+        "edition": "2016 English translation of the 1st German edition",
+        "year": 2016,
+        "publisher": "Institut für internationale Architektur-Dokumentation GmbH & Co. KG, Munich",
+        "isbn": "978-3-95553-299-4",
+        "printed_page": "127",
+        "pdf_page_index": 126,
+        "pdf_sha256": "b122044490258cd4cc38299bac1d7c48d166b6736195aad1670f1800c507c6b7",
+        "figure_detail_id": "B 3.19 d",
+        "citation": "印刷第127页，B 3.19 d：窗头剖面与立面对读；剖面标 EPS、MW，图注标出三侧矿棉带及其宽度下限。本卡不援引子图 c 的两侧延伸。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "wall-body": "01 Wall substrate",
+        "eps-field": "02 EPS field",
+        "wool-band": "03 Mineral wool - three sides",
+        "fixed-frame": "04 Fixed frame",
+        "sash": "05 Sash rail",
+        "glazing": "06 Glazing - schematic",
+        "outer-skin": "07 Exterior skin - type unknown",
+        "head-joint": "08 Head joint - type unknown",
+        "wall-interface": "09 Wall interface - type unknown"
+      },
+      "reference_parameters": [
+        {
+          "role": "wool-band",
+          "key": "minimum-band-width",
+          "state": "value",
+          "basis": "observed_source_example",
+          "original": [
+            "20",
+            "20"
+          ],
+          "original_unit": "cm",
+          "canonical": [
+            200000,
+            200000
+          ],
+          "canonical_unit": "um",
+          "qualifier": "inclusive-lower-bound",
+          "meaning": "来源尺寸 ≥20 cm，示例取下限，非精确实测宽度。"
+        }
+      ],
+      "unknown_geometry": [
+        "开洞宽高、墙厚及保温厚度、单个型材断面、玻璃片数及薄层材料均未定。窗台、侧框的隐藏剖面未重建。"
+      ],
+      "assumptions": [
+        "3D 仅窗头示意拉伸，外薄层/头缝等从原图辨认，仅命名位置不猜产品。",
+        "立面三边带宽等于发表下限；原书不证明实际施工取等号。",
+        "独立色键与剖面图案仅用于区分材料；CAD 立面缩绘到 0.54 倍作索引，1:1 尺度参照线在 A–A 剖面。",
+        "暖金=矿棉；青灰=EPS；窗侧与窗台位置只按立面表达，禁止反推三维截面。"
+      ],
+      "preview_file": "bocm-eps-opening-three-sided-fire-band-preview.svg",
+      "preview_sha256": "955fa4bce34a3d29eb88f8403229164832fa497bfabe42b060c21e85bc702278",
+      "verification": {
+        "sha256": "1bccfa0f5cfaa0f540dffaec2fde689b60ef5d62d345f20df1ffebf0f87a4e73",
+        "bytes": 216729,
+        "objects": 197,
+        "readback": true,
+        "tool": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "units_read": "Millimeters",
+        "native_editable_solids": 10,
+        "solids_with_readable_render_mesh": 10,
+        "unlocked_layers": 15,
+        "named_views": [
+          "01 - Outside elevation | model | A-A",
+          "02 - Head and cut face",
+          "03 - Head material section A-A",
+          "04 - Elevation locator"
+        ],
+        "default_view": "01 - Outside elevation | model | A-A",
+        "readback_reference_distance_mm": 200,
+        "geometry_types": {
+          "Extrusion": 10,
+          "PolylineCurve": 168,
+          "TextDot": 19
+        },
+        "editable_component_roles": 9,
+        "whole_elevation_wool_regions": 3,
+        "section_traces": 10,
+        "native_profiles_checked_for_positive_overlap": 10,
+        "sampled_profile_interval_pairs": 855,
+        "all_mesh_bounds_match_native_within_mm": 0.001,
+        "card_schema_checked": true
+      },
+      "preview_png": "bocm-eps-opening-three-sided-fire-band-preview.png",
+      "preview_png_sha256": "2af96111ccac15c703afb7bb367004f43ccac55d87321412be26833672430fe5"
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "detail-2025-janfeb-fire-roof",
+      "model_file": "detail-2025-janfeb-fire-roof.3dm",
+      "preview_file": "detail-2025-janfeb-fire-roof.png",
+      "source": {
+        "authors": [
+          "Julia Liese"
+        ],
+        "book_title": "DETAIL – Zeitschrift für Architektur + Baudetail: Digital und Nachhaltig / Digital and Sustainable",
+        "edition": "1/2.2025",
+        "year": 2025,
+        "publisher": "DETAIL Architecture GmbH",
+        "isbn": null,
+        "printed_page": "35",
+        "pdf_page_index": 38,
+        "pdf_sha256": "6be3a5878c22259fbee541dff144212995cbac92a726efce50cf4ffa952c5470",
+        "figure_detail_id": "Schnitt 1:20, 1",
+        "citation": "DETAIL 1/2.2025，Feuerwehrhaus in Straubenhardt；项目 wulf architekten；报道署名 JL（p.33，编辑表 p.24），印刷第35页。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "deck": "01  木屋面板 CLT",
+        "vapour-barrier": "02  沥青隔汽层",
+        "insulation": "03  找坡矿棉",
+        "membrane": "04  耐根穿刺 EPDM"
+      },
+      "reference_parameters": [
+        {
+          "role": "deck",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "90",
+              "90"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              90000,
+              90000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "insulation",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "140",
+              "280"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              140000,
+              280000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "context-drain",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "50",
+              "50"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              50000,
+              50000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "context-substrate",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "100",
+              "100"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              100000,
+              100000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "context_layers": {
+        "protection": "05  保护毡｜背景",
+        "drain": "06  排水层｜背景",
+        "filter": "07  过滤无纺层｜背景",
+        "substrate": "08  种植基质｜背景"
+      },
+      "unknown_geometry": [
+        "坡长、坡度、极值位置、横纵向范围未标，不建立两断面之间的连续坡面。",
+        "隔汽层、EPDM、防护毡、过滤层厚度和搭接未标；用独立界面或轮廓；排水层内部结构不实填。",
+        "不模拟边缘收头、紧固件、CLT内部铺层、植物或排水口。"
+      ],
+      "assumptions": [
+        "各水平裁切、轴测展示退台与两组间距为图示，不代表实际杆距、板宽、搭接或剖面位置。",
+        "A和B分别表示案例厚度下限和上限的局部剖面；不代表两个独立连续施工区域。",
+        "图注1同列的非卡主角色绿化层以背景层列示；矿棉和木材纹号仅为可关闭的剖面图形。"
+      ],
+      "qualified_review": [
+        "排水坡度、防水收头、结露、防火及屋盖承载需由专业复核。"
+      ],
+      "verification": {
+        "sha256": "89dfacc264864fcbb22f3080006dc458532f79096553a3ddd82cbda806eea380",
+        "bytes": 214369,
+        "objects": 120,
+        "readback": true,
+        "archive_version": 80,
+        "solid_objects": 6,
+        "all_geometry_valid": true,
+        "measured_readback": {
+          "A": {
+            "thickness_mm": {
+              "deck": 90.0,
+              "insulation": 140.0,
+              "drain": 50.0,
+              "substrate": 100.0
+            },
+            "interfaces_checked": 7
+          },
+          "B": {
+            "thickness_mm": {
+              "deck": 90.0,
+              "insulation": 280.0,
+              "drain": 50.0,
+              "substrate": 100.0
+            },
+            "interfaces_checked": 7
+          }
+        },
+        "desktop_verified": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,305 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "fbc5-veneer-cavity",
+      "model_file": "fbc5-veneer-cavity.3dm",
+      "source": {
+        "authors": [
+          "Edward Allen",
+          "Joseph Iano"
+        ],
+        "book_title": "Fundamentals of Building Construction: Materials and Methods",
+        "edition": "Fifth Edition",
+        "year": 2009,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-07468-8",
+        "printed_page": "246",
+        "pdf_page_index": 258,
+        "pdf_sha256": "e8556465945925128b59cb0598ac94e1753a7de8560578373ac67eff12a5295a",
+        "figure_detail_id": "Fig. 6.33",
+        "citation": "Allen & Iano, 5th ed., p. 246, Fig. 6.33."
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "veneer": "veneer",
+        "sheathing": "sheathing",
+        "frame": "frame",
+        "tie": "tie",
+        "felt": "felt",
+        "foundation": "foundation",
+        "weep": "weep"
+      },
+      "reference_parameters": [
+        {
+          "role": "veneer",
+          "key": "minimum-clear-gap",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "1",
+              "1"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              25400,
+              25400
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "veneer",
+          "key": "minimum-clear-gap-printed-metric",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "25",
+              "25"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              25000,
+              25000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "veneer",
+          "key": "preferred-clear-gap",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "2",
+              "2"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              50800,
+              50800
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "veneer",
+          "key": "preferred-clear-gap-printed-metric",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "50",
+              "50"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              50000,
+              50000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "Brick thickness, modular size, joint height, tie profile/gauge, fastener penetration, backing thickness, ledge dimensions, weep size, grade and all spacings are unspecified.",
+        "The sheet routing is an inspection concept; flashing product, joints and termination are not inferred."
+      ],
+      "assumptions": [
+        "Partial original inspection model. The x axis points from exterior to interior; z is up; y runs along wall.",
+        "The preferred 2-inch cavity is modeled: 50.8 mm exact. 1 inch = 25.4 mm is an alternate minimum, not modeled; the book prints rounded 50 and 25 mm respectively.",
+        "Clipped example length, number of courses, mortar gaps, wood profiles and tie bends indicate relationships only; no installation or shop dimensions implied.",
+        "Weep is a real interruption between veneer segments with a marker on the weep layer, not a solid tube. Thin sheet layers have zero modeled thickness."
+      ],
+      "verification": {
+        "sha256": "04d7b7ad636859238785cee48bcee63c21d0813014d92e9039d736e8e5b903ed",
+        "bytes": 321947,
+        "objects": 54,
+        "readback": true,
+        "format_version": 80,
+        "geometry_types": {
+          "Extrusion": 1,
+          "Curve": 26,
+          "Brep": 21,
+          "Surface": 2,
+          "TextDot": 4
+        },
+        "dimension_curve_readback_mm": {
+          "DIM / preferred clear cavity": 50.8
+        },
+        "role_geometry_measurements_mm": {
+          "clear-gap": 50.8
+        },
+        "preview_file": "fbc5-veneer-cavity.png",
+        "preview_sha256": "98111a58205b1a25e8721df49dd6f5a87b52d5f954ea5e9998995c5836c22b6c",
+        "scope": "Rhino OpenNURBS file readback; no Rhino/TOMO UI run. Preview uses editable section curves read from saved 3DM."
+      },
+      "preview_file": "fbc5-veneer-cavity.png",
+      "preview_sha256": "98111a58205b1a25e8721df49dd6f5a87b52d5f954ea5e9998995c5836c22b6c"
+    },
+    {
+      "card_id": "fbc5-shaft-stud",
+      "model_file": "fbc5-shaft-stud.3dm",
+      "source": {
+        "authors": [
+          "Edward Allen",
+          "Joseph Iano"
+        ],
+        "book_title": "Fundamentals of Building Construction: Materials and Methods",
+        "edition": "Fifth Edition",
+        "year": 2009,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-07468-8",
+        "printed_page": "915",
+        "pdf_page_index": 927,
+        "pdf_sha256": "e8556465945925128b59cb0598ac94e1753a7de8560578373ac67eff12a5295a",
+        "figure_detail_id": "Fig. 23.38 (A)",
+        "citation": "Allen & Iano, 5th ed., p. 915, Fig. 23.38 (A)."
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "stud": "stud",
+        "core": "core",
+        "finish": "finish",
+        "runner": "runner",
+        "floor": "floor",
+        "screw": "screw",
+        "sealant": "sealant",
+        "skirting": "skirting"
+      },
+      "reference_parameters": [
+        {
+          "role": "core",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "1",
+              "1"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              25400,
+              25400
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "core",
+          "key": "thickness-printed-metric",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "25.4",
+              "25.4"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              25400,
+              25400
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "core",
+          "key": "caption-thickness-metric",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "25",
+              "25"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              25000,
+              25000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "finish",
+          "key": "type-x-thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "5/8",
+              "5/8"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              15875,
+              15875
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "finish",
+          "key": "type-x-thickness-printed-metric",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "16",
+              "16"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              16000,
+              16000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "Stud depth, lip widths, sheet gauge and bend radii, runner and skirting dimensions, screw size/spacing, sealant dimensions and panel segment sizes are unspecified.",
+        "The partial specimen excludes ceiling junction, top runner structure, and performance qualification. The shaft-side core and room-side finish thicknesses are the only calibrated geometry."
+      ],
+      "assumptions": [
+        "Figure 23.38 assembly A only, not B or C. x increases from shaft to room; z is up. Adjacent core edges are modeled independently, captured at one stud.",
+        "C–H stud and J-runner are editable folded center-surfaces; no sheet-metal gauge, fastening pattern or shop profile is represented. Screw axis is a location marker, not a product.",
+        "Straight/clipped sample geometry, schematic board edge relief, welds or stud fold manufacture are not prescribed. No test listing or building rating is conferred."
+      ],
+      "verification": {
+        "sha256": "910e1cbaa9abb175b49835abbd62ec8ef4d6298a0007b4c5038b779cbcea30ac",
+        "bytes": 74620,
+        "objects": 35,
+        "readback": true,
+        "format_version": 80,
+        "geometry_types": {
+          "Extrusion": 4,
+          "Curve": 20,
+          "Brep": 2,
+          "Surface": 4,
+          "TextDot": 5
+        },
+        "dimension_curve_readback_mm": {
+          "DIM / shaft liner thickness": 25.4,
+          "DIM / Type X finish thickness": 15.875
+        },
+        "role_geometry_measurements_mm": {
+          "coreboard-thickness": 25.4,
+          "type-x-thickness": 15.875
+        },
+        "preview_file": "fbc5-shaft-stud.png",
+        "preview_sha256": "8a3096219aa1846e2798ef09824f497e44a3740610d1c3fd6bc82042ba603a93",
+        "scope": "Rhino OpenNURBS file readback; no Rhino/TOMO UI run. Preview uses editable section curves read from saved 3DM."
+      },
+      "preview_file": "fbc5-shaft-stud.png",
+      "preview_sha256": "8a3096219aa1846e2798ef09824f497e44a3740610d1c3fd6bc82042ba603a93"
+    }
+  ]
+}

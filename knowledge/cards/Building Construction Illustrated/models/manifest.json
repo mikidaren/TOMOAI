@@ -1,0 +1,332 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "bci-eifs-movement-joint",
+      "model_file": "bci-eifs-movement-joint.3dm",
+      "source": {
+        "authors": [
+          "Francis D.K. Ching"
+        ],
+        "book_title": "Building Construction Illustrated",
+        "edition": "Fourth Edition",
+        "year": 2008,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-08781-7",
+        "printed_page": "7.38",
+        "pdf_page_index": 261,
+        "pdf_sha256": "d7d44adf3ddcd8e703de062aae461173d6bea0d5982151f3114d0278779bb184",
+        "figure_detail_id": null,
+        "citation": "Building Construction Illustrated, 4th ed., p. 7.38；左中基层转换处水平缝剖面，结合右侧体系分型（原页未编图号）。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "backing": "backing",
+        "foam": "foam",
+        "render": "render",
+        "mesh": "mesh",
+        "finish": "finish",
+        "rod": "rod",
+        "seal": "seal"
+      },
+      "reference_parameters": [
+        {
+          "role": "foam",
+          "key": "board-thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "typical_range",
+            "original": [
+              "1",
+              "4"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              25400,
+              101600
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "本页硬保温板产品厚度范围"
+        },
+        {
+          "role": "render",
+          "key": "modified-base-thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "typical_range",
+            "original": [
+              "1/4",
+              "3/8"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              6350,
+              9525
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "书中聚合物改性体系的底层范围"
+        },
+        {
+          "role": "seal",
+          "key": "minimum-joint-width",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3/4",
+              "3/4"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              19050,
+              19050
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "图示成品缝最小宽度，不是背衬棒直径"
+        }
+      ],
+      "unknown_geometry": [
+        "原书未标网布保护厚度、密封胶深度或背衬棒直径；后两者仅在分离的 NTS 图例中，不作为可算量构件。",
+        "饰面以参考面表达，不设猜测厚度；紧固、胶粘、墙龙骨/砌体细部、排水系统均未建模。"
+      ],
+      "assumptions": [
+        "分别使用原页泡沫1英寸及改性底层1/4英寸的范围下端、3/4英寸成品缝的最小值进行极限几何检视，不是实际产品规格或项目选型。",
+        "沿缝截段长度106 mm、上下裁切高度与图例间距仅为显示裁幅，不是建筑尺寸；不得从图例量尺寸。"
+      ],
+      "description": "基层改变处 EIFS 水平伸缩缝；分层实体、独立回包、沿缝截取样段及独立符号图例。",
+      "preview_file": "bci-eifs-movement-joint-preview.png",
+      "verification": {
+        "sha256": "1cc10d2af918ed7eeec2c330b6a7f2faeb284b33e96f41e606c3bbe9a1054cc8",
+        "bytes": 90474,
+        "objects": 67,
+        "readback": true,
+        "library": "rhino3dm 8.17 / File3dm.Read; not a Rhino GUI run",
+        "geometry_types": {
+          "Extrusion": 4,
+          "PolylineCurve": 51,
+          "NurbsSurface": 6,
+          "TextDot": 6
+        },
+        "checks": [
+          "Four bounded solids: two foam segments and two distinct L-shaped returns.",
+          "Readback foam x-extent = 25.40 mm for both sections; opposing finished reference planes separated by 19.05 mm.",
+          "Zero-thickness finish surfaces are not counted as finish volumes. Seal and backing rod are tagged NTS only."
+        ],
+        "preview_sha256": "dc2930dab3e694670ccbc58dfa005b77bb0318aa7c6405fad72ee74dae63ec7f"
+      }
+    },
+    {
+      "card_id": "bci-shingle-third-break",
+      "model_file": "bci-shingle-third-break.3dm",
+      "source": {
+        "authors": [
+          "Francis D.K. Ching"
+        ],
+        "book_title": "Building Construction Illustrated",
+        "edition": "Fourth Edition",
+        "year": 2008,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-08781-7",
+        "printed_page": "7.06",
+        "pdf_page_index": 229,
+        "pdf_sha256": "d7d44adf3ddcd8e703de062aae461173d6bea0d5982151f3114d0278779bb184",
+        "figure_detail_id": null,
+        "citation": "Building Construction Illustrated, 4th ed., p. 7.06；左中 Third-break points 铺排、右上纵剖及上部条瓦尺寸（原页未编图号）。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "starter": "starter",
+        "first": "first",
+        "second": "second",
+        "third": "third"
+      },
+      "reference_parameters": [
+        {
+          "role": "starter",
+          "key": "trim",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3",
+              "3"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              76200,
+              76200
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "从倒置起始瓦裁去的宽度"
+        },
+        {
+          "role": "first",
+          "key": "typical-strip-length",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "36",
+              "36"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              914400,
+              914400
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "图示典型条长"
+        },
+        {
+          "role": "first",
+          "key": "course-depth",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "12",
+              "12"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              304800,
+              304800
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "沿坡瓦深"
+        },
+        {
+          "role": "first",
+          "key": "exposure",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "5",
+              "5"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              127000,
+              127000
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "单皮外露"
+        },
+        {
+          "role": "second",
+          "key": "top-lap",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "7",
+              "7"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              177800,
+              177800
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "相邻两皮覆盖"
+        },
+        {
+          "role": "second",
+          "key": "start-trim",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "4",
+              "4"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              101600,
+              101600
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "第二皮首片裁短量"
+        },
+        {
+          "role": "third",
+          "key": "head-lap",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "2",
+              "2"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              50800,
+              50800
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "跨两皮头搭接"
+        },
+        {
+          "role": "third",
+          "key": "start-trim",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "8",
+              "8"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              203200,
+              203200
+            ],
+            "canonical_unit": "um"
+          },
+          "interpretation": "第三皮首片裁短量"
+        }
+      ],
+      "unknown_geometry": [
+        "画出等分三垂片的外露分界线，但不把线当成真实槽。原书未给瓦片厚度、槽口锯缝宽深、钉孔与垫层组合；不加推测几何，不作为产品实体算量。",
+        "起始条以连续裁切范围表达，不推断其端缝位置。样段结束处截短仅为展示边界。"
+      ],
+      "assumptions": [
+        "取书示最低坡比 4:12 检视，非项目坡度；61 mm 逐层抬开展示是图解，绝非施工间距。",
+        "剖面与展开图用于找回装配位置；坡向距离沿坡量，不按水平投影读。"
+      ],
+      "description": "三分错缝复合条瓦的 3D 拆层、二维铺排序列与独立原位顺坡截线，以可测量线/面区别相邻覆盖与跨两皮的头搭接。",
+      "preview_file": "bci-shingle-third-break-preview.png",
+      "verification": {
+        "sha256": "0b5c813cfb36d2715ac939a4cb417688531c11277ab05d1457f8a746c112d80c",
+        "bytes": 76013,
+        "objects": 58,
+        "readback": true,
+        "library": "rhino3dm 8.17 / File3dm.Read; not a Rhino GUI run",
+        "geometry_types": {
+          "NurbsSurface": 7,
+          "PolylineCurve": 44,
+          "TextDot": 7
+        },
+        "checks": [
+          "3D readback: 7 neutral shingle surfaces; 7 developed outline loops; 4 independent installed section references.",
+          "Developed along-pitch adjacent overlap = 177.80 mm; cross-two-course head lap = 50.80 mm.",
+          "Readback first-piece butt lines x = 914.40 / 812.80 / 711.20 mm; successive start cuts = 101.60 / 203.20 mm."
+        ],
+        "preview_sha256": "1a6f5e2de4f41ff8631d2b12ac3d7017f4ab26b7400a4ecea0efed7e68e413f3"
+      }
+    }
+  ]
+}

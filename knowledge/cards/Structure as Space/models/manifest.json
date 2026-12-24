@@ -1,0 +1,86 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "space-stpeter-sliding-post",
+      "model_file": "space-stpeter-sliding-post.3dm",
+      "preview_file": "space-stpeter-sliding-post-preview.png",
+      "source": {
+        "authors": [
+          "Mohsen Mostafavi (editor)"
+        ],
+        "book_title": "Structure as Space: Engineering and Architecture in the Works of Jürg Conzett and His Partners",
+        "edition": null,
+        "year": null,
+        "publisher": null,
+        "isbn": null,
+        "printed_page": "141",
+        "pdf_page_index": 142,
+        "pdf_sha256": "975776939bdeac4f1b3484d976f683f901a9921ed70488c42b59044aa3da9c36",
+        "figure_detail_id": null,
+        "citation": "St Peter School & Multipurpose Hall，印刷141页上排左侧未编号的滑接节点轴测草图〔a 竖柱、b 横向墙木、c 楔形嵌块〕及中间施工近照；图注在对页印刷140页（PDF索引141），说明墙木通过嵌块与柱燕尾槽配合且能相对竖向移动。下半页标注尺寸为屋架，不属于本节点。题名页署 Mohsen Mostafavi 主编。"
+      },
+      "source_figure_page": {
+        "printed_page": "141",
+        "pdf_page_index": 142,
+        "figure": "上排左侧 a/b/c 轴测节点草图、中间施工近照；无编号",
+        "caption_printed_page": "140",
+        "caption_pdf_page_index": 141
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "post": "post",
+        "key": "key",
+        "wall-beam": "wall-beam"
+      },
+      "reference_parameters": [],
+      "unknown_geometry": [
+        "所有示意构件、长度比例、楔槽斜面及余量、紧固件、装配公差、竖向可用行程均未经原图尺寸证明。"
+      ],
+      "assumptions": [
+        "单侧局部重建；槽口窄、内腔宽及顺柱滑动来自图与图注，轮廓均为原创示范，不拟合原图斜率。",
+        "用三层木件和两枚嵌块举例，不代表实际重复数/间距；不将墙木自重交给竖柱。"
+      ],
+      "reader_guide": {
+        "dimension_authority": "none",
+        "drawing_evidence": "Specific labeled joint drawing on printed 141, top left; adjacent as-built photograph top centre; caption on printed 140. Unnumbered figures. No dimensions stated for this joint.",
+        "modeled_geometry": [
+          "开有连续侧向燕尾槽的完整柱截面（单侧装配区）",
+          "贴附在墙面的分段嵌块：延长固定翼、窄颈、受约束的楔头",
+          "三层水平墙木代表局部重复而非设计数量；说明紧固于墙，不以螺件锁柱。"
+        ],
+        "section_views": [
+          "A–A：切过一枚嵌块，三角色的XY截面闭合曲线",
+          "B–B：穿过嵌块头部，YZ截面显示竖槽连续与上下可滑动"
+        ],
+        "prohibited": [
+          "不描摹原图，不作为现场测绘或工程节点图",
+          "原图未给任何此节点尺寸；本模型整体不可量取",
+          "不能用下半页另一屋架详图的尺寸",
+          "未画螺钉规格、数量和孔位；实际另一侧与连接间距不推算"
+        ]
+      },
+      "verification": {
+        "sha256": "1046f4b0fc1b0f96eab0d877cbd0aa7fcff9abae7c44c19ea136d9eebe932fc0",
+        "bytes": 179233,
+        "preview_sha256": "c1ba9dbef67c041823d45020db0c1d561f0fd684e9447f47d4763d7078e25c36",
+        "preview_bytes": 210722,
+        "objects": 32,
+        "layers": 8,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "solid_parts": 6,
+        "section_A_closed_profiles": 3,
+        "section_B_closed_profiles": 7,
+        "checks": [
+          "6 closed valid manifold solids; all source-role layers and vertices matched on read-back.",
+          "Section profiles match the 3D slices at the indicated planes.",
+          "Wing seats on wall face, head exceeds slot mouth but fits cavity, no volumetric intersection along the guide.",
+          "Read-back full-height post has an uninterrupted constant guide profile, with free vertical envelope above/below the keys."
+        ]
+      }
+    }
+  ]
+}

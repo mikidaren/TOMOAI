@@ -1,0 +1,115 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "building-structures-double-angle-beam",
+      "model_file": "building-structures-double-angle-beam.3dm",
+      "source": {
+        "authors": [
+          "James Ambrose",
+          "Patrick Tripeny"
+        ],
+        "book_title": "Building Structures",
+        "edition": "Third Edition",
+        "year": 2012,
+        "publisher": "John Wiley & Sons, Inc.",
+        "isbn": "978-0-470-54260-6",
+        "printed_page": "200",
+        "pdf_page_index": 217,
+        "pdf_sha256": "9fd73714e0c604aef4aa2407c875fe399efd6a1f90528e632b95b74f3ab54025",
+        "figure_detail_id": "5.45(a–b)",
+        "citation": "印刷第 200 页，图 5.45(a–b)；书名页及版权页列第三版与精装 ISBN。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "beam-web": "beam-web",
+        "angle": "angle",
+        "bolt": "bolt"
+      },
+      "reference_parameters": [
+        {
+          "role": "angle",
+          "key": "bolt-pitch",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "3",
+              "3"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              76200,
+              76200
+            ],
+            "canonical_unit": "um"
+          },
+          "witness": "DIM angle.bolt-pitch",
+          "as_drawn_mm": 76.2,
+          "meaning": "source vertical bolt pitch",
+          "readback_mm": 76.2
+        },
+        {
+          "role": "angle",
+          "key": "end-distance",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "1.25",
+              "1.25"
+            ],
+            "original_unit": "in",
+            "canonical": [
+              31750,
+              31750
+            ],
+            "canonical_unit": "um"
+          },
+          "witness": "DIM angle.end-distance",
+          "as_drawn_mm": 31.75,
+          "meaning": "source angle-end distance",
+          "readback_mm": 31.75
+        }
+      ],
+      "unknown_geometry": [
+        "梁型、翼缘宽厚、腹板厚、截断长度、角钢腿长/厚度、根部圆角、螺栓直径/级别、横距 g 与焊缝未定。"
+      ],
+      "assumptions": [
+        "图5.45(a)核实工字梁上下翼缘及腹板两侧L角钢，图(b)核实竖向排距与上下端距。两排仅为实例；139.7 mm 是该实例推导长度。外形仅为形状关系，未注尺寸的显示轮廓和横向坐标不作材料规格；不生成板厚、孔、栓、焊缝或承载力。",
+        "模型表示一个局部片段；材性、承载、法定构造和连接件需专业复核。",
+        "绿色/灰色等图层色仅用于区分，非真实材质色。"
+      ],
+      "verification": {
+        "sha256": "6947dc17b820a73fa52924c382f32a6d0fcecc7ebd35b0c878decb357bc17e7a",
+        "bytes": 126780,
+        "objects": 61,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "valid_closed_breps": 0,
+        "editable_curves": 41,
+        "annotation_dots": 8,
+        "all_segment_vertices_and_brep_bounds_checked": true,
+        "dimension_witnesses": 2,
+        "tomo3d_tested": false,
+        "editable_surfaces": 12,
+        "all_surface_corners_checked": true,
+        "paired_l_sections_orthogonal": true,
+        "upper_and_lower_flange_context": true,
+        "all_four_station_heights_verified": true,
+        "end_distances_mm": [
+          31.75,
+          31.75
+        ],
+        "plan_section": "optional section layer: through both angles and web",
+        "source_figure": "individually checked figure 5.45(a) and figure 5.45(b); excludes alternative (c)"
+      },
+      "preview_file": "building-structures-double-angle-beam.png",
+      "model_use": "Beam-end double-angle node study and dimensioned vertical station layout. This partial editable surface and curve model has no steel section sizes, machining or bearing capacity.",
+      "preview_sha256": "e9df6750260e060524050e4f899f51096461fc5bd7fc043679e458254da3bf39",
+      "preview_method": "Axes, end elevation and midheight section projected from reopened native surfaces and curves; role colors and labels added, no source image pixels"
+    }
+  ]
+}

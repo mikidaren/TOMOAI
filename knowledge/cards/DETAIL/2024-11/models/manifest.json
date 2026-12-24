@@ -1,0 +1,149 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "detail-timber-terrace-pedestal",
+      "model_file": "detail-timber-terrace-pedestal.3dm",
+      "source": {
+        "authors": [
+          "Sabine Drey"
+        ],
+        "book_title": "DETAIL: Zeitschrift für Architektur + Baudetail — Holzbau + Vorfertigung",
+        "edition": "11.2024",
+        "year": 2024,
+        "publisher": "DETAIL Architecture GmbH",
+        "isbn": null,
+        "printed_page": "51",
+        "pdf_page_index": 52,
+        "pdf_sha256": "8c2d8d45370953fbe71233333ee2588f44a9b01d5127408d31dd01c9f030db65",
+        "figure_detail_id": "Vertikalschnitt, 5",
+        "citation": "Sozialer Wohnungsbau in Paris, DETAIL 11.2024, S. 51; 街侧阳台竖剖标注 5。"
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "tile": "01 · 瓷板 Tile",
+        "pedestal": "02 · 支座剖影 Pedestal section",
+        "waterproofing": "03 · 防水连续面 Membranes",
+        "insulation": "04 · 木纤维板 Insulation",
+        "deck": "05 · CLT 楼板 Deck"
+      },
+      "reference_parameters": [
+        {
+          "role": "tile",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "30",
+              "30"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              30000,
+              30000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "pedestal",
+          "key": "height",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "120",
+              "120"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              120000,
+              120000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "insulation",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "80",
+              "80"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              80000,
+              80000
+            ],
+            "canonical_unit": "um"
+          }
+        },
+        {
+          "role": "deck",
+          "key": "thickness",
+          "quantity": {
+            "state": "value",
+            "basis": "observed_source_example",
+            "original": [
+              "175",
+              "175"
+            ],
+            "original_unit": "mm",
+            "canonical": [
+              175000,
+              175000
+            ],
+            "canonical_unit": "um"
+          }
+        }
+      ],
+      "unknown_geometry": [
+        "膜厚、收头压条与搭接长度、排水坡度、门槛与防水折转的横纵尺寸均未核实。",
+        "不提供支座材料、产品、直径、螺纹、间距、面板模数及门窗系统型材。"
+      ],
+      "assumptions": [
+        "横向范围和展示深度是剖切窗口，不是工程尺寸。仅在出版物给出的四个竖向厚度/高度可量测。",
+        "支座仅剖影，不旋转成未经证实的三维零件；门槛只示意主要转折，不建假窗框。",
+        "上部两道防水共用一个无厚度的连续界面；下部木楼板上的另一道防水单列。本模型不代替防水、结构或排水设计。"
+      ],
+      "previews": [
+        "detail-timber-terrace-pedestal-section.png",
+        "detail-timber-terrace-pedestal-axon.png"
+      ],
+      "verification": {
+        "sha256": "e6f48909027089c5eba6167f183b763f42340333582904a1a3945df79a8bd1e2",
+        "bytes": 100866,
+        "objects": 58,
+        "readback": true,
+        "archive_version": 80,
+        "solid_objects": 3,
+        "role_z_bounds_mm": {
+          "deck": [
+            0.0,
+            175.0
+          ],
+          "insulation": [
+            175.0,
+            255.0
+          ],
+          "pedestal": [
+            255.0,
+            375.0
+          ],
+          "tile": [
+            375.0,
+            405.0
+          ]
+        },
+        "upper_fold_surfaces": 5,
+        "verified_adjacent_full_edges": 4,
+        "software": "rhino3dm 8.17, no Rhino desktop or TOMO3D test"
+      }
+    }
+  ]
+}
