@@ -413,3 +413,96 @@ fn actual_mcp_spatial_scope_checks_group_envelope_and_private_void_ownership() {
         .get("spatial_scope_receipt")
         .is_none());
 }
+
+#[test]
+fn actual_mcp_derives_physical_levels_without_rebinding_blocks() {
+    let mut good = request();
+    good["spatial_scope"] = json!({"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":rect([0,0,0],[4000,1200,2000]),"exclusive_private_voids":[{"instance":"west","void_index":0},{"instance":"east","void_index":0}],"group_z_spans":[{"key":"reading-deck","z_mm":[0,2000]}],"physical_levels":[0,100,1000,2000]});
+    let mut partial = good.clone();
+    partial["spatial_scope"]["coverage"] = json!("partial");
+    partial["spatial_scope"]["envelope_mm"]["size_mm"][2] = json!(2500);
+    partial["spatial_scope"]["physical_levels"] = json!([0, 2000, 2500]);
+    let mut legacy = good.clone();
+    legacy["spatial_scope"]
+        .as_object_mut()
+        .unwrap()
+        .remove("physical_levels");
+    let mut one = good.clone();
+    one["instances"].as_array_mut().unwrap().pop();
+    one["spatial_scope"]["envelope_mm"]["size_mm"][0] = json!(2000);
+    one["spatial_scope"]["exclusive_private_voids"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let mut frames = init().to_vec();
+    frames.extend([
+        call(3, good.clone()),
+        call(4, legacy),
+        call(5, one),
+        call(6, partial),
+    ]);
+    for (i, z) in [
+        json!([0, 1000, 1000, 2000]),
+        json!([0, 1500, 1400, 2000]),
+        json!([100, 2000]),
+        Value::Null,
+        json!((0..34).collect::<Vec<_>>()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bad = good.clone();
+        bad["spatial_scope"]["physical_levels"] = z;
+        frames.push(call(7 + i as u32, bad));
+    }
+    let rows = rpc(frames)
+        .iter()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    let get = |id: u64| &rows.iter().find(|r| r["id"] == id).unwrap()["result"];
+    for id in 3..=5 {
+        assert_eq!(get(id)["isError"], false, "{}", get(id));
+    }
+    for id in 6..=11 {
+        assert_eq!(get(id)["isError"], true, "{}", get(id));
+    }
+    let p = &get(3)["structuredContent"];
+    let l = &p["spatial_scope_receipt"]["physical_levels"];
+    assert_eq!(l["material_counts"], json!([2, 4, 4]));
+    assert_eq!(l["protected_void_counts"], json!([0, 2, 2]));
+    assert_eq!(l["cross_level_material_count"], 4);
+    assert_eq!(l["cross_level_void_count"], 2);
+    assert_eq!(l["floor_bottom_boundaries"], json!([[0, 0], [3, 0]]));
+    assert_eq!(l["floor_top_boundaries"], json!([[0, 1], [3, 1]]));
+    assert_eq!(
+        l["single_rect_full_envelope_xy_bottom_boundaries"],
+        json!([])
+    );
+    assert_eq!(l["single_rect_full_envelope_xy_top_boundaries"], json!([]));
+    assert!(l["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["levels"] == json!([0, 1, 2])));
+    for k in [
+        "native_group_rebinding_performed",
+        "structural_contact_verified",
+        "circulation_verified",
+        "survey_verified",
+        "execution_authorized",
+    ] {
+        assert_eq!(l[k], false);
+    }
+    let q = &get(4)["structuredContent"];
+    assert!(q["spatial_scope_receipt"].get("physical_levels").is_none());
+    assert_eq!(
+        p["document_manifest_template"],
+        q["document_manifest_template"]
+    );
+    assert_eq!(p["world_components"], q["world_components"]);
+    assert_eq!(
+        get(5)["structuredContent"]["spatial_scope_receipt"]["physical_levels"]
+            ["single_rect_full_envelope_xy_top_boundaries"],
+        json!([[0, 1]])
+    );
+}

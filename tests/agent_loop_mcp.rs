@@ -136,20 +136,27 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if self.mode == 43 {
+        if self.mode == 43 || self.mode == 44 {
             let d = if self.calls == 1 {
                 assert!(turn["offers"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .any(|v| v["tool"] == "component_layout"));
-                json!({"type":"call","tool":"component_layout","arguments":scoped_heterogeneous_recipe()})
+                json!({"type":"call","tool":"component_layout","arguments":if self.mode==44 {split_level_duplex_recipe()} else {scoped_heterogeneous_recipe()}})
             } else {
                 let o = turn["observations"].as_array().unwrap().last().unwrap();
                 assert_eq!(
                     o["observation"]["nominal_spatial_scope"]["all_group_spans_checked"],
                     true
                 );
+                if self.mode == 44 {
+                    let l = &o["observation"]["nominal_spatial_scope"]["physical_levels"];
+                    assert_eq!(l["material_counts"], json!([8, 8]));
+                    assert_eq!(l["cross_level_material_count"], 4);
+                    assert_eq!(l["cross_level_void_count"], 4);
+                    assert!(l.get("material_level_ranges").is_none());
+                }
                 json!({"type":"finish","receipt_id":o["receipt_id"]})
             };
             return Ok(d.to_string().into_bytes());
@@ -1249,4 +1256,96 @@ fn actual_scoped_heterogeneous_agent_plan_keeps_two_reusable_blocks() {
         .is_err());
     assert!(!forbidden.exists());
     assert_eq!(std::fs::read(cp).unwrap(), original);
+}
+
+fn split_level_duplex_recipe() -> Value {
+    let part = |key: &str, role: &str, mat: &str, origin: [i64; 3], size: [i64; 3]| json!({"key":key,"role":role,"material":mat,"rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic split level concept"});
+    let proto = |key: &str, w: i64, mat: &str| json!({"key":key,"extent_mm":[w,1600,6000],"parts":[part("base","floor","stone",[0,0,0],[w,1600,200]),part("mezz","floor","stone",[0,0,3000],[w/2,1500,200]),part("back","wall",mat,[0,1500,200],[w,100,5800])],"protected_voids":[{"origin_mm":[w/2,100,200],"size_mm":[w/2-100,1400,5800]},{"origin_mm":[100,100,200],"size_mm":[w/2-100,1400,2800]},{"origin_mm":[100,100,3200],"size_mm":[w/2-100,1400,2800]}]});
+    let rows = [
+        ("unit-a0", "a", "zone-0", 0),
+        ("unit-b0", "b", "zone-0", 2000),
+        ("unit-a1", "a", "zone-1", 5000),
+        ("unit-b1", "b", "zone-1", 7000),
+    ];
+    let instances=rows.iter().map(|(key,prototype,group,x)|json!({"key":key,"prototype":prototype,"group":group,"origin_mm":[*x,0,0]})).collect::<Vec<_>>();
+    let private = rows
+        .iter()
+        .flat_map(|(id, _, _, _)| (0..3).map(move |i| json!({"instance":id,"void_index":i})))
+        .collect::<Vec<_>>();
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"split-level","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]},{"key":"blue","rgb":[70,90,180]}],"prototypes":[proto("a",2000,"stone"),proto("b",3000,"blue")],"instances":instances,"spatial_scope":{"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":{"origin_mm":[0,0,0],"size_mm":[10000,1600,6000]},"exclusive_private_voids":private,"group_z_spans":[{"key":"zone-0","z_mm":[0,6000]},{"key":"zone-1","z_mm":[0,6000]}],"physical_levels":[0,3000,6000]}})
+}
+fn select_split_level_agent_plan() -> (Journal, u32) {
+    let mut h = Harness::new(true, 44);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        "做一个可编辑的概念模型。两种复式单元，保留局部夹层与双层通高空间。",
+        &[PrepareTool::ComponentLayout],
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("split-level receipt absent")
+    };
+    assert_eq!(h.calls, 2);
+    (j, receipt_id)
+}
+#[test]
+fn actual_mcp_agent_scope_summarizes_split_levels_without_claiming_rebinding() {
+    let (_, id) = select_split_level_agent_plan();
+    assert!(id > 0);
+}
+#[test]
+#[ignore = "requires pinned local native; synthetic Agent only"]
+fn actual_native_split_level_instances_keep_original_cross_level_groups() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_SPLIT_LAYOUT_OUT").unwrap());
+    let (mut j, id) = select_split_level_agent_plan();
+    let r = j
+        .execute_prepared_isolated(id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["actual_occurrence_bounds_checked"], 12);
+    assert_eq!(r["protected_voids_checked"], 12);
+    assert_eq!(r["native_document"]["native_definition_count"], 2);
+    assert_eq!(r["native_document"]["native_instance_count"], 4);
+    assert_eq!(r["native_document"]["native_group_count"], 2);
+    assert_eq!(r["native_document"]["native_graph_verified"], true);
+    assert_eq!(
+        r["native_document"]["source_body_archives_byte_identical"],
+        6
+    );
+    assert_eq!(r["native_document"]["persisted_material_bindings"], 6);
+    assert_eq!(r["native_document"]["native_material_count"], 2);
+    assert_eq!(
+        r["nominal_spatial_scope"]["private_cross_instance_pairs_checked"],
+        54
+    );
+    let l = &r["nominal_spatial_scope"]["physical_levels"];
+    assert_eq!(l["material_counts"], json!([8, 8]));
+    assert_eq!(l["protected_void_counts"], json!([8, 8]));
+    assert_eq!(l["cross_level_material_count"], 4);
+    assert_eq!(l["cross_level_void_count"], 4);
+    assert_eq!(l["material_level_ranges"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        l["floor_bottom_boundaries"],
+        json!([
+            [1, 0],
+            [2, 1],
+            [4, 0],
+            [5, 1],
+            [7, 0],
+            [8, 1],
+            [10, 0],
+            [11, 1]
+        ])
+    );
+    assert_eq!(l["floor_top_boundaries"], json!([]));
+    assert_eq!(l["single_rect_full_envelope_xy_top_boundaries"], json!([]));
+    assert!(l["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["levels"] == json!([0, 1])));
+    assert_eq!(l["native_group_rebinding_performed"], false);
+    assert_eq!(r["project_write_authorized"], false);
 }

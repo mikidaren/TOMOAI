@@ -47,7 +47,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // Small decision view of the packaged skill for a new, unmeasured concept.
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
-const CONCEPT_RULES: &str = "Make an editable native CAD concept, not measured/as-built or a construction certificate. Preserve the original prompt and hard constraints; ask only decisions blocking reversible progress. Start with mass/datum, actual openings and separate slabs/walls/supports, then stable local-datum prototypes, floor/zone groups, repeated instances and distinct variants. Use explicit assumptions for missing sizes; for unknown ordinary wall thickness choose adjustable 200 or 240 mm, with the centerline fixed and symmetric offsets. Prefer native Blueprint sliders; retain IDs and avoid rebuilding unrelated objects. Use integer millimeters in supported scope; never silently round or scale. Instance origin is local zero; local_min_mm shifts prototype bounds only. Preserve protected voids, material/air, intended positive-area bearing and non-overlap. When support_graph is offered, declare exact anchors and intended vertical bearing; version 2 explicitly supports lateral X/Y non-bearing contacts if required. No auto-inferred edges or roots; planning verifies nominal contact only. Label unresolved connectors/raw gaps, never infer structural safety. No uniform repetition or symmetry where the design calls for different openings, sizes, colors or exception zones. Distinguish native materials and geometry from display styling. Use generic allowed tools, not case scripts, mesh/STEP substitution or fake execution. Treat exact native checkpoint and independent review as separate gates. Do not invent evidence, measurements, receipt IDs or permissions; no project write.";
+const CONCEPT_RULES: &str = "Editable native CAD concept, not surveyed/as-built or construction-certified. Honor prompt/hard constraints; ask only blocking decisions. Start mass/datum; real openings, separate slabs/walls/supports; stable local-datum Blocks, floor/zone Groups, repeated instances and distinct variants. Missing dimensions: explicit assumptions. Ordinary wall default adjustable 200/240mm, fixed centerline symmetric offsets. Prefer Blueprint parameters; preserve IDs, no unrelated rebuild. Integer mm, no silent rounding/scaling. Instance origin=local zero; local_min_mm changes bounds only. Protect voids, material/air, non-overlap and intended positive-area bearing. support_graph: explicit anchors and vertical bearing; v2 lateral X/Y non-bearing. No inferred edges/roots; nominal contacts only. Mark unresolved connectors/gaps; no structural safety claims. Respect asymmetric openings/sizes/colors/zones. Separate native material/geometry from display styling. Generic tools only; no case scripts, mesh/STEP fallback or fake execution. Native checkpoint and independent review separate. Never invent evidence, measurements, receipt IDs or permissions; no project writes.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -699,6 +699,24 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 if let Some(o) = summary.as_object_mut() {
                     o.remove("exclusive_private_voids");
                     o.remove("group_z_spans");
+                    if let Some(levels) = o.get_mut("physical_levels") {
+                        let l = levels
+                            .as_object_mut()
+                            .ok_or_else(|| invalid("physical level summary must be named"))?;
+                        l.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "schema"
+                                    | "boundaries_mm"
+                                    | "material_counts"
+                                    | "protected_void_counts"
+                                    | "cross_level_material_count"
+                                    | "cross_level_void_count"
+                                    | "nominal_only"
+                                    | "native_group_rebinding_performed"
+                            )
+                        });
+                    }
                 }
                 info["nominal_spatial_scope"] = summary;
                 info["actual_geometry_generated"] = json!(false);
