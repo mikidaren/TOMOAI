@@ -1,6 +1,150 @@
 //! Narrow local first-transition parameter editing. Partial native scratch
 //! seeds and verified successor in the existing document history; no project overwrite.
 use super::*;
+
+use std::path::PathBuf;
+#[derive(Clone)]
+struct InputPin {
+    path: PathBuf,
+    sha: String,
+    cap: usize,
+    bytes: usize,
+    canonical: bool,
+}
+fn encode(v: &Value) -> Result<Vec<u8>> {
+    serde_json::to_vec(v).map_err(|_| bad("canonical parameter JSON"))
+}
+fn regular_canonical_artifact(path: &Path) -> Result<()> {
+    if !path.is_absolute()
+        || !fs::symlink_metadata(path)
+            .map_err(|_| bad("pinned artifact missing"))?
+            .is_file()
+        || fs::canonicalize(path).map_err(|_| bad("pinned artifact path"))? != path
+    {
+        return Err(bad("canonical regular pinned artifact required"));
+    }
+    Ok(())
+}
+fn pin_read(
+    pins: &mut Vec<InputPin>,
+    path: PathBuf,
+    cap: usize,
+    expected: Option<&str>,
+) -> Result<Vec<u8>> {
+    regular_canonical_artifact(&path)?;
+    let b = read_bounded(&path, cap)?;
+    let sha = digest(&b);
+    if expected.is_some_and(|h| h != sha.as_str()) {
+        return Err(bad("pinned predecessor artifact changed"));
+    }
+    let bytes = b.len();
+    let total = pins
+        .iter()
+        .try_fold(bytes, |n, p| n.checked_add(p.bytes))
+        .ok_or_else(|| bad("parameter chain input cap"))?;
+    if total > 256 * 1024 * 1024 {
+        return Err(bad("parameter chain input cap"));
+    }
+    pins.push(InputPin {
+        path,
+        sha,
+        cap,
+        bytes,
+        canonical: true,
+    });
+    Ok(b)
+}
+fn verify_all_pins(pins: &[InputPin]) -> Result<()> {
+    for p in pins {
+        if p.canonical {
+            regular_canonical_artifact(&p.path)?;
+        }
+        if digest(&read_bounded(&p.path, p.cap)?) != p.sha {
+            return Err(bad("source changed during parameter edit"));
+        }
+    }
+    Ok(())
+}
+struct EditHead {
+    recipe: Vec<u8>,
+    plan: Value,
+    doc_raw: Vec<u8>,
+    doc: Value,
+    bounds: BTreeMap<String, ([f64; 3], [f64; 3])>,
+    pins: Vec<InputPin>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PinnedStage {
+    pub dir: PathBuf,
+    pub plan_sha256: String,
+    pub checkpoint_sha256: String,
+    pub receipt_sha256: String,
+    pub seed_report_sha256: String,
+    pub revision: u64,
+}
+fn verify_transition(old: &Value, new: &Value, commands: &[Value]) -> Result<()> {
+    let a = old["edits"]
+        .as_array()
+        .ok_or_else(|| bad("source edit table"))?;
+    let b = new["edits"]
+        .as_array()
+        .ok_or_else(|| bad("successor edit table"))?;
+    let n = commands.len();
+    if n == 0
+        || old["cursor"].as_u64() != Some(a.len() as u64)
+        || new["cursor"].as_u64() != Some(b.len() as u64)
+        || a.len().checked_add(n) != Some(b.len())
+        || b.get(..a.len()) != Some(a.as_slice())
+        || old["revision"]
+            .as_u64()
+            .and_then(|v| v.checked_add(n as u64))
+            != new["revision"].as_u64()
+    {
+        return Err(bad("non-append-only parameter history"));
+    }
+    let mut x = old.clone();
+    let mut y = new.clone();
+    for k in ["revision", "cursor", "edits"] {
+        x.as_object_mut()
+            .ok_or_else(|| bad("checkpoint object"))?
+            .remove(k);
+        y.as_object_mut()
+            .ok_or_else(|| bad("checkpoint object"))?
+            .remove(k);
+    }
+    if x != y {
+        return Err(bad("source checkpoint metadata changed"));
+    }
+    let mut g = graph(old)?.clone();
+    for (i, cmd) in commands.iter().enumerate() {
+        let e = &cmd["edit"]["edit"];
+        if cmd["type"] != "document_edit"
+            || cmd["edit"]["kind"] != "block"
+            || e["operation"] != "edit_geometry"
+        {
+            return Err(bad("unexpected parameter command"));
+        }
+        let o = g["objects"]
+            .as_array_mut()
+            .and_then(|a| a.iter_mut().find(|o| o["id"] == e["object"]))
+            .ok_or_else(|| bad("parameter object missing"))?;
+        if o["owner"]["id"] != e["definition"] {
+            return Err(bad("parameter object owner"));
+        }
+        o["geometry"]["entity"] = e["replacement"].clone();
+        if b[a.len() + i]
+            != json!({"records":[],"evolution":null,"document_mutation":true,"document":g})
+        {
+            return Err(bad("intermediate native history differs"));
+        }
+    }
+    if graph(new)? != &g {
+        return Err(bad("successor graph mismatch"));
+    }
+    Ok(())
+}
+
 fn graph(cp: &Value) -> Result<&Value> {
     if cp["schema"] != "tomo.session-history/4"
         || cp["current"].as_array().is_none_or(|a| !a.is_empty())
@@ -169,25 +313,16 @@ fn verify_world(
     }
     Ok((placed.len(), voids.len()))
 }
-/// First transition from exact original isolated native building; host pins
-/// source plan and checkpoint. New output contains successor, never original overwrite.
-pub(crate) fn run(
+/// Load and independently verify the original pinned generated assembly.
+fn load_original(
     draft: &Path,
     expected_plan_sha: &str,
     expected_checkpoint_sha: &str,
     expected_revision: u64,
-    thickness_mm: i64,
-    native: &Path,
     pin: &str,
-    out: &Path,
-) -> Result<Value> {
-    if !draft.is_absolute()
-        || !native.is_absolute()
-        || !out.is_absolute()
-        || out.exists()
-        || digest_file(native, 256 * 1024 * 1024)? != pin
-    {
-        return Err(bad("trusted pinned native and fresh output required"));
+) -> Result<EditHead> {
+    if !draft.is_absolute() {
+        return Err(bad("absolute original draft required"));
     }
     let recipe_path = draft.join("recipe.json");
     let plan_path = draft.join("building-plan.json");
@@ -222,8 +357,6 @@ pub(crate) fn run(
     {
         return Err(bad("old draft receipt, plan or revision pin differs"));
     }
-    let delta =
-        crate::parametric_building::prepare_wall_seed_delta(&recipe, &old_plan, thickness_mm)?;
     let old_layout = &old_plan["component_layout_plan"];
     let old_commands = crate::parametric_building::delta_commands(&old_layout["assembly_plan"])?;
     let geom = &prior["native_result"]["geometry"];
@@ -231,7 +364,7 @@ pub(crate) fn run(
         .as_u64()
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(|| bad("old geometry revision"))?;
-    let (seed_sha, old_bodies, mut bounds) = archive(&seed_path, seed_rev)?;
+    let (seed_sha, old_bodies, bounds) = archive(&seed_path, seed_rev)?;
     if seed_sha != digest(&seed_raw)
         || geom["checkpoint_sha256"] != seed_sha
         || old_bodies.keys().ne(old_commands.keys())
@@ -294,28 +427,95 @@ pub(crate) fn run(
     {
         return Err(bad("source graph not complete metric"));
     }
-    let pins = [
-        (
-            &recipe_path,
-            digest(&recipe),
-            crate::parametric_building::MAX_INPUT,
-        ),
-        (&plan_path, digest(&old_plan_raw), 2 * 1024 * 1024),
-        (&receipt_path, digest(&old_receipt_raw), 1024 * 1024),
-        (&seed_path, digest(&seed_raw), MAX_CP),
-        (&doc_path, digest(&doc_raw), MAX_CP),
+    let pins = vec![
+        InputPin {
+            path: recipe_path,
+            sha: digest(&recipe),
+            bytes: recipe.len(),
+            canonical: false,
+            cap: crate::parametric_building::MAX_INPUT,
+        },
+        InputPin {
+            path: plan_path,
+            sha: digest(&old_plan_raw),
+            bytes: old_plan_raw.len(),
+            canonical: false,
+            cap: 2 * 1024 * 1024,
+        },
+        InputPin {
+            path: receipt_path,
+            sha: digest(&old_receipt_raw),
+            bytes: old_receipt_raw.len(),
+            canonical: false,
+            cap: 1024 * 1024,
+        },
+        InputPin {
+            path: seed_path,
+            sha: digest(&seed_raw),
+            bytes: seed_raw.len(),
+            canonical: false,
+            cap: MAX_CP,
+        },
+        InputPin {
+            path: doc_path,
+            sha: digest(&doc_raw),
+            bytes: doc_raw.len(),
+            canonical: false,
+            cap: MAX_CP,
+        },
     ];
-    let verify_pins = || -> Result<()> {
-        for (p, h, cap) in &pins {
-            if digest(&read_bounded(p, *cap)?).as_str() != h.as_str() {
-                return Err(bad("source changed during parameter edit"));
-            }
-        }
-        Ok(())
-    };
+    verify_all_pins(&pins)?;
+    Ok(EditHead {
+        recipe,
+        plan: old_plan,
+        doc_raw,
+        doc: old_doc,
+        bounds,
+        pins,
+    })
+}
+fn execute_delta(
+    h: EditHead,
+    thickness_mm: i64,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    chain: Option<(&[u8], Value)>,
+) -> Result<Value> {
+    if !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("trusted pinned native and fresh output required"));
+    }
+    let EditHead {
+        recipe,
+        plan: old_plan,
+        doc_raw,
+        doc: old_doc,
+        mut bounds,
+        pins,
+    } = h;
+    let expected_plan_sha = digest(&encode(&old_plan)?);
+    let expected_checkpoint_sha = digest(&doc_raw);
+    let expected_revision = old_doc["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("source revision"))?;
+    let old_graph = graph(&old_doc)?;
+    let old_body_count = bounds.len();
+    let delta =
+        crate::parametric_building::prepare_wall_seed_delta(&recipe, &old_plan, thickness_mm)?;
+    let verify_pins = || verify_all_pins(&pins);
     verify_pins()?;
+    if old_doc["cursor"].as_u64() != old_doc["edits"].as_array().map(|a| a.len() as u64) {
+        return Err(bad("parameter history must be at head"));
+    }
     fs::create_dir(out).map_err(|_| bad("fresh parameter output required"))?;
     let dir = fs::canonicalize(out).map_err(|_| bad("parameter output path"))?;
+    if let Some((raw, _)) = &chain {
+        write_new(&dir.join("advance-request.json"), raw)?;
+    }
     json_new(&dir.join("next-building-plan.json"), delta.next())?;
     json_new(&dir.join("selected-seed-plan.json"), delta.stage())?;
     let seed_run = run_compiled_reference_plan(
@@ -343,6 +543,72 @@ pub(crate) fn run(
     let raw = raw_archives(
         &serde_json::from_slice(&partial_raw).map_err(|_| bad("partial native archive"))?,
     )?;
+    let (expected, edits) = replacement_edits(old_graph, &raw, delta.selected())?;
+    let (world, voids) = verify_world(&delta.next()["component_layout_plan"], &bounds)?;
+    let batch = dir.join("successor.batch.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":expected_revision,"commands":&edits}),
+    )?;
+    let successor = dir.join("successor.checkpoint.json");
+    verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed"));
+    }
+    let frozen_source = dir.join("source.checkpoint.json");
+    write_new(&frozen_source, &doc_raw)?;
+    let response = execute_stage(native, &dir, &batch, Some(&frozen_source), &successor, 0)?;
+    let final_raw = read_bounded(&successor, MAX_CP)?;
+    let final_cp: Value =
+        serde_json::from_slice(&final_raw).map_err(|_| bad("successor archive"))?;
+    let rev = expected_revision
+        .checked_add(n as u64)
+        .ok_or_else(|| bad("revision overflow"))?;
+    let old_cursor = old_doc["cursor"]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or_else(|| bad("old cursor"))?;
+    let old_edits = old_doc["edits"]
+        .as_array()
+        .ok_or_else(|| bad("old edits"))?;
+    let new_edits = final_cp["edits"]
+        .as_array()
+        .ok_or_else(|| bad("successor edits"))?;
+    if response["ok"] != true
+        || response["base_revision"] != expected_revision
+        || response["revision"] != rev
+        || response["command_count"] != n
+        || final_cp["revision"] != rev
+        || final_cp["cursor"] != old_cursor + n
+        || graph(&final_cp)? != &expected
+        || old_edits.get(..old_cursor) != new_edits.get(..old_cursor)
+    {
+        return Err(bad("successor graph or history mismatch"));
+    }
+    verify_transition(&old_doc, &final_cp, &edits)?;
+    verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed after edit"));
+    }
+    let mut report = json!({"schema":"tomoai.parametric-wall-edit/1","state":"isolated_same_history_parameter_successor_verified","source_plan_sha256":expected_plan_sha,"source_checkpoint_sha256":expected_checkpoint_sha,"source_revision":expected_revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&final_raw),"next_plan_sha256":digest(&serde_json::to_vec(delta.next()).map_err(|_|bad("next plan encoding"))?),"selected_native_seed_count":n,"retained_seed_count":old_body_count-n,"native_edit_count":n,"native_undo_steps":n,"single_undo":false,"new_full_document_generated":false,"world_occurrences_checked":world,"protected_voids_checked":voids,"world_bounds_tolerance_m":1e-9,"world_overlap_void_tolerance_m":1e-8,"selected_body_ids":delta.selected(),"selected_seed_checkpoint_sha256":partial_sha,"original_source_unchanged":true,"project_write_authorized":false,"structural_verified":false,"native_result":response});
+    if let Some((raw, meta)) = chain {
+        let request_path = dir.join("advance-request.json");
+        regular_canonical_artifact(&request_path)?;
+        if read_bounded(&request_path, 32768)?.as_slice() != raw {
+            return Err(bad("recorded advance request changed"));
+        }
+        report["advance_request_sha256"] = json!(digest(raw));
+        report["verified_predecessor_chain"] = meta;
+    }
+    json_new(&dir.join("result.json"), &report)?;
+    Ok(report)
+}
+
+fn replacement_edits(
+    old_graph: &Value,
+    raw: &BTreeMap<String, String>,
+    selected: &BTreeSet<String>,
+) -> Result<(Value, Vec<Value>)> {
     let mut expected = old_graph.clone();
     let mut edits = Vec::new();
     let mut touched = BTreeSet::new();
@@ -400,52 +666,335 @@ pub(crate) fn run(
         edits.push(json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"edit_geometry","definition":definition,"object":o["id"],"replacement":entity}}}));
         o["geometry"]["entity"] = entity;
     }
-    if &touched != delta.selected() || edits.len() != n {
+    if &touched != selected || edits.len() != selected.len() {
         return Err(bad("incomplete selected edit set"));
     }
-    let (world, voids) = verify_world(&delta.next()["component_layout_plan"], &bounds)?;
-    let batch = dir.join("successor.batch.json");
-    json_new(
-        &batch,
-        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":expected_revision,"commands":edits}),
-    )?;
-    let successor = dir.join("successor.checkpoint.json");
-    verify_pins()?;
-    if digest_file(native, 256 * 1024 * 1024)? != pin {
-        return Err(bad("native carrier changed"));
+    Ok((expected, edits))
+}
+
+fn chain_metadata(a: &OriginalAnchor, prefix: &[PinnedStage]) -> Value {
+    json!({"original_checkpoint_sha256":a.checkpoint_sha256,"original_plan_sha256":a.plan_sha256,"verified_predecessor_count":prefix.len(),"last_predecessor_receipt_sha256":prefix.last().map(|s|s.receipt_sha256.as_str())})
+}
+
+fn verify_stage_advance_request(
+    pins: &mut Vec<InputPin>,
+    s: &PinnedStage,
+    r: &Value,
+    a: &OriginalAnchor,
+    prefix: &[PinnedStage],
+    target_mm: i64,
+) -> Result<()> {
+    let p = s.dir.join("advance-request.json");
+    if prefix.is_empty() {
+        if r.get("advance_request_sha256").is_some()
+            || r.get("verified_predecessor_chain").is_some()
+        {
+            return Err(bad("legacy first edit cannot claim advance provenance"));
+        }
+        return match fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(bad("unexpected first-edit advance request artifact")),
+        };
     }
-    let frozen_source = dir.join("source.checkpoint.json");
-    write_new(&frozen_source, &doc_raw)?;
-    let response = execute_stage(native, &dir, &batch, Some(&frozen_source), &successor, 0)?;
-    let final_raw = read_bounded(&successor, MAX_CP)?;
-    let final_cp: Value =
-        serde_json::from_slice(&final_raw).map_err(|_| bad("successor archive"))?;
-    let rev = expected_revision
+    let sha = r
+        .get("advance_request_sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("advanced predecessor request receipt missing"))?;
+    let raw = pin_read(pins, p, 32768, Some(sha))?;
+    let prior = parse_advance_request(&raw)?;
+    if &prior.original != a
+        || prior.stages.as_slice() != prefix
+        || prior.thickness_mm != target_mm
+        || r["verified_predecessor_chain"] != chain_metadata(a, prefix)
+    {
+        return Err(bad("prior advance request or predecessor metadata differs"));
+    }
+    Ok(())
+}
+
+fn verify_previous_stage(
+    h: &mut EditHead,
+    s: &PinnedStage,
+    native_pin: &str,
+    a: &OriginalAnchor,
+    prefix: &[PinnedStage],
+) -> Result<()> {
+    if !s.dir.is_absolute() {
+        return Err(bad("absolute pinned stage required"));
+    }
+    let read = |pins: &mut Vec<InputPin>, name: &str, cap: usize, sha: Option<&str>| {
+        pin_read(pins, s.dir.join(name), cap, sha)
+    };
+    let plan_raw = read(
+        &mut h.pins,
+        "next-building-plan.json",
+        2 * 1024 * 1024,
+        Some(&s.plan_sha256),
+    )?;
+    let plan: Value = serde_json::from_slice(&plan_raw).map_err(|_| bad("stage plan JSON"))?;
+    let receipt_raw = read(
+        &mut h.pins,
+        "result.json",
+        1024 * 1024,
+        Some(&s.receipt_sha256),
+    )?;
+    let r: Value = serde_json::from_slice(&receipt_raw).map_err(|_| bad("stage receipt JSON"))?;
+    let cp_raw = read(
+        &mut h.pins,
+        "successor.checkpoint.json",
+        MAX_CP,
+        Some(&s.checkpoint_sha256),
+    )?;
+    let cp: Value = serde_json::from_slice(&cp_raw).map_err(|_| bad("stage checkpoint JSON"))?;
+    let prev_sha = digest(&h.doc_raw);
+    let prev_plan_sha = digest(&encode(&h.plan)?);
+    let base = h.doc["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("source revision"))?;
+    let mm = plan["recipe"]["wall_thickness_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("stage parameter"))?;
+    let delta = crate::parametric_building::prepare_wall_seed_delta(&h.recipe, &h.plan, mm)?;
+    let n = delta.selected().len();
+    let rev = base
         .checked_add(n as u64)
         .ok_or_else(|| bad("revision overflow"))?;
-    let old_cursor = old_doc["cursor"]
-        .as_u64()
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or_else(|| bad("old cursor"))?;
-    let old_edits = old_doc["edits"]
-        .as_array()
-        .ok_or_else(|| bad("old edits"))?;
-    let new_edits = final_cp["edits"]
-        .as_array()
-        .ok_or_else(|| bad("successor edits"))?;
-    if response["ok"] != true
-        || response["base_revision"] != expected_revision
-        || response["revision"] != rev
-        || response["command_count"] != n
-        || final_cp["revision"] != rev
-        || final_cp["cursor"] != old_cursor + n
-        || graph(&final_cp)? != &expected
-        || old_edits.get(..old_cursor) != new_edits.get(..old_cursor)
+    if n > h.bounds.len()
+        || s.revision != rev
+        || cp["revision"].as_u64() != Some(rev)
+        || &plan != delta.next()
+        || encode(&plan)? != plan_raw
+        || r["schema"] != "tomoai.parametric-wall-edit/1"
+        || r["state"] != "isolated_same_history_parameter_successor_verified"
+        || r["source_plan_sha256"] != prev_plan_sha
+        || r["source_checkpoint_sha256"] != prev_sha
+        || r["source_revision"] != base
+        || r["successor_revision"] != rev
+        || r["next_plan_sha256"] != s.plan_sha256
+        || r["successor_checkpoint_sha256"] != s.checkpoint_sha256
+        || r["selected_body_ids"] != json!(delta.selected())
+        || r["selected_native_seed_count"] != n
+        || r["retained_seed_count"] != h.bounds.len() - n
+        || r["native_edit_count"] != n
+        || r["native_undo_steps"] != n
+        || r["single_undo"] != false
+        || r["new_full_document_generated"] != false
+        || r["project_write_authorized"] != false
+        || r["native_result"]["ok"] != true
+        || r["native_result"]["base_revision"] != base
+        || r["native_result"]["revision"] != rev
+        || r["native_result"]["command_count"] != n
     {
-        return Err(bad("successor graph or history mismatch"));
+        return Err(bad("pinned stage receipt or recipe differs"));
     }
-    verify_pins()?;
-    let report = json!({"schema":"tomoai.parametric-wall-edit/1","state":"isolated_same_history_parameter_successor_verified","source_plan_sha256":expected_plan_sha,"source_checkpoint_sha256":expected_checkpoint_sha,"source_revision":expected_revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&final_raw),"next_plan_sha256":digest(&serde_json::to_vec(delta.next()).map_err(|_|bad("next plan encoding"))?),"selected_native_seed_count":n,"retained_seed_count":old_bodies.len()-n,"native_edit_count":n,"native_undo_steps":n,"single_undo":false,"new_full_document_generated":false,"world_occurrences_checked":world,"protected_voids_checked":voids,"world_bounds_tolerance_m":1e-9,"world_overlap_void_tolerance_m":1e-8,"selected_body_ids":delta.selected(),"selected_seed_checkpoint_sha256":partial_sha,"original_source_unchanged":true,"project_write_authorized":false,"structural_verified":false,"native_result":response});
-    json_new(&dir.join("result.json"), &report)?;
-    Ok(report)
+    verify_stage_advance_request(&mut h.pins, s, &r, a, prefix, mm)?;
+    if read(
+        &mut h.pins,
+        "source.checkpoint.json",
+        MAX_CP,
+        Some(&prev_sha),
+    )? != h.doc_raw
+        || read(
+            &mut h.pins,
+            "selected-seed-plan.json",
+            2 * 1024 * 1024,
+            None,
+        )? != encode(delta.stage())?
+    {
+        return Err(bad("stage source or seed plan differs"));
+    }
+    let partial_sha = str_key(&r, "selected_seed_checkpoint_sha256")?;
+    let partial = read(
+        &mut h.pins,
+        "selected-seeds/master.checkpoint.json",
+        MAX_CP,
+        Some(partial_sha),
+    )?;
+    let sr: Value = serde_json::from_slice(&read(
+        &mut h.pins,
+        "selected-seeds/run-report.json",
+        1024 * 1024,
+        Some(&s.seed_report_sha256),
+    )?)
+    .map_err(|_| bad("seed run receipt JSON"))?;
+    if sr["native_cli_sha256"] != native_pin
+        || sr["checkpoint_sha256"] != partial_sha
+        || sr["native_revision"] != n
+        || sr["project_write_authorized"] != false
+    {
+        return Err(bad("prior native seed receipt differs"));
+    }
+    let (sha, actual, new_bounds) =
+        archive(&s.dir.join("selected-seeds/master.checkpoint.json"), n)?;
+    if sha != partial_sha || actual.keys().cloned().collect::<BTreeSet<_>>() != *delta.selected() {
+        return Err(bad("prior selected seed coverage differs"));
+    }
+    let raw = raw_archives(
+        &serde_json::from_slice(&partial).map_err(|_| bad("prior partial archive JSON"))?,
+    )?;
+    let (expected, edits) = replacement_edits(graph(&h.doc)?, &raw, delta.selected())?;
+    let batch =
+        json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":base,"commands":&edits});
+    if read(&mut h.pins, "successor.batch.json", 2 * 1024 * 1024, None)? != encode(&batch)?
+        || graph(&cp)? != &expected
+    {
+        return Err(bad("prior native batch or graph differs"));
+    }
+    verify_transition(&h.doc, &cp, &edits)?;
+    let mut bounds = h.bounds.clone();
+    bounds.extend(new_bounds);
+    let (w, v) = verify_world(&plan["component_layout_plan"], &bounds)?;
+    if r["world_occurrences_checked"] != w || r["protected_voids_checked"] != v {
+        return Err(bad("prior world coverage differs"));
+    }
+    verify_all_pins(&h.pins)?;
+    h.recipe = encode(&plan["recipe"])?;
+    h.plan = plan;
+    h.doc = cp;
+    h.doc_raw = cp_raw;
+    h.bounds = bounds;
+    Ok(())
+}
+
+/// Backward-compatible first-transition operator route.
+pub(crate) fn run(
+    draft: &Path,
+    plan_sha: &str,
+    checkpoint_sha: &str,
+    revision: u64,
+    thickness_mm: i64,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    if !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("trusted pinned native and fresh output required"));
+    }
+    execute_delta(
+        load_original(draft, plan_sha, checkpoint_sha, revision, pin)?,
+        thickness_mm,
+        native,
+        pin,
+        out,
+        None,
+    )
+}
+#[derive(PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalAnchor {
+    dir: PathBuf,
+    recipe_sha256: String,
+    plan_sha256: String,
+    receipt_sha256: String,
+    seed_sha256: String,
+    checkpoint_sha256: String,
+    revision: u64,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdvanceRequest {
+    schema: String,
+    original: OriginalAnchor,
+    stages: Vec<PinnedStage>,
+    thickness_mm: i64,
+}
+fn parse_advance_request(raw: &[u8]) -> Result<AdvanceRequest> {
+    let v = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict isolated successor request"))?;
+    if !v.is_object()
+        || !v["original"].is_object()
+        || !v["stages"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_object))
+    {
+        return Err(bad("named isolated continuation records required"));
+    }
+    let q: AdvanceRequest =
+        serde_json::from_value(v).map_err(|_| bad("isolated successor request fields"))?;
+    if q.schema != "tomoai.parametric-wall-advance/1" || !(1..=8).contains(&q.stages.len()) {
+        return Err(bad("invalid isolated continuation schema or count"));
+    }
+    Ok(q)
+}
+
+pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> Result<Value> {
+    let q = parse_advance_request(raw)?;
+    if q.stages.len() >= 8 {
+        return Err(bad("isolated predecessor chain capacity reached"));
+    }
+    if !q.original.dir.is_absolute()
+        || !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("pinned isolated continuation required"));
+    }
+    let mut dirs = BTreeSet::new();
+    for p in std::iter::once(&q.original.dir).chain(q.stages.iter().map(|s| &s.dir)) {
+        if !p.is_absolute()
+            || fs::canonicalize(p)
+                .map_err(|_| bad("pinned directory missing"))?
+                .as_path()
+                != p.as_path()
+            || !p.is_dir()
+            || !dirs.insert(p.clone())
+        {
+            return Err(bad("canonical unique predecessor directories required"));
+        }
+    }
+    let parent = out
+        .parent()
+        .ok_or_else(|| bad("isolated output parent required"))?;
+    if fs::canonicalize(parent).map_err(|_| bad("isolated output parent missing"))? != parent
+        || dirs.iter().any(|d| out.starts_with(d))
+    {
+        return Err(bad(
+            "output must be outside all immutable predecessor directories",
+        ));
+    }
+    let a = q.original;
+    for name in [
+        "recipe.json",
+        "building-plan.json",
+        "result.json",
+        "native/geometry/master.checkpoint.json",
+        "native/document/master.checkpoint.json",
+    ] {
+        regular_canonical_artifact(&a.dir.join(name))?;
+    }
+
+    let mut h = load_original(
+        &a.dir,
+        &a.plan_sha256,
+        &a.checkpoint_sha256,
+        a.revision,
+        pin,
+    )?;
+    for (name, sha) in [
+        ("recipe.json", &a.recipe_sha256),
+        ("result.json", &a.receipt_sha256),
+        ("native/geometry/master.checkpoint.json", &a.seed_sha256),
+    ] {
+        if !h
+            .pins
+            .iter()
+            .any(|p| p.path == a.dir.join(name) && p.sha.as_str() == sha.as_str())
+        {
+            return Err(bad("original artifact pins differ"));
+        }
+    }
+    for p in &mut h.pins {
+        p.canonical = true;
+    }
+    verify_all_pins(&h.pins)?;
+    for (i, s) in q.stages.iter().enumerate() {
+        verify_previous_stage(&mut h, s, pin, &a, &q.stages[..i])?;
+    }
+    let metadata = chain_metadata(&a, &q.stages);
+    execute_delta(h, q.thickness_mm, native, pin, out, Some((raw, metadata)))
 }

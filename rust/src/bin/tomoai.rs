@@ -84,6 +84,30 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("advance-parametric-wall-thickness") {
+        let c = if args.len() == 8
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && args[7] == "--allow-isolated-draft"
+        {
+            raw_mode(32768, |b| {
+                tomoai_core::parametric_building_native::advance_wall_thickness(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                    true,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"advance-parametric-wall-thickness --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; pinned chain request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("edit-parametric-wall-thickness") {
         let result = if args.len() == 18
             && args[1] == "--draft"
