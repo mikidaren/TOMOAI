@@ -36,15 +36,13 @@ fn sha(b: &[u8]) -> String {
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Origin {
-    FondationLeCorbusier,
     DocomomoFrance,
-    ResidentsAssociation,
     Zenodo,
     LibraryOfCongress,
     UpvRepository,
     UpvEditorial,
     FrenchCultureRegistry,
-    WorldHeritageLeCorbusier,
+    UnescoWorldHeritage,
     ArchDaily,
     ArchDailyImages,
     WikimediaCommonsImages,
@@ -52,15 +50,13 @@ enum Origin {
 impl Origin {
     fn host(self) -> &'static str {
         match self {
-            Self::FondationLeCorbusier => "www.fondationlecorbusier.fr",
             Self::DocomomoFrance => "www.docomomo.fr",
-            Self::ResidentsAssociation => "citeradieuse-marseille.com",
             Self::Zenodo => "zenodo.org",
             Self::LibraryOfCongress => "blogs.loc.gov",
             Self::UpvRepository => "riunet.upv.es",
             Self::UpvEditorial => "gdocu.upv.es",
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
-            Self::WorldHeritageLeCorbusier => "lecorbusier-worldheritage.org",
+            Self::UnescoWorldHeritage => "whc.unesco.org",
             Self::ArchDaily => "www.archdaily.com",
             Self::ArchDailyImages => "images.adsttc.com",
             Self::WikimediaCommonsImages => "upload.wikimedia.org",
@@ -286,7 +282,7 @@ pub(crate) fn utc_date(now: SystemTime) -> Result<String> {
     }
     Err(bad("host date conversion"))
 }
-fn decode_entities(s: &str) -> String {
+pub(crate) fn decode_entities(s: &str) -> String {
     let mut out = String::new();
     let mut pos = 0;
     while let Some(i) = s[pos..].find('&') {
@@ -337,7 +333,7 @@ fn decode_entities(s: &str) -> String {
     out.push_str(&s[pos..]);
     out
 }
-fn tag_end(b: &[u8], start: usize) -> Option<usize> {
+pub(crate) fn tag_end(b: &[u8], start: usize) -> Option<usize> {
     let mut quote = None;
     for (i, &c) in b.iter().enumerate().skip(start) {
         if i - start > 65536 {
@@ -469,7 +465,9 @@ pub fn run_source_acquisition(
         &json!({"manifest":m,"disclosure_sha256":d}),
     )?;
     let t = Instant::now();
-    let mut child = Command::new(&canonical)
+    let mut command = Command::new(&canonical);
+    configure_research_process(&mut command, true, |name| std::env::var_os(name));
+    let mut child = command
         .args([
             "--disable",
             "--fail",
@@ -633,6 +631,22 @@ mod tests {
         json!({"schema":"tomoai.public-source-acquisition/1","origin":"library_of_congress","url":"https://blogs.loc.gov/law/2019/01/test/","source_id":"test-source","publisher":"Fixture","title":"Fixture","media":"html","extraction":"paragraphs","rights":{"kind":"unknown"}})
     }
     #[test]
+    fn general_institution_accepts_distinct_returned_project_paths_only() {
+        let mut q = request();
+        q["origin"] = json!("unesco_world_heritage");
+        for url in [
+            "https://whc.unesco.org/en/list/101/",
+            "https://whc.unesco.org/en/list/202/",
+        ] {
+            q["url"] = json!(url);
+            let r = prepare_source_acquisition(q.to_string().as_bytes()).unwrap();
+            assert_eq!(r["disclosure_manifest"]["url"], url);
+            assert_eq!(r["actual_network_calls"], 0);
+        }
+        q["url"] = json!("https://unselected.example/project/");
+        assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
+    }
+    #[test]
     fn bounded_public_editorial_pdf_scope_is_strict() {
         let mut q = request();
         q["origin"] = json!("upv_editorial");
@@ -678,7 +692,7 @@ mod tests {
     fn bounded_architecture_gallery_and_image_hosts_are_distinct() {
         let mut q = request();
         q["origin"] = json!("arch_daily");
-        q["url"] = json!("https://www.archdaily.com/85971/ad-classics");
+        q["url"] = json!("https://www.archdaily.com/12345/sample-gallery");
         assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_ok());
         q["origin"] = json!("arch_daily_images");
         q["url"] = json!("https://images.adsttc.com/media/images/example.jpg");
@@ -690,7 +704,7 @@ mod tests {
         assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_ok());
         q["url"] = json!("https://images.adsttc.com.evil.test/media/example.png");
         assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
-        q["url"] = json!("https://www.archdaily.com/85971/plan");
+        q["url"] = json!("https://www.archdaily.com/12345/plan");
         q["origin"] = json!("arch_daily");
         assert!(prepare_source_acquisition(q.to_string().as_bytes()).is_err());
     }
@@ -793,7 +807,9 @@ pub fn derive_acquired_pdf_text(dir: &Path, pdftotext: &Path, tool_sha: &str) ->
     {
         return Err(bad("pinned PDF text tool mismatch"));
     }
-    let mut child = Command::new(&tool)
+    let mut command = Command::new(&tool);
+    configure_research_process(&mut command, false, |name| std::env::var_os(name));
+    let mut child = command
         .arg("-layout")
         .arg(dir.join("source.bin"))
         .arg("-")
@@ -1159,4 +1175,81 @@ pub fn admit_local_source(receipt_json: &[u8], file: &Path, output: &Path) -> Re
     let report = json!({"schema":"tomoai.local-source-admission-report/1","state":"operator_supplied_source_bytes_admitted","source_receipt":receipt,"original_bytes_identity_verified":true,"source_retrieved_by_this_core":false,"actual_network_calls":0,"source_authority_and_rights_not_verified":true,"execution_authorized":false});
     save(&output.join("receipt.json"), &report)?;
     Ok(report)
+}
+
+/// Public research carriers and local PDF parsing do not need any model secret.
+pub(crate) fn configure_research_process(
+    command: &mut Command,
+    network: bool,
+    mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) {
+    const SYSTEM: &[&str] = &[
+        "PATH",
+        "SYSTEMROOT",
+        "SystemRoot",
+        "WINDIR",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+    ];
+    const NETWORK: &[&str] = &[
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+    ];
+    command.env_clear();
+    for &name in SYSTEM
+        .iter()
+        .chain(if network { NETWORK.iter() } else { [].iter() })
+    {
+        if let Some(v) = get(name) {
+            command.env(name, v);
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn research_process_env_never_requests_provider_credentials() {
+    for network in [true, false] {
+        let mut cmd = Command::new("never-spawn");
+        let mut requested = Vec::new();
+        configure_research_process(&mut cmd, network, |name| {
+            requested.push(name.to_string());
+            Some("synthetic".into())
+        });
+        assert!(!requested
+            .iter()
+            .any(|n| n.contains("API_KEY") || n.contains("TOKEN") || n.contains("PASSWORD")));
+        assert_eq!(requested.iter().any(|n| n == "HTTPS_PROXY"), network);
+        let normalize = |s: &str| {
+            if cfg!(windows) {
+                s.to_ascii_uppercase()
+            } else {
+                s.to_owned()
+            }
+        };
+        let expected = requested
+            .iter()
+            .map(|s| normalize(s))
+            .collect::<std::collections::BTreeSet<_>>();
+        let actual = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                assert!(v.is_some());
+                normalize(k.to_str().unwrap())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(actual, expected);
+    }
 }

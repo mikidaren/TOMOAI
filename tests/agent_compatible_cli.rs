@@ -243,3 +243,156 @@ fn actual_cli_cancel_signal_preserves_unknown_usage_and_never_replays() {
     assert_eq!(r["automatic_replay_authorized"], false);
     t.join().unwrap();
 }
+
+#[test]
+fn research_flags_are_host_only_and_missing_key_does_not_search() {
+    let t = Temp::new();
+    let root = t.0.join("research");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+    let mut base = basic("deepseek", dummy(), &"0".repeat(64));
+    base.push("--allow-public-text".into());
+    for extra in [
+        vec!["--allow-public-research".into()],
+        vec!["--research-root".into(), root.clone().into_os_string()],
+        vec!["--pdf-text-tool-sha256".into(), "0".repeat(64).into()],
+        vec![
+            "--allow-public-research".into(),
+            "--research-root".into(),
+            root.clone().into_os_string(),
+            "--pdf-text-tool".into(),
+            dummy().into_os_string(),
+        ],
+    ] {
+        let mut a = base.clone();
+        a.extend(extra);
+        assert_eq!(invoke(child(&a), prompt).0, 2);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    }
+    let mut a = base.clone();
+    a.extend([
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        root.clone().into_os_string(),
+    ]);
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    let mut bad = a;
+    bad.extend([
+        "--pdf-text-tool".into(),
+        dummy().into_os_string(),
+        "--pdf-text-tool-sha256".into(),
+        "0".repeat(64).into(),
+    ]);
+    let (rc, r) = invoke(child(&bad), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+/// Actual process/localhost SSE -> product Agent -> real MCP -> pinned local
+/// source carrier fixture. The public HTTP marker is synthetic; no Internet.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires pinned curl, local socket, and local pinned PDF tool"]
+fn actual_cli_research_offer_selects_returned_source_with_no_external_model() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let t = Temp::new();
+    let root = t.0.join("research");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let public_fixture = t.0.join("search.json");
+    fs::write(&public_fixture,serde_json::to_vec(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]})).unwrap()).unwrap();
+    let curl = fs::canonicalize(PathBuf::from(
+        std::env::var_os("TOMOAI_COMPAT_CURL").unwrap(),
+    ))
+    .unwrap();
+    let curl_pin = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+    let hash = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    assert_eq!(hash(&fs::read(&curl).unwrap()), curl_pin);
+    assert!(
+        !curl.to_string_lossy().contains('\'') && !public_fixture.to_string_lossy().contains('\'')
+    );
+    let carrier = t.0.join("test-carrier");
+    // Only the approved local provider request uses actual curl. All source
+    // network operations are fixture data or explicit refusal.
+    fs::write(&carrier,format!("#!/bin/sh\nif [ \"$#\" = 3 ] && [ \"$1\" = -q ] && [ \"$2\" = --config ] && [ \"$3\" = - ]; then exec '{}' \"$@\"; fi\ncase \"$*\" in\n*/search/page*) /bin/cat '{}'; printf '\\nTOMOAI_HTTP:200';;\n*) exit 63;;\nesac\n",curl.display(),public_fixture.display())).unwrap();
+    fs::set_permissions(&carrier, fs::Permissions::from_mode(0o700)).unwrap();
+    let pin = hash(&fs::read(&carrier).unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let mut a = basic("local", carrier, &pin);
+    a.extend([
+        "--local-port".into(),
+        port.to_string().into(),
+        "--allow-public-text".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        root.clone().into_os_string(),
+        "--pdf-text-tool".into(),
+        std::env::var_os("TOMOAI_TEST_PDF_TOOL").unwrap(),
+        "--pdf-text-tool-sha256".into(),
+        std::env::var("TOMOAI_TEST_PDF_SHA").unwrap().into(),
+        "--timeout-seconds".into(),
+        "20".into(),
+    ]);
+    let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+    let server = thread::spawn(move || {
+        for n in 0..2 {
+            let (mut s, _) = l.accept().unwrap();
+            let f = request(&s);
+            assert_eq!(f["original"], prompt);
+            let invoke = if n == 0 {
+                let tool = f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|x| x["tool"] == "public_research")
+                    .expect("real tool offer");
+                let schema = tool["inputSchema"].to_string();
+                assert!(schema.contains("derive_pdf") && schema.contains("inspect_image"));
+                json!({"type":"call","tool":"public_research","arguments":{"operation":"search"}})
+            } else {
+                let o =
+                    f["observations"].as_array().unwrap().last().unwrap()["observation"].clone();
+                assert_eq!(o["candidates"][0]["page_id"], 77); // fixture authored source returned through actual MCP
+                json!({"type":"stop","reason":"need_user_choice"})
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&invoke.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["transport_scope"], "configured_loopback_service");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["actual_geometry_generated"], false);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(r["total_reported_tokens"], 40);
+    assert_eq!(
+        r["mcp_journal"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["event"] == "public_research_observation")
+            .count(),
+        1
+    );
+    server.join().unwrap();
+}

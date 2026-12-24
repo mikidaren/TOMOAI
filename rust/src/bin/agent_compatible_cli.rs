@@ -23,7 +23,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
 
 fn invalid(message: &'static str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, message)
@@ -120,6 +120,10 @@ struct BuildArgs {
     native_pin: String,
     output: PathBuf,
 }
+struct ResearchArgs {
+    root: PathBuf,
+    pdf: Option<(PathBuf, String)>,
+}
 struct Parsed {
     provider: CompatibleProvider,
     model: String,
@@ -130,6 +134,7 @@ struct Parsed {
     allow_text: bool,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
+    research: Option<ResearchArgs>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let build = match args.first().and_then(|s| s.to_str()) {
@@ -144,14 +149,25 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
-            "--allow-public-text" | "--allow-isolated-draft" => {
+            "--allow-public-text" | "--allow-isolated-draft" | "--allow-public-research" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
             }
-            "--provider" | "--model" | "--expected-model" | "--curl" | "--curl-sha256"
-            | "--timeout-seconds" | "--local-port" | "--cancel-file" | "--native-cli"
-            | "--native-sha256" | "--out" => {
+            "--provider"
+            | "--model"
+            | "--expected-model"
+            | "--curl"
+            | "--curl-sha256"
+            | "--timeout-seconds"
+            | "--local-port"
+            | "--cancel-file"
+            | "--native-cli"
+            | "--native-sha256"
+            | "--out"
+            | "--research-root"
+            | "--pdf-text-tool"
+            | "--pdf-text-tool-sha256" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -250,6 +266,51 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         }
         None
     };
+    let research_enabled = switches.contains("--allow-public-research");
+    let has_tool = values.contains_key("--pdf-text-tool");
+    let has_pin = values.contains_key("--pdf-text-tool-sha256");
+    if research_enabled != values.contains_key("--research-root")
+        || has_tool != has_pin
+        || (has_tool && !research_enabled)
+        || (research_enabled && !switches.contains("--allow-public-text"))
+    {
+        return Err(invalid(
+            "explicit public research root and optional paired PDF tool pin required",
+        ));
+    }
+    let research = if research_enabled {
+        let root = PathBuf::from(required(&values, "--research-root")?);
+        if !root.is_absolute()
+            || fs::canonicalize(&root).ok().as_ref() != Some(&root)
+            || !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir())
+            || !fs::read_dir(&root).is_ok_and(|mut it| it.next().is_none())
+        {
+            return Err(invalid("dedicated empty canonical research root required"));
+        }
+        if cancel_file
+            .as_ref()
+            .is_some_and(|p| p.starts_with(&root) || root.starts_with(p))
+            || build_args
+                .as_ref()
+                .is_some_and(|b| b.output.starts_with(&root) || root.starts_with(&b.output))
+        {
+            return Err(invalid(
+                "research root must be separate from output and cancellation path",
+            ));
+        }
+        let pdf = if has_tool {
+            let tool = PathBuf::from(required(&values, "--pdf-text-tool")?);
+            if !tool.is_absolute() {
+                return Err(invalid("absolute pinned PDF text tool required"));
+            }
+            Some((tool, pin(&values, "--pdf-text-tool-sha256")?.to_owned()))
+        } else {
+            None
+        };
+        Some(ResearchArgs { root, pdf })
+    } else {
+        None
+    };
     Ok(Parsed {
         provider,
         model,
@@ -260,6 +321,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         allow_text: switches.contains("--allow-public-text"),
         cancel_file,
         build: build_args,
+        research,
     })
 }
 
@@ -308,6 +370,15 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     let token = CancelToken::default();
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
+    if let Some(r) = p.research {
+        host.enable_public_research_with_pdf(
+            text,
+            &r.root,
+            r.pdf
+                .as_ref()
+                .map(|(tool, pin)| (tool.as_path(), pin.as_str())),
+        )?;
+    }
     let done = Arc::new(AtomicBool::new(false));
     let watcher = p
         .cancel_file

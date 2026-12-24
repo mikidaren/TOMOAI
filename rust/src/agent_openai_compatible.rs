@@ -300,6 +300,14 @@ impl<'a> Sse<'a> {
             .as_array()
             .ok_or_else(|| err(ErrorCode::Unknown, "provider SSE choices missing"))?;
         if let Some(u) = v.get("usage").filter(|x| !x.is_null()) {
+            let terminal_usage = (self.stopped && choices.is_empty())
+                || (!self.stopped && choices.len() == 1 && choices[0]["finish_reason"] == "stop");
+            if !terminal_usage {
+                return Err(err(
+                    ErrorCode::Unknown,
+                    "provider usage before terminal choice",
+                ));
+            }
             if self.usage.is_some() {
                 return Err(err(ErrorCode::Unknown, "duplicate provider usage"));
             }
@@ -343,6 +351,8 @@ impl<'a> Sse<'a> {
             || !d["tool_calls"].is_null()
             || !d["function_call"].is_null()
             || !d["refusal"].is_null()
+            || !d["audio"].is_null()
+            || !d["images"].is_null()
         {
             return Err(err(
                 ErrorCode::Unknown,
@@ -401,6 +411,60 @@ impl<'a> Sse<'a> {
         ))
     }
 }
+fn http_trailer(data: &[u8], completed: bool) -> Option<(usize, &str, &str)> {
+    if !completed {
+        return None;
+    }
+    let i = data.windows(TRAILER.len()).rposition(|x| x == TRAILER)?;
+    if i > MAX_WIRE {
+        return None;
+    }
+    let (code, id) = std::str::from_utf8(&data[i + TRAILER.len()..])
+        .ok()?
+        .split_once(':')?;
+    if code.len() != 3
+        || !code.bytes().all(|b| b.is_ascii_digit())
+        || !(100..=599).contains(&code.parse::<u16>().ok()?)
+        || (!id.is_empty() && !marker(id))
+    {
+        return None;
+    }
+    Some((i, code, id))
+}
+const CARRIER_ENV: &[&str] = &[
+    "PATH",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "WINDIR",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+];
+fn carrier_environment(
+    command: &mut Command,
+    mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) {
+    command.env_clear();
+    for &key in CARRIER_ENV {
+        if let Some(v) = get(key) {
+            command.env(key, v);
+        }
+    }
+}
 fn pin_valid(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -438,6 +502,8 @@ pub struct CompatibleHost {
     receipts: Vec<Value>,
     total_tokens: u64,
     run_started: bool,
+    research_requested: bool,
+    research_goal_sha: Option<String>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -463,9 +529,59 @@ impl CompatibleHost {
             receipts: Vec::new(),
             total_tokens: 0,
             run_started: false,
+            research_requested: false,
+            research_goal_sha: None,
         })
     }
 
+    /// Explicit host-only public research; no credential or text consent means offline only.
+    pub fn enable_public_research_with_pdf(
+        &mut self,
+        original: &str,
+        root: &Path,
+        pdf: Option<(&Path, &str)>,
+    ) -> Result<()> {
+        if self.run_started || self.research_requested {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "research is configured once before the run",
+            ));
+        }
+        self.research_requested = true;
+        if !self.allow_text || !self.config.credential_ready() {
+            return Ok(());
+        }
+        if self.cancel.is_cancelled() {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "research cancelled before binding",
+            ));
+        }
+        verify_carrier(&self.curl, &self.curl_pin)?;
+        if !root.is_absolute()
+            || std::fs::canonicalize(root).ok().as_deref() != Some(root)
+            || !std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir())
+            || !std::fs::read_dir(root).is_ok_and(|mut it| it.next().is_none())
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "research root must be canonical dedicated empty directory",
+            ));
+        }
+        let mut session = crate::public_research_mcp::Session::bind(
+            original,
+            self.curl.clone(),
+            self.curl_pin.clone(),
+            root.to_path_buf(),
+            Box::new(crate::public_research_mcp::CatalogPublicAuthority),
+        )?;
+        if let Some((tool, pin)) = pdf {
+            session.bind_pdf_text_tool(tool.to_path_buf(), pin.to_owned())?;
+        }
+        self.mcp = LocalAgentMcp::with_public_research(session);
+        self.research_goal_sha = Some(hash(original.as_bytes()));
+        Ok(())
+    }
     pub fn receipts(&self) -> &[Value] {
         &self.receipts
     }
@@ -487,6 +603,13 @@ impl CompatibleHost {
             return json!({"state":"already_used","automatic_replay_authorized":false});
         }
         self.run_started = true;
+        if self
+            .research_goal_sha
+            .as_ref()
+            .is_some_and(|pin| pin != &hash(prompt.as_bytes()))
+        {
+            return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"research_goal_mismatch","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+        }
         if !self.allow_text || !self.config.credential_ready() {
             return json!({
                 "schema":"tomoai.compatible-agent-plan-run/1",
@@ -497,8 +620,16 @@ impl CompatibleHost {
                 "actual_geometry_generated":false,"execution_authorized":false
             });
         }
+        if self.research_requested && self.research_goal_sha.is_none() {
+            return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"research_configuration_refused_no_replay","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+        }
         let mut j = Journal::default();
-        let result = run_loop(self, prompt, &PrepareTool::ALL[..], &mut j);
+        let allowed = if self.research_goal_sha.is_some() {
+            &PrepareTool::WITH_PUBLIC_RESEARCH[..]
+        } else {
+            &PrepareTool::ALL[..]
+        };
+        let result = run_loop(self, prompt, allowed, &mut j);
         let outcome = match result {
             Ok(end) => serde_json::to_value(end).unwrap(),
             Err(e) => json!({"state":"stopped","fault":e}),
@@ -557,7 +688,39 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn numeric_binding(
+        &mut self,
+        t: PrepareTool,
+        b: Option<&crate::agent_numeric_binding::EnvelopeBinding>,
+        args: &Value,
+    ) -> Result<Option<Value>> {
+        if matches!(
+            t,
+            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+        ) {
+            self.mcp.bind_numeric(b, args)
+        } else if b.is_some()
+            || self.mcp.has_numeric_envelope()
+                && matches!(
+                    t,
+                    PrepareTool::ArchitecturalAssembly | PrepareTool::ParametricWallBlueprint
+                )
+        {
+            Err(err(
+                ErrorCode::InvalidIntent,
+                "only component layout supports the available numeric envelope binding",
+            ))
+        } else {
+            Ok(None)
+        }
+    }
     fn mcp(&mut self, frame: &[u8], deadline: Instant) -> Result<Option<Vec<u8>>> {
+        if self.cancel.is_cancelled() {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "compatible operation cancelled before MCP dispatch",
+            ));
+        }
         self.mcp.exchange(frame, deadline)
     }
     fn allow_provider_payload(&mut self, exact: &[u8]) -> bool {
@@ -610,16 +773,8 @@ impl LoopHost for CompatibleHost {
             "requested_model":self.config.model,"request_sha256":hash(&body),"reported_usage":null,
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
         let mut command = Command::new(&self.curl);
-        // The selected credential travels through the config pipe only.
-        // Do not inherit any known model API key into the carrier environment.
-        for name in [
-            "OPENAI_API_KEY",
-            "DEEPSEEK_API_KEY",
-            "GEMINI_API_KEY",
-            "OPENROUTER_API_KEY",
-        ] {
-            command.env_remove(name);
-        }
+        // Selected credential travels through stdin only; preserve only host transport/system environment.
+        carrier_environment(&mut command, |key| std::env::var_os(key));
         let child = command
             .args(["-q", "--config", "-"])
             .stdin(Stdio::piped())
@@ -735,6 +890,9 @@ impl LoopHost for CompatibleHost {
         if !writer.join().is_ok_and(|v| v.is_ok()) && failure.is_none() {
             failure = Some("transport_unknown_no_replay");
         }
+        if failure.is_none() && self.cancel.is_cancelled() {
+            failure = Some("cancelled_no_replay");
+        }
         let exit_code = status.as_ref().and_then(|s| s.code());
         if failure.is_none() && exit_code == Some(28) {
             failure = Some("timeout_no_replay");
@@ -759,55 +917,61 @@ impl LoopHost for CompatibleHost {
                 "compatible provider interrupted; no replay",
             ));
         }
-        if let Some(i) = data.windows(TRAILER.len()).rposition(|x| x == TRAILER) {
-            if let Ok(meta) = std::str::from_utf8(&data[i + TRAILER.len()..]) {
-                if let Some((code, id)) = meta.split_once(':') {
-                    receipt["http_status"] =
-                        json!(code.parse::<u16>().ok().filter(|s| (100..=599).contains(s)));
-                    if marker(id) {
-                        receipt["http_request_id"] = json!(id);
+        if let Some((i, code, id)) =
+            http_trailer(&data, status.as_ref().is_some_and(|s| s.success()))
+        {
+            receipt["http_status"] =
+                json!(code.parse::<u16>().ok().filter(|s| (100..=599).contains(s)));
+            if marker(id) {
+                receipt["http_request_id"] = json!(id);
+            }
+            if code == "200" {
+                let mut p = Sse::new(&self.config.expected_model, max_reply);
+                let pushed = p.push(&data[..i]);
+                // Preserve exactly the observed service usage even when
+                // the final decision subsequently fails strict admission.
+                if let Some(usage) = p.usage.as_ref() {
+                    self.total_tokens = self
+                        .total_tokens
+                        .saturating_add(usage["total_tokens"].as_u64().expect("validated usage"));
+                    receipt["reported_usage"] = usage.clone();
+                    receipt["usage_complete"] = json!(false);
+                }
+                let result = pushed.and_then(|_| p.finish());
+                match result {
+                    Ok((decision, metadata)) => {
+                        receipt["reported_usage"] = metadata["usage"].clone();
+                        receipt["usage_complete"] = json!(true);
+                        if self.cancel.is_cancelled() {
+                            receipt["state"] = json!("cancelled_no_replay");
+                            self.receipts.push(receipt);
+                            return Err(err(
+                                ErrorCode::WriteNotAuthorized,
+                                "compatible response cancelled before admission; no replay",
+                            ));
+                        }
+                        receipt["response"] = metadata;
+                        receipt["state"] = json!(if self.total_tokens <= MAX_TOTAL {
+                            "valid_reply"
+                        } else {
+                            "reported_budget_exceeded"
+                        });
+                        self.receipts.push(receipt);
+                        if self.total_tokens <= MAX_TOTAL {
+                            return Ok(decision);
+                        }
+                        return Err(err(
+                            ErrorCode::LimitExceeded,
+                            "compatible provider total reported token budget",
+                        ));
                     }
-                    if code == "200" && i <= MAX_WIRE && status.is_some_and(|s| s.success()) {
-                        let mut p = Sse::new(&self.config.expected_model, max_reply);
-                        let pushed = p.push(&data[..i]);
-                        // Preserve exactly the observed service usage even when
-                        // the final decision subsequently fails strict admission.
-                        if let Some(usage) = p.usage.as_ref() {
-                            self.total_tokens = self.total_tokens.saturating_add(
-                                usage["total_tokens"].as_u64().expect("validated usage"),
-                            );
-                            receipt["reported_usage"] = usage.clone();
-                            receipt["usage_complete"] = json!(false);
-                        }
-                        let result = pushed.and_then(|_| p.finish());
-                        match result {
-                            Ok((decision, metadata)) => {
-                                receipt["reported_usage"] = metadata["usage"].clone();
-                                receipt["usage_complete"] = json!(true);
-                                receipt["response"] = metadata;
-                                receipt["state"] = json!(if self.total_tokens <= MAX_TOTAL {
-                                    "valid_reply"
-                                } else {
-                                    "reported_budget_exceeded"
-                                });
-                                self.receipts.push(receipt);
-                                if self.total_tokens <= MAX_TOTAL {
-                                    return Ok(decision);
-                                }
-                                return Err(err(
-                                    ErrorCode::LimitExceeded,
-                                    "compatible provider total reported token budget",
-                                ));
-                            }
-                            Err(e) => {
-                                receipt["state"] = json!("invalid_stream_no_replay");
-                                receipt["response_fault"] = json!(e);
-                            }
-                        }
-                    } else if code.parse::<u16>().is_ok_and(|s| (400..=599).contains(&s)) {
-                        receipt["state"] = json!("http_refused_no_replay");
+                    Err(e) => {
+                        receipt["state"] = json!("invalid_stream_no_replay");
+                        receipt["response_fault"] = json!(e);
                     }
                 }
+            } else if code.parse::<u16>().is_ok_and(|s| (400..=599).contains(&s)) {
+                receipt["state"] = json!("http_refused_no_replay");
             }
         }
         self.receipts.push(receipt);
@@ -887,6 +1051,92 @@ mod tests {
         let mut bad = good.clone();
         bad.extend(event(chunk(json!({}), Value::Null, Value::Null)));
         assert!(check(&bad, "fixture"));
+    }
+
+    #[test]
+    fn rejects_nontext_model_drift_early_or_invalid_usage() {
+        let rejected = |wire: &[u8]| {
+            let mut p = Sse::new("fixture", 1024);
+            p.push(wire).and_then(|_| p.finish()).is_err()
+        };
+        let usage = json!({"prompt_tokens":3,"completion_tokens":2,"total_tokens":5});
+        for delta in [
+            json!({"content":[{"type":"text","text":"{}"}]}),
+            json!({"content":{"text":"{}"}}),
+            json!({"role":"user","content":"{}"}),
+            json!({"content":"{}","audio":{"id":"fixture"}}),
+            json!({"content":"{}","images":[{}]}),
+            json!({"content":"{}","refusal":"refused"}),
+        ] {
+            let mut w = event(chunk(delta, json!("stop"), usage.clone()));
+            w.extend_from_slice(b"data: [DONE]\n\n");
+            assert!(rejected(&w));
+        }
+        let mut w = event(chunk(json!({"content":"{"}), Value::Null, usage.clone()));
+        w.extend(event(chunk(
+            json!({"content":"}"}),
+            json!("stop"),
+            Value::Null,
+        )));
+        w.extend_from_slice(b"data: [DONE]\n\n");
+        assert!(rejected(&w));
+        let mut drift = chunk(json!({"content":"}"}), json!("stop"), usage.clone());
+        drift["model"] = json!("changed");
+        let mut w = event(chunk(json!({"content":"{"}), Value::Null, Value::Null));
+        w.extend(event(drift));
+        w.extend_from_slice(b"data: [DONE]\n\n");
+        assert!(rejected(&w));
+        for u in [
+            json!({"prompt_tokens":3,"completion_tokens":2}),
+            json!({"prompt_tokens":3,"completion_tokens":2,"total_tokens":4}),
+            json!({"prompt_tokens":-1,"completion_tokens":2,"total_tokens":1}),
+            json!({"prompt_tokens":1,"completion_tokens":4097,"total_tokens":4098}),
+        ] {
+            let mut w = event(chunk(json!({"content":"{}"}), json!("stop"), u));
+            w.extend_from_slice(b"data: [DONE]\n\n");
+            assert!(rejected(&w));
+        }
+    }
+    #[test]
+    fn final_inline_usage_fragmented_utf8_and_complete_http_metadata() {
+        let text = r#"{"fixture":"中文"}"#;
+        let mut w = event(chunk(
+            json!({"content":text}),
+            json!("stop"),
+            json!({"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}),
+        ));
+        w.extend_from_slice(b"data: [DONE]\r\n\r\n");
+        let mut p = Sse::new("fixture", 1024);
+        for b in w.chunks(1) {
+            p.push(b).unwrap();
+        }
+        let (reply, meta) = p.finish().unwrap();
+        assert_eq!(reply, text.as_bytes());
+        assert_eq!(meta["usage"]["total_tokens"], 5);
+        assert_eq!(
+            http_trailer(b"body\nTOMOAI_HTTP:429:fixture", true),
+            Some((4, "429", "fixture"))
+        );
+        assert_eq!(
+            http_trailer(b"body\nTOMOAI_HTTP:200:", true),
+            Some((4, "200", ""))
+        );
+        assert!(http_trailer(b"body\nTOMOAI_HTTP:429:fixture", false).is_none());
+        assert!(http_trailer(b"body\nTOMOAI_HTTP:004:fixture", true).is_none());
+        assert!(http_trailer(b"body\nTOMOAI_HTTP:20:fixture", true).is_none());
+        assert!(http_trailer(b"body\nTOMOAI_HTTP:200:fixture\nextra", true).is_none());
+    }
+    #[test]
+    fn carrier_environment_requests_only_transport_configuration() {
+        let mut command = Command::new("never-spawn");
+        let mut seen = vec![];
+        carrier_environment(&mut command, |k| {
+            seen.push(k.to_string());
+            (k == "HTTPS_PROXY").then(|| "synthetic-transport".into())
+        });
+        assert_eq!(seen.len(), CARRIER_ENV.len());
+        assert!(!seen.iter().any(|k| k.ends_with("API_KEY")));
+        assert_eq!(command.get_envs().count(), 1);
     }
 
     #[test]

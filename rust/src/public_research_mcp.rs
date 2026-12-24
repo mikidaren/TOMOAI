@@ -67,13 +67,22 @@ enum Action {
     Acquire {
         lead_id: u16,
     },
+    SourceAttachments {
+        lead_id: u16,
+    },
+    DerivePdf {
+        lead_id: u16,
+    },
+    InspectImage {
+        lead_id: u16,
+    },
     CommonsImages,
     AcquireCommonsImage {
         page_id: u64,
     },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":50}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":64}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_attachments"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"derive_pdf"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"inspect_image"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false}]})
 }
 #[derive(Debug)]
 struct CatalogLedger {
@@ -188,7 +197,13 @@ pub struct Session {
     catalog_registry_attempted: bool,
     registry_cache: RegistryCache,
     links_attempted: bool,
-    acquire_attempted: bool,
+    acquire_attempted: BTreeSet<u16>,
+    attempted_source_urls: BTreeSet<String>,
+    acquired_sources: BTreeMap<u16, AcquiredResearchSource>,
+    attachment_attempted: BTreeSet<u16>,
+    pdf_attempted: BTreeSet<u16>,
+    image_inspected: BTreeSet<u16>,
+    pdf_text_tool: Option<(PathBuf, String)>,
     search_report: Option<Value>,
     identity_report: Option<crate::reference_identity::IdentityReport>,
     registry_attempted: bool,
@@ -254,7 +269,13 @@ impl Session {
             catalog_registry_attempted: false,
             registry_cache: RegistryCache::default(),
             links_attempted: false,
-            acquire_attempted: false,
+            acquire_attempted: BTreeSet::new(),
+            attempted_source_urls: BTreeSet::new(),
+            acquired_sources: BTreeMap::new(),
+            attachment_attempted: BTreeSet::new(),
+            pdf_attempted: BTreeSet::new(),
+            image_inspected: BTreeSet::new(),
+            pdf_text_tool: None,
             search_report: None,
             identity_report: None,
             registry_attempted: false,
@@ -444,7 +465,10 @@ impl Session {
             | Some("verify_registry")
             | Some("identity_media")
             | Some("describe_building") => &["operation", "page_id"][..],
-            Some("acquire") => &["operation", "lead_id"][..],
+            Some("acquire")
+            | Some("source_attachments")
+            | Some("derive_pdf")
+            | Some("inspect_image") => &["operation", "lead_id"][..],
             Some("commons_images") => &["operation"][..],
             Some("acquire_commons_image") => &["operation", "page_id"][..],
             _ => return Err(bad("unknown public research operation")),
@@ -928,9 +952,14 @@ impl Session {
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
                 )
             }
+            Action::SourceAttachments { lead_id } => self.source_attachments(lead_id),
+            Action::DerivePdf { lead_id } => self.derive_pdf(lead_id, deadline),
+            Action::InspectImage { lead_id } => self.inspect_image(lead_id),
             Action::Acquire { lead_id } => {
-                if self.acquire_attempted {
-                    return Err(bad("source acquisition already consumed"));
+                if self.acquire_attempted.contains(&lead_id) || self.acquire_attempted.len() >= 4 {
+                    return Err(bad(
+                        "source acquisition lead already consumed or run budget exhausted",
+                    ));
                 }
                 let url = self
                     .links
@@ -938,6 +967,18 @@ impl Session {
                     .and_then(|v| v["url"].as_str())
                     .ok_or_else(|| bad("unknown source lead for this run"))?
                     .to_owned();
+                let url_key = source_url_key(&url);
+                if self.attempted_source_urls.contains(&url_key) {
+                    return Err(bad("source URL already consumed"));
+                }
+                if let Some(parent) = self.links[&lead_id]["parent_lead_id"].as_u64() {
+                    let parent =
+                        u16::try_from(parent).map_err(|_| bad("attachment parent index"))?;
+                    let (current, _) = self.retained_source(parent)?;
+                    if self.links[&lead_id]["parent_sha256"] != current.raw_sha {
+                        return Err(bad("attachment source parent pin differs"));
+                    }
+                }
                 let source_id = format!("research-source-{lead_id}");
                 let Some(req) = self.authority.bind_source(&url, &source_id) else {
                     return Ok(
@@ -964,10 +1005,26 @@ impl Session {
                 ensure_time(deadline, 60)?;
                 let approved = self.grant(Phase::Acquire, &prep)?;
                 ensure_time(deadline, 60)?;
-                self.acquire_attempted = true;
-                let dest = self.root.join("public-research-source");
+                let directory = if self.acquire_attempted.is_empty() {
+                    "public-research-source".to_owned()
+                } else {
+                    format!("public-research-source-{lead_id}")
+                };
+                self.acquire_attempted.insert(lead_id);
+                self.attempted_source_urls.insert(url_key);
+                let dest = self.root.join(&directory);
                 let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
-                if r["state"] == "source_bytes_acquired"
+                self.remember_acquired(lead_id, directory.clone(), &r, &url)?;
+                let textual_count = self
+                    .acquired_sources
+                    .values()
+                    .filter(|s| matches!(s.media.as_str(), "text/html" | "application/pdf"))
+                    .count();
+                if textual_count > 1 {
+                    self.envelope_facts = None;
+                }
+                if textual_count == 1
+                    && r["state"] == "source_bytes_acquired"
                     && r["verified_http_successes"] == 1
                     && r["disclosure_sha256"] == approved
                     && r["extraction_state"] == "bounded_lexical_text_derived"
@@ -988,18 +1045,26 @@ impl Session {
                     .is_some_and(|b| r["derived"]["sha256"] == crate::agent_loop::hash(&b));
                     self.envelope_facts = if matching_bytes {
                         crate::agent_numeric_binding::EnvelopeFacts::load_acquired(
-                            &self.root,
-                            "public-research-source",
-                            &subject,
+                            &self.root, &directory, &subject,
                         )
                         .ok()
                     } else {
                         None
                     };
                 }
+                let numeric_projection = if r["extraction_state"] == "bounded_lexical_text_derived"
+                {
+                    let (retained, _) = self.retained_source(lead_id)?;
+                    match r["derived"]["sha256"].as_str() {
+                        Some(pin) => self.project_numeric(&retained, pin).ok(),
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"lead_id":lead_id,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
                 )
             }
         }
@@ -1015,14 +1080,13 @@ impl ResearchAuthority for CatalogPublicAuthority {
     fn bind_source(&mut self, url: &str, id: &str) -> Option<Value> {
         let host = url.strip_prefix("https://")?.split('/').next()?;
         let origin = match host {
-            "www.fondationlecorbusier.fr" => "fondation_le_corbusier",
             "www.docomomo.fr" => "docomomo_france",
             "zenodo.org" => "zenodo",
             "blogs.loc.gov" => "library_of_congress",
             "riunet.upv.es" => "upv_repository",
             "gdocu.upv.es" => "upv_editorial",
             "www.pop.culture.gouv.fr" => "french_culture_registry",
-            "lecorbusier-worldheritage.org" => "world_heritage_le_corbusier",
+            "whc.unesco.org" => "unesco_world_heritage",
             "www.archdaily.com" => "arch_daily",
             "images.adsttc.com" => "arch_daily_images",
             _ => return None,
@@ -1264,6 +1328,951 @@ mod a2_p10_budget {
                 s.registry_cache.by_url.len()
             ),
             (2, true, 1)
+        );
+    }
+}
+
+// Canonicalize only RFC unreserved percent encoding for duplicate-attempt
+// accounting. Transport still uses the exact discovered URL; no rewritten URL
+// is ever sent. Distinct path/query semantics remain distinct.
+fn source_url_key(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(a), Some(b)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                let x = (a * 16 + b) as u8;
+                if x.is_ascii_alphanumeric() || matches!(x, b'-' | b'_' | b'~') {
+                    out.push(x as char);
+                } else {
+                    out.push_str(&format!("%{x:02X}"));
+                }
+                i += 3;
+                continue;
+            }
+        }
+        // Discovered source profile only admits ASCII URLs; retain bytes as-is.
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+#[derive(Clone)]
+struct AcquiredResearchSource {
+    directory: String,
+    receipt: crate::source_receipt::SourceReceipt,
+    raw_sha: String,
+    media: String,
+}
+impl Session {
+    /// Trusted operator configuration only, before an exact goal is armed.
+    pub fn bind_pdf_text_tool(&mut self, path: PathBuf, pin: String) -> Result<()> {
+        if self.armed
+            || self.pdf_text_tool.is_some()
+            || !path.is_absolute()
+            || pin.len() != 64
+            || !pin
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(bad(
+                "trusted PDF tool requires a pinned pre-run local executable",
+            ));
+        }
+        let canonical = fs::canonicalize(&path).map_err(|_| bad("PDF text tool unavailable"))?;
+        if canonical != path
+            || crate::agent_loop::hash(&crate::public_source_acquisition::bounded_file(
+                &path,
+                256 * 1024 * 1024,
+            )?) != pin
+        {
+            return Err(bad("PDF text tool pin differs"));
+        }
+        self.pdf_text_tool = Some((path, pin));
+        Ok(())
+    }
+    fn remember_acquired(
+        &mut self,
+        lead_id: u16,
+        directory: String,
+        report: &Value,
+        url: &str,
+    ) -> Result<()> {
+        use crate::source_receipt::{
+            parse_source_receipt, verify_supplied_bytes, AcquisitionReceipt, ByteCheck,
+            SourceLocation,
+        };
+        if report["state"] != "source_bytes_acquired" || report["verified_http_successes"] != 1 {
+            return Ok(());
+        }
+        let dir = self.root.join(&directory);
+        let receipt_bytes = crate::public_source_acquisition::bounded_file(
+            &dir.join("source-receipt.json"),
+            256 * 1024,
+        )?;
+        let receipt = parse_source_receipt(
+            std::str::from_utf8(&receipt_bytes)
+                .map_err(|_| bad("retained source receipt UTF-8"))?,
+        )?;
+        let raw = crate::public_source_acquisition::bounded_file(
+            &dir.join("source.bin"),
+            16 * 1024 * 1024,
+        )?;
+        let AcquisitionReceipt::Bytes {
+            media_type, sha256, ..
+        } = &receipt.acquisition
+        else {
+            return Err(bad("retained source is citation only"));
+        };
+        if !matches!(&receipt.source,SourceLocation::PublicHttps{url:u} if u==url)
+            || receipt.source_id != format!("research-source-{lead_id}")
+            || verify_supplied_bytes(&receipt, Some(&raw))? != ByteCheck::ByteIdentityMatches
+            || serde_json::to_value(&receipt)
+                .map_err(|_| bad("retained source receipt encoding"))?
+                != report["source_receipt"]
+        {
+            return Err(bad("same-run source receipt differs"));
+        }
+        let a = AcquiredResearchSource {
+            directory,
+            receipt: receipt.clone(),
+            raw_sha: sha256.clone(),
+            media: media_type.clone(),
+        };
+        if self.acquired_sources.insert(lead_id, a).is_some() {
+            return Err(bad("same-run source identity already retained"));
+        }
+        Ok(())
+    }
+    fn retained_source(&self, lead_id: u16) -> Result<(AcquiredResearchSource, Vec<u8>)> {
+        use crate::source_receipt::{parse_source_receipt, verify_supplied_bytes, ByteCheck};
+        let a = self
+            .acquired_sources
+            .get(&lead_id)
+            .ok_or_else(|| bad("unknown same-run acquired source lead"))?
+            .clone();
+        let dir = self.root.join(&a.directory);
+        if fs::canonicalize(&dir).map_err(|_| bad("retained source directory unavailable"))? != dir
+        {
+            return Err(bad("retained source directory alias"));
+        }
+        let rb = crate::public_source_acquisition::bounded_file(
+            &dir.join("source-receipt.json"),
+            256 * 1024,
+        )?;
+        let receipt = parse_source_receipt(
+            std::str::from_utf8(&rb).map_err(|_| bad("retained source receipt UTF-8"))?,
+        )?;
+        let raw = crate::public_source_acquisition::bounded_file(
+            &dir.join("source.bin"),
+            16 * 1024 * 1024,
+        )?;
+        if serde_json::to_value(&receipt).map_err(|_| bad("source receipt encoding"))?
+            != serde_json::to_value(&a.receipt)
+                .map_err(|_| bad("stored source receipt encoding"))?
+            || crate::agent_loop::hash(&raw) != a.raw_sha
+            || verify_supplied_bytes(&receipt, Some(&raw))? != ByteCheck::ByteIdentityMatches
+        {
+            return Err(bad("same-run retained source changed"));
+        }
+        Ok((a, raw))
+    }
+    fn source_attachments(&mut self, lead_id: u16) -> Result<Value> {
+        if self.attachment_attempted.contains(&lead_id) {
+            return Err(bad("source attachment discovery already consumed"));
+        }
+        let (a, raw) = self.retained_source(lead_id)?;
+        if a.media != "text/html" {
+            return Err(bad("attachment discovery requires retained HTML"));
+        }
+        self.attachment_attempted.insert(lead_id);
+        let q = attachment_links::attached_source_candidates(&a.receipt, &raw)?;
+        let candidates = q["leads"]
+            .as_array()
+            .ok_or_else(|| bad("attachment candidates absent"))?;
+        let mut leads = vec![];
+        for c in candidates {
+            let u = c["exact_url"]
+                .as_str()
+                .ok_or_else(|| bad("attachment candidate URL missing"))?;
+            if self.links.values().any(|x| {
+                x["url"]
+                    .as_str()
+                    .is_some_and(|v| source_url_key(v) == source_url_key(u))
+            }) {
+                continue;
+            }
+            let Some(id) = (51..=64).find(|id| !self.links.contains_key(id)) else {
+                break;
+            };
+            let host = u
+                .strip_prefix("https://")
+                .and_then(|s| s.split('/').next())
+                .ok_or_else(|| bad("attachment candidate origin invalid"))?;
+            self.links.insert(id,json!({"url":u,"parent_lead_id":lead_id,"parent_sha256":a.raw_sha,"declared_role_hint":c["declared_role_hint"],"declared_view_hint":c["declared_view_hint"],"candidate_only":true}));
+            leads.push(json!({"lead_id":id,"host":host,"path_hint":u.strip_prefix(&format!("https://{host}")).unwrap_or(""),"media":c["media"],"declared_role_hint":c["declared_role_hint"],"declared_view_hint":c["declared_view_hint"],"parent_lead_id":lead_id,"candidate_only":true,"identity_verified":false,"rights_verified":false}));
+        }
+        Ok(
+            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"source_attachments","state":"same_origin_attachment_candidates","leads":leads,"parent_lead_id":lead_id,"parent_sha256":a.raw_sha,"actual_network_calls":0,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+        )
+    }
+    fn inspect_image(&mut self, lead_id: u16) -> Result<Value> {
+        if self.image_inspected.contains(&lead_id) {
+            return Err(bad("image inspection already consumed"));
+        }
+        let (a, raw) = self.retained_source(lead_id)?;
+        if !matches!(a.media.as_str(), "image/jpeg" | "image/png") {
+            return Err(bad("image inspection requires retained JPEG or PNG"));
+        }
+        self.image_inspected.insert(lead_id);
+        let (w, h, rgb) = if a.media == "image/jpeg" {
+            crate::reference_image_roi::decoded_jpeg(&raw)?
+        } else {
+            crate::reference_input::decode(&raw)?
+        };
+        let crate::source_receipt::SourceLocation::PublicHttps { url } = &a.receipt.source else {
+            return Err(bad("image provenance is not public HTTPS"));
+        };
+        Ok(
+            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"inspect_image","state":"downloaded_raster_locally_decoded","lead_id":lead_id,"source_url":url,"source_sha256":a.raw_sha,"decoded_rgb_sha256":crate::agent_loop::hash(&rgb),"pixel_dimensions":{"value":[w,h],"unit":"px","basis":"measured_decoded_raster_only"},"building_identity":"unknown","view_role":"unknown","metadata_declared_view_hint":self.links.get(&lead_id).map(|v|&v["declared_view_hint"]),"epoch":"unknown","physical_dimensions_verified":false,"provider_egress_authorized":false,"raw_bytes_exposed":false,"actual_network_calls":0,"execution_authorized":false}),
+        )
+    }
+    fn project_numeric(&self, a: &AcquiredResearchSource, expected_sha: &str) -> Result<Value> {
+        // No raw text is returned to provider. The ledger is constructed from actual parent/derivation files.
+        let dir = self.root.join(&a.directory);
+        let subject = format!("goal-{}", &self.original_sha[..16]);
+        let request = json!({"schema":"tomoai.acquired-reference-ledger/1","subject":subject,"sources":[{"directory":a.directory.clone(),"epoch":"unknown","datum":"unknown","decimal_style":"dot"}]});
+        let ledger = crate::public_source_acquisition::prepare_acquired_ledger(
+            &as_bytes(&request),
+            &self.root,
+        )?;
+        let mut alternate = request.clone();
+        alternate["sources"][0]["decimal_style"] = json!("comma");
+        let other = crate::public_source_acquisition::prepare_acquired_ledger(
+            &as_bytes(&alternate),
+            &self.root,
+        )?;
+        let text = crate::public_source_acquisition::bounded_file(
+            &dir.join("derived-text.txt"),
+            192 * 1024,
+        )?;
+        if crate::agent_loop::hash(&text) != expected_sha
+            || ledger["source_original_and_derived_byte_identity_verified"] != true
+            || other["source_original_and_derived_byte_identity_verified"] != true
+        {
+            return Err(bad("PDF source ledger bytes differ"));
+        }
+        let (current, _) = self.retained_source(
+            a.receipt
+                .source_id
+                .strip_prefix("research-source-")
+                .and_then(|n| n.parse::<u16>().ok())
+                .ok_or_else(|| bad("numeric source lead identity"))?,
+        )?;
+        if current.raw_sha != a.raw_sha {
+            return Err(bad("numeric source changed"));
+        }
+        for report in [&ledger, &other] {
+            let input: Value = serde_json::from_str(
+                report["ledger_input_json"]
+                    .as_str()
+                    .ok_or_else(|| bad("numeric ledger input absent"))?,
+            )
+            .map_err(|_| bad("numeric ledger input invalid"))?;
+            let rows = input["sources"]
+                .as_array()
+                .ok_or_else(|| bad("numeric ledger source missing"))?;
+            let [row] = rows.as_slice() else {
+                return Err(bad("numeric ledger source count"));
+            };
+            let parent = crate::source_receipt::parse_source_receipt(
+                row["parent_receipt_json"]
+                    .as_str()
+                    .ok_or_else(|| bad("numeric parent receipt absent"))?,
+            )?;
+            if parent != a.receipt
+                || crate::agent_loop::hash(
+                    row["text"]
+                        .as_str()
+                        .ok_or_else(|| bad("numeric derivative absent"))?
+                        .as_bytes(),
+                ) != expected_sha
+            {
+                return Err(bad("numeric ledger source pin differs"));
+            }
+        }
+        let facts = ledger["ledger_report"]["observations"]
+            .as_array()
+            .ok_or_else(|| bad("PDF observations absent"))?;
+        let other_facts = other["ledger_report"]["observations"]
+            .as_array()
+            .ok_or_else(|| bad("PDF alternate observations absent"))?;
+        let mut observations = vec![];
+        let mut ambiguous_count = 0usize;
+        for f in facts {
+            if !other_facts.iter().any(|g| {
+                [
+                    "role",
+                    "source_sha256",
+                    "number_byte_span",
+                    "normalized_value",
+                    "normalized_unit",
+                ]
+                .into_iter()
+                .all(|key| g[key] == f[key])
+            }) {
+                ambiguous_count += 1;
+                continue;
+            }
+            if observations.len() >= 32 {
+                continue;
+            }
+            let at = f["number_byte_span"][0]
+                .as_u64()
+                .and_then(|x| usize::try_from(x).ok())
+                .filter(|x| *x <= text.len())
+                .ok_or_else(|| bad("PDF fact span invalid"))?;
+            let page = if a.media == "application/pdf" && text.contains(&12) {
+                Some(1 + text[..at].iter().filter(|c| **c == 12).count())
+            } else {
+                None
+            };
+            observations.push(json!({"role":f["role"],"normalized_value":f["normalized_value"],"normalized_unit":f["normalized_unit"],"source_id":f["source_id"],"source_sha256":f["source_sha256"],"number_byte_span":f["number_byte_span"],"derived_page_ordinal":page,"entity_scope_hint":f["entity_scope_hint"],"evidence_state":"source_reported_lexical_candidate","basis":"reported_not_measured","source_url":match &a.receipt.source{crate::source_receipt::SourceLocation::PublicHttps{url}=>url,_=>return Err(bad("not a public source"))},"original_source_sha256":a.raw_sha,"derived_page_basis":"form_feed_in_pinned_layout_text_only","measurement_verified":false,"inferred":false,"adjustable_assumption":false,"identity_verified":false,"survey_verified":false}));
+        }
+        Ok(
+            json!({"numeric_observations":observations,"total_observation_count":facts.len(),"ambiguous_or_unmatched_dot_observation_count":ambiguous_count,"alternate_observation_count":other_facts.len(),"source_sha256":a.raw_sha,"derived_text_sha256":expected_sha,"source_authority_verified":false,"automatic_assumption_generated":false}),
+        )
+    }
+    fn derive_pdf(&mut self, lead_id: u16, deadline: Instant) -> Result<Value> {
+        if self.pdf_attempted.contains(&lead_id) {
+            return Err(bad("PDF extraction already consumed"));
+        }
+        let (a, _raw) = self.retained_source(lead_id)?;
+        if a.media != "application/pdf" {
+            return Err(bad("PDF extraction requires an acquired PDF lead"));
+        }
+        let Some((tool, pin)) = self.pdf_text_tool.clone() else {
+            return Err(denied("no trusted local PDF text parser configured"));
+        };
+        ensure_time(deadline, 30)?;
+        self.pdf_attempted.insert(lead_id);
+        let dir = self.root.join(&a.directory);
+        let result = crate::public_source_acquisition::derive_acquired_pdf_text(&dir, &tool, &pin)?;
+        if result["state"] != "pdf_layout_text_derived" || result["parent_sha256"] != a.raw_sha {
+            return Err(bad("PDF derivative source pin differs"));
+        }
+        let projection = self.project_numeric(
+            &a,
+            result["derived_text_sha256"]
+                .as_str()
+                .ok_or_else(|| bad("PDF derivative SHA absent"))?,
+        )?;
+        let subject = format!("goal-{}", &self.original_sha[..16]);
+        // Multiple textual sources require independent scope adjudication. Never replace a bound envelope silently.
+        if self
+            .acquired_sources
+            .values()
+            .filter(|s| matches!(s.media.as_str(), "text/html" | "application/pdf"))
+            .count()
+            > 1
+        {
+            self.envelope_facts = None;
+        } else {
+            self.envelope_facts = crate::agent_numeric_binding::EnvelopeFacts::load_acquired(
+                &self.root,
+                &a.directory,
+                &subject,
+            )
+            .ok();
+        }
+        let envelope=self.envelope_facts.as_ref().map(|f|f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
+        Ok(
+            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"derive_pdf","state":"local_pdf_scoped_numeric_candidates","lead_id":lead_id,"parent_sha256":a.raw_sha,"derived_text_sha256":result["derived_text_sha256"],"numeric_observations":projection["numeric_observations"],"total_observation_count":projection["total_observation_count"],"numeric_projection":projection,"numeric_envelope":envelope,"actual_network_calls":0,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+        )
+    }
+}
+
+#[path = "research_attachment_links.rs"]
+mod attachment_links;
+#[cfg(test)]
+mod research_chain_tests {
+    use super::*;
+    use crate::source_receipt::{
+        AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
+    };
+    fn root() -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "tomoai-research-chain-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&p).unwrap();
+        p
+    }
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn fixture(s: &mut Session, id: u16, url: &str, media: &str, raw: &[u8]) {
+        let directory = format!("fixture-{id}");
+        let path = s.root.join(&directory);
+        fs::create_dir(&path).unwrap();
+        let sha = crate::agent_loop::hash(raw);
+        let receipt = SourceReceipt {
+            schema: "tomoai.source-receipt/1".into(),
+            source_id: format!("research-source-{id}"),
+            publisher: "Synthetic test source".into(),
+            title: "Public-source-shaped local fixture; no network".into(),
+            source: SourceLocation::PublicHttps { url: url.into() },
+            acquisition: AcquisitionReceipt::Bytes {
+                acquired_utc: "2026-12-24".into(),
+                media_type: media.into(),
+                bytes: raw.len() as u64,
+                sha256: sha.clone(),
+                retention: Retention::AvailableForLocalRecheck,
+            },
+            rights: RightsStatement::Unknown,
+            claims: vec![],
+        };
+        fs::write(path.join("source.bin"), raw).unwrap();
+        fs::write(
+            path.join("source-receipt.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        // Explicitly local synthetic source fixture, not an asserted successful HTTP transaction.
+        s.acquired_sources.insert(
+            id,
+            AcquiredResearchSource {
+                directory,
+                receipt,
+                raw_sha: sha,
+                media: media.into(),
+            },
+        );
+    }
+    fn call(s: &mut Session, op: &str, id: u16) -> Result<Value> {
+        s.call(
+            &as_bytes(&json!({"operation":op,"lead_id":id})),
+            Instant::now() + Duration::from_secs(70),
+        )
+    }
+    #[test]
+    fn same_run_attachments_require_retained_bytes_and_reject_off_origin() {
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("unused-curl"),
+            "0".repeat(64),
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        assert!(call(&mut s, "source_attachments", 1).is_err());
+        assert_eq!(
+            source_url_key("https://x.test/%41-1.pdf"),
+            source_url_key("https://x.test/A-1.pdf")
+        );
+        let html=br#"<html><body><a href='/downloads/gallery.pdf'>Management plan</a><a href='/downloads/gallery.pdf'>duplicate</a><a href='https://other.example/evil.pdf'>outside</a><a href='//evil.example/malicious.pdf'>scheme relative</a><a href='/nested/../unsafe.pdf'>invalid path</a><a href='/assets/view.jpg'>Photo</a><a href='/index.html'>other page</a></body></html>"#;
+        fixture(
+            &mut s,
+            1,
+            "https://whc.unesco.org/gallery-synthetic/",
+            "text/html",
+            html,
+        );
+        let q = call(&mut s, "source_attachments", 1).unwrap();
+        let leads = q["leads"].as_array().unwrap();
+        assert_eq!(leads.len(), 2);
+        assert_eq!(leads[0]["lead_id"], 51);
+        assert_eq!(leads[0]["media"], "pdf");
+        assert_eq!(leads[1]["media"], "jpeg");
+        assert_eq!(q["actual_network_calls"], 0);
+        assert_eq!(q["rights_or_authority_verified"], false);
+        assert!(call(&mut s, "source_attachments", 1).is_err());
+        assert!(call(&mut s, "derive_pdf", 1).is_err());
+        fixture(
+            &mut s,
+            2,
+            "https://whc.unesco.org/other-synthetic/",
+            "text/html",
+            html,
+        );
+        fs::write(p.join("fixture-2/source.bin"), b"modified").unwrap();
+        assert!(call(&mut s, "source_attachments", 2).is_err());
+        assert!(s
+            .call(
+                br#"{"operation":"source_attachments","lead_id":1,"url":"https://other.example"}"#,
+                Instant::now() + Duration::from_secs(60)
+            )
+            .is_err());
+    }
+    fn pdf_fixture() -> Vec<u8> {
+        let text=b"BT /F1 12 Tf 72 720 Td (The gallery has four concrete portal frames.) Tj 0 -20 Td (Three storeys below the roof terrace.) Tj ET";
+        let objects=vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_vec(),b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),[format!("<< /Length {} >>\nstream\n",text.len()).into_bytes(),text.to_vec(),b"\nendstream".to_vec()].concat()];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![];
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n", i + 1).bytes());
+            out.extend(o);
+            out.extend(b"\nendobj\n");
+        }
+        let start = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).bytes());
+        for x in offsets {
+            out.extend(format!("{x:010} 00000 n \n").bytes());
+        }
+        out.extend(
+            format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n").bytes(),
+        );
+        out
+    }
+    #[test]
+    #[ignore = "requires actual pinned local pdftotext; local PDF fixture only, no provider/network"]
+    fn actual_pdf_derive_only_from_same_run_retained_source() {
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("unused-curl"),
+            "0".repeat(64),
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        let tool = PathBuf::from(std::env::var_os("TOMOAI_TEST_PDF_TOOL").unwrap());
+        let pin = std::env::var("TOMOAI_TEST_PDF_SHA").unwrap();
+        s.bind_pdf_text_tool(tool, pin).unwrap();
+        s.arm(prompt).unwrap();
+        assert!(call(&mut s, "derive_pdf", 51).is_err());
+        let pdf = pdf_fixture();
+        fixture(
+            &mut s,
+            51,
+            "https://whc.unesco.org/downloads/synthetic-gallery.pdf",
+            "application/pdf",
+            &pdf,
+        );
+        let d = call(&mut s, "derive_pdf", 51).unwrap();
+        assert_eq!(d["state"], "local_pdf_scoped_numeric_candidates");
+        assert_eq!(d["actual_network_calls"], 0);
+        assert_eq!(d["raw_bytes_exposed"], false);
+        assert_eq!(d["rights_or_authority_verified"], false);
+        let obs = d["numeric_observations"].as_array().unwrap();
+        assert!(obs.iter().any(|x| x["role"] == "portal_frame_count"
+            && x["normalized_value"] == 4
+            && x["derived_page_ordinal"] == 1));
+        assert!(obs
+            .iter()
+            .any(|x| x["role"] == "storeys_below_terrace" && x["normalized_value"] == 3));
+        assert!(call(&mut s, "derive_pdf", 51).is_err());
+        assert_eq!(fs::read(p.join("fixture-51/source.bin")).unwrap(), pdf);
+    }
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "actual local pinned pdftotext; real MCP+local process with synthetic transport, no network/provider"]
+    fn actual_mcp_discovers_and_derives_attachments_without_preseeded_leads() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+        let source = "https://www.docomomo.fr/synthetic-gallery";
+        let pdf_url = "https://www.docomomo.fr/synthetic/gallery-report.pdf";
+        let png_url = "https://www.docomomo.fr/synthetic/gallery-view.png";
+        fs::write(p.join("search"),as_bytes(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]}))).unwrap();
+        fs::write(p.join("links"),as_bytes(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}}))).unwrap();
+        fs::write(p.join("html"),format!("<html><body><p>The gallery is 12 m wide.</p><a href='{pdf_url}'>Report</a><a href='{png_url}'>Raster view</a></body></html>")).unwrap();
+        let pdf = pdf_fixture();
+        fs::write(p.join("pdf"), &pdf).unwrap();
+        let mut png_bytes = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut png_bytes, 80, 80);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header()
+                .unwrap()
+                .write_image_data(&vec![120; 80 * 80 * 3])
+                .unwrap();
+        }
+        fs::write(p.join("png"), &png_bytes).unwrap();
+        // Executable fixture carrier deliberately serves only these authored local
+        // responses. Its HTTP markers are simulated; the production process/receipt
+        // parsing, same-run handle lookup, local files and real PDF tool are exercised.
+        let shell = format!(
+            r#"#!/bin/sh
+case "$*" in
+*prop=extlinks*) /bin/cat '{0}/links'; printf '\nTOMOAI_HTTP:200';;
+*{1}*) /bin/cat '{0}/pdf'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:application/pdf';;
+*{2}*) /bin/cat '{0}/png'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:image/png';;
+*{3}*) /bin/cat '{0}/html'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html';;
+*/search/page*) /bin/cat '{0}/search'; printf '\nTOMOAI_HTTP:200';;
+*) exit 63;;
+esac
+"#,
+            p.display(),
+            pdf_url,
+            png_url,
+            source
+        );
+        let carrier = p.join("synthetic-carrier");
+        fs::write(&carrier, shell).unwrap();
+        fs::set_permissions(&carrier, fs::Permissions::from_mode(0o700)).unwrap();
+        let pin = crate::agent_loop::hash(&fs::read(&carrier).unwrap());
+        let tool = PathBuf::from(std::env::var_os("TOMOAI_TEST_PDF_TOOL").unwrap());
+        let tool_pin = std::env::var("TOMOAI_TEST_PDF_SHA").unwrap();
+        let mut session = Session::bind(
+            prompt,
+            carrier,
+            pin,
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        session.bind_pdf_text_tool(tool, tool_pin).unwrap();
+        let mut mcp = crate::mcp::LocalAgentMcp::with_public_research(session);
+        let mut id = 0u32;
+        let mut rpc = |method: &str, params: Value, seconds: u64| {
+            id += 1;
+            let r = mcp
+                .exchange(
+                    &as_bytes(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})),
+                    Instant::now() + Duration::from_secs(seconds),
+                )
+                .unwrap()
+                .unwrap();
+            serde_json::from_slice::<Value>(&r).unwrap()
+        };
+        // Initialize then explicitly notify. Release closure while notifying.
+        let init = rpc(
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}),
+            17,
+        );
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        drop(rpc);
+        assert!(mcp
+            .exchange(
+                br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                Instant::now() + Duration::from_secs(17)
+            )
+            .unwrap()
+            .is_none());
+        let mut call = |name: &str, args: Value, seconds: u64| {
+            id += 1;
+            let bytes=mcp.exchange(&as_bytes(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}})),Instant::now()+Duration::from_secs(seconds)).unwrap().unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        assert_eq!(
+            call("tomoai_ask", json!({"input":prompt}), 17)["result"]["isError"],
+            false
+        );
+        let result = |v: Value| {
+            assert_eq!(v["result"]["isError"], false, "{v}");
+            v["result"]["structuredContent"].clone()
+        };
+        let search = result(call(TOOL, json!({"operation":"search"}), 17));
+        let page = search["receipt"]["candidates"][0]["page_id"]
+            .as_u64()
+            .unwrap();
+        let leads = result(call(
+            TOOL,
+            json!({"operation":"source_links","page_id":page}),
+            17,
+        ));
+        let html_id = leads["leads"][0]["lead_id"].as_u64().unwrap();
+        let html = result(call(
+            TOOL,
+            json!({"operation":"acquire","lead_id":html_id}),
+            70,
+        ));
+        assert_eq!(html["receipt"]["state"], "source_bytes_acquired");
+        let subs = result(call(
+            TOOL,
+            json!({"operation":"source_attachments","lead_id":html_id}),
+            17,
+        ));
+        let ids = subs["leads"].as_array().unwrap();
+        assert_eq!(ids.len(), 2);
+        let pdf_id = ids.iter().find(|x| x["media"] == "pdf").unwrap()["lead_id"]
+            .as_u64()
+            .unwrap();
+        let png_id = ids.iter().find(|x| x["media"] == "png").unwrap()["lead_id"]
+            .as_u64()
+            .unwrap();
+        // A nonexistent ID and raw URL injection cannot select source.
+        assert_eq!(
+            call(TOOL, json!({"operation":"acquire","lead_id":64}), 70)["result"]["isError"],
+            true
+        );
+        assert_eq!(
+            call(
+                TOOL,
+                json!({"operation":"acquire","lead_id":pdf_id,"url":pdf_url}),
+                70
+            )["result"]["isError"],
+            true
+        );
+        result(call(
+            TOOL,
+            json!({"operation":"acquire","lead_id":pdf_id}),
+            70,
+        ));
+        let d = result(call(
+            TOOL,
+            json!({"operation":"derive_pdf","lead_id":pdf_id}),
+            70,
+        ));
+        assert!(d["numeric_observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["role"] == "portal_frame_count"
+                && x["normalized_value"] == 4
+                && x["measurement_verified"] == false
+                && x["source_url"] == pdf_url));
+        assert_eq!(d["actual_network_calls"], 0);
+        assert_eq!(d["execution_authorized"], false);
+        result(call(
+            TOOL,
+            json!({"operation":"acquire","lead_id":png_id}),
+            70,
+        ));
+        let pic = result(call(
+            TOOL,
+            json!({"operation":"inspect_image","lead_id":png_id}),
+            17,
+        ));
+        assert_eq!(pic["pixel_dimensions"]["value"], json!([80, 80]));
+        assert_eq!(pic["view_role"], "unknown");
+        assert_eq!(pic["building_identity"], "unknown");
+        assert_eq!(pic["provider_egress_authorized"], false);
+        assert_eq!(
+            call(TOOL, json!({"operation":"acquire","lead_id":pdf_id}), 70)["result"]["isError"],
+            true
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "real MCP and local PDF/image tools, synthetic inference and HTTP fixtures only"]
+    fn agent_observes_real_mcp_attachments_without_preseeded_leads() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "请根据公开资料把示例图书馆建成可编辑建筑，保留架空柱。";
+        let source = "https://www.docomomo.fr/synthetic-gallery";
+        let pdf_url = "https://www.docomomo.fr/synthetic/gallery-report.pdf";
+        let png_url = "https://www.docomomo.fr/synthetic/gallery-view.png";
+        fs::write(p.join("search"),as_bytes(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]}))).unwrap();
+        fs::write(p.join("links"),as_bytes(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}}))).unwrap();
+        fs::write(p.join("html"),format!("<html><body><p>The gallery is 12 m wide.</p><a href='{pdf_url}'>Report</a><a href='{png_url}'>Raster view</a></body></html>")).unwrap();
+        let pdf = pdf_fixture();
+        fs::write(p.join("pdf"), &pdf).unwrap();
+        let mut png_bytes = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut png_bytes, 80, 80);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header()
+                .unwrap()
+                .write_image_data(&vec![120; 80 * 80 * 3])
+                .unwrap();
+        }
+        fs::write(p.join("png"), &png_bytes).unwrap();
+        // Executable fixture carrier deliberately serves only these authored local
+        // responses. Its HTTP markers are simulated; the production process/receipt
+        // parsing, same-run handle lookup, local files and real PDF tool are exercised.
+        let shell = format!(
+            r#"#!/bin/sh
+case "$*" in
+*prop=extlinks*) /bin/cat '{0}/links'; printf '\nTOMOAI_HTTP:200';;
+*{1}*) /bin/cat '{0}/pdf'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:application/pdf';;
+*{2}*) /bin/cat '{0}/png'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:image/png';;
+*{3}*) /bin/cat '{0}/html'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html';;
+*/search/page*) /bin/cat '{0}/search'; printf '\nTOMOAI_HTTP:200';;
+*) exit 63;;
+esac
+"#,
+            p.display(),
+            pdf_url,
+            png_url,
+            source
+        );
+        let carrier = p.join("synthetic-carrier");
+        fs::write(&carrier, shell).unwrap();
+        fs::set_permissions(&carrier, fs::Permissions::from_mode(0o700)).unwrap();
+        let pin = crate::agent_loop::hash(&fs::read(&carrier).unwrap());
+        let tool = PathBuf::from(std::env::var_os("TOMOAI_TEST_PDF_TOOL").unwrap());
+        let tool_pin = std::env::var("TOMOAI_TEST_PDF_SHA").unwrap();
+        let mut session = Session::bind(
+            prompt,
+            carrier,
+            pin,
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        session.bind_pdf_text_tool(tool, tool_pin).unwrap();
+
+        use crate::agent_loop::{run_loop, End, Journal, LoopHost, PrepareTool, StopReason};
+        struct H {
+            mcp: crate::mcp::LocalAgentMcp,
+            step: usize,
+            pdf: Option<u64>,
+            pic: Option<u64>,
+            frame_sizes: Vec<usize>,
+        }
+        impl LoopHost for H {
+            fn mcp(&mut self, f: &[u8], d: Instant) -> Result<Option<Vec<u8>>> {
+                let v: Value = serde_json::from_slice(f).unwrap();
+                let limit = if v["params"]["arguments"]["operation"] == "search" {
+                    d.min(Instant::now() + Duration::from_secs(17))
+                } else {
+                    d
+                };
+                self.mcp.exchange(f, limit)
+            }
+            fn allow_provider_payload(&mut self, _: &[u8]) -> bool {
+                true
+            }
+            fn infer(&mut self, f: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
+                self.frame_sizes.push(f.len());
+                let v: Value = serde_json::from_slice(f).unwrap();
+                let o = v["observations"].as_array().unwrap();
+                let last = o
+                    .last()
+                    .map(|x| x["observation"].clone())
+                    .unwrap_or(Value::Null);
+                let call = |op: &str, id: Option<(&str, u64)>| {
+                    let mut a = json!({"operation":op});
+                    if let Some((k, n)) = id {
+                        a[k] = json!(n);
+                    }
+                    json!({"type":"call","tool":"public_research","arguments":a})
+                };
+                let out =
+                    match self.step {
+                        0 => call("search", None),
+                        1 => call(
+                            "source_links",
+                            Some((
+                                "page_id",
+                                last["candidates"][0]["page_id"].as_u64().unwrap(),
+                            )),
+                        ),
+                        2 => call(
+                            "acquire",
+                            Some(("lead_id", last["leads"][0]["lead_id"].as_u64().unwrap())),
+                        ),
+                        3 => {
+                            assert_eq!(last["state"], "source_bytes_acquired");
+                            assert!(last["source_url"].as_str().unwrap().starts_with("https://"));
+                            call(
+                                "source_attachments",
+                                Some(("lead_id", last["lead_id"].as_u64().unwrap())),
+                            )
+                        }
+                        4 => {
+                            let rows = last["leads"].as_array().unwrap();
+                            self.pdf = rows
+                                .iter()
+                                .find(|x| x["media"] == "pdf")
+                                .and_then(|x| x["lead_id"].as_u64());
+                            self.pic = rows
+                                .iter()
+                                .find(|x| x["media"] == "png")
+                                .and_then(|x| x["lead_id"].as_u64());
+                            call("acquire", Some(("lead_id", self.pdf.unwrap())))
+                        }
+                        5 => {
+                            assert_eq!(last["lead_id"], self.pdf.unwrap());
+                            call("derive_pdf", Some(("lead_id", self.pdf.unwrap())))
+                        }
+                        6 => {
+                            assert!(last["numeric_observations"].as_array().unwrap().iter().any(
+                                |x| x["role"] == "portal_frame_count"
+                                    && x["normalized_value"] == 4
+                                    && x["measurement_verified"] == false
+                                    && x["source_url"]
+                                        .as_str()
+                                        .unwrap()
+                                        .ends_with("gallery-report.pdf")
+                                    && x["original_source_sha256"].as_str().unwrap().len() == 64
+                            ));
+                            assert!(last.get("numeric_projection").is_none());
+                            assert!(last.get("ledger_input_json").is_none());
+                            call("acquire", Some(("lead_id", self.pic.unwrap())))
+                        }
+                        7 => call("inspect_image", Some(("lead_id", self.pic.unwrap()))),
+                        8 => {
+                            assert_eq!(last["pixel_dimensions"]["value"], json!([80, 80]));
+                            assert_eq!(last["building_identity"], "unknown");
+                            assert_eq!(last["epoch"], "unknown");
+                            assert_eq!(last["view_role"], "unknown");
+                            assert_eq!(last["provider_egress_authorized"], false);
+                            json!({"type":"stop","reason":"need_user_choice"})
+                        }
+                        _ => panic!("unexpected extra simulated inference"),
+                    };
+                self.step += 1;
+                Ok(as_bytes(&out))
+            }
+        }
+        let mut host = H {
+            mcp: crate::mcp::LocalAgentMcp::with_public_research(session),
+            step: 0,
+            pdf: None,
+            pic: None,
+            frame_sizes: vec![],
+        };
+        let mut j = Journal::default();
+        let end = run_loop(
+            &mut host,
+            prompt,
+            &PrepareTool::WITH_PUBLIC_RESEARCH,
+            &mut j,
+        )
+        .unwrap();
+        assert!(matches!(
+            end,
+            End::Stopped {
+                reason: StopReason::NeedUserChoice
+            }
+        ));
+        assert_eq!(host.step, 9);
+        assert_eq!(j.provider_attempts, 9);
+        assert_eq!(
+            j.events
+                .iter()
+                .filter(|x| x["event"] == "public_research_observation")
+                .count(),
+            8
+        );
+        assert!(!j
+            .events
+            .iter()
+            .any(|x| x["event"] == "same_call_prepared_receipt_selected"));
+        assert_eq!(host.frame_sizes.len(), 9);
+        assert!(host.frame_sizes.iter().all(|n| *n <= 64 * 1024));
+        let sum: usize = host.frame_sizes.iter().sum();
+        assert!(sum <= 256 * 1024);
+        eprintln!(
+            "simulated inference frame bytes {:?}, total={sum}",
+            host.frame_sizes
         );
     }
 }

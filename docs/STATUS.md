@@ -1,20 +1,21 @@
 # TOMOAI 当前交接
 
-本页保留当前动作、证据及恢复条件，完整历史留 Git/PR。本仓最多一个开放 PR（含 Draft）。
+本页仅记录当前用户动作、证据与恢复条件；完整历史留 Git/PR。本仓最多一个开放 PR（含 Draft）。
 
 ## 用户动作
 
-在本地宿主明确选定资料册、卡片及参考模型原文件后，通过带独立 SHA 的清单读取专业构造参数、关系和用途，并查看原生程序可读范围。缺失或未明确的来源/材料/施工顺序/法向仍为未知，不能自动生成工程标准或权益。
+通过 `agent-compatible-plan` 明确允许公共文本及公开研究，并指定固定的本地资料保留目录；Agent 可自行选择同轮 MCP 搜索、出版物链接、原始附件、PDF 文本和图片检查。来源身份、视角、权利及未证尺寸仍为未知，研究成功不代表整栋模型已生成。
 
 ## 当前证据
 
-- [#91](https://github.com/mikidaren/TOMOAI/pull/91) 只读 Rust/WASM 及真实隔离面板已验收合并。[#92](https://github.com/mikidaren/TOMOAI/pull/92) 已合入 [10cf5c9](https://github.com/mikidaren/TOMOAI/commit/10cf5c97941d64e3baaf31783701c96243e58104)，[Linux/Windows/Native-WASM CI](https://github.com/mikidaren/TOMOAI/actions/runs/51546681629) 全绿；实际本机 HTTP/SSE 6/6，远端真实推理未验。
-- 本批结构化本地目录 `LocalCatalog` 容量 4096，真实20批568卡与24原模型绑定可读；保留原始行、来源、量值、明确缺项，不改原文件。旧正式授权目录和普通 MCP 不吸收未知权利资料；不称公开许可或正式远端模型授权。
-- 显式本地 `construction-knowledge-catalog-mcp`、摘要、参数、关系、用途、原生诊断 CLI 仅以固定宿主清单和明确选集读取，命中搜索不等于选取。实际默认定向与单独原生 opt-in 测试结果见本 PR。参考模型诊断不是原生完整导入；不能读取的表、属性、几何所有者及对象类别明确列为限制。
-- 创作领域真实独立测试仅使用公开/选中的资料；模型、文档与用户权限各自绑定。不得使用预填案例答案或声称模拟推理是 live LLM。
+- [#91](https://github.com/mikidaren/TOMOAI/pull/91) 只读 Rust/WASM 已合并，宿主桌面交接已完成；[#92](https://github.com/mikidaren/TOMOAI/pull/92) 兼容 Provider 已合并。
+- [#93](https://github.com/mikidaren/TOMOAI/pull/93) 合并于 [c36b25f](https://github.com/mikidaren/TOMOAI/commit/c36b25fd5401ac7c72d17caec4e0ae41da491931)：568 卡/24 原模型只读目录，修复 Windows 并发临时目录冲突后 [双平台及 Native/WASM 全绿](https://github.com/mikidaren/TOMOAI/actions/runs/51550358829)。未知权利不自动授予外发或结构标准资格。
+- 本批：按同轮真实来源 ID/报告编排 MCP，附件与原始字节绑定；PDF 提取有固定工具与输入上限，图片为本地解码检查。公开研究子进程不继承模型凭据。真实本机 HTTP/SSE 加实际 MCP 测试与合成来源验证通过；远端真实 LLM 0，本机 fixture usage 不是实际模型计费。
+- 公开来源默认目录已去除个案站点与特定建筑师专题站点，保留通用机构/档案/建筑图库白名单；产品技能不含案例项目页链接。历史引用资料仍只作独立核验，不作为默认建模答案。
+- 不自动预填建筑答案、不自动上传资料图、不用资料获取冒称身份/测绘认证。实际精确几何、来源、视觉和宿主事务均需要独立证明。
 
 ## 下一步
 
-逐条合入本仓队列：当前知识目录，继而自主证据工具与 Agent 真实同轮摘要、通用建筑参数化、宿主真实事务闭环、视觉复检与独立盲测。保持最新双平台/Native-WASM门禁全绿才合并；原生几何、专业证据、视觉一致性和真实模型调用分开证明。
+按序集成通用建筑参数化 Agent→MCP→原生隔离档、宿主事务、视觉复检及独立盲测；明确区分有来源的可调概念与未证精确复原。每批完全通过双平台 Rust/Native-WASM 后合并，不修改其他仓库。真实远端模型及实际宿主事务仍未验。
 
-[此前交接](https://github.com/mikidaren/TOMOAI/blob/10cf5c97941d64e3baaf31783701c96243e58104/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[此前交接](https://github.com/mikidaren/TOMOAI/blob/c36b25fd5401ac7c72d17caec4e0ae41da491931/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
