@@ -129,6 +129,8 @@ struct SpatialScope {
     envelope_mm: Rect,
     exclusive_private_voids: Vec<PrivateVoid>,
     group_z_spans: Vec<GroupSpan>,
+    #[serde(default)]
+    physical_levels: Option<Vec<i64>>,
 }
 
 const SUPPORT_SCHEMA: &str = "tomoai.component-support-graph/1";
@@ -535,6 +537,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             || !scope["envelope_mm"].is_object()
             || !named_rows(scope, "exclusive_private_voids")
             || !named_rows(scope, "group_z_spans")
+            || scope.get("physical_levels").is_some_and(|v| !v.is_array())
         {
             return Err(bad("named spatial scope and reference records required"));
         }
@@ -622,6 +625,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut seeds: BTreeMap<String, Seed> = BTreeMap::new();
     let mut staging_x = 0;
     let mut body_ids = BTreeSet::new();
+    let mut body_roles = BTreeMap::<String, Role>::new();
     for p in &mut r.prototypes {
         if !key(&p.key)
             || seeds.contains_key(&p.key)
@@ -701,6 +705,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 if !body_ids.insert(body.clone()) {
                     return Err(bad("duplicate derived body id"));
                 }
+                body_roles.insert(body.clone(), part.role);
                 families.push(json!({"key":f,"role":part.role,"origin_mm":staged.origin_mm,"shape":{"kind":"box","size_mm":staged.size_mm},"repeats":[],"claims":[c],"appearance_hint":"neutral"}));
                 bindings.push(json!({"body":body,"material":part.material}));
                 seed.parts.push((body.clone(), part.key.clone(), idx, rect));
@@ -878,9 +883,20 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 }
             }
         }
-        Some(
-            json!({"schema":"tomoai.component-spatial-scope/1","basis":"explicit_concept_assumption","coverage":match scope.coverage{Coverage::Partial=>"partial",Coverage::WholeNominalEnvelope=>"whole_nominal_envelope"},"envelope_min_mm":lo,"envelope_max_mm":hi,"world_material_count":solids.len(),"world_protected_void_count":voids.len(),"declared_private_void_count":private.len(),"exclusive_private_voids":private.iter().map(|(instance,void_index)|json!({"instance":instance,"void_index":void_index})).collect::<Vec<_>>(),"group_z_spans":spans.iter().map(|(key,z)|json!({"key":key,"z_mm":z})).collect::<Vec<_>>(),"private_cross_instance_pairs_checked":checked,"all_voids_declared_private":private.len()==voids.len(),"declared_group_span_count":spans.len(),"all_group_spans_checked":spans.len()==groups.len(),"nominal_only":true,"survey_verified":false,"structural_verified":false,"execution_authorized":false}),
-        )
+        let mut receipt = json!({"schema":"tomoai.component-spatial-scope/1","basis":"explicit_concept_assumption","coverage":match scope.coverage{Coverage::Partial=>"partial",Coverage::WholeNominalEnvelope=>"whole_nominal_envelope"},"envelope_min_mm":lo,"envelope_max_mm":hi,"world_material_count":solids.len(),"world_protected_void_count":voids.len(),"declared_private_void_count":private.len(),"exclusive_private_voids":private.iter().map(|(instance,void_index)|json!({"instance":instance,"void_index":void_index})).collect::<Vec<_>>(),"group_z_spans":spans.iter().map(|(key,z)|json!({"key":key,"z_mm":z})).collect::<Vec<_>>(),"private_cross_instance_pairs_checked":checked,"all_voids_declared_private":private.len()==voids.len(),"declared_group_span_count":spans.len(),"all_group_spans_checked":spans.len()==groups.len(),"nominal_only":true,"survey_verified":false,"structural_verified":false,"execution_authorized":false});
+        if let Some(z) = &scope.physical_levels {
+            receipt["physical_levels"] = physical_level_receipt(
+                z,
+                lo,
+                hi,
+                &solids,
+                &world,
+                &voids,
+                &void_keys,
+                &body_roles,
+            )?;
+        }
+        Some(receipt)
     } else {
         None
     };
@@ -927,6 +943,110 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     }
     Ok(plan)
 }
+fn physical_level_receipt(
+    z: &[i64],
+    lo: V3,
+    hi: V3,
+    solids: &[Solid],
+    world: &[Value],
+    voids: &[Solid],
+    void_keys: &[(String, usize)],
+    roles: &BTreeMap<String, Role>,
+) -> Result<Value> {
+    if !(2..=33).contains(&z.len())
+        || z[0] != lo[2]
+        || z[z.len() - 1] != hi[2]
+        || z.windows(2).any(|w| w[0] >= w[1])
+        || solids.len() != world.len()
+        || voids.len() != void_keys.len()
+    {
+        return Err(bad(
+            "physical levels must be strictly increasing boundaries covering envelope Z",
+        ));
+    }
+    let n = z.len() - 1;
+    let range = |s: &Solid| -> Result<[usize; 2]> {
+        let a = s.rect.origin_mm[2];
+        let b = s.hi[2];
+        if a < z[0] || b > z[n] || a >= b {
+            return Err(bad("physical level unmapped or outside envelope"));
+        }
+        let first = z
+            .windows(2)
+            .position(|w| a < w[1] && b > w[0])
+            .ok_or_else(|| bad("physical level start absent"))?;
+        let last = z
+            .windows(2)
+            .rposition(|w| a < w[1] && b > w[0])
+            .ok_or_else(|| bad("physical level end absent"))?;
+        Ok([first, last])
+    };
+    let mut material_counts = vec![0usize; n];
+    let mut void_counts = vec![0usize; n];
+    let mut material_ranges = Vec::with_capacity(solids.len());
+    let mut void_ranges = Vec::with_capacity(voids.len());
+    let mut instance_bands = BTreeMap::<String, BTreeSet<usize>>::new();
+    let mut floor_bottom = Vec::<[usize; 2]>::new();
+    let mut floor_top = Vec::<[usize; 2]>::new();
+    let mut whole_floor_bottom = Vec::<[usize; 2]>::new();
+    let mut whole_floor_top = Vec::<[usize; 2]>::new();
+    for (idx, (s, row)) in solids.iter().zip(world).enumerate() {
+        let key = row["instance"]
+            .as_str()
+            .ok_or_else(|| bad("physical level missing instance"))?;
+        let body = row["definition_body"]
+            .as_str()
+            .ok_or_else(|| bad("physical level missing body"))?;
+        let role = roles
+            .get(body)
+            .ok_or_else(|| bad("physical level missing role"))?;
+        let [a, b] = range(s)?;
+        material_ranges.push([a, b]);
+        for j in a..=b {
+            material_counts[j] += 1;
+            instance_bands.entry(key.to_owned()).or_default().insert(j);
+        }
+        if matches!(role, Role::Floor) {
+            let whole = (0..2).all(|k| s.rect.origin_mm[k] == lo[k] && s.hi[k] == hi[k]);
+            if let Ok(k) = z.binary_search(&s.rect.origin_mm[2]) {
+                floor_bottom.push([idx, k]);
+                if whole {
+                    whole_floor_bottom.push([idx, k]);
+                }
+            }
+            if let Ok(k) = z.binary_search(&s.hi[2]) {
+                floor_top.push([idx, k]);
+                if whole {
+                    whole_floor_top.push([idx, k]);
+                }
+            }
+        }
+    }
+    for (s, (instance, _)) in voids.iter().zip(void_keys) {
+        let [a, b] = range(s)?;
+        void_ranges.push([a, b]);
+        for j in a..=b {
+            void_counts[j] += 1;
+            instance_bands
+                .entry(instance.clone())
+                .or_default()
+                .insert(j);
+        }
+    }
+    if material_counts.contains(&0) {
+        return Err(bad(
+            "physical level has no material; omit unsupported empty bands",
+        ));
+    }
+    let instance_levels = instance_bands
+        .iter()
+        .map(|(key, bands)| json!({"instance":key,"levels":bands}))
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"schema":"tomoai.physical-level-review/1","boundaries_mm":z,"material_range_indexing":"world_components_order_inclusive_level_indices","void_range_indexing":"world_protected_voids_order_inclusive_level_indices","material_level_ranges":material_ranges,"void_level_ranges":void_ranges,"material_counts":material_counts,"protected_void_counts":void_counts,"instances":instance_levels,"cross_level_material_count":material_ranges.iter().filter(|r|r[0]!=r[1]).count(),"cross_level_void_count":void_ranges.iter().filter(|r|r[0]!=r[1]).count(),"floor_bottom_boundaries":floor_bottom,"floor_top_boundaries":floor_top,"single_rect_full_envelope_xy_bottom_boundaries":whole_floor_bottom,"single_rect_full_envelope_xy_top_boundaries":whole_floor_top,"boundary_face_indexing":"world component row index, z boundary index; nominal only","nominal_only":true,"native_group_rebinding_performed":false,"structural_contact_verified":false,"circulation_verified":false,"survey_verified":false,"execution_authorized":false}),
+    )
+}
+
 pub fn layout_schema() -> Value {
     fn obj(p: Value) -> Value {
         let r = p.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
@@ -982,6 +1102,7 @@ pub fn layout_schema() -> Value {
     r["properties"]["spatial_scope"] = obj(
         json!({"basis":{"const":"explicit_concept_assumption"},"coverage":{"enum":["partial","whole_nominal_envelope"]},"envelope_mm":rect,"exclusive_private_voids":arr(obj(json!({"instance":key.clone(),"void_index":int(0,31)})),0,128),"group_z_spans":arr(obj(json!({"key":key,"z_mm":arr(int(-LIMIT,LIMIT),2,2)})),0,128)}),
     );
+    r["properties"]["spatial_scope"]["properties"]["physical_levels"] = json!({"type":"array","minItems":2,"maxItems":33,"items":int(-LIMIT,LIMIT),"description":"Optional strictly increasing nominal Z boundaries covering envelope height; derives physical level associations without changing native groups."});
     r["properties"]["spatial_scope"]["description"] = json!("Concept-only: partial for incomplete scope; whole_nominal_envelope requires matching material extrema, not completeness. Private voids use instance and zero-based prototype void index; spans cover all groups or remain empty.");
     r["properties"]["support_graph"] = json!({"type":"object","additionalProperties":false,
         "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
