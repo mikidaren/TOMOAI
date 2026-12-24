@@ -90,7 +90,7 @@ pub(super) fn explicit_source_concept(input: &str) -> bool {
         .join(" ");
     static HARD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     !HARD.get_or_init(||regex::Regex::new(
-        r"1\s*:\s*1|一比一|按现状|按实物|原貌|以实物为准|施工级|可施工|精确(?:尺寸|复原|还原|重建)|实际尺寸|真实尺寸|测绘|实测|竣工|不要简化|不要(?:[^。]{0,5})概念|\b(?:as[- ]built|survey[- ]grade|exact (?:dimensions|reconstruction|replica)|construction[- ]ready)\b"
+        r"1\s*:\s*1|一比一|按现状|按实物|原貌|以实物为准|施工级|可施工|精确(?:尺寸|复原|还原|重建)|实际尺寸|真实尺寸|测绘|实测|现场(?:丈量|量测|测量)|(?:以|依据|按)[^，。]{0,12}(?:丈量|量测|测量|测定)数据|竣工|不要简化|不要(?:[^。]{0,5})概念|\b(?:as[- ]built|survey[- ]grade|exact (?:dimensions|reconstruction|replica)|construction[- ]ready)\b"
     ).unwrap()).is_match(&s)
 }
 

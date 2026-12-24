@@ -477,6 +477,17 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         ));
         assert_eq!(h.calls, 0);
     }
+    let photo = format!("{NAMED_SOFT}以实体照片为准。");
+    let mut h = Harness::new(true, 25);
+    h.assumption_sha = Some(fixture_sha(&photo));
+    let mut j = Journal::default();
+    assert!(matches!(
+        run_loop(&mut h, &photo, &PrepareTool::ALL, &mut j).unwrap(),
+        End::Stopped {
+            reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+        }
+    ));
+    assert_eq!(h.calls, 0);
     for mode in [26, 27] {
         let mut h = Harness::new(true, mode);
         h.assumption_sha = Some(fixture_sha(NAMED_SOFT));

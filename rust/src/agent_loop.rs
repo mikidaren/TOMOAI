@@ -242,6 +242,23 @@ pub struct Journal {
     #[serde(skip)]
     original_prompt_sha256: Option<String>,
 }
+fn researched_geometry(t: PrepareTool) -> bool {
+    matches!(
+        t,
+        PrepareTool::ParametricBuilding | PrepareTool::ComponentLayout
+    )
+}
+fn researched_layout_scope(v: &Value) -> bool {
+    let s = &v["spatial_scope_receipt"];
+    v["schema"] == "tomoai.component-layout-plan/1"
+        && v["evidence"]["state"] == "explicit_concept"
+        && s["schema"] == "tomoai.component-spatial-scope/1"
+        && s["basis"] == "explicit_concept_assumption"
+        && s["nominal_only"] == true
+        && s["survey_verified"] == false
+        && s["structural_verified"] == false
+        && s["execution_authorized"] == false
+}
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
         PrepareTool::ComponentLayout => crate::component_layout::prepare_component_layout(raw),
@@ -416,6 +433,14 @@ impl Journal {
             return Err(fault(
                 ErrorCode::Unknown,
                 "MCP plan differs from local compiler; no native invocation",
+            ));
+        }
+        if research_checked
+            && (!researched_geometry(*tool)
+                || (*tool == PrepareTool::ComponentLayout && !researched_layout_scope(&recomputed)))
+        {
+            return Err(invalid(
+                "researched isolated execution needs typed concept scope",
             ));
         }
         if let Some(n) = source_evidence
@@ -676,6 +701,8 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     o.remove("group_z_spans");
                 }
                 info["nominal_spatial_scope"] = summary;
+                info["actual_geometry_generated"] = json!(false);
+                info["execution_authorized"] = json!(false);
             }
             if let Some(s) = v.get("declared_support") {
                 let v2 = s["schema"] == "tomoai.component-support-graph/2";
@@ -1207,8 +1234,9 @@ pub fn run_loop(
     let mut last_prepared_tool = None;
     let photo_required = public_required
         && (named_public_clarification
-            || input.contains("真实照片")
-            || input.contains("参考照片")
+            || input.contains("照片")
+            || input.contains("实景")
+            || input.contains("参考图")
             || input.to_ascii_lowercase().contains("photo"));
     let mut research_pins = std::collections::BTreeMap::<u16, Value>::new();
     let inline_finish_route = (concept_draft || assumption_preview)
@@ -1283,6 +1311,7 @@ pub fn run_loop(
                 .filter(|v| {
                     v["tool"] == json!(PrepareTool::ParametricBuilding)
                         || v["tool"] == json!(PrepareTool::PublicResearch)
+                        || v["tool"] == json!(PrepareTool::ComponentLayout)
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -1302,7 +1331,7 @@ pub fn run_loop(
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
         }
         if research_ready {
-            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Only parametric_building /2 and public_research.");
+            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose parametric_building /2 or component_layout with explicit_concept evidence and spatial_scope. Coverage is assumed envelope only, not actual building completeness. Public research remains available; no reported envelope or photo claim.");
         }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
@@ -1456,10 +1485,17 @@ pub fn run_loop(
                         | PrepareTool::ParametricWallBlueprint
                         | PrepareTool::ParametricBuilding
                 );
-                if research_ready && draft_tool && t != PrepareTool::ParametricBuilding {
-                    return Err(invalid(
-                        "researched context admits only the shared-wall parametric concept",
-                    ));
+                if research_ready && draft_tool && !researched_geometry(t) {
+                    return Err(invalid("researched context admits only scoped component layout or shared-wall parametric concept"));
+                }
+                if research_ready
+                    && t == PrepareTool::ComponentLayout
+                    && (a["evidence"] != json!({"kind":"explicit_concept"})
+                        || !a["spatial_scope"].is_object()
+                        || reported_envelope.is_some()
+                        || finish_if_prepared.is_some())
+                {
+                    return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope, photo or inline finish"));
                 }
                 if t == PrepareTool::ParametricBuilding
                     && (reported_envelope.is_some()
@@ -1562,7 +1598,7 @@ pub fn run_loop(
                 let invoked=t.validate(&a,input).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
-                    else if research_ready&&t==PrepareTool::ParametricBuilding {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;source_binding=Some(json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false}));}
+                    else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;source_binding=Some(json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false}));}
                     else {
                         source_binding=h.evidence_binding(t,&a)?;
                         if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
@@ -1589,13 +1625,18 @@ pub fn run_loop(
                     Err(e) => return Err(e),
                 };
                 awaiting_correction = None;
-                if t == PrepareTool::ParametricBuilding {
+                if t == PrepareTool::ParametricBuilding
+                    || (research_ready && t == PrepareTool::ComponentLayout)
+                {
                     if source_binding
                         .as_ref()
                         .is_some_and(|b| b["state"] != "research_context_assumption_isolated")
                         || compile_prepared(t, &bytes(&a))? != result
+                        || (research_ready
+                            && t == PrepareTool::ComponentLayout
+                            && !researched_layout_scope(&result))
                     {
-                        return Err(fault(ErrorCode::Unknown,"MCP parametric building differs from local compiler; receipt not selectable"));
+                        return Err(fault(ErrorCode::Unknown,"MCP prepared concept differs from local compiler or required scope; receipt not selectable"));
                     }
                     if Instant::now() >= deadline {
                         return Ok(End::BudgetExhausted);
@@ -1761,12 +1802,12 @@ fn admits_assumption_preview(input: &str) -> bool {
         r"不要(?:[^，。]{0,6})概念|不接受(?:[^，。]{0,6})概念|拒绝概念|只要真实|不要简化|",
         r"1\s*:\s*1|一比一|测绘级|精确(?:复原|重建|还原)|原样|照原貌|实际尺寸|真实尺寸|",
         r"(?:按|按照|以)[^，。]{0,12}(?:实物|原貌|现状)|恢复原貌|实测|按图|照图|按照片|根据[^，。]{0,8}照片|按[^，。]{0,5}参考图|",
-        r"真(?:实)?照片|参考照片|原照片|图纸|施工图|测绘|",
+        r"照片|实景|实体图|摄影|参考图|图纸|施工图|测绘|现场(?:丈量|量测|测量)|(?:以|依据|按)[^，。]{0,12}(?:丈量|量测|测量|测定)数据|",
         r"(?:未|没)[^，。]{0,12}(?:不要|不许|不得|不能|不建)|有资料才|证据齐全才|找齐[^，。]{0,8}再|没有[^，。]{0,6}先别|先(?:取得|获取|核实|核验)[^，。]{0,20}(?:文件|资料|证据|原件|原图)|",
         r"如果|假如|除非|否则|但是|不过|然而|而不是|",
         r"当前(?:工程|方案|模型)|现有(?:工程|方案|模型)|修改我(?:的)?|提交项目|覆盖|不可逆|",
         r"\b(?:as[- ]built|survey[- ]grade|exact(?:ly)?\s+(?:restore|reconstruction|dimensions|match)|",
-        r"actual\s+(?:dimensions|building)|real\s+photographs?|reference\s+photos?|drawings?|point\s+cloud|",
+        r"actual\s+(?:dimensions|building)|photographs?|photos?|field\s+measurements?|drawings?|point\s+cloud|",
         r"without\s+(?:concept|approximation)|do\s+not\s+(?:simplify|approximate)|",
         r"not\s+(?:a\s+)?concept|don't\s+want[^,.]{0,24}concept|no\s+concept|",
         r"if|unless|otherwise|but|however|(?:current|existing)\s+(?:document|project|model)|overwrite|commit)\b"

@@ -8,17 +8,19 @@ require(sha(cli.read_bytes())==pin,'native pin')
 paths=[p/'agent-draft-result.json',p/'agent-candidate.json',p/'agent-binding.json',p/'geometry/master.checkpoint.json',p/'document/master.checkpoint.json']
 raw=[v.read_bytes() for v in paths];r,c,b,seedcp,cp=map(json.loads,raw)
 require(r['state']=='isolated_native_document_verified' and r['binding']==b and r['candidate_sha256']==b['plan_sha256']==sha(raw[1]) and r['geometry']['checkpoint_sha256']==sha(raw[3]) and r['native_document']['native_checkpoint_sha256']==sha(raw[4]) and r['native_document']['native_cli_sha256']==pin and not r['project_write_authorized'],'bound source')
+require(len(sys.argv) in (5,6) and (len(sys.argv)==5 or sys.argv[5]=='research-fixture'),'explicit fixture selection')
+prefixes=['f0','f1'] if len(sys.argv)==6 else ['low','up']
 seed=seed_archives(seedcp);g=current_graph(cp);objs={o['id']:o for o in g['objects']};defs={d['id']:d for d in g['definitions']};ins={i['name']:i for i in g['instances']};mats={m['id']:m for m in g['materials']};groups={v['name']:v for v in g['groups']}
 require(len(seed)==len(objs)==4 and len(defs)==len(groups)==len(mats)==2 and len(ins)==4,'graph count')
 require({m['name']:m['diffuse'][:3] for m in mats.values()}=={'stone':[190,180,160],'blue':[70,90,180]},'materials')
 want={};voids={};contact=[]
-for lev,prefix in enumerate(['low','up']):
+for lev,prefix in enumerate(prefixes):
  z=lev*3000;names=[prefix+'-a',prefix+'-b'];require(set(groups['floor-'+str(lev)]['members'])=={ins[n]['id'] for n in names},'group membership')
  for n,label,x,w in zip(names,['a','b'],[0,2000],[2000,3000]):
-  require(defs[ins[n]['definition']]['name']==label,'block identity');require(ins[n]['definition']==ins['low-'+label]['definition'],'block reuse')
+  require(defs[ins[n]['definition']]['name']==label,'block identity');require(ins[n]['definition']==ins[prefixes[0]+'-'+label]['definition'],'block reuse')
   want[n,'slab']=(box((x,0,z),(x+w,1600,z+200)),'stone');want[n,'back']=(box((x,1500,z+200),(x+w,1600,z+3000)),'stone' if label=='a' else 'blue');voids[n]=box((x+100,100,z+200),(x+w-100,1500,z+3000));contact.append(((n,'slab'),(n,'back'),2,w*100))
  contact.extend([((names[0],'slab'),(names[1],'slab'),0,1600*200),((names[0],'back'),(names[1],'back'),0,100*2800)])
-contact.extend([(('low-a','back'),('up-a','slab'),2,2000*100),(('low-b','back'),('up-b','slab'),2,3000*100)])
+contact.extend([((prefixes[0]+'-a','back'),(prefixes[1]+'-a','slab'),2,2000*100),((prefixes[0]+'-b','back'),(prefixes[1]+'-b','slab'),2,3000*100)])
 require(all(min(intersection(a,b))<=0 for a,b in itertools.combinations(voids.values(),2)),'private nominal overlaps');out.mkdir();res={}
 for schema in ['ap214','ap242']:
  solids={};art={}
