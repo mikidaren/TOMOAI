@@ -250,7 +250,7 @@ fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
         }
         PrepareTool::ArchitecturalAssembly => crate::architectural_assembly::prepare_assembly(raw),
         PrepareTool::ParametricWallBlueprint => crate::parametric_wall_blueprint::prepare(raw),
-        PrepareTool::ParametricBuilding => crate::parametric_building::prepare(raw),
+        PrepareTool::ParametricBuilding => crate::parametric_building::prepare_connected(raw),
         PrepareTool::ReferencePlan | PrepareTool::PublicResearch => Err(fault(
             ErrorCode::Unsupported,
             "no isolated reference plan from this stage",
@@ -275,7 +275,7 @@ impl Journal {
         pin: &str,
         out: &std::path::Path,
     ) -> Result<Value> {
-        self.execute_prepared_with_context(receipt_id, None, native, pin, out)
+        self.execute_prepared_with_context(receipt_id, None, false, native, pin, out)
     }
 
     /// Trusted owning host must recheck its current run/evidence epoch before
@@ -292,16 +292,79 @@ impl Journal {
         self.execute_prepared_with_context(
             receipt_id,
             Some((current_run_sha, current_epoch)),
+            false,
             native,
             pin,
             out,
         )
     }
 
+    pub fn is_researched_prepared(&self, id: u32) -> bool {
+        self.prepared_receipt == Some(id)
+            && self
+                .prepared_inputs
+                .iter()
+                .find(|(i, _, _, _)| *i == id)
+                .and_then(|(_, _, _, e)| e.as_ref())
+                .is_some_and(|e| e["state"] == "research_context_assumption_isolated")
+    }
+    pub fn execute_researched_prepared_isolated(
+        &mut self,
+        id: u32,
+        host: &impl LoopHost,
+        native: &std::path::Path,
+        pin: &str,
+        out: &std::path::Path,
+    ) -> Result<Value> {
+        let check = (|| -> Result<()> {
+            if !self.is_researched_prepared(id) {
+                return Err(fault(
+                    ErrorCode::WriteNotAuthorized,
+                    "no selected researched concept",
+                ));
+            }
+            let prompt = self
+                .original_prompt_sha256
+                .as_deref()
+                .ok_or_else(|| invalid("original prompt pin absent"))?;
+            let e = self
+                .prepared_inputs
+                .iter()
+                .find(|(i, _, _, _)| *i == id)
+                .and_then(|(_, _, _, e)| e.as_ref())
+                .ok_or_else(|| invalid("researched binding missing"))?;
+            if e["original_prompt_sha256"] != prompt
+                || !host.allows_researched_assumption_draft(prompt)
+            {
+                return Err(fault(
+                    ErrorCode::WriteNotAuthorized,
+                    "isolated concept grant absent",
+                ));
+            }
+            host.recheck_researched_assumption_sources(
+                e["source_pins"]
+                    .as_array()
+                    .ok_or_else(|| invalid("source pins absent"))?,
+            )?;
+            if !host.allows_researched_assumption_draft(prompt) {
+                return Err(fault(
+                    ErrorCode::WriteNotAuthorized,
+                    "researched concept cancelled or grant changed before execution",
+                ));
+            }
+            Ok(())
+        })();
+        if let Err(e) = check {
+            self.prepared_receipt.take();
+            return Err(e);
+        }
+        self.execute_prepared_with_context(id, None, true, native, pin, out)
+    }
     fn execute_prepared_with_context(
         &mut self,
         receipt_id: u32,
         context: Option<(&str, u64)>,
+        research_checked: bool,
         native: &std::path::Path,
         pin: &str,
         out: &std::path::Path,
@@ -320,6 +383,16 @@ impl Journal {
             .iter()
             .find(|(id, _, _, _)| *id == receipt_id)
             .ok_or_else(|| fault(ErrorCode::Stale, "prepared arguments missing"))?;
+        if source_evidence
+            .as_ref()
+            .is_some_and(|e| e["state"] == "research_context_assumption_isolated")
+            != research_checked
+        {
+            return Err(fault(
+                ErrorCode::WriteNotAuthorized,
+                "researched concept needs current trusted host recheck",
+            ));
+        }
         if let Some(e) = source_evidence
             .as_ref()
             .filter(|e| e["state"] == "source_informed_editable_concept")
@@ -360,7 +433,7 @@ impl Journal {
         }
         let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256,"source_evidence":source_evidence});
         if *tool == PrepareTool::ParametricBuilding {
-            if context.is_some() || source_evidence.is_some() {
+            if context.is_some() || (source_evidence.is_some() && !research_checked) {
                 return Err(invalid(
                     "parametric building is only an independent concept receipt",
                 ));
@@ -369,6 +442,7 @@ impl Journal {
                 &raw,
                 &recomputed,
                 &binding,
+                research_checked,
                 native,
                 pin,
                 out,
@@ -396,6 +470,15 @@ pub trait LoopHost {
     }
 
     /// Trusted same-request host capability. The model cannot propose or grant it.
+    fn allows_researched_assumption_draft(&self, _prompt_sha: &str) -> bool {
+        false
+    }
+    fn recheck_researched_assumption_sources(&self, _pins: &[Value]) -> Result<()> {
+        Err(fault(
+            ErrorCode::WriteNotAuthorized,
+            "no trusted research context verifier",
+        ))
+    }
     fn allows_isolated_assumption_preview(&self, _prompt_sha: &str) -> bool {
         false
     }
@@ -628,7 +711,12 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
         }
         PrepareTool::ParametricBuilding
             if v["schema"] == "tomoai.parametric-building-plan/1"
-                && source_evidence.is_none()
+                && (source_evidence.is_none()
+                    || source_evidence
+                        .is_some_and(|e| e["state"] == "research_context_assumption_isolated"))
+                && v["recipe"]["schema"] == "tomoai.parametric-building/2"
+                && v["connection_semantics"]["joint_policy"] == "shared_party_wall"
+                && v["connection_semantics"]["slab_policy"] == "single_per_floor"
                 && v["actual_geometry_generated"] == false
                 && v["native_associative_document_update_implemented"] == false
                 && v["recipe"]["basis"] == "explicit_concept_assumption"
@@ -747,6 +835,69 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
         ));
     }
     Ok((candidate, info))
+}
+fn researched_text_pin(v: &Value, id: u32) -> Option<(u16, Value)> {
+    let lead = u16::try_from(v["lead_id"].as_u64()?)
+        .ok()
+        .filter(|x| (1..=64).contains(x))?;
+    let (raw, text) = match v["operation"].as_str()? {
+        "acquire"
+            if v["receipt"]["state"] == "source_bytes_acquired"
+                && v["receipt"]["verified_http_successes"] == 1 =>
+        {
+            (
+                v["receipt"]["source_receipt"]["acquisition"]["sha256"].as_str()?,
+                v["receipt"]["derived"]["sha256"].as_str()?,
+            )
+        }
+        "derive_pdf" if v["state"] == "local_pdf_scoped_numeric_candidates" => (
+            v["parent_sha256"].as_str()?,
+            v["derived_text_sha256"].as_str()?,
+        ),
+        _ => return None,
+    };
+    let sha = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if v["execution_authorized"] != false
+        || v["raw_bytes_exposed"] != false
+        || !sha(raw)
+        || !sha(text)
+    {
+        return None;
+    }
+    let facts = v["numeric_observations"].as_array()?;
+    let url = facts.first()?["source_url"].as_str()?;
+    if !url.starts_with("https://")
+        || v["operation"] == "acquire" && v["receipt"]["source_receipt"]["source"]["url"] != url
+        || !facts.iter().all(|x| {
+            x["source_url"] == url
+                && x["original_source_sha256"] == raw
+                && x["source_sha256"] == text
+                && x["measurement_verified"] == false
+                && x["identity_verified"] == false
+        })
+    {
+        return None;
+    }
+    let rp = v["numeric_projection"]["receipt_pins"].as_object()?;
+    if rp.len() != 3
+        || ![
+            "parent_receipt_json",
+            "receipt_json",
+            "derivation_receipt_json",
+        ]
+        .iter()
+        .all(|k| rp.get(*k).and_then(Value::as_str).is_some_and(sha))
+    {
+        return None;
+    }
+    Some((
+        lead,
+        json!({"lead_id":lead,"source_url":url,"source_sha256":raw,"derived_text_sha256":text,"receipt_pins":rp,"tool_receipt_id":id,"tool_receipt_sha256":hash(&bytes(v))}),
+    ))
 }
 pub fn run_loop(
     h: &mut impl LoopHost,
@@ -970,6 +1121,14 @@ pub fn run_loop(
         skill = json!({"id":reference_skill::ID,"sha256":s["instruction_sha256"],"instructions":s["instructions"]});
     }
     let concept_draft = route == "concept_draft_intake";
+    let research_eligible = reference_goal
+        && !named_public_clarification
+        && !assumption_preview
+        && !observed_concept
+        && !explicitly_offline
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && explicit_researched_assumption_goal(input)
+        && h.allows_researched_assumption_draft(&requested_sha);
     let offers: Vec<_> = allowed
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
@@ -980,6 +1139,7 @@ pub fn run_loop(
                     && !observed_concept
                     && !named_public_clarification
                     && !needs_independent_binding)
+                || research_eligible
         })
         .filter(|&&t| {
             !(assumption_preview || observed_concept)
@@ -1033,6 +1193,7 @@ pub fn run_loop(
             || input.contains("真实照片")
             || input.contains("参考照片")
             || input.to_ascii_lowercase().contains("photo"));
+    let mut research_pins = std::collections::BTreeMap::<u16, Value>::new();
     let inline_finish_route = (concept_draft || assumption_preview)
         && !needs_independent_binding
         && !public_required
@@ -1073,7 +1234,12 @@ pub fn run_loop(
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let source_ready = observed_concept
+        let research_ready = research_eligible
+            && !photo_required
+            && !research_pins.is_empty()
+            && h.allows_researched_assumption_draft(&requested_sha);
+        let source_ready = research_ready
+            || observed_concept
             || !needs_independent_binding
                 && (primary_source_bytes_acquired
                     || (explicit_concept_request && secondary_concept_context && !photo_required));
@@ -1094,6 +1260,17 @@ pub fn run_loop(
         } else {
             offers.clone()
         };
+        let offered = if research_ready {
+            offered
+                .into_iter()
+                .filter(|v| {
+                    v["tool"] == json!(PrepareTool::ParametricBuilding)
+                        || v["tool"] == json!(PrepareTool::PublicResearch)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            offered
+        };
         let workflow_rule = if assumption_preview {
             "Prepare only the isolated editable concept. Use explicit reversible assumptions; no public research, photo, reported dimensions or claim of reconstruction."
         } else {
@@ -1106,6 +1283,9 @@ pub fn run_loop(
                 .any(|v| v["tool"] == json!(PrepareTool::PublicResearch))
         {
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
+        }
+        if research_ready {
+            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Only parametric_building /2 and public_research.");
         }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
@@ -1259,15 +1439,21 @@ pub fn run_loop(
                         | PrepareTool::ParametricWallBlueprint
                         | PrepareTool::ParametricBuilding
                 );
+                if research_ready && draft_tool && t != PrepareTool::ParametricBuilding {
+                    return Err(invalid(
+                        "researched context admits only the shared-wall parametric concept",
+                    ));
+                }
                 if t == PrepareTool::ParametricBuilding
-                    && (!concept_draft
-                        || assumption_preview
-                        || observed_concept
-                        || named_public_clarification
-                        || needs_independent_binding
-                        || public_required
-                        || photo_required
-                        || reported_envelope.is_some())
+                    && (reported_envelope.is_some()
+                        || (!research_ready
+                            && (!concept_draft
+                                || assumption_preview
+                                || observed_concept
+                                || named_public_clarification
+                                || needs_independent_binding
+                                || public_required
+                                || photo_required)))
                 {
                     return Err(invalid(
                         "parametric building only accepts an independent assumption-only concept",
@@ -1310,6 +1496,7 @@ pub fn run_loop(
                     continue;
                 }
                 if public_required
+                    && !research_ready
                     && draft_tool
                     && !primary_source_bytes_acquired
                     && secondary_concept_context
@@ -1358,6 +1545,7 @@ pub fn run_loop(
                 let invoked=t.validate(&a,input).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
+                    else if research_ready&&t==PrepareTool::ParametricBuilding {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;source_binding=Some(json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false}));}
                     else {
                         source_binding=h.evidence_binding(t,&a)?;
                         if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
@@ -1385,7 +1573,11 @@ pub fn run_loop(
                 };
                 awaiting_correction = None;
                 if t == PrepareTool::ParametricBuilding {
-                    if source_binding.is_some() || compile_prepared(t, &bytes(&a))? != result {
+                    if source_binding
+                        .as_ref()
+                        .is_some_and(|b| b["state"] != "research_context_assumption_isolated")
+                        || compile_prepared(t, &bytes(&a))? != result
+                    {
                         return Err(fault(ErrorCode::Unknown,"MCP parametric building differs from local compiler; receipt not selectable"));
                     }
                     if Instant::now() >= deadline {
@@ -1396,6 +1588,13 @@ pub fn run_loop(
                 if t == PrepareTool::PublicResearch {
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
+                    if research_eligible {
+                        if let Some((lead, pin)) = researched_text_pin(&result, rpc_id) {
+                            if research_pins.insert(lead, pin).is_some() {
+                                return Err(invalid("duplicate retained source context"));
+                            }
+                        }
+                    }
                     if op == "search" {
                         building_candidate_available = observation["identity_report"]["candidates"]
                             .as_array()
@@ -1578,6 +1777,64 @@ fn admits_assumption_preview(input: &str) -> bool {
         .any(|term| clauses.contains(*term))
 }
 
+fn explicit_researched_assumption_goal(input: &str) -> bool {
+    if !explicit_concept_output(input) || !admits_assumption_preview(input) {
+        return false;
+    }
+    let norm: String = input
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            0x3000 => ' ',
+            0x2019 => '\'',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    // This narrow route has no verified physical-photo/view admission. Any
+    // explicit visual/fidelity request remains evidence-only, not downgraded.
+    if [
+        "照片",
+        "实景",
+        "实体图",
+        "摄影",
+        "参考图",
+        "图纸",
+        "立面图",
+        "必须完全一致",
+        "原建筑的外观",
+        "原建筑尺寸",
+        "实际建筑尺寸",
+        "原建筑形态",
+        "原建筑比例",
+        "actual building",
+        "exact match",
+        "identical to the original building",
+        "photo",
+        "photograph",
+        "image",
+        "drawing",
+    ]
+    .iter()
+    .any(|k| norm.contains(k))
+    {
+        return false;
+    }
+    if !norm
+        .split(['。', '，', ',', '；', '！', '？', '!', '?', '.', ';', '\n'])
+        .map(str::trim)
+        .any(|s| {
+            matches!(
+                s,
+                "允许使用可调概念假设" | "allow adjustable conceptual assumptions"
+            )
+        })
+    {
+        return false;
+    }
+    static DENY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    !DENY.get_or_init(||regex::Regex::new(r"(?:不允许|不许|不得|不能|不可|不接受|拒绝|禁止|不采用|不使用|不要|不做|不应)[^。！？；，\n]{0,24}(?:假设|推断|估计|猜测|概念)|(?:假设|推断|估计)[^。！？；，\n]{0,16}(?:不被允许|不允许|禁止|不得|不可接受)|\b(?:no|never|do not|don't|must not|cannot|can't|without|not allowed to)\b[^.!?;\n]{0,48}\b(?:assumptions?|assume|inference|infer|estimates?|estimate|approximate|concept)\b|\b(?:assumptions?|estimates?)\b[^.!?;\n]{0,35}\b(?:not allowed|not permitted|forbidden|prohibited)\b|施工级|可施工|结构安全|承载认证|(?:必须|须|务必|保证)[^。！？；，\n]{0,32}(?:符合|满足|通过)[^。！？；，\n]{0,24}(?:规范|法规|审查|验收)|\b(?:code[- ]compliant|construction[- ]ready|structural safety certified)\b").expect("fixed conflicting concept scope")).is_match(&norm)
+}
 pub(crate) fn explicit_concept_output(input: &str) -> bool {
     use std::sync::OnceLock;
     static CONFLICT: OnceLock<regex::Regex> = OnceLock::new();
@@ -1624,6 +1881,39 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+    #[test]
+    fn researched_assumption_requires_explicit_affirmative_and_no_conflict() {
+        let p="请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。";
+        assert!(explicit_researched_assumption_goal(p));
+        for tail in [
+            "不允许任何假设。",
+            "不能自行假设。",
+            "假设不被允许。",
+            "不许推断。",
+            "必须符合施工规范。",
+            "保留真实照片。",
+            "No assumptions permitted.",
+            "Assumptions are not allowed.",
+            "must be code-compliant.",
+            "以实体照片为准。",
+            "按照实景照片建模。",
+            "依据实际照片。",
+            "真实建筑照片。",
+            "原建筑的外观比例必须完全一致。",
+        ] {
+            assert!(
+                !explicit_researched_assumption_goal(&format!("{p}{tail}")),
+                "{tail}"
+            );
+        }
+        assert!(!explicit_researched_assumption_goal(
+            "请做一个可编辑的概念模型。‘允许使用可调概念假设’"
+        ));
+        assert!(!explicit_researched_assumption_goal(
+            "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。"
+        ));
+    }
+
     #[test]
     fn same_call_flag_is_strict_optional_boolean_not_a_receipt_or_command() {
         for flag in [

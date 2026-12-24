@@ -498,6 +498,21 @@ impl LocalAgentMcp {
             research: Some(session),
         })
     }
+    pub(crate) fn recheck_researched_assumption_sources(
+        &self,
+        pins: &[Value],
+    ) -> crate::types::Result<()> {
+        self.0
+            .research
+            .as_ref()
+            .ok_or_else(|| {
+                crate::types::Fault::new(
+                    crate::types::ErrorCode::WriteNotAuthorized,
+                    "no research session",
+                )
+            })?
+            .recheck_researched_assumption_sources(pins)
+    }
     pub(crate) fn has_numeric_envelope(&self) -> bool {
         self.0
             .research

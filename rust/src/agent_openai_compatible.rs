@@ -504,6 +504,8 @@ pub struct CompatibleHost {
     run_started: bool,
     research_requested: bool,
     research_goal_sha: Option<String>,
+    research_root: Option<PathBuf>,
+    research_isolated: bool,
 }
 impl CompatibleHost {
     pub fn new(
@@ -531,6 +533,8 @@ impl CompatibleHost {
             run_started: false,
             research_requested: false,
             research_goal_sha: None,
+            research_root: None,
+            research_isolated: false,
         })
     }
 
@@ -580,6 +584,7 @@ impl CompatibleHost {
         }
         self.mcp = LocalAgentMcp::with_public_research(session);
         self.research_goal_sha = Some(hash(original.as_bytes()));
+        self.research_root = Some(root.to_path_buf());
         Ok(())
     }
     pub fn receipts(&self) -> &[Value] {
@@ -588,17 +593,76 @@ impl CompatibleHost {
     /// Pure offline fallback exists only before attempting a provider: missing
     /// credential or no egress approval. Failed/unknown transport is never retried.
     pub fn run(&mut self, prompt: &str) -> Value {
-        self.run_internal(prompt, None)
+        self.run_internal(prompt, None, false)
     }
 
     /// Explicit operator-selected isolated draft destination, independent of
     /// any model decision. The same-run journal and existing native verifier
     /// own the execution gate; callers must already have isolated-draft consent.
     pub fn run_isolated(&mut self, prompt: &str, native: &Path, pin: &str, out: &Path) -> Value {
-        self.run_internal(prompt, Some((native, pin, out)))
+        self.run_internal(prompt, Some((native, pin, out)), false)
     }
 
-    fn run_internal(&mut self, prompt: &str, isolated: Option<(&Path, &str, &Path)>) -> Value {
+    pub fn run_researched_isolated(
+        &mut self,
+        prompt: &str,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+    ) -> Value {
+        self.run_internal(prompt, Some((native, pin, out)), true)
+    }
+    fn verify_researched_target(
+        &self,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        initial: bool,
+    ) -> Result<()> {
+        use std::fs;
+        let root = self
+            .research_root
+            .as_ref()
+            .ok_or_else(|| err(ErrorCode::WriteNotAuthorized, "research root not bound"))?;
+        if !native.is_absolute()
+            || fs::canonicalize(native).ok().as_deref() != Some(native)
+            || !fs::symlink_metadata(native).is_ok_and(|m| m.is_file())
+            || !pin_valid(pin)
+            || crate::reference_runner::digest_file(native, 256 * 1024 * 1024)? != pin
+        {
+            return Err(err(
+                ErrorCode::Stale,
+                "researched draft native pin mismatch or alias",
+            ));
+        }
+        let parent = out
+            .parent()
+            .ok_or_else(|| err(ErrorCode::InvalidIntent, "draft parent required"))?;
+        if !out.is_absolute()
+            || out.file_name().is_none()
+            || !matches!(fs::symlink_metadata(out),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            || fs::canonicalize(parent).ok().as_deref() != Some(parent)
+            || !fs::symlink_metadata(parent).is_ok_and(|m| m.is_dir())
+            || fs::canonicalize(root).ok().as_ref() != Some(root)
+            || !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir())
+            || out.starts_with(root)
+            || root.starts_with(out)
+            || native.starts_with(root)
+            || initial && !fs::read_dir(root).is_ok_and(|mut x| x.next().is_none())
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "fresh separate canonical researched draft and source root required",
+            ));
+        }
+        Ok(())
+    }
+    fn run_internal(
+        &mut self,
+        prompt: &str,
+        isolated: Option<(&Path, &str, &Path)>,
+        researched_grant: bool,
+    ) -> Value {
         if self.run_started || !self.receipts.is_empty() {
             return json!({"state":"already_used","automatic_replay_authorized":false});
         }
@@ -622,6 +686,29 @@ impl CompatibleHost {
         }
         if self.research_requested && self.research_goal_sha.is_none() {
             return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"research_configuration_refused_no_replay","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+        }
+        if researched_grant {
+            let check = (|| -> Result<()> {
+                let (native, pin, out) = isolated.ok_or_else(|| {
+                    err(
+                        ErrorCode::WriteNotAuthorized,
+                        "researched draft requires isolated destination",
+                    )
+                })?;
+                if self.cancel.is_cancelled()
+                    || self.research_goal_sha.as_deref() != Some(hash(prompt.as_bytes()).as_str())
+                {
+                    return Err(err(
+                        ErrorCode::WriteNotAuthorized,
+                        "exact researched goal grant required",
+                    ));
+                }
+                self.verify_researched_target(native, pin, out, true)
+            })();
+            if let Err(fault) = check {
+                return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"researched_draft_preflight_refused","fault":fault,"actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"execution_authorized":false,"automatic_replay_authorized":false});
+            }
+            self.research_isolated = true;
         }
         let mut j = Journal::default();
         let allowed = if self.research_goal_sha.is_some() {
@@ -648,9 +735,31 @@ impl CompatibleHost {
                 .and_then(|n| u32::try_from(n).ok()),
         ) {
             (Some((native, pin, out)), Some(id))
-                if complete_streams && !self.cancel.is_cancelled() =>
+                if outcome["state"] == "prepared_draft"
+                    && complete_streams
+                    && !self.cancel.is_cancelled() =>
             {
-                match j.execute_prepared_isolated(id, native, pin, out) {
+                let executed = if j.is_researched_prepared(id) {
+                    if !self.research_isolated {
+                        Err(err(
+                            ErrorCode::WriteNotAuthorized,
+                            "researched receipt requires explicit grant",
+                        ))
+                    } else {
+                        self.verify_researched_target(native, pin, out, false)
+                            .and_then(|()| {
+                                j.execute_researched_prepared_isolated(id, self, native, pin, out)
+                            })
+                    }
+                } else if researched_grant {
+                    Err(err(
+                        ErrorCode::WriteNotAuthorized,
+                        "explicit researched draft needs scoped selected receipt",
+                    ))
+                } else {
+                    j.execute_prepared_isolated(id, native, pin, out)
+                };
+                match executed {
                     Ok(result) => result,
                     Err(e) => json!({"state":"isolated_execution_refused_or_failed","fault":e,
                         "verified_native_draft_available":false,"isolated_partial_artifacts_may_exist":out.exists()}),
@@ -658,6 +767,7 @@ impl CompatibleHost {
             }
             _ => Value::Null,
         };
+        self.research_isolated = false;
         let actual_geometry_generated =
             if native_draft["isolated_partial_artifacts_may_exist"] == true {
                 Value::Null
@@ -688,6 +798,20 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn allows_researched_assumption_draft(&self, sha: &str) -> bool {
+        self.research_isolated
+            && !self.cancel.is_cancelled()
+            && self.research_goal_sha.as_deref() == Some(sha)
+    }
+    fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
+        if !self.research_isolated || self.cancel.is_cancelled() {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "researched scope not active",
+            ));
+        }
+        self.mcp.recheck_researched_assumption_sources(pins)
+    }
     fn numeric_binding(
         &mut self,
         t: PrepareTool,

@@ -1,5 +1,6 @@
 //! Real CLI subprocess contract. All provider replies are explicit local
-//! protocol fixtures; no real credentials, private prompt, internet or CAD.
+//! protocol fixtures; no real credentials, private prompt or Internet. Native
+//! geometry occurs only in explicitly pinned and authorized opt-in tests.
 use serde_json::{json, Value};
 use std::{
     ffi::OsString,
@@ -94,6 +95,7 @@ fn exact_cli_refuses_unexpected_paths_keys_and_native_authority_in_plan() {
         vec!["--timeout-seconds", "0"],
         vec!["--timeout-seconds", "+1"],
         vec!["--allow-isolated-draft"],
+        vec!["--allow-researched-assumption-draft"],
         vec!["--native-cli", "unexpected"],
     ] {
         let mut a = basic("deepseek", dummy(), &"0".repeat(64));
@@ -527,4 +529,284 @@ fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
     assert_eq!(invoke(child(&a), PROMPT).0, 2);
     assert_eq!(fs::read(out.join("result.json")).unwrap(), report);
     assert_eq!(fs::read(cp).unwrap(), frozen);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned local native/curl; actual CLI+MCP, authored synthetic source and inference; no remote model"]
+fn actual_cli_researched_shared_concept_builds_from_returned_numeric_context() {
+    run_researched_fixture(0);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "requires pinned local native/curl; retained source is mutated before final selected execution"]
+fn actual_research_source_mutation_refuses_native_once() {
+    run_researched_fixture(1);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "requires pinned local native/curl; contradictory request cannot unlock concept"]
+fn actual_research_contradiction_never_offers_parametric_draft() {
+    run_researched_fixture(2);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "requires pinned local native/curl; same source without separate grant"]
+fn actual_research_without_concept_grant_never_offers_parametric_draft() {
+    run_researched_fixture(3);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "requires pinned local native/curl; real-photo requirement must not be downgraded"]
+fn actual_research_physical_photo_requirement_never_downgrades() {
+    run_researched_fixture(4);
+}
+
+#[cfg(unix)]
+fn run_researched_fixture(mode: u8) {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let sha = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let np = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    assert_eq!(sha(&fs::read(&native).unwrap()), np);
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
+        .canonicalize()
+        .unwrap();
+    let cp = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+    assert_eq!(sha(&fs::read(&curl).unwrap()), cp);
+    let root = PathBuf::from(std::env::var_os("TOMOAI_RESEARCHED_BUILDING_WITNESS_OUT").unwrap());
+    let root = root.with_file_name(format!(
+        "{}-{}",
+        root.file_name().unwrap().to_str().unwrap(),
+        mode
+    ));
+    assert!(root.is_absolute() && !root.exists());
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let research = root.join("research");
+    fs::create_dir(&research).unwrap();
+    let out = root.join("draft");
+    let source = "https://www.docomomo.fr/synthetic-gallery";
+    let html=b"<html><body><p>The gallery is 12 m wide. The gallery has four concrete portal frames. Three storeys below the roof terrace.</p></body></html>";
+    fs::write(root.join("html"), html).unwrap();
+    fs::write(root.join("search"),serde_json::to_vec(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]})).unwrap()).unwrap();
+    fs::write(root.join("links"),serde_json::to_vec(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}})).unwrap()).unwrap();
+    for p in [&root, &curl] {
+        assert!(!p.to_str().unwrap().contains(['\'', '\n', '\r']));
+    }
+    let wrapper = root.join("local-fixture-carrier");
+    let command = format!(
+        r#"#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = -q ] && [ "$2" = --config ] && [ "$3" = - ]; then exec '{0}' "$@"; fi
+case "$*" in
+*prop=extlinks*) /bin/cat '{1}/links'; printf '\nTOMOAI_HTTP:200';;
+*{2}*) /bin/cat '{1}/html'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html';;
+*/search/page*) /bin/cat '{1}/search'; printf '\nTOMOAI_HTTP:200';;
+*) exit 63;;
+esac
+"#,
+        curl.display(),
+        root.display(),
+        source
+    );
+    fs::write(&wrapper, command).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let wp = sha(&fs::read(&wrapper).unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    l.set_nonblocking(true).unwrap();
+    let prompt = if mode == 4 {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。以实体照片为准。"
+    } else if mode == 2 {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。不允许任何假设。"
+    } else {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。"
+    };
+    let source_to_mutate = research.join("public-research-source/derived-text.txt");
+    let server = thread::spawn(move || {
+        for step in 0..if mode >= 2 { 4 } else { 5 } {
+            let deadline = std::time::Instant::now() + Duration::from_secs(25);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("local fixture accept {step}: {e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
+            let f = request(&s);
+            assert_eq!(f["original"], prompt);
+            let row = f["observations"]
+                .as_array()
+                .unwrap()
+                .last()
+                .cloned()
+                .unwrap_or(Value::Null);
+            let last = &row["observation"];
+            let call =
+                |tool: &str, args: Value| json!({"type":"call","tool":tool,"arguments":args});
+            let decision = match step {
+                0 => call("public_research", json!({"operation":"search"})),
+                1 => call(
+                    "public_research",
+                    json!({"operation":"source_links","page_id":last["candidates"][0]["page_id"]}),
+                ),
+                2 => call(
+                    "public_research",
+                    json!({"operation":"acquire","lead_id":last["leads"][0]["lead_id"]}),
+                ),
+                3 if mode >= 2 => {
+                    assert!(
+                        !f["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|r| r["tool"] == "parametric_building"),
+                        "{f}"
+                    );
+                    json!({"type":"stop","reason":"need_user_choice"})
+                }
+                3 => {
+                    assert!(
+                        f["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|r| r["tool"] == "parametric_building"),
+                        "{f}"
+                    );
+                    let facts = last["numeric_observations"].as_array().unwrap();
+                    let value = |role: &str, unit: &str| {
+                        let f = facts
+                            .iter()
+                            .filter(|v| v["role"] == role && v["normalized_unit"] == unit)
+                            .collect::<Vec<_>>();
+                        assert_eq!(f.len(), 1, "{role}");
+                        assert_eq!(f[0]["measurement_verified"], false);
+                        assert_eq!(f[0]["identity_verified"], false);
+                        assert_eq!(f[0]["source_url"], source);
+                        f[0]["normalized_value"].as_i64().unwrap()
+                    };
+                    let count = value("portal_frame_count", "count");
+                    let floors = value("storeys_below_terrace", "count");
+                    let width = value("width", "mm");
+                    let units = count - 1;
+                    let mt = 750;
+                    assert!((2..=7).contains(&units) && (1..=6).contains(&floors) && width > mt);
+                    assert_eq!((width - mt) % units, 0);
+                    let w = (width - mt) / units;
+                    assert_eq!(w % 125, 0);
+                    let stations = (0..units).map(|i| i * w).collect::<Vec<_>>();
+                    let frame_stations = (0..count).map(|i| i * w).collect::<Vec<_>>();
+                    call(
+                        "parametric_building",
+                        json!({"schema":"tomoai.parametric-building/2","joint_policy":"shared_party_wall","slab_policy":"single_per_floor","building_key":"fictional-gal","basis":"explicit_concept_assumption","unit_centerline_mm":[w,5000],"wall_thickness_mm":250,"max_wall_thickness_mm":mt,"wall_height_mm":2750,"slab_mm":250,"roof_mm":250,"unit_stations_mm":stations,"floors":(0..floors).map(|f|(0..units).map(|u|(f+u)%2).collect::<Vec<_>>()).collect::<Vec<_>>(),"variants":[{"opening_x_mm":1000,"opening_width_mm":1250,"opening_sill_mm":0,"opening_height_mm":2000,"rgb":[160,50,70]},{"opening_x_mm":1250,"opening_width_mm":1250,"opening_sill_mm":500,"opening_height_mm":1750,"rgb":[60,90,180]}],"frame_stations_mm":frame_stations,"frame_height_mm":3000,"post_mm":250,"beam_height_mm":250,"deck_mm":250}),
+                    )
+                }
+                4 => {
+                    assert_eq!(last["state"], "parametric_building_prepared");
+                    assert_eq!(last["actual_geometry_generated"], false);
+                    if mode == 1 {
+                        let mut bytes = fs::read(&source_to_mutate).unwrap();
+                        bytes[0] ^= 1;
+                        fs::write(&source_to_mutate, bytes).unwrap();
+                    }
+                    json!({"type":"finish","receipt_id":row["receipt_id"]})
+                }
+                _ => unreachable!(),
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
+    });
+    let mut args = basic("local", wrapper, &wp);
+    args[0] = "agent-compatible-build".into();
+    args.extend([
+        "--local-port".into(),
+        port.to_string().into(),
+        "--allow-public-text".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        research.into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        np.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+    ]);
+    if mode != 3 {
+        args.push("--allow-researched-assumption-draft".into());
+    }
+    let (rc, r) = invoke(child(&args), prompt);
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    if mode != 0 {
+        assert_eq!(r["actual_geometry_generated"], false, "{r}");
+        assert!(!out.exists());
+        assert_eq!(
+            r["provider_boundary_attempts"],
+            if mode == 1 { 5 } else { 4 }
+        );
+        if mode == 1 {
+            assert_eq!(
+                r["native_draft"]["state"],
+                "isolated_execution_refused_or_failed"
+            );
+            assert_eq!(r["outcome"]["state"], "prepared_draft");
+        }
+        return;
+    }
+    assert_eq!(r["provider_boundary_attempts"], 5);
+    assert_eq!(r["total_reported_tokens"], 100);
+    assert_eq!(r["outcome"]["state"], "prepared_draft");
+    assert_eq!(
+        r["prepared_draft"]["component_layout_plan"]["world_components"]
+            .as_array()
+            .unwrap()
+            .len(),
+        69
+    );
+    assert_eq!(r["actual_geometry_generated"], true, "{r}");
+    let n = &r["native_draft"];
+    assert_eq!(n["state"], "isolated_native_document_verified");
+    assert_eq!(
+        n["journal_binding"]["source_evidence"]["state"],
+        "research_context_assumption_isolated"
+    );
+    assert_eq!(
+        n["journal_binding"]["source_evidence"]["subject_identity_verified"],
+        false
+    );
+    assert_eq!(
+        n["journal_binding"]["source_evidence"]["measurement_verified"],
+        false
+    );
+    assert_eq!(n["named_reconstruction_completed"], false);
+    assert_eq!(n["native_result"]["actual_occurrence_bounds_checked"], 69);
+    assert_eq!(n["native_result"]["protected_voids_checked"], 18);
+    assert_eq!(
+        n["native_result"]["native_document"]["native_graph_verified"],
+        true
+    );
+    assert_eq!(sha(&fs::read(root.join("html")).unwrap()), sha(html));
+    assert!(out.exists());
 }

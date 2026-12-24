@@ -23,7 +23,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
 
 fn invalid(message: &'static str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, message)
@@ -135,6 +135,7 @@ struct Parsed {
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
+    researched_grant: bool,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let build = match args.first().and_then(|s| s.to_str()) {
@@ -149,7 +150,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
-            "--allow-public-text" | "--allow-isolated-draft" | "--allow-public-research" => {
+            "--allow-public-text"
+            | "--allow-isolated-draft"
+            | "--allow-public-research"
+            | "--allow-researched-assumption-draft" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -267,6 +271,15 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         None
     };
     let research_enabled = switches.contains("--allow-public-research");
+    let researched_grant = switches.contains("--allow-researched-assumption-draft");
+    if researched_grant
+        && (!build
+            || !research_enabled
+            || !switches.contains("--allow-public-text")
+            || !switches.contains("--allow-isolated-draft"))
+    {
+        return Err(invalid("explicit researched concept requires build, public text, public research and isolated draft consent"));
+    }
     let has_tool = values.contains_key("--pdf-text-tool");
     let has_pin = values.contains_key("--pdf-text-tool-sha256");
     if research_enabled != values.contains_key("--research-root")
@@ -322,6 +335,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         cancel_file,
         build: build_args,
         research,
+        researched_grant,
     })
 }
 
@@ -379,11 +393,17 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 .map(|(tool, pin)| (tool.as_path(), pin.as_str())),
         )?;
     }
+    // A cancellation created during evidence-root binding must be observed
+    // synchronously before the watcher can race a provider boundary.
+    if p.cancel_file.as_ref().is_some_and(|path|!matches!(fs::symlink_metadata(path),Err(e) if e.kind()==std::io::ErrorKind::NotFound)){token.cancel();}
     let done = Arc::new(AtomicBool::new(false));
     let watcher = p
         .cancel_file
         .map(|path| watch_cancel(path, token, done.clone()));
     let result = match p.build {
+        Some(b) if p.researched_grant => {
+            host.run_researched_isolated(text, &b.native, &b.native_pin, &b.output)
+        }
         Some(b) => host.run_isolated(text, &b.native, &b.native_pin, &b.output),
         None => host.run(text),
     };

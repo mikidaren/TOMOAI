@@ -79,11 +79,32 @@ pub(crate) fn run_accepted(
     raw: &[u8],
     plan: &Value,
     journal_binding: &Value,
+    research_checked: bool,
     native: &Path,
     pin: &str,
     out: &Path,
 ) -> Result<Value> {
-    let expected = parametric_building::prepare(raw)?;
+    let expected = parametric_building::prepare_connected(raw)?;
+    let e = &journal_binding["source_evidence"];
+    let scope_ok = if research_checked {
+        e["state"] == "research_context_assumption_isolated"
+            && e["original_prompt_sha256"] == journal_binding["original_prompt_sha256"]
+            && e["source_pins"].as_array().is_some_and(|x| !x.is_empty())
+            && [
+                "subject_identity_verified",
+                "epoch_verified",
+                "measurement_verified",
+                "reported_envelope_bound",
+                "named_reconstruction_completed",
+                "asset_egress_authorized",
+                "project_write_authorized",
+            ]
+            .iter()
+            .all(|k| e[*k] == false)
+            && e["nominal_values"] == "explicit_adjustable_concept_assumptions"
+    } else {
+        journal_binding.get("source_evidence") == Some(&Value::Null)
+    };
     let plan_sha = digest(&bytes(plan)?);
     if &expected != plan
         || plan["schema"] != "tomoai.parametric-building-plan/1"
@@ -92,7 +113,7 @@ pub(crate) fn run_accepted(
         || !journal_binding["receipt_id"]
             .as_u64()
             .is_some_and(|n| n > 0 && n <= u64::from(u32::MAX))
-        || journal_binding.get("source_evidence") != Some(&Value::Null)
+        || !scope_ok
         || journal_binding["arguments_sha256"] != digest(raw)
         || journal_binding["plan_sha256"] != plan_sha
         || !sha_string(&journal_binding["original_prompt_sha256"])
@@ -101,7 +122,7 @@ pub(crate) fn run_accepted(
             "selected same-run assumption-only building receipt mismatch",
         ));
     }
-    let binding = json!({"origin":"selected_agent_parametric_concept","recipe_sha256":digest(raw),"building_plan_sha256":plan_sha,"source_evidence":null,"journal_binding":journal_binding,"native_executor_provider_calls":0,"live_desktop_verified":false});
+    let binding = json!({"origin":"selected_agent_parametric_concept","recipe_sha256":digest(raw),"building_plan_sha256":plan_sha,"source_evidence":e,"journal_binding":journal_binding,"native_executor_provider_calls":0,"live_desktop_verified":false});
     run_compiled(raw, plan, &binding, Some(journal_binding), native, pin, out)
 }
 fn run_compiled(
@@ -171,6 +192,10 @@ fn run_compiled(
         report["native_executor_provider_calls"] = json!(0);
         report["planning_origin"] = json!("selected_agent_receipt");
         report["journal_binding"] = b.clone();
+        if b["source_evidence"]["state"] == "research_context_assumption_isolated" {
+            report["fidelity_scope"] = json!("editable_assumption_based_concept");
+            report["named_reconstruction_completed"] = json!(false);
+        }
     }
     new(&dir.join("result.json"), &bytes(&report)?)?;
     Ok(report)

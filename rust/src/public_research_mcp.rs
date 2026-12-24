@@ -1448,6 +1448,66 @@ impl Session {
         }
         Ok(())
     }
+    /// Current same-run retained bytes and receipts. No re-fetch or tool execution.
+    pub(crate) fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
+        use crate::source_receipt::{
+            parse_derivation_receipt, parse_source_receipt, verify_supplied_bytes, ByteCheck,
+            SourceLocation,
+        };
+        if !self.armed || !(1..=4).contains(&pins.len()) {
+            return Err(bad("no retained research context"));
+        }
+        let mut seen = BTreeSet::new();
+        for pin in pins {
+            let lead = pin["lead_id"]
+                .as_u64()
+                .and_then(|x| u16::try_from(x).ok())
+                .filter(|x| seen.insert(*x))
+                .ok_or_else(|| bad("invalid source pin"))?;
+            let (a, _) = self.retained_source(lead)?;
+            let SourceLocation::PublicHttps { url } = &a.receipt.source else {
+                return Err(bad("public URL missing"));
+            };
+            if pin["source_url"] != url.as_str()
+                || pin["source_sha256"] != a.raw_sha
+                || !matches!(a.media.as_str(), "text/html" | "application/pdf")
+            {
+                return Err(bad("retained source pin differs"));
+            }
+            let dir = self.root.join(&a.directory);
+            let rp = &pin["receipt_pins"];
+            let read = |file: &str, field: &str| -> Result<String> {
+                let bytes =
+                    crate::public_source_acquisition::bounded_file(&dir.join(file), 256 * 1024)?;
+                if rp[field] != crate::agent_loop::hash(&bytes) {
+                    return Err(bad("source receipt bytes changed"));
+                }
+                String::from_utf8(bytes).map_err(|_| bad("receipt UTF-8"))
+            };
+            let parent = read("source-receipt.json", "parent_receipt_json")?;
+            let child = read("derived-text-receipt.json", "receipt_json")?;
+            let deriv = read("derivation-receipt.json", "derivation_receipt_json")?;
+            let text = crate::public_source_acquisition::bounded_file(
+                &dir.join("derived-text.txt"),
+                192 * 1024,
+            )?;
+            let text_sha = crate::agent_loop::hash(&text);
+            let pr = parse_source_receipt(&parent)?;
+            let dr = parse_source_receipt(&child)?;
+            let d = parse_derivation_receipt(&deriv, &pr)?;
+            if pr != a.receipt
+                || pin["derived_text_sha256"] != text_sha
+                || verify_supplied_bytes(&dr, Some(&text))? != ByteCheck::ByteIdentityMatches
+                || d.output_sha256 != text_sha
+                || d.disposition_ref != dr.source_id
+                || dr.source_id == pr.source_id
+                || !matches!(&dr.source,SourceLocation::HostLocalRef{reference} if reference==&dr.source_id)
+            {
+                return Err(bad("source derivative identity changed"));
+            }
+        }
+        Ok(())
+    }
     fn retained_source(&self, lead_id: u16) -> Result<(AcquiredResearchSource, Vec<u8>)> {
         use crate::source_receipt::{parse_source_receipt, verify_supplied_bytes, ByteCheck};
         let a = self
@@ -1576,6 +1636,7 @@ impl Session {
         if current.raw_sha != a.raw_sha {
             return Err(bad("numeric source changed"));
         }
+        let mut receipt_pins: Option<Value> = None;
         for report in [&ledger, &other] {
             let input: Value = serde_json::from_str(
                 report["ledger_input_json"]
@@ -1589,6 +1650,22 @@ impl Session {
             let [row] = rows.as_slice() else {
                 return Err(bad("numeric ledger source count"));
             };
+            let mut pins = serde_json::Map::new();
+            for key in [
+                "parent_receipt_json",
+                "receipt_json",
+                "derivation_receipt_json",
+            ] {
+                let raw = row[key]
+                    .as_str()
+                    .ok_or_else(|| bad("receipt pin input absent"))?;
+                pins.insert(key.into(), json!(crate::agent_loop::hash(raw.as_bytes())));
+            }
+            let pins = Value::Object(pins);
+            if receipt_pins.as_ref().is_some_and(|old| old != &pins) {
+                return Err(bad("alternate numeric receipt pin differs"));
+            }
+            receipt_pins = Some(pins);
             let parent = crate::source_receipt::parse_source_receipt(
                 row["parent_receipt_json"]
                     .as_str()
@@ -1644,7 +1721,7 @@ impl Session {
             observations.push(json!({"role":f["role"],"normalized_value":f["normalized_value"],"normalized_unit":f["normalized_unit"],"source_id":f["source_id"],"source_sha256":f["source_sha256"],"number_byte_span":f["number_byte_span"],"derived_page_ordinal":page,"entity_scope_hint":f["entity_scope_hint"],"evidence_state":"source_reported_lexical_candidate","basis":"reported_not_measured","source_url":match &a.receipt.source{crate::source_receipt::SourceLocation::PublicHttps{url}=>url,_=>return Err(bad("not a public source"))},"original_source_sha256":a.raw_sha,"derived_page_basis":"form_feed_in_pinned_layout_text_only","measurement_verified":false,"inferred":false,"adjustable_assumption":false,"identity_verified":false,"survey_verified":false}));
         }
         Ok(
-            json!({"numeric_observations":observations,"total_observation_count":facts.len(),"ambiguous_or_unmatched_dot_observation_count":ambiguous_count,"alternate_observation_count":other_facts.len(),"source_sha256":a.raw_sha,"derived_text_sha256":expected_sha,"source_authority_verified":false,"automatic_assumption_generated":false}),
+            json!({"numeric_observations":observations,"receipt_pins":receipt_pins.ok_or_else(||bad("receipt pins absent"))?,"total_observation_count":facts.len(),"ambiguous_or_unmatched_dot_observation_count":ambiguous_count,"alternate_observation_count":other_facts.len(),"source_sha256":a.raw_sha,"derived_text_sha256":expected_sha,"source_authority_verified":false,"automatic_assumption_generated":false}),
         )
     }
     fn derive_pdf(&mut self, lead_id: u16, deadline: Instant) -> Result<Value> {
