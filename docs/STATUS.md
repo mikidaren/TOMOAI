@@ -1,28 +1,25 @@
 # TOMOAI 当前交接
 
-本页保留当前用户动作、证据与恢复条件。远端最多一个开放 PR（含 Draft）。
+本页只记录当前动作、证据与恢复条件。远端最多一个开放 PR（含 Draft）。
 
 ## 用户动作
 
-在具备明确模型服务及独立披露授权时，用自然语言发起概念建筑研究；只有原始请求明确允许可调概念假设，且宿主明确选中 `--allow-researched-assumption-draft`（同时选择 public text、research、isolated draft）才允许将同轮公开词法证据用于共享墙 `/2` 或显式名义空间约束的异构 `component_layout` 概念草案。真实照片、实测、严格原貌、施工和矛盾要求不自动降级。输出必须是全新隔离原生档，当前工程不写入。
+真实模型入口与独立披露授权具备后，输入自然语言发起概念研究。原始请求明确允许可调概念假设，且宿主同时选中 public text、research、isolated draft 和 `--allow-researched-assumption-draft` 后，可将同轮公开来源词法证据用于共享墙 /2 或显式名义空间约束的 component_layout。真实照片、实测、严格原貌、施工和矛盾要求不静默降级。只输出全新隔离原生档，不写当前工程。
 
-通用 `component_layout` 可由 Agent 提出不同宽度、材质和尺寸的母件、按楼层放置复用 Block；可选的 `spatial_scope` 声明概念包络、楼层跨高和私有空区索引。范围按名义整数毫米核验，不能视为实测、结构、完整建筑或分户隔离。可选 `physical_levels` 仅输入递增Z边界，程序将材料实体和保护空区关联至物理层带，同时保留原有跨层 Block、Group；不伪造原生楼层重绑。该路径可作为独立本地概念入口，也能在上述独立研究授权与同轮来源收据校验后供 Agent 选择。
+component_layout 可组合不同宽度、材质、开洞和局部楼板的可复用 Block；spatial_scope 表达名义包络、楼层组Z跨高、保护空区。可选 physical_levels 只需递增Z边界，派生实体及空区物理层带，保留原有跨层 Block、Group，不进行原生组重绑。它不是实测、结构、通行或完整建筑证明。
+
+本机知识：`tomoai construction-knowledge-catalog-help-local` 查看命令。实际查询固定 `--host-manifest ABS --host-manifest-sha256 SHA`；`construction-knowledge-catalog-tags-local --limit 8 --tag TERM` 精确检索，人工 alias 可选。选定卡后使用 construction-knowledge-catalog-parameter-local、construction-knowledge-catalog-application-local、construction-knowledge-catalog-relationship-local 查询原声明；模型 locate 与 bind 分开独立选择清单、实际3DM。缺项保持未知，关联不等于原生几何导入，未确认权利的资料不发送给模型。
 
 ## 当前证据
 
-- [#94](https://github.com/mikidaren/TOMOAI/pull/94) Agent 公开候选工具及通用来源策略已合并；[#95 连片共享墙](https://github.com/mikidaren/TOMOAI/pull/95) [5e4c56c](https://github.com/mikidaren/TOMOAI/commit/5e4c56cb2e469bb5591225bbaf86ef754af61075) 双平台/Native-WASM 门禁绿，真实新37构件、每层整板、两户共墙；240→200只重建10/16，真实10步撤销/重做，两个厚度独立 STEP/FreeCAD 均验。既有 `/1` 分离轴线在本机历史兼容，不作为新 Agent 默认。
-- [#96](https://github.com/mikidaren/TOMOAI/pull/96) [cccd56f](https://github.com/mikidaren/TOMOAI/commit/cccd56f511bfd8ad4113609625f5d62572000bae) 双平台与 Native/WASM 全绿合并，把公开来源结果、3份原始/派生收据及原始文本SHA绑定同轮所选计划；执行前核对固定原件/派生文本和收据，不重抓、重问模型或重新推导词法。宿主授权、来源存在、词法观察和几何执行是独立门禁。
-- 本机真实 CLI HTTP/SSE（合成回复与合成公开来源）经过搜索、候选、实际资料保留、选择真实 `/2` MCP 收据和 TOMO3D 原生建模，构建69摆放构件/16定义闭体、7 Block定义/30实例/5 Group/18保护空区。独立 FreeCAD AP214/AP242 各16闭体，2346材料对、1242空区、140指定接触、36材料/空气探针，数值体积174.5m³一致。资料原始及派生3个词法数值与选择配方对应，其余为显式假设，不是实测或命名建筑还原。
-- 源文件/派生变化、原始提示矛盾、未给独立授权、要求实际照片等四项真实本机端到端负例均不产生原生结果。本地服务的夹具 usage 不等于真实模型用量；本批真实远端模型未验。
-
-- [#97](https://github.com/mikidaren/TOMOAI/pull/97) [ed70855](https://github.com/mikidaren/TOMOAI/commit/ed70855b4381bdc6a5948d55ced0d0940074e30f) 双平台与 Native/WASM 全绿合并，P6 真实本地 Agent MCP 异构布局：两次合成决策选择实际工具回执、两种宽度 Block 母件、4实例、2楼层组、4原生定义实体与8世界实体、4保护空区、6私有空区跨实例对；实际独立 FreeCAD AP214/AP242 各4闭体、28材料对、32空区、10正面积接触、24材料/空气探针，总体积6m³、实体面积合计98.8m²。真实原生毫米边界为已有数值容差；同层非二进制有理数表示最大体积残差约4.35e-17m³，不声称严格零。这个开放板/背墙控制模型没有四周分户墙；不是实际住宅分隔或完整建筑。原生一次性收据重复提交拒绝，真实远端决策仍未验。
-
-- [#98](https://github.com/mikidaren/TOMOAI/pull/98) [8af426f](https://github.com/mikidaren/TOMOAI/commit/8af426fca5fd02449403b74c9292e8f50e2493e6) 双平台、Native/WASM 全绿，研究式异构布局实际产品 CLI：5个合成模型决策→同轮真实 MCP 搜索、保留合成公开来源、提取5 m宽和2层的词法事实→动态分配2/3 m可调母件→真实MCP→原生8实体、2 Block、4实例、2 Group、4保护空区、6私有空区比较。真实来源文件、派生文本和3收据 hash 全部复核。独立 FreeCAD AP214/AP242各4闭体、28材料对、32空区、10面接触、24探针，体积6m³、面积98.8m²（实体面积合计）。它是开放板/后墙能力控制，不是完整住宅、实测或名作。执行前真实篡改与现场丈量要求拒绝2场，原公开研究4负例仍通过；旧假设预览“以实体照片为准”拒绝错误的纯文字概念降级。已独立入场的照片概念不被裸照片词拒绝；不称真实视觉一致。合成服务模型回复不代表真实远端推理。
-
-- 本轮通用跨层 Block：两类宽度与不同背墙材质、4个实例、2个横向区域 Group，每个实例局部夹层和双层通高空域。真实本地 Agent 两次合成决策→实际 MCP→原生12实体/6定义体，12保护空区/54跨实例私有空区比较，独立 FreeCAD AP214/AP242各6闭体，66材料对、144次空区、14处接触、52材料/空气探针，总体积10.5m³、实体面积合计180.6m²。独立 Fraction 原档复核66实体对无正体积重叠、半夹层与双高空域边缘准确相接；12处普通非二进制表示的空域残差最大约2.18e-17m³，不宣称原生全域严格零。由名义Z边界自动派生跨层实体与空区；原生 Group 不重绑，不称完整封闭住宅/通行/承载。新 scope 在错误层带、空带或越界拒绝；真实MCP同一复式方案中，夹层扩大到全宽或只延伸125mm两项均明确拒绝保护空域侵入，没有原生执行；实际本机概念首轮框架 29,081 bytes 对完整 Skill 同 schema 对照 49,085 bytes，原40%缩减门禁仍通过，不把字节数称实际Token。
+- [#93](https://github.com/mikidaren/TOMOAI/pull/93)：20册568张可本机结构化读取；24份实际3DM字节与声明绑定，正式严格库仍0/20原册通过。既有独立原生诊断5/24可解析参考视图，非编辑或全面导入。未知权利不改造、不外发/公开再分发、不授权执行。
+- [#94](https://github.com/mikidaren/TOMOAI/pull/94) 通用公开来源策略与同轮附件任务。[#95](https://github.com/mikidaren/TOMOAI/pull/95) 真正共享分户墙/每层整板：37构件；240→200选10/16定义再生、6保留、真实10步Undo/Redo，双厚度独立FreeCAD验证。历史分离轴线仅本地兼容；非一笔撤销、非连续同档滑杆。
+- [#96](https://github.com/mikidaren/TOMOAI/pull/96) 5个本机合成决策选择真实MCP收据，真实原生69摆放构件、16定义闭体、7 Block/30实例/5 Group/18空区；FreeCAD双格式各140接触、36探针，174.5m³。执行前原件/派生与三收据pin。[#97](https://github.com/mikidaren/TOMOAI/pull/97) 两种宽度、4实例/2组/8实体/4空区，双格式各24探针。[#98](https://github.com/mikidaren/TOMOAI/pull/98) 同轮研究真实获取合成资料并读5m宽/2层词法事实，动态2/3m可调Block选型；5项来源pin核验，原生与FreeCAD，源篡改、照片与丈量矛盾拒绝。均为产品本地控制，非远端模型、实测或命名建筑匹配。
+- [#99](https://github.com/mikidaren/TOMOAI/pull/99) [88ffbbe](https://github.com/mikidaren/TOMOAI/commit/88ffbbea3e0c39f7b1095ead07501d7ca806a3ff) exact-head 双平台与 Native/WASM 全绿；2类复式 Block/4实例/2横向组，12放置实体/6定义体、12保护空区、54跨实例私有空区对。独立 FreeCAD AP214/AP242 各6闭体、66材料对、144空区检查、14接触、52探针，10.5m³、180.6m²实体面积和。原档半夹层与双高空域严格无侵入；普通非二进制表示最大空域残差约2.18e-17m³。全宽夹层和延展125mm真实MCP拒绝。概念首轮29081B对完整Skill同schema49085B，未测实际token。不是封闭住宅或分户隔离。
+- 本批本机知识工具：真实中文标签、人工同义提示、独立选卡、模型清单定位及实际文件绑定，错pin/重复关键词/越权拒绝。定向10通过、0失败，1原生opt-in未重跑；基于相同主线树全量517/519通过、0失败（67/83 ignored，50 suites）。普通模型MCP不注册这些本机工具；用户授权范围不自动扩大。
 
 ## 下一步
 
-继续通用跨层复式、公共层、不同端部的组件与物理楼层语义，按真实几何边界扩展，真实获准服务只接收自然语言盲题，自己规划通用组件、异型户型与跨层组合，独立对账来源、工具决策、原生档和实际改模。继续宿主 `desktop-session/1` 与本地图像复检/盲测，但不把模拟宿主视为真实桌面写入，也不把 STEP 作为建模输出。每批 exact-head 双系统 Native/WASM 门禁全绿才合并。
+持续紧凑实例批量输入、真实嵌套 Block 与原生回读，完善复式、公共层、不同端部通用构件；不得预填名作答案。真实获准服务做独立裸提示盲测。继续知识入口、桌面 desktop-session/1、连续隔离参数改动和多图复检；尚未接通真实桌面一笔Undo/持久Blueprint与实际构件支持面身份绑定。STEP仅独立验收。每批 latest main exact-head Linux/Windows、Native/WASM全绿后 squash-merge。
 
-[此前交接](https://github.com/mikidaren/TOMOAI/blob/8af426fca5fd02449403b74c9292e8f50e2493e6/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[此前交接](https://github.com/mikidaren/TOMOAI/blob/88ffbbea3e0c39f7b1095ead07501d7ca806a3ff/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
