@@ -403,6 +403,15 @@ fn actual_cli_research_offer_selects_returned_source_with_no_external_model() {
 #[test]
 #[ignore = "requires pinned local curl and native CLI, allowed loopback, fresh isolated output"]
 fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
+    run_parametric_cli(None);
+}
+#[test]
+#[ignore = "requires pinned native and curl, fresh native and preview output"]
+fn actual_cli_sse_parametric_auto_preview() {
+    let preview = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_SSE_PREVIEW_OUT").unwrap());
+    run_parametric_cli(Some(preview));
+}
+fn run_parametric_cli(preview: Option<PathBuf>) {
     use sha2::{Digest, Sha256};
     const PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
     let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
@@ -428,11 +437,19 @@ fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
         "--native-cli".into(),
         native.clone().into_os_string(),
         "--native-sha256".into(),
-        pin.into(),
+        pin.clone().into(),
         "--out".into(),
         out.clone().into_os_string(),
         "--allow-isolated-draft".into(),
     ]);
+    if let Some(p) = &preview {
+        assert!(p.is_absolute() && !p.exists());
+        a.extend([
+            "--preview-out".into(),
+            p.clone().into_os_string(),
+            "--allow-local-render".into(),
+        ]);
+    }
     let server = thread::spawn(move || {
         let mut selected = None;
         for turn in 0..2 {
@@ -527,7 +544,64 @@ fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
     let cp = out.join("native/document/master.checkpoint.json");
     let frozen = fs::read(&cp).unwrap();
     assert!(!frozen.is_empty());
+    if let Some(p) = &preview {
+        let v = &r["native_preview"];
+        assert_eq!(v["state"], "captured", "{v}");
+        assert_eq!(v["completion_verified"], true);
+        let cap = &v["receipt"];
+        assert_eq!(
+            &serde_json::from_slice::<Value>(&fs::read(p.join("complete.json")).unwrap()).unwrap(),
+            cap
+        );
+        assert_eq!(cap["checkpoint_sha256"], digest(&frozen));
+        assert_eq!(cap["renderer_sha256"], pin);
+        assert_eq!(cap["occurrence_count"], 37);
+        assert_eq!(cap["width"], 1200);
+        assert_eq!(cap["height"], 600);
+        assert_eq!(cap["semantic_visual_match_verified"], false);
+        assert_eq!(cap["model_egress_authorized"], false);
+        assert_eq!(cap["project_write_authorized"], false);
+        assert_eq!(cap["actual_carrier_started"], true);
+        assert_eq!(
+            cap["started_sha256"],
+            digest(&fs::read(p.join("started.json")).unwrap())
+        );
+        assert!(p.join("spawned.json").is_file());
+        assert!(fs::read(p.join("stderr.txt")).unwrap().is_empty());
+        let png = fs::read(p.join("preview.png")).unwrap();
+        assert_eq!(cap["png_sha256"], digest(&png));
+        assert_eq!(cap["png_bytes"].as_u64(), Some(png.len() as u64));
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            cap["report_sha256"],
+            digest(&fs::read(p.join("report.json")).unwrap())
+        );
+        assert_eq!(fs::read(p.join("checkpoint.json")).unwrap(), frozen);
+    } else {
+        assert!(r.get("native_preview").is_none());
+    }
+    let preview_files = [
+        "complete.json",
+        "report.json",
+        "preview.png",
+        "started.json",
+        "spawned.json",
+        "checkpoint.json",
+    ];
+    let before_preview = preview.as_ref().map(|p| {
+        preview_files
+            .iter()
+            .map(|name| digest(&fs::read(p.join(name)).unwrap()))
+            .collect::<Vec<_>>()
+    });
     assert_eq!(invoke(child(&a), PROMPT).0, 2);
+    assert_eq!(
+        before_preview,
+        preview.as_ref().map(|p| preview_files
+            .iter()
+            .map(|name| digest(&fs::read(p.join(name)).unwrap()))
+            .collect::<Vec<_>>())
+    );
     assert_eq!(fs::read(out.join("result.json")).unwrap(), report);
     assert_eq!(fs::read(cp).unwrap(), frozen);
 }

@@ -10,7 +10,7 @@ TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责�
 
 隔离本机参数：`inspect-parametric-wall-controls --native-cli ABS --native-sha256 SHA`（固定前档请求 stdin）冷读经验证的当前厚度、范围、revision、checkpoint/plan SHA 和侧墙图。状态的 advance_available 仅阶段容量，不是预览审批。用户选择新厚度并明确授权后用 `advance-parametric-wall-thickness --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft`；完整前序 pin 再验证。每次生成新独立档，不覆盖旧档；当前不是实时桌面 Blueprint/一次 Undo。
 
-本机视觉：`capture-native-preview-local` 使用明确选择的原生档、固定 renderer SHA、当前修订/构件数和 NEW 目录，真实四视图及完整回执。`review-visual-revision-local --manifest ABS --manifest-sha256 SHA` 仅核验当前 checkpoint、真实图像及宿主来源声明，输出局部建议或拒绝；不冒称视觉语义已匹配或授权模型外发。嵌套原生渲染由 TOMO3D #955 提供。
+本机视觉：`agent-compatible-build` 可显式加 `--allow-local-render --preview-out ABS_NEW`，用同一pin原生程序在同轮实际隔离档验证成功后自动四视图；未授权零本地渲染；预览路径冲突在CLI入口拒绝、零模型/原生调用，渲染失败不重放、不抹掉原生成功。工具拒绝日志区分调用前与MCP拒收。`capture-native-preview-local` 使用明确选择的原生档、固定 renderer SHA、当前修订/构件数和 NEW 目录，真实四视图及完整回执。`review-visual-revision-local --manifest ABS --manifest-sha256 SHA` 仅核验当前 checkpoint、真实图像及宿主来源声明，输出局部建议或拒绝；不冒称视觉语义已匹配或授权模型外发。嵌套原生渲染由 TOMO3D #955 提供。
 
 本机知识：`tomoai construction-knowledge-catalog-help-local`；`construction-knowledge-catalog-create-manifest-local` 显式选择 JSONL 册、可见范围及另选卡/模型清单和实际3DM，自动pin，输出NEW不覆盖；标签、卡片、参数/应用/关系；模型 locate 与 bind 分开，关联不等于几何导入。未知权利不外发、不虚构。普通模型 MCP 不注册这些 owner-local 工具。
 
@@ -26,6 +26,6 @@ TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责�
 
 ## 下一步
 
-[#107](https://github.com/mikidaren/TOMOAI/pull/107) 真实本机选册、自动SHA及明确可见/卡/模型选择；20册568卡与四项中文标签实际查询，旧来源同字节，重复选册/坏资产/过期卡拒绝。仍非正式权利审查或几何导入。本批公开来源：显式可调概念授权可从真实本机 PDF 提取或零数值来源继续形成隔离概念候选；每项来源绑定完整原件/提取物，篡改拒绝。硬性现场丈量、禁止假设与旧grant冲突仍拒，完整明确“不需要现场丈量”可继续。自然命名+公开检索须有独立授权，非测绘。下一步当前预览绑定一次隔离批准→参数后继→新预览。只有在实际获准服务通道运行裸提示盲测，才声明真实模型自主规划；不得预填名作或称示意为测绘。与 DOT1 的桌面持久参数/事务接口仍待真实联调，不把CLI冒称完整桌面体验。
+[#107](https://github.com/mikidaren/TOMOAI/pull/107) 真实本机选册、自动SHA及明确可见/卡/模型选择；20册568卡与四项中文标签实际查询，旧来源同字节，重复选册/坏资产/过期卡拒绝。仍非正式权利审查或几何导入。[#108](https://github.com/mikidaren/TOMOAI/pull/108) 公开来源：显式可调概念授权可从真实本机 PDF 提取或零数值来源继续形成隔离概念候选；每项来源绑定完整原件/提取物，篡改拒绝。硬性现场丈量、禁止假设与旧grant冲突仍拒，完整明确“不需要现场丈量”可继续。自然命名+公开检索须有独立授权，非测绘。下一步当前预览绑定一次隔离批准→参数后继→新预览。旧原生8MiB render-exact 装配历史上限可能挡住多轮编辑；渲染失败不等于档案失效。只有在实际获准服务通道运行裸提示盲测，才声明真实模型自主规划；不得预填名作或称示意为测绘。与 DOT1 的桌面持久参数/事务接口仍待真实联调，不把CLI冒称完整桌面体验。
 
 [上一交接](https://github.com/mikidaren/TOMOAI/blob/c3d8ae32b6bce26a1c49b770e407eb6685a69f76/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)

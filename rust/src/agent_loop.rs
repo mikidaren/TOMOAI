@@ -1642,6 +1642,7 @@ pub fn run_loop(
                     return Err(invalid("identical tool repetition"));
                 }
                 let mut source_binding = None;
+                let before_rpc = rpc_id;
                 let invoked=t.validate(&a,input).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
@@ -1654,6 +1655,9 @@ pub fn run_loop(
                         }
                     }
                     if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
+                if let Err(ref e) = invoked {
+                    j.events.push(json!({"event":"tool_request_not_admitted","tool":t,"args_sha256":args_sha,"receipt_id":(rpc_id>before_rpc).then_some(rpc_id),"dispatch_boundary_entered":rpc_id>before_rpc,"code":e.code}));
+                }
                 let result = match invoked {
                     Ok(r) => r,
                     Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < 3 => {

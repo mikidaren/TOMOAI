@@ -1,5 +1,7 @@
 //! Host-only CLI parsing for the optional compatible streaming provider.
 //! No model-controlled path, endpoint, credentials, or write authority.
+#[path = "agent_compatible_preview.rs"]
+mod preview;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,13 +25,13 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
         "input":"Bounded UTF-8 prompt on stdin; EOF starts the run.",
         "credentials":{"openai":"OPENAI_API_KEY","deepseek":"DEEPSEEK_API_KEY","gemini":"GEMINI_API_KEY","openrouter":"OPENROUTER_API_KEY","opencode":"OPENCODE_API_KEY","opencode-go":"OPENCODE_API_KEY","local":null},
-        "permissions":{"allow_public_text":"Send original public goal and bounded text observations to selected service; no standalone source lookup.","allow_public_research":"Separate fixed public-source acquisition; requires text consent and dedicated local root.","pdf_text_tool":"Optional pinned local extraction; no raw asset upload.","allow_isolated_draft":"Build only; pinned native and fresh isolated destination, not current project.","allow_researched_assumption_draft":"Additional explicit researched concept grant; source-bound, not surveyed or complete reconstruction."},
+        "permissions":{"allow_public_text":"Send original public goal and bounded text observations to selected service; no standalone source lookup.","allow_public_research":"Separate fixed public-source acquisition; requires text consent and dedicated local root.","pdf_text_tool":"Optional pinned local extraction; no raw asset upload.","allow_isolated_draft":"Build only; pinned native and fresh isolated destination, not current project.","allow_local_render":"Optional paired build-only CPU preview using the same pinned native; no model egress.","allow_researched_assumption_draft":"Additional explicit researched concept grant; source-bound, not surveyed or complete reconstruction."},
         "no_credential_or_text_consent":"With valid configuration: local ask only; no provider request.",
         "local_only_command":"tomoai ask","cancellation":"Request stop via new cancel file. Already-started work or billing may remain unknown.",
         "retry":"HTTP status and optional numeric Retry-After are reported. No automatic retry or fallback.",
@@ -146,6 +148,7 @@ struct Parsed {
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
     researched_grant: bool,
+    preview_out: Option<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let build = match args.first().and_then(|s| s.to_str()) {
@@ -163,7 +166,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "--allow-public-text"
             | "--allow-isolated-draft"
             | "--allow-public-research"
-            | "--allow-researched-assumption-draft" => {
+            | "--allow-researched-assumption-draft"
+            | "--allow-local-render" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -181,7 +185,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--out"
             | "--research-root"
             | "--pdf-text-tool"
-            | "--pdf-text-tool-sha256" => {
+            | "--pdf-text-tool-sha256"
+            | "--preview-out" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -336,6 +341,25 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     } else {
         None
     };
+    let preview_grant = switches.contains("--allow-local-render");
+    let preview_out = values.get("--preview-out").map(PathBuf::from);
+    if preview_grant != preview_out.is_some() || preview_grant && !build {
+        return Err(invalid(
+            "explicit paired build-only local preview authorization required",
+        ));
+    }
+    if let Some(p) = &preview_out {
+        fresh_path(p)?;
+        let overlaps = |other: &Path| p.starts_with(other) || other.starts_with(p);
+        if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+            || research.as_ref().is_some_and(|r| overlaps(&r.root))
+            || cancel_file.as_ref().is_some_and(|c| overlaps(c))
+        {
+            return Err(invalid(
+                "preview path must be separate from draft, research and cancellation",
+            ));
+        }
+    }
     Ok(Parsed {
         provider,
         model,
@@ -348,6 +372,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         build: build_args,
         research,
         researched_grant,
+        preview_out,
     })
 }
 
@@ -411,8 +436,10 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     let done = Arc::new(AtomicBool::new(false));
     let watcher = p
         .cancel_file
-        .map(|path| watch_cancel(path, token, done.clone()));
-    let result = match p.build {
+        .as_ref()
+        .cloned()
+        .map(|path| watch_cancel(path, token.clone(), done.clone()));
+    let mut result = match &p.build {
         Some(b) if p.researched_grant => {
             host.run_researched_isolated(text, &b.native, &b.native_pin, &b.output)
         }
@@ -422,6 +449,12 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     done.store(true, Ordering::Release);
     if let Some(w) = watcher {
         let _ = w.join();
+    }
+    if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {
+        let cancelled = token.is_cancelled() || p.cancel_file.as_ref().is_some_and(|path| !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound));
+        let value =
+            preview::after_build(&result, &b.output, &b.native, &b.native_pin, out, cancelled);
+        result["native_preview"] = value;
     }
     Ok(result)
 }
