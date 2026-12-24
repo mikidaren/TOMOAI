@@ -197,6 +197,36 @@ fn parse_leads(raw: &[u8]) -> Result<(Option<u64>, usize, Vec<Value>)> {
     }
     Ok((v["result_count"].as_u64(), results.len(), leads))
 }
+// The page must name the very photo in the returned CDN URL, rather than a
+// profile, album, redirect, or an unrelated image. Only lexical binding.
+fn flickr_source_page_matches(page: &str, id: &str) -> bool {
+    let Some(rest) = page.strip_prefix("https://www.flickr.com/photos/") else {
+        return false;
+    };
+    let mut parts = rest.strip_suffix('/').unwrap_or(rest).split('/');
+    let Some(account) = parts.next() else {
+        return false;
+    };
+    let Some(photo) = parts.next() else {
+        return false;
+    };
+    let account_ok = if let Some((number, suffix)) = account.split_once('@') {
+        !number.is_empty()
+            && number.len() <= 20
+            && number.bytes().all(|c| c.is_ascii_digit())
+            && suffix.len() == 3
+            && suffix.starts_with('N')
+            && suffix.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+    } else {
+        !account.is_empty()
+            && account.len() <= 80
+            && account != "me"
+            && account
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    };
+    account_ok && photo == id && parts.next().is_none()
+}
 /// Build only from actual retained search rows. Rights reflect aggregator
 /// metadata, not an independently reconciled upstream license.
 pub(crate) fn request_for_lead(lead: &Value) -> Result<Value> {
@@ -215,6 +245,13 @@ pub(crate) fn request_for_lead(lead: &Value) -> Result<Value> {
         "wikimedia_commons_images"
     } else if asset.starts_with("https://images.adsttc.com/") {
         "arch_daily_images"
+    } else if let Some(id) = crate::public_source_acquisition::flickr_rendition_photo_id(asset) {
+        if lead["source"] != "flickr"
+            || !flickr_source_page_matches(lead["source_page"].as_str().unwrap_or(""), id)
+        {
+            return Err(bad("Flickr media and public photo page do not match"));
+        }
+        "flickr_openverse_images"
     } else {
         return Err(bad("image host is reference-only"));
     };
@@ -229,7 +266,7 @@ pub(crate) fn request_for_lead(lead: &Value) -> Result<Value> {
     let license = lead["reported_license"].as_str().unwrap_or("");
     let version = lead["reported_license_version"].as_str().unwrap_or("");
     let basis = match (license, version) {
-        ("by" | "by-sa", "4.0" | "3.0") => {
+        ("by" | "by-sa", "4.0" | "3.0" | "2.0") => {
             format!("https://creativecommons.org/licenses/{license}/{version}")
         }
         ("cc0", "1.0") => "https://creativecommons.org/publicdomain/zero/1.0".into(),
@@ -247,9 +284,9 @@ pub(crate) fn request_for_lead(lead: &Value) -> Result<Value> {
         "source_id":format!("openverse-image-{id}"),"publisher":lead["source"].as_str().unwrap_or("Openverse"),
         "title":lead["title"],"media":media,"extraction":"none",
         "rights":{"kind":"declared_license","identifier":if license=="cc0"{"CC0-1.0".into()}else{format!("CC-{}-{}",license.to_ascii_uppercase(),version)},
-            "basisUrl":basis,"attribution":format!("{creator}; source page: {}",lead["source_page"].as_str().unwrap_or("")),
+            "basisUrl":basis,"attribution":format!("{} by {creator}; source page: {}",lead["title"].as_str().unwrap_or(""),lead["source_page"].as_str().unwrap_or("")),
             "scopeNote":"Openverse reported metadata only. Local reference; no independent license, subject, view, or reuse verification."}});
-    crate::public_source_acquisition::prepare_source_acquisition(
+    crate::public_source_acquisition::prepare_openverse_source_acquisition(
         &serde_json::to_vec(&req).unwrap(),
     )?;
     Ok(req)
@@ -275,6 +312,146 @@ pub(crate) fn local_decode(report: &Value, root: &Path, lead: &Value) -> Result<
         "building_identity_verified":false,"physical_photo_verified":false,"view_epoch_binding_verified":false,
         "license_independently_verified":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false}),
     )
+}
+/// Cold local operator selection from actual retained Openverse metadata.
+/// The owner pins the previous receipt; this does not authenticate an external
+/// publisher or grant any model access to the image bytes.
+fn retained_lead(root: &Path, expected_sha: &str, id: u16) -> Result<(Value, Value)> {
+    use crate::public_source_acquisition::bounded_file;
+    if !root.is_absolute() || !std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Err(bad("absolute retained metadata directory required"));
+    }
+    let bytes = bounded_file(&root.join("receipt.json"), MAX_RESPONSE)?;
+    if sha(&bytes) != expected_sha {
+        return Err(bad("retained Openverse receipt SHA differs"));
+    }
+    let r = crate::request::strict_json_bounded(&bytes, MAX_RESPONSE)
+        .map_err(|_| bad("invalid retained search receipt"))?;
+    if r["schema"] != "tomoai.openverse-image-search/1"
+        || r["state"] != "image_candidates"
+        || r["http_status"] != 200
+        || r["verified_http_successes"] != 1
+        || r["transport_attempts"] != 1
+        || r["raw_metadata_file"] != "response.json"
+    {
+        return Err(bad("successful retained raw Openverse metadata required"));
+    }
+    let disclosure = crate::request::strict_json_bounded(
+        &bounded_file(&root.join("disclosure.json"), MAX_RESPONSE)?,
+        MAX_RESPONSE,
+    )
+    .map_err(|_| bad("invalid retained search disclosure"))?;
+    let m = &disclosure["disclosure_manifest"];
+    if disclosure["schema"] != "tomoai.openverse-image-prepared/1"
+        || m["schema"] != "tomoai.openverse-image-disclosure/1"
+        || m["endpoint"] != ENDPOINT
+        || m["page_size"] != 5
+        || disclosure["disclosure_sha256"] != r["disclosure_sha256"]
+        || disclosure["disclosure_sha256"] != sha(&serde_json::to_vec(m).unwrap())
+    {
+        return Err(bad("retained search disclosure differs"));
+    }
+    let raw = bounded_file(&root.join("response.json"), MAX_RESPONSE)?;
+    if r["response_sha256"] != sha(&raw) || r["response_bytes"] != raw.len() {
+        return Err(bad("retained metadata bytes differ"));
+    }
+    let (_, returned, rows) = parse_leads(&raw)?;
+    if r["returned_result_count"] != returned {
+        return Err(bad("retained metadata count differs"));
+    }
+    let lead = rows
+        .into_iter()
+        .find(|x| x["lead_id"] == id)
+        .ok_or_else(|| bad("lead absent from actual retained response"))?;
+    let prior = r["leads"]
+        .as_array()
+        .and_then(|xs| xs.iter().find(|x| x["lead_id"] == id))
+        .ok_or_else(|| bad("lead absent from retained receipt"))?;
+    // Capability eligibility may change with the program; raw metadata may not.
+    for key in [
+        "provider_asset_id",
+        "title",
+        "source_page",
+        "asset_url",
+        "source",
+        "creator",
+        "reported_license",
+        "reported_license_version",
+        "reported_license_url",
+        "reported_attribution",
+        "dimensions_px",
+    ] {
+        if lead[key] != prior[key] {
+            return Err(bad("retained lead metadata differs"));
+        }
+    }
+    let req = request_for_lead(&lead)?;
+    Ok((lead, req))
+}
+/// This is an explicit local operator action, not an MCP/model capability.
+/// One attempt per retained search directory, and one new image output.
+pub fn acquire_retained_openverse_image(
+    root: &Path,
+    receipt_sha: &str,
+    id: u16,
+    curl: &Path,
+    curl_pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    use crate::public_source_acquisition::{
+        bounded_file, prepare_openverse_source_acquisition, run_openverse_source_acquisition,
+    };
+    use std::{fs, io::Write};
+    if !root.is_absolute() || !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Err(bad("absolute retained metadata directory required"));
+    }
+    let root =
+        fs::canonicalize(root).map_err(|_| bad("retained metadata directory unavailable"))?;
+    let (lead, req) = retained_lead(&root, receipt_sha, id)?;
+    if !curl.is_absolute() || sha(&bounded_file(curl, 64 * 1024 * 1024)?) != curl_pin {
+        return Err(bad("pinned public carrier differs"));
+    }
+    if !out.is_absolute()
+        || !out.parent().is_some_and(Path::is_dir)
+        || !matches!(fs::symlink_metadata(out),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+    {
+        return Err(bad("fresh absolute image output required"));
+    }
+    let request = serde_json::to_vec(&req).unwrap();
+    let prep = prepare_openverse_source_acquisition(&request)?;
+    let mut attempt = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join("openverse-image-acquisition-attempt.json"))
+        .map_err(|_| bad("retained search image attempt already consumed"))?;
+    let marker = json!({"schema":"tomoai.openverse-local-image-attempt/1","search_receipt_sha256":receipt_sha,"lead_id":id,
+        "acquisition_disclosure_sha256":prep["disclosure_sha256"],"automatic_replay_authorized":false});
+    attempt
+        .write_all(&serde_json::to_vec(&marker).unwrap())
+        .and_then(|_| attempt.sync_all())
+        .map_err(|_| bad("local image attempt record failed"))?;
+    let report = run_openverse_source_acquisition(
+        &request,
+        curl,
+        curl_pin,
+        prep["disclosure_sha256"].as_str().unwrap(),
+        out,
+    )?;
+    let image = if report["state"] == "source_bytes_acquired" {
+        local_decode(&report,out,&lead).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false}))
+    } else {
+        Value::Null
+    };
+    let result = json!({"schema":"tomoai.openverse-local-image-acquisition/1","search_receipt_sha256":receipt_sha,"lead_id":id,"selected_public_metadata":lead,
+        "receipt":report,"local_image":image,"automatic_replay_authorized":false,"raw_image_provider_egress_authorized":false,"identity_verified":false,"license_independently_verified":false,"execution_authorized":false});
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out.join("local-image-review.json"))
+        .map_err(|_| bad("local image review output failed"))?;
+    f.write_all(&serde_json::to_vec(&result).unwrap())
+        .map_err(|_| bad("local image review write failed"))?;
+    Ok(result)
 }
 #[cfg(test)]
 mod tests {
@@ -307,6 +484,56 @@ mod tests {
         let (_, _, rows) =
             parse_leads(&serde_json::to_vec(&json!({"results":[good]})).unwrap()).unwrap();
         assert_eq!(rows[0]["access_state"], "reference_only");
+    }
+    #[test]
+    fn flickr_public_rendition_requires_matched_photo_page_and_open_license() {
+        let mut lead = json!({"lead_id":1,"provider_asset_id":"fixture","title":"Public building","source":"flickr","creator":"Example author",
+            "source_page":"https://www.flickr.com/photos/1234@N00/987654321","asset_url":"https://live.staticflickr.com/1234/987654321_abcdef0123_b.jpg",
+            "reported_license":"by-sa","reported_license_version":"2.0","reported_license_url":"https://creativecommons.org/licenses/by-sa/2.0/"});
+        let req = request_for_lead(&lead).unwrap();
+        assert_eq!(req["origin"], "flickr_openverse_images");
+        assert_eq!(req["rights"]["identifier"], "CC-BY-SA-2.0");
+        // A stand-alone arbitrary generic source request cannot use Flickr.
+        assert!(
+            crate::public_source_acquisition::prepare_source_acquisition(
+                &serde_json::to_vec(&req).unwrap()
+            )
+            .is_err()
+        );
+        for asset in [
+            "https://live.staticflickr.com.evil.example/1234/987654321_abcdef0123_b.jpg",
+            "https://live.staticflickr.com/1234/987654321_abcdef0123_o.jpg",
+            "https://live.staticflickr.com/1234/123456789_abcdef0123_b.jpg",
+            "https://live.staticflickr.com/1234/987654321_abcdef0123_b.jpg?x=1",
+            "https://live.staticflickr.com/1234/../987654321_abcdef0123_b.jpg",
+        ] {
+            let mut bad = lead.clone();
+            bad["asset_url"] = json!(asset);
+            assert!(request_for_lead(&bad).is_err(), "{asset}");
+        }
+        lead["reported_license"] = json!("by-nc-nd");
+        lead["reported_license_url"] = json!("https://creativecommons.org/licenses/by-nc-nd/2.0/");
+        assert!(request_for_lead(&lead).is_err());
+    }
+    #[test]
+    #[ignore = "actual frozen public Openverse retained response, no network"]
+    fn actual_seattle_retained_metadata_reclassifies_four_images_without_fetch() {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_OPENVERSE_RETAINED_ROOT").unwrap());
+        let pin = std::env::var("TOMOAI_OPENVERSE_RETAINED_RECEIPT_SHA").unwrap();
+        assert!(retained_lead(&root, &pin, 1).is_err());
+        assert!(retained_lead(&root, &pin, 6).is_err());
+        for id in 2..=5 {
+            let (lead, req) = retained_lead(&root, &pin, id).unwrap();
+            assert_eq!(lead["acquisition_eligible"], true);
+            assert_eq!(req["origin"], "flickr_openverse_images");
+            assert_eq!(req["rights"]["identifier"], "CC-BY-SA-2.0");
+            assert_eq!(req["url"], lead["asset_url"]);
+        }
+        assert!(retained_lead(&root, &"0".repeat(64), 2).is_err());
+        assert!(!root
+            .join("openverse-image-acquisition-attempt.json")
+            .exists());
     }
     #[test]
     fn optional_catalog_fields_and_reference_urls_do_not_erase_returned_rows() {

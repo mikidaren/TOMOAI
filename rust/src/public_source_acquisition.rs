@@ -46,6 +46,7 @@ enum Origin {
     ArchDaily,
     ArchDailyImages,
     WikimediaCommonsImages,
+    FlickrOpenverseImages,
 }
 impl Origin {
     fn host(self) -> &'static str {
@@ -60,6 +61,7 @@ impl Origin {
             Self::ArchDaily => "www.archdaily.com",
             Self::ArchDailyImages => "images.adsttc.com",
             Self::WikimediaCommonsImages => "upload.wikimedia.org",
+            Self::FlickrOpenverseImages => "live.staticflickr.com",
         }
     }
 }
@@ -102,7 +104,45 @@ struct Manifest {
     extraction: Extract,
     publisher_and_rights_host_declared: bool,
 }
+/// Flickr documents this exact public photo rendition structure. Never
+/// construct a URL or request an original/owner-restricted alternate size.
+pub(crate) fn flickr_rendition_photo_id(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://live.staticflickr.com/")?;
+    let (server, file) = rest.split_once('/')?;
+    let digits = |s: &str, max: usize| {
+        !s.is_empty()
+            && s.len() <= max
+            && s.bytes().all(|c| c.is_ascii_digit())
+            && !s.starts_with('0')
+    };
+    if !digits(server, 6) {
+        return None;
+    }
+    let file = file.strip_suffix(".jpg")?;
+    let mut p = file.split('_');
+    let id = p.next()?;
+    let secret = p.next()?;
+    if !digits(id, 20)
+        || secret.len() != 10
+        || !secret
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    if p.next()
+        .is_some_and(|size| !matches!(size, "s" | "q" | "t" | "m" | "n" | "w" | "z" | "c" | "b"))
+        || p.next().is_some()
+    {
+        return None;
+    }
+    Some(id)
+}
 fn strict_url(s: &str, o: Origin) -> bool {
+    if o == Origin::FlickrOpenverseImages {
+        return flickr_rendition_photo_id(s).is_some();
+    }
+
     if o == Origin::WikimediaCommonsImages && crate::commons_image::canonical_upload(s) != Some(s) {
         return false;
     }
@@ -164,14 +204,17 @@ fn strict_url(s: &str, o: Origin) -> bool {
     }
     true
 }
-fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
+fn prepare_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<(Input, Manifest, String)> {
     let v = strict_json_bounded(bytes, MAX_ACQUISITION_INPUT)
         .map_err(|_| bad("strict acquisition input"))?;
     if !v.is_object() {
         return Err(bad("named acquisition request"));
     }
     let r: Input = serde_json::from_value(v).map_err(|_| bad("invalid source acquisition"))?;
-    if (r.origin == Origin::WikimediaCommonsImages && !matches!(r.media, Media::Jpeg | Media::Png))
+    if (r.origin == Origin::FlickrOpenverseImages
+        && (!allow_openverse_flickr || r.media != Media::Jpeg))
+        || (r.origin == Origin::WikimediaCommonsImages
+            && !matches!(r.media, Media::Jpeg | Media::Png))
         || r.schema != "tomoai.public-source-acquisition/1"
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
@@ -219,12 +262,20 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
     let digest=sha(&serde_json::to_vec(&json!({"manifest":m,"source_id":r.source_id,"publisher":r.publisher,"title":r.title,"rights":r.rights})).map_err(|_|bad("manifest encoding"))?);
     Ok((r, m, digest))
 }
-pub fn prepare_source_acquisition(bytes: &[u8]) -> Result<Value> {
-    let (_, m, d) = prepare(bytes)?;
+fn prepare_source_acquisition_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<Value> {
+    let (_, m, d) = prepare_bound(bytes, allow_openverse_flickr)?;
     Ok(
         json!({"schema":"tomoai.public-source-acquisition-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"operator_approval_required":true,"actual_network_calls":0,"source_rights_not_verified":true,"execution_authorized":false}),
     )
 }
+
+pub fn prepare_source_acquisition(bytes: &[u8]) -> Result<Value> {
+    prepare_source_acquisition_bound(bytes, false)
+}
+pub(crate) fn prepare_openverse_source_acquisition(bytes: &[u8]) -> Result<Value> {
+    prepare_source_acquisition_bound(bytes, true)
+}
+
 fn write(p: &Path, b: &[u8]) -> Result<()> {
     let mut f = fs::OpenOptions::new()
         .write(true)
@@ -467,14 +518,15 @@ fn source_transport_diagnostic(output: &[u8], success: bool, exit_code: Option<i
     json!({"transport_exit_code":exit_code,"http_status":status,"response_media_type":media,
         "transport_diagnostic":kind})
 }
-pub fn run_source_acquisition(
+fn run_source_acquisition_bound(
     bytes: &[u8],
     curl: &Path,
     curl_sha: &str,
     approved_sha: &str,
     output: &Path,
+    allow_openverse_flickr: bool,
 ) -> Result<Value> {
-    let (r, m, d) = prepare(bytes)?;
+    let (r, m, d) = prepare_bound(bytes, allow_openverse_flickr)?;
     if approved_sha != d {
         return Err(Fault::new(
             ErrorCode::WriteNotAuthorized,
@@ -665,6 +717,24 @@ pub fn run_source_acquisition(
     let report = json!({"schema":"tomoai.public-source-acquisition-report/1","state":"source_bytes_acquired","disclosure_sha256":d,"source_receipt":receipt,"raw_file":"source.bin","derived":derived,"extraction_state":extraction_state,"transport_attempts":1,"verified_http_successes":1,"http_status":200,"elapsed_ms":t.elapsed().as_millis(),"source_authority_and_rights_not_verified":true,"no_recursive_fetch":true,"actual_model_calls":0,"execution_authorized":false,"retry_allowed":false});
     save(&dir.join("receipt.json"), &report)?;
     Ok(report)
+}
+pub fn run_source_acquisition(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    run_source_acquisition_bound(bytes, curl, curl_sha, approved_sha, output, false)
+}
+pub(crate) fn run_openverse_source_acquisition(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    run_source_acquisition_bound(bytes, curl, curl_sha, approved_sha, output, true)
 }
 #[cfg(test)]
 mod tests {

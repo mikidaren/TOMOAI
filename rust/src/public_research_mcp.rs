@@ -1096,7 +1096,7 @@ impl Session {
                 let url_key=source_url_key(req["url"].as_str().ok_or_else(||bad("Openverse source URL absent"))?);
                 if self.attempted_source_urls.contains(&url_key){return Err(bad("image source URL already consumed"));}
                 let bytes = as_bytes(&req);
-                let mut prep = prepare_source_acquisition(&bytes)?;
+                let mut prep = crate::public_source_acquisition::prepare_openverse_source_acquisition(&bytes)?;
                 prep["openverse_metadata_receipt_sha256"] = json!(self.openverse_report_sha);
                 prep["actual_selected_metadata"] = lead.clone();
                 ensure_time(deadline,60)?;
@@ -1105,7 +1105,7 @@ impl Session {
                 self.openverse_acquire_attempted=true;
                 self.attempted_source_urls.insert(url_key);
                 let dest=self.root.join(format!("openverse-image-{lead_id}"));
-                let r=run_source_acquisition(&bytes,&self.curl,&self.curl_sha,&approved,&dest)?;
+                let r=crate::public_source_acquisition::run_openverse_source_acquisition(&bytes,&self.curl,&self.curl_sha,&approved,&dest)?;
                 let local = if r["state"]=="source_bytes_acquired"{
                     openverse_image::local_decode(&r,&dest,&lead).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
                 }else{Value::Null};

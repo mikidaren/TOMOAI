@@ -1177,5 +1177,6 @@ mod natural_scope_tests {
 #[path = "openverse_image.rs"]
 pub(crate) mod openverse_image;
 pub use openverse_image::{
-    prepare_openverse_images, run_openverse_images, run_openverse_images_retained,
+    acquire_retained_openverse_image, prepare_openverse_images, run_openverse_images,
+    run_openverse_images_retained,
 };

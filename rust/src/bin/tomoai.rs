@@ -1799,6 +1799,41 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("acquire-openverse-retained-image-local") {
+        let result = (|| -> tomoai_core::types::Result<serde_json::Value> {
+            if args.len() != 14
+                || args[1] != "--search-dir"
+                || args[3] != "--receipt-sha256"
+                || args[5] != "--lead-id"
+                || args[7] != "--curl"
+                || args[9] != "--curl-sha256"
+                || args[11] != "--out"
+                || args[13] != "--allow-public-image"
+            {
+                return Err(Fault::new(ErrorCode::InvalidIntent,"acquire-openverse-retained-image-local --search-dir ABS --receipt-sha256 SHA --lead-id N --curl ABS --curl-sha256 SHA --out NEW --allow-public-image"));
+            }
+            let text = |i: usize| {
+                args[i].to_str().ok_or_else(|| {
+                    Fault::new(ErrorCode::InvalidIntent, "invalid image selection argument")
+                })
+            };
+            let id = text(6)?
+                .parse::<u16>()
+                .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "invalid returned lead ID"))?;
+            tomoai_core::reference_public_discovery::acquire_retained_openverse_image(
+                std::path::Path::new(&args[2]),
+                text(4)?,
+                id,
+                std::path::Path::new(&args[8]),
+                text(10)?,
+                std::path::Path::new(&args[12]),
+            )
+        })();
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-openverse-image-discovery") {
         let c = if (args.len() == 7 || (args.len() == 9 && args[7] == "--out"))
             && args[1] == "--curl"
