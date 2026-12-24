@@ -1,0 +1,324 @@
+//! Host-only CLI parsing for the optional compatible streaming provider.
+//! No model-controlled path, endpoint, credentials, or write authority.
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fs::{self, File},
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+use tomoai_core::{
+    agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+    },
+    types::{ErrorCode, Fault, Result},
+};
+
+pub(crate) const MAX_INPUT: usize = 8192;
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
+
+fn invalid(message: &'static str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, message)
+}
+fn invalid_pin() -> Fault {
+    invalid("exact lowercase SHA-256 required")
+}
+fn required<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a OsString> {
+    values.get(key).ok_or_else(|| invalid(USAGE))
+}
+fn text<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a str> {
+    required(values, key)?
+        .to_str()
+        .ok_or_else(|| invalid("UTF-8 provider argument required"))
+}
+fn pin<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a str> {
+    let s = text(values, key)?;
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|x| x.is_ascii_digit() || (b'a'..=b'f').contains(&x))
+    {
+        return Err(invalid_pin());
+    }
+    Ok(s)
+}
+fn integer(s: &str) -> Result<u64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid("unsigned decimal provider argument required"));
+    }
+    s.parse()
+        .map_err(|_| invalid("provider numeric argument outside range"))
+}
+fn fresh_path(path: &Path) -> Result<()> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(invalid("absolute new local path required"));
+    }
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        _ => return Err(invalid("fresh local path required")),
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("local path parent required"))?;
+    let parent_actual =
+        fs::canonicalize(parent).map_err(|_| invalid("local path parent unavailable"))?;
+    if parent_actual != parent || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
+        return Err(invalid("canonical existing local directory required"));
+    }
+    Ok(())
+}
+fn verify_native(path: &Path, expected: &str) -> Result<()> {
+    const MAX: u64 = 256 * 1024 * 1024;
+    if !path.is_absolute() {
+        return Err(invalid("absolute native program required"));
+    }
+    let meta = fs::symlink_metadata(path).map_err(|_| invalid("native program unavailable"))?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX {
+        return Err(invalid("bounded regular native program required"));
+    }
+    let mut f = File::open(path).map_err(|_| invalid("native program unavailable"))?;
+    let mut hasher = Sha256::new();
+    let mut n = 0u64;
+    let mut buf = [0u8; 65536];
+    loop {
+        let got = f
+            .read(&mut buf)
+            .map_err(|_| invalid("native program read failed"))?;
+        if got == 0 {
+            break;
+        }
+        n = n
+            .checked_add(got as u64)
+            .filter(|n| *n <= MAX)
+            .ok_or_else(|| invalid("native program byte limit"))?;
+        hasher.update(&buf[..got]);
+    }
+    let observed = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    if n != meta.len() || observed != expected {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "native program pin mismatch before provider",
+        ));
+    }
+    Ok(())
+}
+
+struct BuildArgs {
+    native: PathBuf,
+    native_pin: String,
+    output: PathBuf,
+}
+struct Parsed {
+    provider: CompatibleProvider,
+    model: String,
+    expected_model: Option<String>,
+    curl: PathBuf,
+    curl_pin: String,
+    timeout: u64,
+    allow_text: bool,
+    cancel_file: Option<PathBuf>,
+    build: Option<BuildArgs>,
+}
+fn parse(args: &[OsString]) -> Result<Parsed> {
+    let build = match args.first().and_then(|s| s.to_str()) {
+        Some("agent-compatible-plan") => false,
+        Some("agent-compatible-build") => true,
+        _ => return Err(invalid(USAGE)),
+    };
+    // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
+    let mut values = BTreeMap::<String, OsString>::new();
+    let mut switches = BTreeSet::<String>::new();
+    let mut it = args.iter().skip(1);
+    while let Some(flag) = it.next() {
+        let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
+        match flag {
+            "--allow-public-text" | "--allow-isolated-draft" => {
+                if !switches.insert(flag.to_owned()) {
+                    return Err(invalid("duplicate compatible provider argument"));
+                }
+            }
+            "--provider" | "--model" | "--expected-model" | "--curl" | "--curl-sha256"
+            | "--timeout-seconds" | "--local-port" | "--cancel-file" | "--native-cli"
+            | "--native-sha256" | "--out" => {
+                let v = it.next().ok_or_else(|| invalid(USAGE))?;
+                if v.to_str().is_some_and(|s| s.starts_with("--")) {
+                    return Err(invalid(USAGE));
+                }
+                if values.insert(flag.to_owned(), v.clone()).is_some() {
+                    return Err(invalid("duplicate compatible provider argument"));
+                }
+            }
+            _ => return Err(invalid(USAGE)),
+        }
+    }
+    let provider = match text(&values, "--provider")? {
+        "openai" => CompatibleProvider::OpenAi,
+        "deepseek" => CompatibleProvider::DeepSeek,
+        "gemini" => CompatibleProvider::Gemini,
+        "openrouter" => CompatibleProvider::OpenRouter,
+        "local" => {
+            let n = integer(text(&values, "--local-port")?)?;
+            let port = u16::try_from(n)
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or_else(|| invalid("local port must be 1..65535"))?;
+            CompatibleProvider::Local { port }
+        }
+        _ => return Err(invalid("unknown compatible provider")),
+    };
+    if !matches!(provider, CompatibleProvider::Local { .. }) && values.contains_key("--local-port")
+    {
+        return Err(invalid(
+            "local port is only valid for explicit local provider",
+        ));
+    }
+    let timeout = values
+        .get("--timeout-seconds")
+        .map(|s| {
+            integer(
+                s.to_str()
+                    .ok_or_else(|| invalid("invalid timeout encoding"))?,
+            )
+        })
+        .transpose()?
+        .unwrap_or(35);
+    if !(1..=120).contains(&timeout) {
+        return Err(invalid("provider timeout must be 1..120 seconds"));
+    }
+    let expected_model = values
+        .get("--expected-model")
+        .map(|v| {
+            v.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("UTF-8 expected model required"))
+        })
+        .transpose()?;
+    let curl = PathBuf::from(required(&values, "--curl")?);
+    if !curl.is_absolute() {
+        return Err(invalid("absolute compatible curl required"));
+    }
+    let curl_pin = pin(&values, "--curl-sha256")?.to_owned();
+    let model = text(&values, "--model")?.to_owned();
+    let cancel_file = values.get("--cancel-file").map(PathBuf::from);
+    if let Some(path) = &cancel_file {
+        fresh_path(path)?;
+    }
+    let build_args = if build {
+        if !switches.contains("--allow-isolated-draft") {
+            return Err(Fault::new(
+                ErrorCode::WriteNotAuthorized,
+                "explicit isolated draft consent required",
+            ));
+        }
+        let native = PathBuf::from(required(&values, "--native-cli")?);
+        let native_pin = pin(&values, "--native-sha256")?.to_owned();
+        let output = PathBuf::from(required(&values, "--out")?);
+        fresh_path(&output)?;
+        if cancel_file
+            .as_ref()
+            .is_some_and(|p| p == &output || p.starts_with(&output))
+        {
+            return Err(invalid("cancellation path must be separate from new draft"));
+        }
+        verify_native(&native, &native_pin)?;
+        Some(BuildArgs {
+            native,
+            native_pin,
+            output,
+        })
+    } else {
+        if switches.contains("--allow-isolated-draft")
+            || ["--native-cli", "--native-sha256", "--out"]
+                .iter()
+                .any(|k| values.contains_key(*k))
+        {
+            return Err(invalid(
+                "planning command cannot accept native output authority",
+            ));
+        }
+        None
+    };
+    Ok(Parsed {
+        provider,
+        model,
+        expected_model,
+        curl,
+        curl_pin,
+        timeout,
+        allow_text: switches.contains("--allow-public-text"),
+        cancel_file,
+        build: build_args,
+    })
+}
+
+/// Local sentinel cancellation is optional. The caller creates the named file;
+/// this process never writes it. Any unexpected metadata error stops inference,
+/// rather than silently ignoring a possible cancellation. Native execution
+/// already in progress is not promised to be cancellable by this mechanism.
+fn watch_cancel(
+    path: PathBuf,
+    token: CancelToken,
+    done: Arc<AtomicBool>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || loop {
+        if done.load(Ordering::Acquire) {
+            return;
+        }
+        if !matches!(fs::symlink_metadata(&path),Err(e) if e.kind()==ErrorKind::NotFound) {
+            token.cancel();
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    })
+}
+
+pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
+    let text = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 prompt required"))?;
+    if raw.len() > MAX_INPUT
+        || text.trim().is_empty()
+        || text.encode_utf16().count() > 2048
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(invalid("bounded original prompt required"));
+    }
+    let p = parse(args)?;
+    // No permission, no credential read. The selected-service constructor is
+    // the only ambient env lookup; no key is ever passed on the command line.
+    let mut config = if p.allow_text {
+        CompatibleConfig::from_selected_env(p.provider, &p.model, p.timeout)?
+    } else {
+        CompatibleConfig::new(p.provider, &p.model, None, p.timeout)?
+    };
+    if let Some(exact) = p.expected_model.as_deref() {
+        config = config.with_expected_model(exact)?;
+    }
+    let token = CancelToken::default();
+    let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = p
+        .cancel_file
+        .map(|path| watch_cancel(path, token, done.clone()));
+    let result = match p.build {
+        Some(b) => host.run_isolated(text, &b.native, &b.native_pin, &b.output),
+        None => host.run(text),
+    };
+    done.store(true, Ordering::Release);
+    if let Some(w) = watcher {
+        let _ = w.join();
+    }
+    Ok(result)
+}

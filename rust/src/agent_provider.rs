@@ -14,6 +14,9 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
+#[path = "agent_openai_compatible.rs"]
+pub mod compatible;
+
 const API: &str = "https://api.openai.com/v1/chat/completions";
 const MAX_HTTP: usize = 128 * 1024;
 const MAX_OUTPUT: u64 = 4096;

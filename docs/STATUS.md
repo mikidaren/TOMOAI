@@ -1,20 +1,20 @@
 # TOMOAI 当前交接
 
-本页只保留当前动作、证据与恢复条件；历史留在 Git 与 PR。主负责人每轮先查询本仓全部开放 PR（含 Draft），最多一个。
+本页只保留当前动作、证据与恢复条件；历史留在 Git 与 PR。主负责人每轮查询本仓全部开放 PR（含 Draft），最多一个。
 
 ## 用户动作
 
-在宿主面板输入“将选中的柱沿世界 +X 方向等距排列，中心距 8 米，含原柱共 8 根。”本阶段只读本地规划，应显示世界步进 [8000, 0, 0] mm、总数 8、新增 7。缺参追问；258 根拒绝；Run 始终禁用、零 CAD 写入。不是在线模型或工程预览。
+使用显式配置的兼容模型服务在 TOMOAI 中进行自然语言只读规划；完整流式响应到达后才接受结构化决策。没有密钥或文本授权时明确显示离线确定性回退；拒绝、取消、超时、未知终态不悄悄切其他模型或自动写入。隔离建模另需本地原生 pin 与新输出路径的明确授权。
 
 ## 当前证据
 
-- 本仓 [#89](https://github.com/mikidaren/TOMOAI/pull/89) 已合入 [22e62aa](https://github.com/mikidaren/TOMOAI/commit/22e62aa1f902c3c1137b98e4e3a4b9d0b7a36df2)，[最新双平台 Rust CI](https://github.com/mikidaren/TOMOAI/actions/runs/51541832091) 全绿。实际 473 项默认测试通过、475 项 all-features 通过；42/58 忽略分别列计。
-- DOT3 知识卡 20 份、568 张、24 项参考模型。两处预览路径修正；原始来源和未知项保留。legacy inventory 可读 20/20，旧严格审查仅 3/20 批通过；不是正式语义准入、模型导入、公开许可或执行授权。
-- 阶段 1 已从上述基线恢复 Rust `desktop-plan/1` WASM；实际 native/WASM 8/8 等价、零 imports，非法包拒绝；交接检查 2/2。独立宿主 Vite 真实面板三条中文输入通过（总8、新增7、步进[8000,0,0]mm；缺参；258拒绝），Run均禁用，外部请求0；宿主定向测试37/37。实际原生工程修订在该浏览器环境不可观察，不作为完整宿主、Tauri或真实 CAD 写入验收。最终 CI 及精确版本在当前 PR。
-- 真实 LLM 本轮 0。离线确定性规划明确标注；没有模型服务或实际工程写入时不声称自主建模、确认提交或 M1 全闭环。
+- [#89](https://github.com/mikidaren/TOMOAI/pull/89) 已合入：20批568张旧卡本地元数据可读、24项参考模型来源关联；旧正式授权门禁仍严格，非模型导入、公开许可或执行证明。
+- [#91](https://github.com/mikidaren/TOMOAI/pull/91) 已合入 [c0d3684](https://github.com/mikidaren/TOMOAI/commit/c0d3684cca29609a944d72bb4c4a74599c923ab4)，[实际 CI](https://github.com/mikidaren/TOMOAI/actions/runs/51544598638) Linux/Windows/交接检查全绿；native/WASM8/8、零imports，真实浏览器只读面板3/3、定向37/37，尚不证明活体工程事务。
+- 阶段2本批新增 `agent-compatible-plan` / `agent-compatible-build`；真实本机 TCP/curl SSE 和 CLI 实跑，取消/429/超时/缺 usage/非法 flags 均明确拒绝或冻结，实际 MCP 同轮选择。解析单元3/3、两独立 CLI 默认测试2/2、明确启用本地真实传输6/6（合成服务，不是实际远程模型）。真实远端 LLM 调用 0。
+- 显式模型配置、文本授权、原生隔离输出分别受限；真实 usage 字段未知保留 null。不能由本地 HTTP 载体成功推断真实模型推理或计费成功。
 
 ## 下一步
 
-按 [Rust/WASM 复测](RUST-EMBEDDING.md) 以同一源码核对零外部 imports、CLI/WASM 等价、非法输入拒绝，并在隔离宿主面板验证只读行为。最新提交 Linux/Windows 双绿方合并；然后推进真实模型 Provider/MCP、自主来源证据、多模态复检、通用建筑规划、宿主事务及独立盲测。不得预置特定建筑答案；模型、证据、规划、内核、验收各自如实报告。
+按单 PR 队列收口当前 Provider，再接本地结构化知识目录、自主证据 MCP 与模型摘要、通用参数化建筑规划、真实宿主事务、独立视觉和盲测。每份工作独立通过实际测试，最新 Linux/Windows/Native-WASM 门禁通过才合并。建筑案例只作为盲测之一，规划器、内核无特定建筑答案；图纸/照片/知识卡不得未经明确许可外发。模型未实际调用就标离线或合成；原生精确内核是唯一建模交付。
 
-[此前完整历史](https://github.com/mikidaren/TOMOAI/blob/22e62aa1f902c3c1137b98e4e3a4b9d0b7a36df2/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[此前完整交接](https://github.com/mikidaren/TOMOAI/blob/c0d3684cca29609a944d72bb4c4a74599c923ab4/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)

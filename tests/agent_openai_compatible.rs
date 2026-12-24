@@ -1,0 +1,283 @@
+//! Actual pinned curl + local HTTP only. The server is a synthetic SSE protocol
+//! fixture, not a real model. Never use provider credentials or internet.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+use tomoai_core::{
+    agent_loop::LoopHost,
+    agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+    },
+};
+
+fn curl() -> (PathBuf, String) {
+    let path =
+        PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").expect("pinned local curl path"));
+    let pin = std::env::var("TOMOAI_COMPAT_CURL_SHA").expect("pinned local curl SHA");
+    let observed = Sha256::digest(std::fs::read(&path).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(pin, observed);
+    (path, pin)
+}
+fn read_request(stream: &TcpStream) -> Value {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line.trim_end(), "POST /v1/chat/completions HTTP/1.1");
+    let mut n = None;
+    loop {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" {
+            break;
+        }
+        let lower = line.to_ascii_lowercase();
+        assert!(!lower.starts_with("authorization:"));
+        if let Some(s) = lower.strip_prefix("content-length:") {
+            n = Some(s.trim().parse::<usize>().unwrap());
+        }
+    }
+    let n = n.unwrap();
+    assert!(n < 65536);
+    let mut body = vec![0; n];
+    reader.read_exact(&mut body).unwrap();
+    let r: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(r["model"], "fixture");
+    assert_eq!(r["stream"], true);
+    assert_eq!(r["stream_options"]["include_usage"], true);
+    r
+}
+fn chunk(delta: Value, finish: Value) -> String {
+    format!(
+        "data: {}\n\n",
+        json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[{"index":0,"delta":delta,"finish_reason":finish}],"usage":null})
+    )
+}
+fn host(port: u16, cancel: CancelToken, seconds: u64) -> CompatibleHost {
+    let (path, pin) = curl();
+    CompatibleHost::new(
+        CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, seconds)
+            .unwrap(),
+        path,
+        pin,
+        true,
+        cancel,
+    )
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_curl_sse_transport_reports_real_http_usage_and_fragmented_content() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let r = read_request(&s);
+        assert_eq!(r["messages"][1]["content"], "{\"explicit\":true}");
+        let first = chunk(
+            json!({"role":"assistant","content":"{\"type\":\"stop\","}),
+            Value::Null,
+        );
+        let second = chunk(
+            json!({"content":"\"reason\":\"unsupported\"}"}),
+            json!("stop"),
+        );
+        let usage = format!(
+            "data: {}\n\n",
+            json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":21,"completion_tokens":11,"total_tokens":32}})
+        );
+        let data = format!("{first}{second}{usage}data: [DONE]\n\n");
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nX-Request-Id: local-request-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
+        s.write_all(first.as_bytes()).unwrap();
+        s.flush().unwrap();
+        thread::sleep(Duration::from_millis(60));
+        s.write_all(data.as_bytes().get(first.len()..).unwrap())
+            .unwrap();
+    });
+    let mut h = host(port, CancelToken::default(), 10);
+    let out = h
+        .infer(
+            b"{\"explicit\":true}",
+            Instant::now() + Duration::from_secs(10),
+            8192,
+        )
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out).unwrap(),
+        json!({"type":"stop","reason":"unsupported"})
+    );
+    let [r] = h.receipts() else {
+        panic!("one actual transport invocation required")
+    };
+    assert_eq!(r["state"], "valid_reply");
+    assert_eq!(r["http_status"], 200);
+    assert_eq!(r["http_request_id"], "local-request-1");
+    assert_eq!(r["reported_usage"]["total_tokens"], 32);
+    assert!(r["first_content_ms"].as_u64().unwrap() <= r["elapsed_ms"].as_u64().unwrap());
+}
+
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_curl_cancellation_never_returns_partial_decision_or_retries() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sent, received) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        read_request(&s);
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{}",
+            chunk(json!({"role":"assistant","content":"{"}), Value::Null)
+        )
+        .unwrap();
+        s.flush().unwrap();
+        sent.send(()).unwrap();
+        thread::sleep(Duration::from_millis(300));
+    });
+    let token = CancelToken::default();
+    let other = token.clone();
+    let canceller = thread::spawn(move || {
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        other.cancel();
+    });
+    let mut h = host(port, token, 10);
+    assert!(h
+        .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+        .is_err());
+    canceller.join().unwrap();
+    server.join().unwrap();
+    let [r] = h.receipts() else {
+        panic!("one actual transport invocation required")
+    };
+    assert_eq!(r["state"], "cancelled_no_replay");
+    assert_eq!(r["reported_usage"], Value::Null);
+    assert!(h
+        .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+        .is_err());
+    assert_eq!(h.receipts().len(), 1);
+}
+
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
+    for (kind, expected_state) in [
+        ("refusal", "http_refused_no_replay"),
+        ("missing_usage", "invalid_stream_no_replay"),
+        ("timeout", "timeout_no_replay"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            read_request(&s);
+            match kind {
+                "refusal" => {
+                    write!(s,"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                }
+                "missing_usage" => {
+                    let data = format!(
+                        "{}data: [DONE]\n\n",
+                        chunk(json!({"role":"assistant","content":"{}"}), json!("stop"))
+                    );
+                    write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", data.len(),data).unwrap();
+                }
+                _ => {
+                    // A valid TCP request but no HTTP reply before the same deadline.
+                    thread::sleep(Duration::from_millis(1300));
+                }
+            }
+        });
+        let mut h = host(
+            port,
+            CancelToken::default(),
+            if kind == "timeout" { 1 } else { 10 },
+        );
+        assert!(h
+            .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+            .is_err());
+        server.join().unwrap();
+        let [r] = h.receipts() else {
+            panic!("one actual transport attempt")
+        };
+        assert_eq!(r["state"], expected_state, "{kind}: {r}");
+        assert_eq!(r["reported_usage"], Value::Null);
+        if kind == "refusal" {
+            assert_eq!(r["http_status"], 429);
+        }
+        if kind == "missing_usage" {
+            assert_eq!(r["http_status"], 200);
+        }
+        assert!(h
+            .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+            .is_err());
+        assert_eq!(h.receipts().len(), 1);
+    }
+}
+
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_compatible_sse_agent_selects_real_local_mcp_receipt() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        for turn in 0..2 {
+            let (mut s, _) = listener.accept().unwrap();
+            let r = read_request(&s);
+            let frame: Value =
+                serde_json::from_str(r["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(frame["schema"], "tomoai.agent-turn/1");
+            let decision = if turn == 0 {
+                assert!(frame["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|x| x["tool"] == "component_layout"));
+                let part = |key: &str, origin: [i64; 3], size: [i64; 3]| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"public numeric control fixture"});
+                json!({"type":"call","tool":"component_layout","arguments":{"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"entry-control","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,3000],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]}})
+            } else {
+                let actual = frame["observations"].as_array().unwrap().last().unwrap();
+                let id = actual["receipt_id"]
+                    .as_u64()
+                    .expect("actual same-run receipt ID");
+                json!({"type":"finish","receipt_id":id})
+            };
+            let usage = format!(
+                "data: {}\n\n",
+                json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}})
+            );
+            let data = format!(
+                "{}{usage}data: [DONE]\n\n",
+                chunk(
+                    json!({"role":"assistant","content":decision.to_string()}),
+                    json!("stop")
+                )
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
+    });
+    let mut h = host(port, CancelToken::default(), 10);
+    let out = h.run("请做一个可编辑的概念模型。设计一个虚构火车站入口，便于调整。");
+    assert_eq!(out["mode"], "live_llm", "{out}");
+    assert_eq!(out["outcome"]["state"], "prepared_draft", "{out}");
+    assert_eq!(out["provider_boundary_attempts"], 2);
+    assert_eq!(out["provider_streams_complete"], true);
+    assert_eq!(out["total_reported_tokens"], 60);
+    assert_eq!(out["actual_remote_model_calls"], 0);
+    assert_eq!(out["actual_geometry_generated"], false);
+    assert_eq!(out["prepared_draft"]["execution_authorized"], false);
+    server.join().unwrap();
+}
