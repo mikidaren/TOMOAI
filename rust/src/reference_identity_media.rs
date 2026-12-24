@@ -522,6 +522,8 @@ mod tests {
             registry_claims: vec![],
             registry_conflicts: vec![],
             wikidata_lastrevid: Some(543),
+            page_language_aliases: vec![],
+            page_aliases_more_not_requested: None,
             identity_verified: false,
         }
     }

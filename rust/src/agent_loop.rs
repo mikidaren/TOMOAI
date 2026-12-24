@@ -915,7 +915,11 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             let images = if matches!(
                 v["operation"].as_str(),
-                Some("openverse_images" | "openverse_images_for_candidate")
+                Some(
+                    "openverse_images"
+                        | "openverse_images_for_candidate"
+                        | "openverse_images_for_alias"
+                )
             ) {
                 r["leads"].as_array().into_iter().flatten().take(5).map(|x|json!({
                     "lead_id":x["lead_id"],"title":x["title"],"creator":x["creator"],"source_page":x["source_page"],"asset_url":x["asset_url"],
@@ -951,7 +955,11 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             }
             if matches!(
                 v["operation"].as_str(),
-                Some("openverse_images" | "openverse_images_for_candidate")
+                Some(
+                    "openverse_images"
+                        | "openverse_images_for_candidate"
+                        | "openverse_images_for_alias"
+                )
             ) {
                 for key in [
                     "returned_result_count",
@@ -1733,9 +1741,10 @@ pub fn run_loop(
                     } else if photo_required
                         && !research_operations.contains("openverse_images")
                         && !research_operations.contains("openverse_images_for_candidate")
+                        && !research_operations.contains("openverse_images_for_alias")
                         && !image_candidates
                     {
-                        Some(("openverse_search","Try the unattempted ordinary public image search: openverse_images uses the original subject; openverse_images_for_candidate selects an actual returned building-page ID, without claiming identity."))
+                        Some(("openverse_search","Try the unattempted ordinary public image search: openverse_images uses the original subject; openverse_images_for_candidate selects an actual returned building-page ID; openverse_images_for_alias selects its actual returned language-link title. Neither proves identity."))
                     } else if image_candidates
                         && !research_operations.contains("acquire_commons_image")
                     {
@@ -2066,7 +2075,12 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
                     }
-                    if matches!(op, "openverse_images" | "openverse_images_for_candidate") {
+                    if matches!(
+                        op,
+                        "openverse_images"
+                            | "openverse_images_for_candidate"
+                            | "openverse_images_for_alias"
+                    ) {
                         openverse_candidates = observation["image_candidates"]
                             .as_array()
                             .is_some_and(|xs| xs.iter().any(|x| x["acquisition_eligible"] == true));

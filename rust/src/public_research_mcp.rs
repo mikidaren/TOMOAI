@@ -87,12 +87,16 @@ enum Action {
     OpenverseImagesForCandidate {
         page_id: u64,
     },
+    OpenverseImagesForAlias {
+        page_id: u64,
+        language: crate::reference_identity::WikiLanguage,
+    },
     AcquireOpenverseImage {
         lead_id: u16,
     },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":64}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_attachments"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"derive_pdf"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"inspect_image"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false} ,{"type":"object","properties":{"operation":{"const":"openverse_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_candidate"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_openverse_image"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":64}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_attachments"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"derive_pdf"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"inspect_image"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false} ,{"type":"object","properties":{"operation":{"const":"openverse_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_candidate"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_openverse_image"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_alias"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"language":{"enum":["zh","en","fr","nl","de","es"]}},"required":["operation","page_id","language"],"additionalProperties":false}]})
 }
 #[derive(Debug)]
 struct CatalogLedger {
@@ -466,7 +470,12 @@ impl Session {
             Ok(memo)
         })
     }
-    fn openverse_search(&mut self, page_id: Option<u64>, deadline: Instant) -> Result<Value> {
+    fn openverse_search(
+        &mut self,
+        page_id: Option<u64>,
+        alias: Option<crate::reference_identity::WikiLanguage>,
+        deadline: Instant,
+    ) -> Result<Value> {
         if self.openverse_attempted {
             return Err(bad("Openverse query already consumed; no replay"));
         }
@@ -493,11 +502,20 @@ impl Session {
                 .and_then(|r| r["title"].as_str())
                 .ok_or_else(|| bad("choose actual same-run candidate page_id for image search"))?
                 .to_owned();
-            Some((id, title))
+            let title = if let Some(lang) = alias {
+                self.identity_report.as_ref().and_then(|r|r.candidates.iter().find(|c|c.page.page_id==id && c.title.as_deref()==Some(title.as_str())))
+                    .and_then(|c|c.page_language_aliases.iter().find(|l|l.language==lang))
+                    .map(|l|l.title.clone()).ok_or_else(||bad("choose actual same-page language alias from the returned identity candidate"))?
+            } else {
+                title
+            };
+            Some((id, title, alias))
         } else {
             None
         };
-        let selected = candidate.as_ref().map(|(id, title)| (*id, title.as_str()));
+        let selected = candidate
+            .as_ref()
+            .map(|(id, title, lang)| (*id, title.as_str(), *lang));
         let prep = openverse_image::prepare_search(&self.base, selected)?;
         ensure_time(deadline, 15)?;
         let approved = self.grant(Phase::OpenverseImages, &prep)?;
@@ -544,7 +562,7 @@ impl Session {
             }
         }
         Ok(
-            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if page_id.is_some(){"openverse_images_for_candidate"}else{"openverse_images"},
+            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if alias.is_some(){"openverse_images_for_alias"}else if page_id.is_some(){"openverse_images_for_candidate"}else{"openverse_images"},
             "receipt":r,"execution_authorized":false,"metadata_untrusted":true,"provider_egress_authorized":false}),
         )
     }
@@ -593,6 +611,7 @@ impl Session {
             | Some("inspect_image") => &["operation", "lead_id"][..],
             Some("commons_images") | Some("openverse_images") => &["operation"][..],
             Some("openverse_images_for_candidate") => &["operation", "page_id"][..],
+            Some("openverse_images_for_alias") => &["operation", "page_id", "language"][..],
             Some("acquire_openverse_image") => &["operation", "lead_id"][..],
             Some("acquire_commons_image") => &["operation", "page_id"][..],
             _ => return Err(bad("unknown public research operation")),
@@ -1082,8 +1101,9 @@ impl Session {
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
                 )
             }
-            Action::OpenverseImages => self.openverse_search(None, deadline),
-            Action::OpenverseImagesForCandidate {page_id} => self.openverse_search(Some(page_id),deadline),
+            Action::OpenverseImages => self.openverse_search(None,None, deadline),
+            Action::OpenverseImagesForCandidate {page_id} => self.openverse_search(Some(page_id),None,deadline),
+            Action::OpenverseImagesForAlias {page_id,language} => self.openverse_search(Some(page_id),Some(language),deadline),
             Action::AcquireOpenverseImage {lead_id} => {
                 if self.openverse_acquire_attempted { return Err(bad("Openverse image acquisition already consumed")); }
                 let lead = self.openverse_rows.get(&lead_id).ok_or_else(||bad("choose actual same-run Openverse image lead_id"))?.clone();
@@ -1342,6 +1362,66 @@ mod official_registry_tests {
         assert_eq!(
             calls[0]["disclosure_manifest"]["original_public_subject"],
             "蓝河市立图书馆"
+        );
+        drop(calls);
+        use crate::reference_identity::{
+            IdentityCandidate, IdentityKind, IdentityReason, IdentityReport, PageCandidate,
+            PageLanguageAlias, WikiLanguage,
+        };
+        s.identity_report = Some(IdentityReport {
+            schema: "tomoai.reference-identity-leads/1",
+            candidates: vec![IdentityCandidate {
+                page: PageCandidate {
+                    language: WikiLanguage::Zh,
+                    page_id: 7,
+                },
+                title: Some("Blue River City Library".into()),
+                qid: Some("Q123".into()),
+                kind: IdentityKind::Unknown,
+                reason: IdentityReason::UnrecognizedClass,
+                sitelinks: vec![],
+                page_language_aliases: vec![PageLanguageAlias {
+                    language: WikiLanguage::Fr,
+                    title: "Bibliothèque de la rivière bleue".into(),
+                }],
+                page_aliases_more_not_requested: Some(false),
+                registry_claims: vec![],
+                registry_conflicts: vec![],
+                wikidata_lastrevid: None,
+                identity_verified: false,
+            }],
+            calls: vec![],
+            transport_attempts: 0,
+            selected_qid: None,
+            identity_verified: false,
+            execution_authorized: false,
+        });
+        assert!(call(
+            &mut s,
+            json!({"operation":"openverse_images_for_alias","page_id":7,"language":"en"})
+        )
+        .is_err());
+        assert!(call(&mut s,json!({"operation":"openverse_images_for_alias","page_id":7,"language":"fr","query":"invented"})).is_err());
+        assert_eq!(captures.lock().unwrap().len(), 1);
+        let e = call(
+            &mut s,
+            json!({"operation":"openverse_images_for_alias","page_id":7,"language":"fr"}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::WriteNotAuthorized);
+        let calls = captures.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1]["disclosure_manifest"]["public_query"],
+            "Bibliothèque de la rivière bleue"
+        );
+        assert_eq!(
+            calls[1]["disclosure_manifest"]["candidate_selection"]["page_link_language"],
+            "fr"
+        );
+        assert_eq!(
+            calls[1]["disclosure_manifest"]["candidate_selection"]["subject_match_verified"],
+            false
         );
         assert!(!s.openverse_attempted);
     }

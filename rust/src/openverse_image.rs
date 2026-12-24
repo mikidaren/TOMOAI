@@ -7,14 +7,20 @@ const ENDPOINT: &str = "https://api.openverse.org/v1/images/";
 
 /// Candidate selection can supply only a host-resolved title from the same-run
 /// search ledger. This is never an independent identity or licensing decision.
-pub(crate) fn prepare_search(bytes: &[u8], candidate: Option<(u64, &str)>) -> Result<Value> {
+pub(crate) fn prepare_search(
+    bytes: &[u8],
+    candidate: Option<(u64, &str, Option<crate::reference_identity::WikiLanguage>)>,
+) -> Result<Value> {
     let (bound, _, _) = prepare(bytes)?;
     let subject = &bound.public_query;
     let (query, selection) = match candidate {
-        Some((id, title)) if id > 0 && public_label(title) => (
-            title,
-            json!({"page_id":id,"title":title,"subject_match_verified":false}),
-        ),
+        Some((id, title, lang)) if id > 0 && public_label(title) => {
+            let mut selection = json!({"page_id":id,"title":title,"subject_match_verified":false});
+            if let Some(lang) = lang {
+                selection["page_link_language"] = json!(lang);
+            }
+            (title, selection)
+        }
         Some(_) => return Err(bad("invalid returned public subject candidate")),
         None => (subject.as_str(), Value::Null),
     };
@@ -35,7 +41,7 @@ pub(crate) fn run_search(
     curl: &Path,
     pin: &str,
     approval: &str,
-    candidate: Option<(u64, &str)>,
+    candidate: Option<(u64, &str, Option<crate::reference_identity::WikiLanguage>)>,
 ) -> Result<(Value, Option<Vec<u8>>)> {
     let p = prepare_search(bytes, candidate)?;
     if p["disclosure_sha256"] != approval {
@@ -564,7 +570,7 @@ mod tests {
         let b = input();
         let p = prepare_openverse_images(&b).unwrap();
         assert_eq!(p["disclosure_manifest"]["public_query"], "蓝河市立图书馆");
-        let other = prepare_search(&b, Some((1, "Example Library"))).unwrap();
+        let other = prepare_search(&b, Some((1, "Example Library", None))).unwrap();
         assert_ne!(p["disclosure_sha256"], other["disclosure_sha256"]);
         assert_eq!(
             other["disclosure_manifest"]["original_public_subject"],
