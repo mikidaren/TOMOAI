@@ -47,7 +47,8 @@ fn bytes(x: &Value) -> Vec<u8> {
 // Small decision view of the packaged skill for a new, unmeasured concept.
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
-const CONCEPT_RULES: &str = "Editable native CAD concept, not survey/as-built/construction certification. Honor prompt and hard constraints; ask blockers only. Mass/datum; real openings; separate slabs/walls/supports; local-datum Blocks, floor/zone Groups, repeats and distinct variants. Missing dimensions explicit; adjustable 200/240mm wall, symmetric fixed centerline. Prefer Blueprint; retain IDs, no unrelated rebuild. Integer mm, no rounding/scaling; instance origin=local zero; local_min_mm only bounds. Protect voids, material/air, non-overlap and positive-area bearing. support_graph explicit anchors and vertical bearing; v2 lateral X/Y non-bearing. No inferred edges/roots; nominal only. Mark unresolved connectors/gaps; no structural claims. Preserve asymmetric openings/sizes/colors/zones. Material/geometry separate from display. Generic tools; no case scripts, mesh/STEP fallback or fake execution. Native checkpoint and independent review separate. Never invent evidence, measurement, receipt IDs or permissions; no project writes.";
+const RESEARCH_CONCEPT_RULES: &str = "Find public context, not a survey. Search and acquire returned source IDs; follow returned PDF/image attachments, then derive PDF text or inspect images. Keep sources separate: reported numbers are not measurements and pixels are not dimensions. Never invent evidence or permissions. Use missing dimensions as adjustable assumptions only within the explicit concept scope. No project writes or original file disclosure.";
+const CONCEPT_RULES: &str = "Editable native CAD concept, not survey or structural certification. Honor constraints; ask blockers only. Slabs/walls/supports, true openings; local-datum Blocks, floor/zone Groups, distinct repeats. Missing dims adjustable; 200/240mm walls symmetric to fixed centerline. Blueprint and stable IDs; no unrelated rebuild. Integer mm; no scaling; instance origin=local zero, local_min_mm=bounds. Protect voids and material/air; positive-area bearing, explicit anchors, X/Y contacts nonbearing; no inferred roots/edges. Mark unresolved joints; preserve asymmetry and colors. Choose parametric_building for repeated rooms, component_layout for rectilinear Blocks, analytic_component_layout for rings, parametric_wall_blueprint for walls, architectural_assembly for separate parts. No case scripts, mesh/STEP fallback, fake measurements, receipt IDs or project writes. Native checkpoint and independent review separate.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -1317,17 +1318,23 @@ pub fn run_loop(
                 reason: StopReason::NeedEvidence,
             });
         }
-        let skill_for_turn = if concept_draft || assumption_preview || observed_concept {
+        let research_ready = research_eligible
+            && !photo_required
+            && !research_pins.is_empty()
+            && h.allows_researched_assumption_draft(&requested_sha);
+        let skill_for_turn = if research_eligible {
+            if research_ready {
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+            } else {
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"research-concept/1","instructions":RESEARCH_CONCEPT_RULES})
+            }
+        } else if concept_draft || assumption_preview || observed_concept {
             json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
         } else if turn_index == 0 {
             skill.clone()
         } else {
             json!({"id":skill["id"],"sha256":skill["sha256"],"remember_scope":"Use the same loaded skill; no fabricated sources or project writes. Preserve explicit assumptions, reusable components, and protected voids."})
         };
-        let research_ready = research_eligible
-            && !photo_required
-            && !research_pins.is_empty()
-            && h.allows_researched_assumption_draft(&requested_sha);
         let source_ready = research_ready
             || observed_concept
             || !needs_independent_binding
