@@ -177,3 +177,49 @@ fn desktop_move_mm_and_actionable_selection_context() {
     assert!(!p["fields"].as_array().unwrap().is_empty());
     assert_eq!(p["next_action"], "resubmit_complete_request");
 }
+
+#[test]
+fn isolated_parameters_are_review_only_for_ordinary_desktop_host() {
+    for (prompt, intent, availability, next) in [
+        (
+            "把当前隔离建筑墙厚改为200mm",
+            json!({"parameter":"wall_thickness","target_mm":200}),
+            "isolated_parameter_review_required",
+            "inspect_bound_isolated_building_controls",
+        ),
+        (
+            "把当前隔离建筑立面变体2窗洞宽度改为1500毫米",
+            json!({"parameter":"opening_width","variant_1based":2,"target_mm":1500}),
+            "isolated_parameter_review_required",
+            "inspect_bound_isolated_building_controls",
+        ),
+        (
+            "把当前隔离建筑层高改为3125mm",
+            json!({"parameter":"floor_to_floor_height","target_mm":3125}),
+            "isolated_parameter_review_required",
+            "inspect_bound_isolated_building_controls",
+        ),
+        (
+            "把当前隔离建筑开间改为4250mm",
+            json!({"parameter":"bay_width","target_mm":4250}),
+            "isolated_parameter_review_required",
+            "inspect_bound_isolated_building_controls",
+        ),
+    ] {
+        let mut q = request("C4");
+        q["input"] = json!(prompt);
+        let p = cli(&q)["proposal"].clone();
+        assert_eq!(p["kind"], "review_only");
+        assert_eq!(p["next_action"], next);
+        assert_eq!(
+            p["ask"]["outcome"]["intent"],
+            json!({"operation":"building_parameter","intent":intent})
+        );
+        assert_eq!(p["ask"]["outcome"]["availability"], availability);
+        assert_eq!(p["ask"]["modelCalls"], 0);
+        assert_eq!(p["ask"]["networkCalls"], 0);
+        assert_eq!(p["ask"]["hostCalls"], 0);
+        assert_eq!(p["ask"]["writeAttempted"], false);
+        assert!(p.get("requires").is_none() && p.get("expected_context").is_none());
+    }
+}

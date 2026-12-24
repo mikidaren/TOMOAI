@@ -329,3 +329,61 @@ pub fn confirm_wall_advance_review_with_renderer(
         allow,
     )
 }
+
+pub fn prepare_opening_width_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::prepare_opening_width_review(raw, native, pin, out)
+}
+pub fn confirm_opening_width_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    review_pin: &str,
+    allow: bool,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::confirm_opening_width_review(
+        raw, native, pin, out, review_pin, allow,
+    )
+}
+
+pub fn prepare_floor_height_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::prepare_floor_height_review(raw, native, pin, out)
+}
+pub fn confirm_floor_height_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    review_pin: &str,
+    allow: bool,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::confirm_floor_height_review(
+        raw, native, pin, out, review_pin, allow,
+    )
+}
+
+pub fn prepare_bay_width_review(raw: &[u8], native: &Path, pin: &str, out: &Path) -> Result<Value> {
+    crate::reference_runner::parametric_delta::prepare_bay_width_review(raw, native, pin, out)
+}
+pub fn confirm_bay_width_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    review_pin: &str,
+    allow: bool,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::confirm_bay_width_review(
+        raw, native, pin, out, review_pin, allow,
+    )
+}

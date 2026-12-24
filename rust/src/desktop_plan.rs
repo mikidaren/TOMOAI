@@ -46,6 +46,10 @@ pub fn review(bytes: &[u8]) -> Result<Value> {
             intent: LocalIntent::SimpleBox { .. },
             ..
         } => "single_box_requires_native_host_admission",
+        AskOutcome::LocalProposal {
+            intent: LocalIntent::BuildingParameter { .. },
+            ..
+        } => "isolated_parameter_requires_selected_draft_review",
         AskOutcome::LocalProposal { .. } => "other_local_intent_host_binding_not_this_contract",
         AskOutcome::GoalIntake { .. } => "goal_workflow_planning_only",
         _ => "review_or_clarification_only",

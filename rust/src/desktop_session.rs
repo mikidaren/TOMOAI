@@ -338,6 +338,20 @@ pub fn review(raw: &[u8]) -> Result<Value> {
         p
     } else {
         match &a.outcome {
+            AskOutcome::LocalProposal {
+                intent: LocalIntent::BuildingParameter { .. },
+                availability,
+                ..
+            } => {
+                let next = if *availability
+                    == crate::ask::LocalAvailability::IsolatedParameterReviewRequired
+                {
+                    "inspect_bound_isolated_building_controls"
+                } else {
+                    "unsupported_parameter"
+                };
+                json!({"kind":"review_only","ask":a,"next_action":next})
+            }
             AskOutcome::LocalProposal { intent, .. } => {
                 let admission = match intent {
                     LocalIntent::ArrayLinear { intent } => single_selected(&r)

@@ -1,13 +1,13 @@
 //! Bounded orthogonal parametric assembly; no execution or survey claims.
 use crate::{
-    component_layout::prepare_component_layout,
+    component_layout::{prepare_component_layout_at_datums, LayoutDatums},
     parametric_wall_blueprint,
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_INPUT: usize = 128 * 1024;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +66,9 @@ fn named(v: &Value, k: &str) -> bool {
         .is_some_and(|a| a.iter().all(Value::is_object))
 }
 pub fn prepare(bytes: &[u8]) -> Result<Value> {
+    prepare_at_datums(bytes, None)
+}
+fn prepare_at_datums(bytes: &[u8], datums: Option<&LayoutDatums>) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict building recipe JSON required"))?;
     if !v.is_object() || !named(&v, "variants") {
@@ -305,8 +308,9 @@ pub fn prepare(bytes: &[u8]) -> Result<Value> {
         [0, 0, fh + deck + r.floors.len() as i64 * floor_h],
     ));
     let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":r.building_key,"evidence":{"kind":"explicit_concept"},"materials":mats,"prototypes":protos,"instances":ins});
-    let compiled = prepare_component_layout(
+    let compiled = prepare_component_layout_at_datums(
         &serde_json::to_vec(&layout).map_err(|_| bad("cannot serialize layout"))?,
+        datums,
     )?;
     // Existing Blueprint handles only fixed cardinal rails, not joined room geometry.
     let levels = (0..r.floors.len())
@@ -331,7 +335,10 @@ pub fn prepare(bytes: &[u8]) -> Result<Value> {
 }
 /// New model/MCP concept; old detached /1 may only be read/recompiled locally.
 pub(crate) fn prepare_connected(bytes: &[u8]) -> Result<Value> {
-    let p = prepare(bytes)?;
+    prepare_connected_at_datums(bytes, None)
+}
+fn prepare_connected_at_datums(bytes: &[u8], datums: Option<&LayoutDatums>) -> Result<Value> {
+    let p = prepare_at_datums(bytes, datums)?;
     if p["recipe"]["schema"] != "tomoai.parametric-building/2" {
         return Err(bad("new concepts require a shared party wall policy"));
     }
@@ -696,6 +703,7 @@ pub(crate) struct WallSeedDelta {
     next: Value,
     selected: std::collections::BTreeSet<String>,
     stage: Value,
+    moves: BTreeMap<String, ([i64; 3], [i64; 3])>,
 }
 impl WallSeedDelta {
     pub(crate) fn next(&self) -> &Value {
@@ -703,6 +711,9 @@ impl WallSeedDelta {
     }
     pub(crate) fn selected(&self) -> &std::collections::BTreeSet<String> {
         &self.selected
+    }
+    pub(crate) fn moves(&self) -> &BTreeMap<String, ([i64; 3], [i64; 3])> {
+        &self.moves
     }
     pub(crate) fn stage(&self) -> &Value {
         &self.stage
@@ -757,12 +768,71 @@ pub(crate) fn delta_commands(
     }
     by_id(&all)
 }
+
+fn datums_from_plan(p: &Value) -> Result<LayoutDatums> {
+    let mm3 = |v: &Value| -> Result<[i64; 3]> {
+        serde_json::from_value(v.clone()).map_err(|_| bad("datum triple"))
+    };
+    let req = &p["component_layout_request"];
+    let man = &p["component_layout_plan"]["document_manifest_template"];
+    let mut prot = BTreeMap::new();
+    let mut roots = BTreeMap::new();
+    for x in delta_rows(&req["prototypes"])? {
+        let k = delta_text(&x["key"])?.to_owned();
+        if prot.insert(k, mm3(&x["local_min_mm"])?).is_some() {
+            return Err(bad("duplicate datum prototype"));
+        }
+    }
+    for x in delta_rows(&req["instances"])? {
+        let k = delta_text(&x["key"])?.to_owned();
+        let pk = delta_text(&x["prototype"])?.to_owned();
+        if roots.insert(k, (pk, mm3(&x["origin_mm"])?)).is_some() {
+            return Err(bad("duplicate datum root"));
+        }
+    }
+    let mut out = LayoutDatums::new();
+    let mut seen = BTreeSet::new();
+    for x in delta_rows(&man["prototypes"])? {
+        let k = delta_text(&x["key"])?.to_owned();
+        let lo = *prot.get(&k).ok_or_else(|| bad("unknown datum prototype"))?;
+        if out.contains_key(&k) {
+            return Err(bad("duplicate datum manifest prototype"));
+        }
+        let mut stage = None;
+        for i in delta_rows(&x["instances"])? {
+            let name = delta_text(&i["key"])?.to_owned();
+            let (owner, origin) = roots.get(&name).ok_or_else(|| bad("unknown datum root"))?;
+            if owner != &k || !seen.insert(name) {
+                return Err(bad("datum ownership"));
+            }
+            let t = mm3(&i["translation_mm"])?;
+            let mut z = [0; 3];
+            for j in 0..3 {
+                z[j] = origin[j]
+                    .checked_add(lo[j])
+                    .and_then(|a| a.checked_sub(t[j]))
+                    .ok_or_else(|| bad("datum overflow"))?;
+            }
+            if z[1] != 0 || z[2] != 0 || z[0] < 0 || stage.is_some_and(|v| v != z) {
+                return Err(bad("inconsistent fixed datum"));
+            }
+            stage = Some(z);
+        }
+        out.insert(k, (lo, stage.ok_or_else(|| bad("unused datum prototype"))?));
+    }
+    if out.len() != prot.len() || seen.len() != roots.len() {
+        return Err(bad("incomplete datum coverage"));
+    }
+    Ok(out)
+}
+
 pub(crate) fn prepare_wall_seed_delta(
     raw_old: &[u8],
     old_plan: &Value,
     thickness_mm: i64,
 ) -> Result<WallSeedDelta> {
-    let old = prepare(raw_old)?;
+    let datums = datums_from_plan(old_plan)?;
+    let old = prepare_at_datums(raw_old, Some(&datums))?;
     if &old != old_plan
         || old["schema"] != "tomoai.parametric-building-plan/1"
         || old["execution_authorized"] != false
@@ -772,7 +842,11 @@ pub(crate) fn prepare_wall_seed_delta(
     }
     let mut recipe = old["recipe"].clone();
     recipe["wall_thickness_mm"] = json!(thickness_mm);
-    let next = prepare(&delta_encode(&recipe)?)?;
+    let next = prepare_at_datums(&delta_encode(&recipe)?, Some(&datums))?;
+    prepare_seed_delta(old, next)
+}
+
+fn prepare_seed_delta(old: Value, next: Value) -> Result<WallSeedDelta> {
     let a = &old["component_layout_plan"];
     let b = &next["component_layout_plan"];
     if a["document_manifest_template"] != b["document_manifest_template"]
@@ -856,5 +930,399 @@ pub(crate) fn prepare_wall_seed_delta(
         next,
         selected,
         stage,
+        moves: BTreeMap::new(),
     })
 }
+
+/// Display only verified concept parameters; availability is not write authority.
+pub(crate) fn building_controls(
+    plan: &Value,
+    stage_count: usize,
+    history_at_head: bool,
+) -> Result<Value> {
+    if plan["schema"] != "tomoai.parametric-building-plan/1"
+        || plan["execution_authorized"] != false
+        || stage_count > 8
+    {
+        return Err(bad("verified building controls required"));
+    }
+    let r = &plan["recipe"];
+    let mm = |v: &Value| {
+        v.as_i64()
+            .filter(|&x| dim(x))
+            .ok_or_else(|| bad("verified building dimension absent"))
+    };
+    let t = mm(&r["wall_thickness_mm"])?;
+    let max = mm(&r["max_wall_thickness_mm"])?;
+    let h = mm(&r["wall_height_mm"])?;
+    let slab = mm(&r["slab_mm"])?;
+    let level = h
+        .checked_add(slab)
+        .ok_or_else(|| bad("floor height overflow"))?;
+    let w = mm(&r["unit_centerline_mm"][0])?;
+    if t < 20 || t > max || t % 2 != 0 {
+        return Err(bad("verified wall control invalid"));
+    }
+    let mut rows = vec![
+        json!({"parameter":"wall_thickness","label_zh":"墙厚","current_mm":t,"minimum_mm":20,"maximum_mm":max,"step_mm":2,"state":if history_at_head&&stage_count<8{"isolated_review_available"}else{"isolated_history_unavailable"},"action":"prepare_and_confirm_wall_advance","execution_authorized":false}),
+    ];
+    for (i, v) in delta_rows(&r["variants"])?.iter().enumerate() {
+        rows.push(json!({"parameter":"opening_width","variant_1based":i+1,"label_zh":format!("立面变体{}窗洞宽度",i+1),"current_mm":mm(&v["opening_width_mm"])?,"scope":"all_occurrences_of_variant","state":if history_at_head&&stage_count<8&&r["schema"]=="tomoai.parametric-building/2"{"isolated_review_available"}else{"isolated_history_unavailable"},"action":"prepare_and_confirm_opening_width","execution_authorized":false}));
+    }
+    let floor_available =
+        history_at_head && stage_count < 8 && r["schema"] == "tomoai.parametric-building/2";
+    rows.push(json!({"parameter":"floor_to_floor_height","label_zh":"层高","current_mm":level,"wall_height_mm":h,"slab_mm":slab,"step_mm":125,"step_origin_mm":level,"state":if floor_available {"isolated_review_available"} else {"isolated_history_unavailable"},"editable":floor_available,"scope":"all_building_floors_and_roof","action":"prepare_and_confirm_floor_height","execution_authorized":false}));
+    let bay_available = floor_available;
+    rows.push(json!({"parameter":"bay_width","label_zh":"住宅开间（固定底部门架）","current_mm":w,"step_mm":125,"step_origin_mm":w,"state":if bay_available {"isolated_review_available"}else{"isolated_history_unavailable"},"editable":bay_available,"action":"prepare_and_confirm_bay_width","frame_station_policy_required":"fixed_world_positions","scope":"all_building_bays_fixed_frame_stations","structural_verified":false,"execution_authorized":false}));
+    Ok(json!(rows))
+}
+
+/// Only the chosen facade definition's opening width; never changes a station or owner.
+pub(crate) fn prepare_opening_width_seed_delta(
+    raw_old: &[u8],
+    old_plan: &Value,
+    variant: usize,
+    expected_width_mm: i64,
+    target_width_mm: i64,
+) -> Result<WallSeedDelta> {
+    let datums = datums_from_plan(old_plan)?;
+    let old = prepare_connected_at_datums(raw_old, Some(&datums))?;
+    if &old != old_plan
+        || old["execution_authorized"] != false
+        || expected_width_mm == target_width_mm
+    {
+        return Err(bad("stale or no-op opening edit"));
+    }
+    let mut recipe = old["recipe"].clone();
+    let v = recipe["variants"]
+        .as_array_mut()
+        .and_then(|a| a.get_mut(variant))
+        .ok_or_else(|| bad("unknown opening variant"))?;
+    if v["opening_width_mm"].as_i64() != Some(expected_width_mm) {
+        return Err(bad("stale opening width"));
+    }
+    v["opening_width_mm"] = json!(target_width_mm);
+    let next = prepare_connected_at_datums(&delta_encode(&recipe)?, Some(&datums))?;
+    let mut affected = BTreeSet::new();
+    for (j, f) in delta_rows(&recipe["floors"])?.iter().enumerate() {
+        for (i, x) in delta_rows(f)?.iter().enumerate() {
+            if x.as_u64() == Some(variant as u64) {
+                affected.insert(format!("unit-{j}-{i}"));
+            }
+        }
+    }
+    if affected.is_empty() {
+        return Err(bad("unused opening variant"));
+    }
+    let a = &old["component_layout_plan"];
+    let b = &next["component_layout_plan"];
+    let wa = world_map(a)?;
+    let wb = world_map(b)?;
+    if wa.keys().ne(wb.keys()) {
+        return Err(bad("opening edit changed occurrence coverage"));
+    }
+    let mut changed = BTreeSet::new();
+    for (k, x) in &wa {
+        if x != &wb[k] {
+            if !affected.contains(&k.0) {
+                return Err(bad("opening edit touched unrelated occurrence"));
+            }
+            changed.insert(k.0.clone());
+        }
+    }
+    if changed != affected {
+        return Err(bad("opening edit omitted a variant occurrence"));
+    }
+    let va = delta_rows(&a["world_protected_voids"])?;
+    let vb = delta_rows(&b["world_protected_voids"])?;
+    if va.len() != vb.len() {
+        return Err(bad("opening edit changed void coverage"));
+    }
+    let mut aperture_changed = BTreeSet::new();
+    for (x, y) in va.iter().zip(vb) {
+        if x["instance"] != y["instance"] {
+            return Err(bad("opening void ownership differs"));
+        }
+        if x != y {
+            let k = delta_text(&x["instance"])?;
+            if !affected.contains(k) || !aperture_changed.insert(k.to_owned()) {
+                return Err(bad("opening edit touched non-aperture or multiple voids"));
+            }
+        }
+    }
+    if aperture_changed != affected {
+        return Err(bad("opening edit omitted aperture void"));
+    }
+    let mut delta = prepare_seed_delta(old, next)?;
+    delta.stage["scope"] = json!("selected_opening_width_seed_delta_not_a_document");
+    Ok(delta)
+}
+
+/// Output-only natural-language parameter goal. The host, not the parser, binds a draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "parameter", rename_all = "snake_case")]
+pub enum BuildingParameterGoal {
+    WallThickness { target_mm: i64 },
+    OpeningWidth { variant_1based: u8, target_mm: i64 },
+    FloorToFloorHeight { target_mm: i64 },
+    BayWidth { target_mm: i64 },
+}
+pub(crate) fn parameter_exact_mm(n: &str, u: &str) -> Option<i64> {
+    let p = if matches!(u, "米" | "m") || u.starts_with("met") {
+        3
+    } else if matches!(u, "厘米" | "cm") || u.starts_with("centimet") {
+        1
+    } else if matches!(u, "毫米" | "公厘" | "mm") || u.starts_with("millimet") {
+        0
+    } else {
+        return None;
+    };
+    crate::cad_height_reply::exact_mm(n, p)
+        .ok()
+        .and_then(|x| i64::try_from(x).ok())
+        .filter(|&x| dim(x))
+}
+pub fn recognize_parameter_goal(input: &str) -> Result<Option<BuildingParameterGoal>> {
+    use std::sync::OnceLock;
+    static D: OnceLock<regex::Regex> = OnceLock::new();
+    static O: OnceLock<regex::Regex> = OnceLock::new();
+    let d=D.get_or_init(||regex::Regex::new(r"^\s*(?:(?:把|将)当前隔离建筑(?:的)?|(?:set|change)\s+(?:the\s+)?current isolated building(?:'s)?\s+)(墙厚|层高|开间|wall thickness|floor-to-floor height|storey height|bay width)(?:改为|改成|调为|调到|改|\s+to)\s*([0-9]{1,6}(?:\.[0-9]{1,6})?)\s*(毫米|公厘|厘米|米|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|mm|cm|m)\s*[。.]?\s*$").expect("parameter grammar"));
+    let o=O.get_or_init(||regex::Regex::new(r"^\s*(?:(?:把|将)当前隔离建筑(?:的)?立面变体|(?:set|change)\s+(?:the\s+)?current isolated building(?:'s)?\s+facade variant\s+)([1-4])(?:(?:窗洞宽度|窗宽|窗(?:的)?宽度)(?:改为|改成|调为|调到|改)|\s+(?:opening width|window opening width)\s+to)\s*([0-9]{1,6}(?:\.[0-9]{1,6})?)\s*(毫米|公厘|厘米|米|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|mm|cm|m)\s*[。.]?\s*$").expect("opening grammar"));
+    if input.len() > 8192 {
+        return Err(bad("bounded building parameter intent required"));
+    }
+    let s = crate::planner::normalize_width(input);
+    if let Some(c) = d.captures(&s) {
+        let Some(target_mm) = parameter_exact_mm(&c[2], &c[3]) else {
+            return Ok(None);
+        };
+        return Ok(Some(match &c[1] {
+            "墙厚" | "wall thickness" => {
+                if !(20..=1000).contains(&target_mm) || target_mm % 2 != 0 {
+                    return Err(bad("墙厚须20至1000毫米且偶数"));
+                }
+                BuildingParameterGoal::WallThickness { target_mm }
+            }
+            "层高" | "floor-to-floor height" | "storey height" => {
+                BuildingParameterGoal::FloorToFloorHeight { target_mm }
+            }
+            "开间" | "bay width" => BuildingParameterGoal::BayWidth { target_mm },
+            _ => return Err(bad("未知建筑参数")),
+        }));
+    }
+    if let Some(c) = o.captures(&s) {
+        let variant_1based = c[1]
+            .parse::<u8>()
+            .map_err(|_| bad("需要明确立面变体1至4"))?;
+        let Some(target_mm) = parameter_exact_mm(&c[2], &c[3]) else {
+            return Ok(None);
+        };
+        return Ok(Some(BuildingParameterGoal::OpeningWidth {
+            variant_1based,
+            target_mm,
+        }));
+    }
+    Ok(None)
+}
+
+/// Whole-building height change with fixed local seed datums and exact root Z translations.
+pub(crate) fn prepare_floor_height_seed_delta(
+    raw_old: &[u8],
+    old_plan: &Value,
+    expected: i64,
+    target: i64,
+) -> Result<WallSeedDelta> {
+    let datums = datums_from_plan(old_plan)?;
+    let old = prepare_connected_at_datums(raw_old, Some(&datums))?;
+    if &old != old_plan || old["execution_authorized"] != false || expected == target {
+        return Err(bad("stale or no-op floor height"));
+    }
+    let mut recipe = old["recipe"].clone();
+    let slab = recipe["slab_mm"].as_i64().ok_or_else(|| bad("slab"))?;
+    let h = recipe["wall_height_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("wall height"))?;
+    if h.checked_add(slab) != Some(expected) {
+        return Err(bad("stale floor height"));
+    }
+    let change = target
+        .checked_sub(expected)
+        .ok_or_else(|| bad("height overflow"))?;
+    if change % 125 != 0 {
+        return Err(bad("exact floor increment requires 125mm multiple"));
+    }
+    recipe["wall_height_mm"] = json!(target
+        .checked_sub(slab)
+        .ok_or_else(|| bad("height overflow"))?);
+    let next = prepare_connected_at_datums(&delta_encode(&recipe)?, Some(&datums))?;
+    let nf = delta_rows(&recipe["floors"])?.len();
+    let a = &old["component_layout_plan"];
+    let b = &next["component_layout_plan"];
+    let mut ma = a["document_manifest_template"].clone();
+    let mb = &b["document_manifest_template"];
+    let bp = delta_rows(&mb["prototypes"])?;
+    let ap = ma["prototypes"]
+        .as_array_mut()
+        .ok_or_else(|| bad("prototype table"))?;
+    if ap.len() != bp.len() {
+        return Err(bad("prototype coverage"));
+    }
+    let mut moves = BTreeMap::new();
+    let mut names = BTreeSet::new();
+    for (p, q) in ap.iter_mut().zip(bp) {
+        let qi = delta_rows(&q["instances"])?;
+        let pi = p["instances"]
+            .as_array_mut()
+            .ok_or_else(|| bad("instance table"))?;
+        if pi.len() != qi.len() {
+            return Err(bad("root coverage"));
+        }
+        for (i, j) in pi.iter_mut().zip(qi) {
+            let k = delta_text(&i["key"])?.to_owned();
+            if !names.insert(k.clone()) || i["key"] != j["key"] {
+                return Err(bad("root key"));
+            }
+            let x: [i64; 3] = serde_json::from_value(i["translation_mm"].clone())
+                .map_err(|_| bad("root translation"))?;
+            let y: [i64; 3] = serde_json::from_value(j["translation_mm"].clone())
+                .map_err(|_| bad("root translation"))?;
+            let f = if k == "roof-instance" {
+                nf
+            } else if k.starts_with("slab-") || k.starts_with("party-") || k.starts_with("unit-") {
+                k.split('-')
+                    .nth(1)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|f| *f < nf)
+                    .ok_or_else(|| bad("floor ownership"))?
+            } else {
+                0
+            };
+            if x[..2] != y[..2]
+                || x[2].checked_add(
+                    change
+                        .checked_mul(f as i64)
+                        .ok_or_else(|| bad("move overflow"))?,
+                ) != Some(y[2])
+            {
+                return Err(bad("inconsistent floor station"));
+            }
+            if x != y {
+                moves.insert(k, (x, y));
+            }
+            i["translation_mm"] = j["translation_mm"].clone();
+        }
+    }
+    if &ma != mb || moves.is_empty() {
+        return Err(bad("manifest identity or empty floor move"));
+    }
+    let ca = by_id(delta_rows(&a["assembly_plan"]["components"])?)?;
+    let cb = by_id(delta_rows(&b["assembly_plan"]["components"])?)?;
+    let pa = delta_commands(&a["assembly_plan"])?;
+    let pb = delta_commands(&b["assembly_plan"])?;
+    if ca.keys().ne(cb.keys()) || ca.keys().ne(pa.keys()) || pa.keys().ne(pb.keys()) {
+        return Err(bad("seed coverage"));
+    }
+    let selected = pa
+        .keys()
+        .filter(|id| pa.get(*id) != pb.get(*id))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !(1..=64).contains(&selected.len()) {
+        return Err(bad("floor geometry seed budget"));
+    }
+    for (id, c) in &pa {
+        if selected.contains(id) {
+            let mut x = c.clone();
+            x["height"] = pb[id]["height"].clone();
+            if x != pb[id] || ca[id]["role"] != "wall" || cb[id]["role"] != "wall" {
+                return Err(bad("floor edit changed nonheight seed"));
+            }
+        } else if ca[id] != cb[id] {
+            return Err(bad("unselected seed changed"));
+        }
+    }
+    let wa = world_map(a)?;
+    let wb = world_map(b)?;
+    if wa.keys().ne(wb.keys()) {
+        return Err(bad("world coverage"));
+    }
+    for (k, x) in &wa {
+        let y = &wb[k];
+        if x["group"] != y["group"]
+            || (!selected.contains(&k.1) && !moves.contains_key(&k.0) && x != y)
+        {
+            return Err(bad("unrelated occurrence changed"));
+        }
+    }
+    let va = delta_rows(&a["world_protected_voids"])?;
+    let vb = delta_rows(&b["world_protected_voids"])?;
+    if va.len() != vb.len()
+        || va
+            .iter()
+            .zip(vb)
+            .any(|(x, y)| x["instance"] != y["instance"])
+    {
+        return Err(bad("void coverage"));
+    }
+    let components = delta_rows(&b["assembly_plan"]["components"])?
+        .iter()
+        .filter(|r| r["id"].as_str().is_some_and(|k| selected.contains(k)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let commands = pb
+        .iter()
+        .filter(|(k, _)| selected.contains(*k))
+        .map(|(_, v)| v.clone())
+        .collect::<Vec<_>>();
+    let mut claims = BTreeSet::new();
+    for row in &components {
+        for claim in delta_rows(&row["claims"])? {
+            claims.insert(delta_text(claim)?.to_owned());
+        }
+    }
+    let mut stage = b["assembly_plan"].clone();
+    let filtered = delta_rows(&stage["claims"])?
+        .iter()
+        .filter(|r| r["id"].as_str().is_some_and(|k| claims.contains(k)))
+        .cloned()
+        .collect::<Vec<_>>();
+    stage["component_count"] = json!(selected.len());
+    stage["components"] = json!(components);
+    stage["claims"] = json!(filtered);
+    stage["batches"] =
+        json!([{"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands}]);
+    stage["protected_voids"] = json!([]);
+    stage["scope"] = json!("selected_floor_height_seed_delta_not_a_document");
+    Ok(WallSeedDelta {
+        next,
+        selected,
+        stage,
+        moves,
+    })
+}
+
+#[cfg(test)]
+mod floor_height_delta_tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires actual mixed building artifact"]
+    fn actual_mixed_plan_compiles_floor_height_and_exact_root_targets() {
+        let path = std::env::var("TOMOAI_LAYER_PRIOR_PLAN").expect("actual prior building plan");
+        let raw = std::fs::read(path).unwrap();
+        let old: Value = serde_json::from_slice(&raw).unwrap();
+        let recipe = delta_encode(&old["recipe"]).unwrap();
+        let delta = prepare_floor_height_seed_delta(&recipe, &old, 3000, 3125).unwrap();
+        assert_eq!(delta.selected().len(), 9);
+        assert_eq!(delta.moves().len(), 7);
+        assert_eq!(delta.next()["recipe"]["wall_height_mm"], 2875);
+        assert_eq!(delta.next()["recipe"]["wall_thickness_mm"], 220);
+        assert_eq!(
+            delta.next()["recipe"]["variants"][1]["opening_width_mm"],
+            1500
+        );
+    }
+}
+
+#[path = "parametric_building_bay.rs"]
+mod bay;
+pub(crate) use bay::prepare_bay_width_seed_delta;

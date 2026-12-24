@@ -192,7 +192,13 @@ fn prepare_review_inner(
     if !matches!(fs::symlink_metadata(out),Err(e)if e.kind()==std::io::ErrorKind::NotFound) {
         return Err(bad("fresh review destination required"));
     }
-    let mut h = load_verified_chain(&q.original, &q.stages, native, pin)?;
+    let mut h = load_verified_chain(
+        &q.original,
+        &q.stages,
+        native,
+        pin,
+        q.schema == "tomoai.parametric-wall-advance/2",
+    )?;
     let evidence = verify_current_capture(&mut h, capture, complete_pin, renderer_pin)?;
     let delta =
         crate::parametric_building::prepare_wall_seed_delta(&h.recipe, &h.plan, q.thickness_mm)?;

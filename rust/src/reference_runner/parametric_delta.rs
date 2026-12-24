@@ -118,6 +118,54 @@ fn verify_transition(old: &Value, new: &Value, commands: &[Value]) -> Result<()>
     }
     let mut g = graph(old)?.clone();
     for (i, cmd) in commands.iter().enumerate() {
+        if cmd["type"] == "transform_batch" {
+            let t = &cmd["transform"];
+            let w = &t["world_displacement"];
+            let dx = w["x"]
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| bad("move x"))?;
+            let dz = w["z"]
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| bad("move z"))?;
+            if t["kind"] != "move" || w["y"].as_f64() != Some(0.) || (dx != 0.) == (dz != 0.) {
+                return Err(bad("unexpected parameter root move"));
+            }
+            let (axis, d) = if dx != 0. { (0, dx) } else { (2, dz) };
+            let targets = cmd["targets"]
+                .as_array()
+                .ok_or_else(|| bad("floor target list"))?;
+            let mut seen = BTreeSet::new();
+            for target in targets {
+                let id = str_key(target, "id")?;
+                if target["kind"] != "instance" || !seen.insert(id) {
+                    return Err(bad("floor target"));
+                }
+                let row = g["instances"]
+                    .as_array_mut()
+                    .and_then(|a| a.iter_mut().find(|x| x["id"] == id))
+                    .ok_or_else(|| bad("floor target missing"))?;
+                if row["native_transform"] != row["metre_transform"] {
+                    return Err(bad("floor transform mismatch"));
+                }
+                let z = row["native_transform"][axis][3]
+                    .as_f64()
+                    .ok_or_else(|| bad("old floor z"))?
+                    + d;
+                if !z.is_finite() {
+                    return Err(bad("floor move result"));
+                }
+                row["native_transform"][axis][3] = json!(z);
+                row["metre_transform"][axis][3] = json!(z);
+            }
+            if b[a.len() + i]
+                != json!({"records":[],"evolution":null,"document_mutation":true,"document_batch":true,"document":g})
+            {
+                return Err(bad("intermediate floor history differs"));
+            }
+            continue;
+        }
         let e = &cmd["edit"]["edit"];
         if cmd["type"] != "document_edit"
             || cmd["edit"]["kind"] != "block"
@@ -483,6 +531,20 @@ fn execute_delta(
     chain: Option<(&[u8], Value)>,
     confirmed_review: Option<Value>,
 ) -> Result<Value> {
+    let delta =
+        crate::parametric_building::prepare_wall_seed_delta(&h.recipe, &h.plan, thickness_mm)?;
+    execute_seed_delta(h, delta, None, native, pin, out, chain, confirmed_review)
+}
+fn execute_seed_delta(
+    h: EditHead,
+    delta: crate::parametric_building::WallSeedDelta,
+    opening_edit: Option<Value>,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    chain: Option<(&[u8], Value)>,
+    confirmed_review: Option<Value>,
+) -> Result<Value> {
     if !native.is_absolute()
         || !out.is_absolute()
         || out.exists()
@@ -491,7 +553,7 @@ fn execute_delta(
         return Err(bad("trusted pinned native and fresh output required"));
     }
     let EditHead {
-        recipe,
+        recipe: _,
         plan: old_plan,
         doc_raw,
         doc: old_doc,
@@ -505,8 +567,6 @@ fn execute_delta(
         .ok_or_else(|| bad("source revision"))?;
     let old_graph = graph(&old_doc)?;
     let old_body_count = bounds.len();
-    let delta =
-        crate::parametric_building::prepare_wall_seed_delta(&recipe, &old_plan, thickness_mm)?;
     let verify_pins = || verify_all_pins(&pins);
     verify_pins()?;
     if old_doc["cursor"].as_u64() != old_doc["edits"].as_array().map(|a| a.len() as u64) {
@@ -544,7 +604,9 @@ fn execute_delta(
     let raw = raw_archives(
         &serde_json::from_slice(&partial_raw).map_err(|_| bad("partial native archive"))?,
     )?;
-    let (expected, edits) = replacement_edits(old_graph, &raw, delta.selected())?;
+    let (mut expected, mut edits) = replacement_edits(old_graph, &raw, delta.selected())?;
+    append_floor_moves(old_graph, &mut expected, &mut edits, delta.moves())?;
+    let k = edits.len();
     let (world, voids) = verify_world(&delta.next()["component_layout_plan"], &bounds)?;
     let batch = dir.join("successor.batch.json");
     json_new(
@@ -563,7 +625,7 @@ fn execute_delta(
     let final_cp: Value =
         serde_json::from_slice(&final_raw).map_err(|_| bad("successor archive"))?;
     let rev = expected_revision
-        .checked_add(n as u64)
+        .checked_add(k as u64)
         .ok_or_else(|| bad("revision overflow"))?;
     let old_cursor = old_doc["cursor"]
         .as_u64()
@@ -578,9 +640,9 @@ fn execute_delta(
     if response["ok"] != true
         || response["base_revision"] != expected_revision
         || response["revision"] != rev
-        || response["command_count"] != n
+        || response["command_count"] != k
         || final_cp["revision"] != rev
-        || final_cp["cursor"] != old_cursor + n
+        || final_cp["cursor"] != old_cursor + k
         || graph(&final_cp)? != &expected
         || old_edits.get(..old_cursor) != new_edits.get(..old_cursor)
     {
@@ -591,7 +653,22 @@ fn execute_delta(
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed after edit"));
     }
-    let mut report = json!({"schema":"tomoai.parametric-wall-edit/1","state":"isolated_same_history_parameter_successor_verified","source_plan_sha256":expected_plan_sha,"source_checkpoint_sha256":expected_checkpoint_sha,"source_revision":expected_revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&final_raw),"next_plan_sha256":digest(&serde_json::to_vec(delta.next()).map_err(|_|bad("next plan encoding"))?),"selected_native_seed_count":n,"retained_seed_count":old_body_count-n,"native_edit_count":n,"native_undo_steps":n,"single_undo":false,"new_full_document_generated":false,"world_occurrences_checked":world,"protected_voids_checked":voids,"world_bounds_tolerance_m":1e-9,"world_overlap_void_tolerance_m":1e-8,"selected_body_ids":delta.selected(),"selected_seed_checkpoint_sha256":partial_sha,"original_source_unchanged":true,"project_write_authorized":false,"structural_verified":false,"native_result":response});
+    let mut report = json!({"schema":"tomoai.parametric-wall-edit/1","state":"isolated_same_history_parameter_successor_verified","source_plan_sha256":expected_plan_sha,"source_checkpoint_sha256":expected_checkpoint_sha,"source_revision":expected_revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&final_raw),"next_plan_sha256":digest(&serde_json::to_vec(delta.next()).map_err(|_|bad("next plan encoding"))?),"selected_native_seed_count":n,"retained_seed_count":old_body_count-n,"native_edit_count":k,"native_undo_steps":k,"single_undo":false,"new_full_document_generated":false,"world_occurrences_checked":world,"protected_voids_checked":voids,"world_bounds_tolerance_m":1e-9,"world_overlap_void_tolerance_m":1e-8,"selected_body_ids":delta.selected(),"selected_seed_checkpoint_sha256":partial_sha,"original_source_unchanged":true,"project_write_authorized":false,"structural_verified":false,"native_result":response});
+    if let Some(edit) = opening_edit {
+        if edit["parameter"] == "floor_to_floor_height" {
+            report["schema"] = json!("tomoai.parametric-floor-height-edit/1");
+            report["root_translation_mm"] = json!(delta.moves());
+            report["moved_root_count"] = json!(delta.moves().len());
+        } else if edit["parameter"] == "bay_width" {
+            report["schema"] = json!("tomoai.parametric-bay-width-edit/1");
+            report["root_translation_mm"] = json!(delta.moves());
+            report["moved_root_count"] = json!(delta.moves().len());
+        } else {
+            report["schema"] = json!("tomoai.parametric-opening-width-edit/1");
+        }
+        report["parameter_edit"] = edit;
+        report["wall_only_chain_continuation_supported"] = json!(false);
+    }
     if let Some((raw, meta)) = chain {
         let request_path = dir.join("advance-request.json");
         regular_canonical_artifact(&request_path)?;
@@ -607,6 +684,90 @@ fn execute_delta(
     }
     json_new(&dir.join("result.json"), &report)?;
     Ok(report)
+}
+
+fn append_floor_moves(
+    source: &Value,
+    expected: &mut Value,
+    edits: &mut Vec<Value>,
+    moves: &BTreeMap<String, ([i64; 3], [i64; 3])>,
+) -> Result<()> {
+    use crate::architectural_dyadic::Q;
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let mut groups: BTreeMap<(usize, i64), Vec<Value>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for i in expected["instances"]
+        .as_array_mut()
+        .ok_or_else(|| bad("instance table"))?
+    {
+        let name = str_key(i, "name")?.to_owned();
+        let Some(&(a, b)) = moves.get(&name) else {
+            continue;
+        };
+        let axis = match (a[0] != b[0], a[2] != b[2], a[1] == b[1]) {
+            (true, false, true) => 0,
+            (false, true, true) => 2,
+            _ => return Err(bad("noncardinal parameter root move")),
+        };
+        if !seen.insert(name)
+            || i["owner"]["kind"] != "model"
+            || i["mode"] != "normal"
+            || i["material_source"] == "parent"
+            || i["native_transform"] != i["metre_transform"]
+        {
+            return Err(bad("floor move owner/axis"));
+        }
+        visible_layer(source, &i["layer"])?;
+        let x = i["native_transform"].clone();
+        let m: [[f64; 4]; 4] = serde_json::from_value(x).map_err(|_| bad("floor move matrix"))?;
+        for r in 0..4 {
+            for c in 0..4 {
+                if c == 3 && r < 3 {
+                    if Q::from_native_mm(a[r], m[r][3]).is_none() {
+                        return Err(bad("floor source translation mismatch"));
+                    }
+                } else if m[r][c] != if r == c { 1.0 } else { 0.0 } {
+                    return Err(bad("nontranslation root"));
+                }
+            }
+        }
+        let d = b[axis]
+            .checked_sub(a[axis])
+            .ok_or_else(|| bad("move overflow"))?;
+        if d == 0 || d % 125 != 0 {
+            return Err(bad("floor displacement not exactly representable"));
+        }
+        let dz = d as f64 / 1000.;
+        let tz = b[axis] as f64 / 1000.;
+        let qa = Q::from_native_mm(a[axis], m[axis][3]).ok_or_else(|| bad("old floor factor"))?;
+        let qd = Q::from_native_mm(d, dz).ok_or_else(|| bad("move factor"))?;
+        let qb = Q::from_native_mm(b[axis], tz).ok_or_else(|| bad("new floor factor"))?;
+        if qa.checked_add(qd) != Some(qb) {
+            return Err(bad("floor move rounded"));
+        }
+        i["native_transform"][axis][3] = json!(tz);
+        i["metre_transform"][axis][3] = json!(tz);
+        let id = str_key(i, "id")?.to_owned();
+        groups
+            .entry((axis, d))
+            .or_default()
+            .push(json!({"kind":"instance","id":id}));
+    }
+    if seen.len() != moves.len() {
+        return Err(bad("floor move coverage"));
+    }
+    for ((axis, d), mut targets) in groups {
+        if targets.len() > 256 {
+            return Err(bad("floor move budget"));
+        }
+        targets.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let mut v = [0.0; 3];
+        v[axis] = d as f64 / 1000.;
+        edits.push(json!({"type":"transform_batch","targets":targets,"transform":{"kind":"move","world_displacement":{"x":v[0],"y":v[1],"z":v[2]}}}));
+    }
+    Ok(())
 }
 
 fn replacement_edits(
@@ -690,12 +851,10 @@ fn verify_stage_advance_request(
     target_mm: i64,
 ) -> Result<()> {
     let p = s.dir.join("advance-request.json");
-    if prefix.is_empty() {
-        if r.get("advance_request_sha256").is_some()
-            || r.get("verified_predecessor_chain").is_some()
-        {
-            return Err(bad("legacy first edit cannot claim advance provenance"));
-        }
+    if prefix.is_empty()
+        && r.get("advance_request_sha256").is_none()
+        && r.get("verified_predecessor_chain").is_none()
+    {
         return match fs::symlink_metadata(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             _ => Err(bad("unexpected first-edit advance request artifact")),
@@ -707,6 +866,21 @@ fn verify_stage_advance_request(
         .ok_or_else(|| bad("advanced predecessor request receipt missing"))?;
     let raw = pin_read(pins, p, 32768, Some(sha))?;
     let prior = parse_advance_request(&raw)?;
+    if prefix.is_empty() {
+        let review = &r["confirmed_review"];
+        if prior.schema != "tomoai.parametric-wall-advance/2"
+            || review["schema"] != "tomoai.wall-advance-review/1"
+            || review["advance_request_sha256"] != digest(&raw)
+            || review["head_revision"] != a.revision
+            || review["head_checkpoint_sha256"] != a.checkpoint_sha256
+            || review["head_plan_sha256"] != a.plan_sha256
+            || review["target_mm"] != target_mm
+            || review["execution_authorized"] != false
+            || r["confirmed_review_sha256"] != digest(&encode(review)?)
+        {
+            return Err(bad("first reviewed transition requires bound v2 review"));
+        }
+    }
     if &prior.original != a
         || prior.stages.as_slice() != prefix
         || prior.thickness_mm != target_mm
@@ -723,6 +897,7 @@ fn verify_previous_stage(
     native_pin: &str,
     a: &OriginalAnchor,
     prefix: &[PinnedStage],
+    allow_mixed: bool,
 ) -> Result<()> {
     if !s.dir.is_absolute() {
         return Err(bad("absolute pinned stage required"));
@@ -756,20 +931,56 @@ fn verify_previous_stage(
     let base = h.doc["revision"]
         .as_u64()
         .ok_or_else(|| bad("source revision"))?;
-    let mm = plan["recipe"]["wall_thickness_mm"]
-        .as_i64()
-        .ok_or_else(|| bad("stage parameter"))?;
-    let delta = crate::parametric_building::prepare_wall_seed_delta(&h.recipe, &h.plan, mm)?;
+    let (delta, wall_mm) = match r["schema"].as_str() {
+        Some("tomoai.parametric-wall-edit/1") => {
+            let mm = plan["recipe"]["wall_thickness_mm"]
+                .as_i64()
+                .ok_or_else(|| bad("stage parameter"))?;
+            (
+                crate::parametric_building::prepare_wall_seed_delta(&h.recipe, &h.plan, mm)?,
+                Some(mm),
+            )
+        }
+        Some("tomoai.parametric-opening-width-edit/1") if allow_mixed => (
+            opening::verify_prior_opening(h, s, &r, a, prefix, native_pin)?,
+            None,
+        ),
+        Some("tomoai.parametric-floor-height-edit/1") if allow_mixed => (
+            floor::verify_prior_floor_height(h, s, &r, a, prefix, native_pin)?,
+            None,
+        ),
+        Some("tomoai.parametric-bay-width-edit/1") if allow_mixed => (
+            bay::verify_prior_bay_width(h, s, &r, a, prefix, native_pin)?,
+            None,
+        ),
+        _ => return Err(bad("unknown parameter stage schema")),
+    };
     let n = delta.selected().len();
+    let mut moved_graph = graph(&h.doc)?.clone();
+    let mut move_edits = Vec::new();
+    append_floor_moves(
+        graph(&h.doc)?,
+        &mut moved_graph,
+        &mut move_edits,
+        delta.moves(),
+    )?;
+    let k = n + move_edits.len();
+    if matches!(
+        r["schema"].as_str(),
+        Some("tomoai.parametric-floor-height-edit/1" | "tomoai.parametric-bay-width-edit/1")
+    ) && (r["root_translation_mm"] != json!(delta.moves())
+        || r["moved_root_count"] != delta.moves().len())
+    {
+        return Err(bad("floor receipt moves differ"));
+    }
     let rev = base
-        .checked_add(n as u64)
+        .checked_add(k as u64)
         .ok_or_else(|| bad("revision overflow"))?;
     if n > h.bounds.len()
         || s.revision != rev
         || cp["revision"].as_u64() != Some(rev)
         || &plan != delta.next()
         || encode(&plan)? != plan_raw
-        || r["schema"] != "tomoai.parametric-wall-edit/1"
         || r["state"] != "isolated_same_history_parameter_successor_verified"
         || r["source_plan_sha256"] != prev_plan_sha
         || r["source_checkpoint_sha256"] != prev_sha
@@ -780,19 +991,21 @@ fn verify_previous_stage(
         || r["selected_body_ids"] != json!(delta.selected())
         || r["selected_native_seed_count"] != n
         || r["retained_seed_count"] != h.bounds.len() - n
-        || r["native_edit_count"] != n
-        || r["native_undo_steps"] != n
+        || r["native_edit_count"] != k
+        || r["native_undo_steps"] != k
         || r["single_undo"] != false
         || r["new_full_document_generated"] != false
         || r["project_write_authorized"] != false
         || r["native_result"]["ok"] != true
         || r["native_result"]["base_revision"] != base
         || r["native_result"]["revision"] != rev
-        || r["native_result"]["command_count"] != n
+        || r["native_result"]["command_count"] != k
     {
         return Err(bad("pinned stage receipt or recipe differs"));
     }
-    verify_stage_advance_request(&mut h.pins, s, &r, a, prefix, mm)?;
+    if let Some(mm) = wall_mm {
+        verify_stage_advance_request(&mut h.pins, s, &r, a, prefix, mm)?;
+    }
     if read(
         &mut h.pins,
         "source.checkpoint.json",
@@ -837,7 +1050,8 @@ fn verify_previous_stage(
     let raw = raw_archives(
         &serde_json::from_slice(&partial).map_err(|_| bad("prior partial archive JSON"))?,
     )?;
-    let (expected, edits) = replacement_edits(graph(&h.doc)?, &raw, delta.selected())?;
+    let (mut expected, mut edits) = replacement_edits(graph(&h.doc)?, &raw, delta.selected())?;
+    append_floor_moves(graph(&h.doc)?, &mut expected, &mut edits, delta.moves())?;
     let batch =
         json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":base,"commands":&edits});
     if read(&mut h.pins, "successor.batch.json", 2 * 1024 * 1024, None)? != encode(&batch)?
@@ -921,7 +1135,12 @@ fn parse_advance_request(raw: &[u8]) -> Result<AdvanceRequest> {
     }
     let q: AdvanceRequest =
         serde_json::from_value(v).map_err(|_| bad("isolated successor request fields"))?;
-    if q.schema != "tomoai.parametric-wall-advance/1" || !(1..=8).contains(&q.stages.len()) {
+    let admitted = match q.schema.as_str() {
+        "tomoai.parametric-wall-advance/1" => (1..=8).contains(&q.stages.len()),
+        "tomoai.parametric-wall-advance/2" => q.stages.len() <= 8,
+        _ => false,
+    };
+    if !admitted {
         return Err(bad("invalid isolated continuation schema or count"));
     }
     Ok(q)
@@ -929,6 +1148,12 @@ fn parse_advance_request(raw: &[u8]) -> Result<AdvanceRequest> {
 
 pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> Result<Value> {
     let q = parse_advance_request(raw)?;
+    if q.stages.is_empty() {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "first isolated advance requires review and confirmation",
+        ));
+    }
     if q.stages.len() >= 8 {
         return Err(bad("isolated predecessor chain capacity reached"));
     }
@@ -952,7 +1177,13 @@ pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> R
         ));
     }
     let a = q.original;
-    let h = load_verified_chain(&a, &q.stages, native, pin)?;
+    let h = load_verified_chain(
+        &a,
+        &q.stages,
+        native,
+        pin,
+        q.schema == "tomoai.parametric-wall-advance/2",
+    )?;
     let metadata = chain_metadata(&a, &q.stages);
     execute_delta(
         h,
@@ -987,11 +1218,9 @@ fn load_verified_chain(
     stages: &[PinnedStage],
     native: &Path,
     pin: &str,
+    allow_mixed: bool,
 ) -> Result<EditHead> {
-    if !(1..=8).contains(&stages.len())
-        || !native.is_absolute()
-        || digest_file(native, 256 * 1024 * 1024)? != pin
-    {
+    if stages.len() > 8 || !native.is_absolute() || digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("pinned isolated continuation required"));
     }
     verified_chain_dirs(a, stages)?;
@@ -1030,7 +1259,7 @@ fn load_verified_chain(
     }
     verify_all_pins(&h.pins)?;
     for (i, s) in stages.iter().enumerate() {
-        verify_previous_stage(&mut h, s, pin, a, &stages[..i])?;
+        verify_previous_stage(&mut h, s, pin, a, &stages[..i], allow_mixed)?;
     }
     verify_all_pins(&h.pins)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
@@ -1059,10 +1288,11 @@ pub(crate) fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Res
     }
     let q: ControlsRequest =
         serde_json::from_value(v).map_err(|_| bad("isolated control request fields"))?;
-    if q.schema != "tomoai.parametric-wall-controls/1" {
+    let building = q.schema == "tomoai.parametric-building-controls/1";
+    if !(building || q.schema == "tomoai.parametric-wall-controls/1" && !q.stages.is_empty()) {
         return Err(bad("isolated control schema"));
     }
-    let h = load_verified_chain(&q.original, &q.stages, native, pin)?;
+    let h = load_verified_chain(&q.original, &q.stages, native, pin, building)?;
     let r = &h.plan["recipe"];
     let current = r["wall_thickness_mm"]
         .as_i64()
@@ -1079,11 +1309,37 @@ pub(crate) fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Res
         return Err(bad("verified wall control differs from recipe"));
     }
     verify_all_pins(&h.pins)?;
-    Ok(
-        json!({"schema":"tomoai.parametric-wall-controls-result/1","state":"verified_isolated_control_state","revision":h.doc["revision"],"checkpoint_sha256":digest(&h.doc_raw),"plan_sha256":digest(&encode(&h.plan)?),"wall_thickness_mm":current,"slider":{"key":"wall_thickness_mm","current_mm":current,"minimum_mm":20,"maximum_mm":max,"step_mm":2},"side_wall_blueprint_graph":side["graph"],"blueprint_scope":h.plan["blueprint_scope"],"graph_role":"side_wall_recipe_diagram_not_native_associative_binding","current_stage_count":q.stages.len(),"advance_available":q.stages.len()<8,"advance_availability_scope":"stage_count_only_not_preview_or_permission","controls_request_sha256":digest(raw),"execution_authorized_by_status":false,"project_write_authorized":false,"live_desktop_verified":false,"native_associative_graph_persisted":false,"single_native_undo":false,"native_invocations":0,"model_calls":0}),
-    )
+    let mut result = json!({"schema":"tomoai.parametric-wall-controls-result/1","state":"verified_isolated_control_state","revision":h.doc["revision"],"checkpoint_sha256":digest(&h.doc_raw),"plan_sha256":digest(&encode(&h.plan)?),"wall_thickness_mm":current,"slider":{"key":"wall_thickness_mm","current_mm":current,"minimum_mm":20,"maximum_mm":max,"step_mm":2},"side_wall_blueprint_graph":side["graph"],"blueprint_scope":h.plan["blueprint_scope"],"graph_role":"side_wall_recipe_diagram_not_native_associative_binding","current_stage_count":q.stages.len(),"advance_available":q.stages.len()<8,"advance_availability_scope":"stage_count_only_not_preview_or_permission","controls_request_sha256":digest(raw),"execution_authorized_by_status":false,"project_write_authorized":false,"live_desktop_verified":false,"native_associative_graph_persisted":false,"single_native_undo":false,"native_invocations":0,"model_calls":0});
+    if building {
+        let history_at_head =
+            h.doc["cursor"].as_u64() == h.doc["edits"].as_array().map(|a| a.len() as u64);
+        result["schema"] = json!("tomoai.parametric-building-controls-result/1");
+        result["controls"] = crate::parametric_building::building_controls(
+            &h.plan,
+            q.stages.len(),
+            history_at_head,
+        )?;
+        result["world_occurrence_count"] = json!(h.plan["component_layout_plan"]
+            ["world_components"]
+            .as_array()
+            .ok_or_else(|| bad("missing verified occurrences"))?
+            .len());
+    }
+    Ok(result)
 }
 
 #[path = "parametric_delta_review.rs"]
 mod review;
 pub(crate) use review::{confirm_wall_advance_review, prepare_wall_advance_review};
+
+#[path = "parametric_delta_opening.rs"]
+mod opening;
+pub(crate) use opening::{confirm_opening_width_review, prepare_opening_width_review};
+
+#[path = "parametric_delta_floor.rs"]
+mod floor;
+pub(crate) use floor::{confirm_floor_height_review, prepare_floor_height_review};
+
+#[path = "parametric_delta_bay.rs"]
+mod bay;
+pub(crate) use bay::{confirm_bay_width_review, prepare_bay_width_review};

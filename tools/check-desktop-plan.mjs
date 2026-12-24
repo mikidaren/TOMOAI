@@ -100,3 +100,18 @@ const noWall=structuredClone(window);noWall.snapshot.selectionCount=0;assert.dee
 const noDimensions=structuredClone(window);noDimensions.input="在选中的墙上开窗洞";assert.deepEqual(sessionPair(noDimensions).fields,["left_mm"]);
 const door=structuredClone(window);door.input="给现有墙开门洞";assert.equal(sessionPair(door).fault.code,"unsupported");
 console.log("box/window: actual CLI/WASM proposal bytes agree; no CAD host invoked");
+for (const [text,body,availability,next] of [
+ ["把当前隔离建筑墙厚改为200mm",{parameter:"wall_thickness",target_mm:200},"isolated_parameter_review_required","inspect_bound_isolated_building_controls"],
+ ["把当前隔离建筑立面变体2窗洞宽度改为1500毫米",{parameter:"opening_width",variant_1based:2,target_mm:1500},"isolated_parameter_review_required","inspect_bound_isolated_building_controls"],
+ ["把当前隔离建筑层高改为3125mm",{parameter:"floor_to_floor_height",target_mm:3125},"isolated_parameter_review_required","inspect_bound_isolated_building_controls"],
+ ["把当前隔离建筑开间改为4250mm",{parameter:"bay_width",target_mm:4250},"isolated_parameter_review_required","inspect_bound_isolated_building_controls"],
+]) {
+ const q=sessionRequest("C4"); q.input=text;
+ const p=sessionPair(q); assert.equal(p.kind,"review_only"); assert.equal(p.next_action,next);
+ assert.deepEqual(p.ask.outcome.intent,{operation:"building_parameter",intent:body});
+ assert.equal(p.ask.outcome.availability,availability);
+ assert.deepEqual([p.ask.modelCalls,p.ask.networkCalls,p.ask.hostCalls,p.ask.writeAttempted],[0,0,0,false]);
+ assert.equal(p.requires,undefined); assert.equal(p.expected_context,undefined);
+ assert.deepEqual(run(text),p.ask.outcome);
+}
+console.log("Building parameters: 4 native/WASM review-only pairs");

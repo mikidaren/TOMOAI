@@ -551,3 +551,448 @@ fn actual_cold_controls_recover_two_native_revisions_without_writes() {
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), entries);
     }
 }
+
+#[test]
+#[ignore = "explicit pinned native original, actual current capture and fresh output"]
+fn actual_first_reviewed_building_control_edits_then_cold_continues() {
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let original = path("TOMOAI_BUILDING_REVIEW_ORIGINAL")
+        .canonicalize()
+        .unwrap();
+    let capture = path("TOMOAI_BUILDING_REVIEW_CAPTURE")
+        .canonicalize()
+        .unwrap();
+    let native = path("TOMOAI_BUILDING_NATIVE_CLI");
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = path("TOMOAI_BUILDING_REVIEW_OUT");
+    let sha = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let cp = original.join("native/document/master.checkpoint.json");
+    let old = std::fs::read(&cp).unwrap();
+    let rev = |p: &Path| {
+        serde_json::from_slice::<Value>(&std::fs::read(p).unwrap()).unwrap()["revision"]
+            .as_u64()
+            .unwrap()
+    };
+    let anchor = json!({"dir":original,"recipe_sha256":sha(&original.join("recipe.json")),"plan_sha256":sha(&original.join("building-plan.json")),"receipt_sha256":sha(&original.join("result.json")),"seed_sha256":sha(&original.join("native/geometry/master.checkpoint.json")),"checkpoint_sha256":digest(&old),"revision":rev(&cp)});
+    let inspect = |q: &Value| {
+        let mut c = cli();
+        c.arg("inspect-parametric-wall-controls")
+            .arg("--native-cli")
+            .arg(&native)
+            .arg("--native-sha256")
+            .arg(&pin);
+        let r = call(c, &serde_json::to_vec(q).unwrap());
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+        value(&r)
+    };
+    let mut q =
+        json!({"schema":"tomoai.parametric-building-controls/1","original":anchor,"stages":[]});
+    let c = inspect(&q);
+    assert_eq!(c["schema"], "tomoai.parametric-building-controls-result/1");
+    assert_eq!(c["controls"][0]["parameter"], "wall_thickness");
+    assert_eq!(c["controls"][0]["current_mm"], 240);
+    assert_eq!(c["controls"][0]["state"], "isolated_review_available");
+    let rows = c["controls"].as_array().unwrap();
+    assert_eq!(rows[1]["state"], "isolated_review_available");
+    assert_eq!(rows[2]["state"], "isolated_review_available");
+    assert!(rows[3..].iter().all(|x| x["editable"] == false));
+    let mut first = q.clone();
+    first["schema"] = json!("tomoai.parametric-wall-advance/2");
+    first["thickness_mm"] = json!(200);
+    let raw = serde_json::to_vec(&first).unwrap();
+    let complete = sha(&capture.join("complete.json"));
+    let review_call = |review: Option<&str>| {
+        let mut c = cli();
+        c.arg(if review.is_some() {
+            "confirm-parametric-wall-advance-review"
+        } else {
+            "prepare-parametric-wall-advance-review"
+        })
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin)
+        .arg("--capture")
+        .arg(&capture)
+        .arg("--capture-complete-sha256")
+        .arg(&complete)
+        .arg("--out")
+        .arg(&out);
+        if let Some(r) = review {
+            c.arg("--confirm-review-sha256")
+                .arg(r)
+                .arg("--allow-isolated-draft");
+        }
+        call(c, &raw)
+    };
+    let r = review_call(None);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let r = value(&r);
+    assert_eq!(r["review"]["current_mm"], 240);
+    assert_eq!(r["review"]["target_mm"], 200);
+    assert_eq!(r["execution_authorized"], false);
+    assert!(!out.exists());
+    assert_eq!(review_call(Some(&"0".repeat(64))).status.code(), Some(2));
+    assert!(!out.exists());
+    let result = review_call(r["review_sha256"].as_str());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let result = value(&result);
+    assert_eq!(
+        result["state"],
+        "isolated_same_history_parameter_successor_verified"
+    );
+    assert_eq!(result["project_write_authorized"], false);
+    let stage_cp = out.join("successor.checkpoint.json");
+    q["stages"] = json!([{"dir":out,"plan_sha256":sha(&out.join("next-building-plan.json")),"checkpoint_sha256":sha(&stage_cp),"receipt_sha256":sha(&out.join("result.json")),"seed_report_sha256":sha(&out.join("selected-seeds/run-report.json")),"revision":rev(&stage_cp)}]);
+    let after = inspect(&q);
+    assert_eq!(after["controls"][0]["current_mm"], 200);
+    assert_eq!(&std::fs::read(cp).unwrap(), &old);
+}
+
+#[test]
+#[ignore = "explicit pinned actual first-reviewed wall successor and native executable"]
+fn actual_opening_width_successor_preserves_unselected_native_history() {
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let prior = path("TOMOAI_OPENING_PRIOR").canonicalize().unwrap();
+    let out = path("TOMOAI_OPENING_OUT");
+    let native = path("TOMOAI_BUILDING_NATIVE_CLI");
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let sha = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let cp = prior.join("successor.checkpoint.json");
+    let old = std::fs::read(&cp).unwrap();
+    let old_cp: Value = serde_json::from_slice(&old).unwrap();
+    let mut q: Value =
+        serde_json::from_slice(&std::fs::read(prior.join("advance-request.json")).unwrap())
+            .unwrap();
+    q.as_object_mut().unwrap().remove("thickness_mm");
+    q["schema"] = json!("tomoai.parametric-opening-width-request/1");
+    q["stages"].as_array_mut().unwrap().push(json!({"dir":prior,"plan_sha256":sha(&prior.join("next-building-plan.json")),"checkpoint_sha256":digest(&old),"receipt_sha256":sha(&prior.join("result.json")),"seed_report_sha256":sha(&prior.join("selected-seeds/run-report.json")),"revision":old_cp["revision"]}));
+    q["variant_1based"] = json!(2);
+    q["expected_width_mm"] = json!(1750);
+    q["target_width_mm"] = json!(1500);
+    let invoke = |request: &Value, review: Option<&str>| {
+        let mut c = cli();
+        c.arg(if review.is_some() {
+            "confirm-parametric-opening-width-review"
+        } else {
+            "prepare-parametric-opening-width-review"
+        })
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin)
+        .arg("--out")
+        .arg(&out);
+        if let Some(r) = review {
+            c.arg("--confirm-review-sha256")
+                .arg(r)
+                .arg("--allow-isolated-draft");
+        }
+        call(c, &serde_json::to_vec(request).unwrap())
+    };
+    let r = invoke(&q, None);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let r = value(&r);
+    assert_eq!(r["review"]["selected_seed_count"], 3);
+    assert_eq!(r["execution_authorized"], false);
+    assert!(!out.exists());
+    let mut bad = q.clone();
+    bad["expected_width_mm"] = json!(1751);
+    assert_eq!(invoke(&bad, None).status.code(), Some(2));
+    assert_eq!(invoke(&q, Some(&"0".repeat(64))).status.code(), Some(2));
+    assert!(!out.exists());
+    let result = invoke(&q, r["review_sha256"].as_str());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let result = value(&result);
+    assert_eq!(result["schema"], "tomoai.parametric-opening-width-edit/1");
+    assert_eq!(result["selected_native_seed_count"], 3);
+    assert_eq!(result["single_undo"], false);
+    let dest = out.join("successor.checkpoint.json");
+    let newer: Value = serde_json::from_slice(&std::fs::read(&dest).unwrap()).unwrap();
+    let graph = |c: &Value| {
+        c["edits"].as_array().unwrap()[..c["cursor"].as_u64().unwrap() as usize]
+            .iter()
+            .rev()
+            .find_map(|e| e.get("document"))
+            .unwrap()
+            .clone()
+    };
+    let rev = old_cp["revision"].as_u64().unwrap();
+    assert_eq!(newer["revision"], rev + 3);
+    let native_history = |input: &Path, base: u64, undo: bool, label: &str| {
+        let b = out.join(format!("{label}.batch.json"));
+        let d = out.join(format!("{label}.checkpoint.json"));
+        let commands = (0..3)
+            .map(|_| json!({"type":if undo{"undo"}else{"redo"}}))
+            .collect::<Vec<_>>();
+        std::fs::write(&b,serde_json::to_vec(&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":base,"commands":commands})).unwrap()).unwrap();
+        let o = Command::new(&native)
+            .args(["kernel", "apply", "--commands"])
+            .arg(&b)
+            .arg("--checkpoint-in")
+            .arg(input)
+            .arg("--checkpoint-out")
+            .arg(&d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        d
+    };
+    let undo = native_history(&dest, rev + 3, true, "undo");
+    let undo_cp: Value = serde_json::from_slice(&std::fs::read(&undo).unwrap()).unwrap();
+    assert_eq!(graph(&undo_cp), graph(&old_cp));
+    let redo = native_history(&undo, rev + 6, false, "redo");
+    let redo_cp: Value = serde_json::from_slice(&std::fs::read(redo).unwrap()).unwrap();
+    assert_eq!(graph(&redo_cp), graph(&newer));
+    assert_eq!(std::fs::read(cp).unwrap(), old);
+}
+
+#[test]
+#[ignore = "pinned actual opening successor, capture and fresh local next output"]
+fn actual_mixed_parameter_history_cold_recovers_and_advances_wall_again() {
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let prior = path("TOMOAI_MIXED_PRIOR").canonicalize().unwrap();
+    let capture = path("TOMOAI_MIXED_CAPTURE").canonicalize().unwrap();
+    let native = path("TOMOAI_BUILDING_NATIVE_CLI");
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = path("TOMOAI_MIXED_OUT");
+    let sha = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let stage = |d: &Path| {
+        let cp = d.join("successor.checkpoint.json");
+        let c: Value = serde_json::from_slice(&std::fs::read(&cp).unwrap()).unwrap();
+        json!({"dir":d,"plan_sha256":sha(&d.join("next-building-plan.json")),"checkpoint_sha256":sha(&cp),"receipt_sha256":sha(&d.join("result.json")),"seed_report_sha256":sha(&d.join("selected-seeds/run-report.json")),"revision":c["revision"]})
+    };
+    let source = prior.join("successor.checkpoint.json");
+    let before = std::fs::read(&source).unwrap();
+    let rq: Value =
+        serde_json::from_slice(&std::fs::read(prior.join("advance-request.json")).unwrap())
+            .unwrap();
+    let mut q = json!({"schema":"tomoai.parametric-building-controls/1","original":rq["original"],"stages":rq["stages"]});
+    q["stages"].as_array_mut().unwrap().push(stage(&prior));
+    let inspect = |q: &Value| {
+        let mut c = cli();
+        c.arg("inspect-parametric-wall-controls")
+            .arg("--native-cli")
+            .arg(&native)
+            .arg("--native-sha256")
+            .arg(&pin);
+        call(c, &serde_json::to_vec(q).unwrap())
+    };
+    let oc = inspect(&q);
+    assert!(
+        oc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&oc.stdout)
+    );
+    let v = value(&oc);
+    assert_eq!(v["wall_thickness_mm"], 200);
+    assert_eq!(v["controls"][2]["current_mm"], 1500);
+    let mut legacy = q.clone();
+    legacy["schema"] = json!("tomoai.parametric-wall-controls/1");
+    assert_eq!(inspect(&legacy).status.code(), Some(2));
+    let mut bad = q.clone();
+    let n = bad["stages"].as_array().unwrap().len() - 1;
+    bad["stages"][n]["receipt_sha256"] = json!("0".repeat(64));
+    assert_eq!(inspect(&bad).status.code(), Some(2));
+    let mut req = q.clone();
+    req["schema"] = json!("tomoai.parametric-wall-advance/2");
+    req["thickness_mm"] = json!(220);
+    let raw = serde_json::to_vec(&req).unwrap();
+    let complete = sha(&capture.join("complete.json"));
+    let review_call = |review: Option<&str>| {
+        let mut c = cli();
+        c.arg(if review.is_some() {
+            "confirm-parametric-wall-advance-review"
+        } else {
+            "prepare-parametric-wall-advance-review"
+        })
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin)
+        .arg("--capture")
+        .arg(&capture)
+        .arg("--capture-complete-sha256")
+        .arg(&complete)
+        .arg("--out")
+        .arg(&out);
+        if let Some(r) = review {
+            c.arg("--confirm-review-sha256")
+                .arg(r)
+                .arg("--allow-isolated-draft");
+        }
+        call(c, &raw)
+    };
+    let o = review_call(None);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let r = value(&o);
+    assert_eq!(r["review"]["target_mm"], 220);
+    assert!(!out.exists());
+    let o = review_call(r["review_sha256"].as_str());
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    q["stages"].as_array_mut().unwrap().push(stage(&out));
+    let o = inspect(&q);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = value(&o);
+    assert_eq!(v["wall_thickness_mm"], 220);
+    assert_eq!(v["controls"][2]["current_mm"], 1500);
+    assert_eq!(v["model_calls"], 0);
+    assert_eq!(v["project_write_authorized"], false);
+    assert_eq!(std::fs::read(source).unwrap(), before);
+}
+
+#[test]
+#[ignore = "actual mixed native history and new isolated floor successor"]
+fn actual_floor_height_mixed_history_is_editable_and_reversible() {
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let prior = path("TOMOAI_FLOOR_PRIOR").canonicalize().unwrap();
+    let native = path("TOMOAI_BUILDING_NATIVE_CLI");
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = path("TOMOAI_FLOOR_OUT");
+    let sha = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let stage = |d: &Path| {
+        let cp = d.join("successor.checkpoint.json");
+        let c: Value = serde_json::from_slice(&std::fs::read(&cp).unwrap()).unwrap();
+        json!({"dir":d,"plan_sha256":sha(&d.join("next-building-plan.json")),"checkpoint_sha256":sha(&cp),"receipt_sha256":sha(&d.join("result.json")),"seed_report_sha256":sha(&d.join("selected-seeds/run-report.json")),"revision":c["revision"]})
+    };
+    let source = prior.join("successor.checkpoint.json");
+    let before = std::fs::read(&source).unwrap();
+    let rq: Value =
+        serde_json::from_slice(&std::fs::read(prior.join("advance-request.json")).unwrap())
+            .unwrap();
+    let mut q = json!({"schema":"tomoai.parametric-floor-height-request/1","original":rq["original"],"stages":rq["stages"],"expected_height_mm":3000,"target_height_mm":3125});
+    q["stages"].as_array_mut().unwrap().push(stage(&prior));
+    let invoke = |review: Option<&str>, q: &Value| {
+        let mut c = cli();
+        c.arg(if review.is_some() {
+            "confirm-parametric-floor-height-review"
+        } else {
+            "prepare-parametric-floor-height-review"
+        })
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin)
+        .arg("--out")
+        .arg(&out);
+        if let Some(r) = review {
+            c.arg("--confirm-review-sha256")
+                .arg(r)
+                .arg("--allow-isolated-draft");
+        }
+        call(c, &serde_json::to_vec(q).unwrap())
+    };
+    let o = invoke(None, &q);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!out.exists());
+    let r = value(&o);
+    let o = invoke(r["review_sha256"].as_str(), &q);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = value(&o);
+    assert_eq!(v["native_edit_count"], 11);
+    assert_eq!(v["selected_native_seed_count"], 9);
+    assert_eq!(v["moved_root_count"], 7);
+    assert_eq!(v["world_occurrences_checked"], 37);
+    let mut q = json!({"schema":"tomoai.parametric-building-controls/1","original":q["original"],"stages":q["stages"]});
+    q["stages"].as_array_mut().unwrap().push(stage(&out));
+    let mut c = cli();
+    c.arg("inspect-parametric-wall-controls")
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin);
+    let o = call(c, &serde_json::to_vec(&q).unwrap());
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = value(&o);
+    assert_eq!(v["controls"][3]["current_mm"], 3125);
+    assert_eq!(v["controls"][3]["editable"], true);
+    assert_eq!(v["controls"][2]["current_mm"], 1500);
+    assert_eq!(v["wall_thickness_mm"], 220);
+    assert_eq!(v["project_write_authorized"], false);
+    assert_eq!(std::fs::read(source).unwrap(), before);
+}
+
+#[test]
+#[ignore = "actual mixed native history and new isolated fixed-frame bay successor"]
+fn actual_bay_width_mixed_history_retains_frame_and_is_editable() {
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let prior = path("TOMOAI_BAY_PRIOR").canonicalize().unwrap();
+    let native = path("TOMOAI_BUILDING_NATIVE_CLI");
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = path("TOMOAI_BAY_OUT");
+    let sha = |p: &Path| digest(&std::fs::read(p).unwrap());
+    let stage = |d: &Path| {
+        let cp = d.join("successor.checkpoint.json");
+        let c: Value = serde_json::from_slice(&std::fs::read(&cp).unwrap()).unwrap();
+        json!({"dir":d,"plan_sha256":sha(&d.join("next-building-plan.json")),"checkpoint_sha256":sha(&cp),"receipt_sha256":sha(&d.join("result.json")),"seed_report_sha256":sha(&d.join("selected-seeds/run-report.json")),"revision":c["revision"]})
+    };
+    let source = prior.join("successor.checkpoint.json");
+    let before = std::fs::read(&source).unwrap();
+    let rq: Value =
+        serde_json::from_slice(&std::fs::read(prior.join("advance-request.json")).unwrap())
+            .unwrap();
+    let mut q = json!({"schema":"tomoai.parametric-bay-width-request/1","original":rq["original"],"stages":rq["stages"],"expected_width_mm":4000,"target_width_mm":4250,"frame_station_policy":"fixed_world_positions"});
+    q["stages"].as_array_mut().unwrap().push(stage(&prior));
+    let invoke = |review: Option<&str>, q: &Value| {
+        let mut c = cli();
+        c.arg(if review.is_some() {
+            "confirm-parametric-bay-width-review"
+        } else {
+            "prepare-parametric-bay-width-review"
+        })
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin)
+        .arg("--out")
+        .arg(&out);
+        if let Some(r) = review {
+            c.arg("--confirm-review-sha256")
+                .arg(r)
+                .arg("--allow-isolated-draft");
+        }
+        call(c, &serde_json::to_vec(q).unwrap())
+    };
+    let o = invoke(None, &q);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!out.exists());
+    let r = value(&o);
+    let o = invoke(r["review_sha256"].as_str(), &q);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = value(&o);
+    assert_eq!(v["native_edit_count"], 9);
+    assert_eq!(v["selected_native_seed_count"], 7);
+    assert_eq!(v["moved_root_count"], 6);
+    assert_eq!(v["world_occurrences_checked"], 37);
+    let mut q = json!({"schema":"tomoai.parametric-building-controls/1","original":q["original"],"stages":q["stages"]});
+    q["stages"].as_array_mut().unwrap().push(stage(&out));
+    let mut c = cli();
+    c.arg("inspect-parametric-wall-controls")
+        .arg("--native-cli")
+        .arg(&native)
+        .arg("--native-sha256")
+        .arg(&pin);
+    let o = call(c, &serde_json::to_vec(&q).unwrap());
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = value(&o);
+    assert_eq!(v["controls"][3]["current_mm"], 3125);
+    assert_eq!(v["controls"][3]["editable"], true);
+    assert_eq!(v["controls"][4]["current_mm"], 4250);
+    assert_eq!(v["controls"][4]["editable"], true);
+    assert_eq!(
+        v["controls"][4]["frame_station_policy_required"],
+        "fixed_world_positions"
+    );
+    assert_eq!(v["controls"][2]["current_mm"], 1500);
+    assert_eq!(v["wall_thickness_mm"], 220);
+    assert_eq!(v["project_write_authorized"], false);
+    assert_eq!(std::fs::read(source).unwrap(), before);
+}

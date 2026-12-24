@@ -21,6 +21,7 @@ pub enum LocalRoute {
     Move,
     MoveOpening,
     SimpleBox,
+    BuildingParameter,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
@@ -39,6 +40,9 @@ pub enum LocalIntent {
         depth_m: f64,
         height_m: f64,
     },
+    BuildingParameter {
+        intent: crate::parametric_building::BuildingParameterGoal,
+    },
 }
 impl LocalIntent {
     fn route(&self) -> LocalRoute {
@@ -47,6 +51,7 @@ impl LocalIntent {
             Self::Move { .. } => LocalRoute::Move,
             Self::MoveOpening { .. } => LocalRoute::MoveOpening,
             Self::SimpleBox { .. } => LocalRoute::SimpleBox,
+            Self::BuildingParameter { .. } => LocalRoute::BuildingParameter,
         }
     }
 }
@@ -58,6 +63,8 @@ pub enum LocalAvailability {
     HostAdmissionRequired,
     /// Current bounded host cannot perform the semantic aperture edit.
     OpeningHostUnsupported,
+    IsolatedParameterReviewRequired,
+    BuildingParameterHostUnsupported,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
@@ -165,6 +172,21 @@ impl Candidate {
     }
     fn outcome(self) -> AskOutcome {
         match self {
+            Self::Proposal(intent @ LocalIntent::BuildingParameter { .. }) => {
+                use crate::parametric_building::BuildingParameterGoal;
+                let (availability, message) = match &intent {
+                    LocalIntent::BuildingParameter { intent: BuildingParameterGoal::WallThickness { .. } } => (LocalAvailability::IsolatedParameterReviewRequired,"已识别隔离建筑墙厚；由宿主绑定原生草案和固定历史、审阅与用户确认，尚未执行。"),
+                    LocalIntent::BuildingParameter { intent: BuildingParameterGoal::OpeningWidth { .. } } => (LocalAvailability::IsolatedParameterReviewRequired,"已识别立面变体窗洞宽度；影响该母件所有出现位置，宿主须绑定当前隔离草案、确认数值计划，尚未执行。"),
+                    LocalIntent::BuildingParameter { intent: BuildingParameterGoal::FloorToFloorHeight { .. } } => (LocalAvailability::IsolatedParameterReviewRequired,"已识别层高；宿主须绑定历史，确认以当前层高为基准的125毫米增量及全部楼层和屋顶的数值计划，尚未执行。"),
+                    LocalIntent::BuildingParameter { intent: BuildingParameterGoal::BayWidth { .. } } => (LocalAvailability::IsolatedParameterReviewRequired,"已识别住宅开间目标；宿主需明确确认固定底部门架、楼板与屋面随开间调整；未验证结构荷载或悬挑，尚未执行。"),
+                    _ => (LocalAvailability::BuildingParameterHostUnsupported,"尚无已验证原生变换编辑通道，不执行或生成新工程。"),
+                };
+                AskOutcome::LocalProposal {
+                    intent,
+                    availability,
+                    message: message.into(),
+                }
+            }
             Self::Proposal(intent) => {
                 let opening = intent.route() == LocalRoute::MoveOpening;
                 let simple_box = intent.route() == LocalRoute::SimpleBox;
@@ -269,6 +291,69 @@ fn leading_negative(input: &str) -> bool {
 /// Offline route selection only. One local grammar may consume the complete
 /// request; no sequence of intents is emitted. Goal intake retains the
 /// original wish verbatim and creates only an unexecuted workflow.
+
+/// Ordinary short requests still need the selected draft and an explicit absolute goal.
+fn clarify_building_parameter(input: &str) -> Option<Candidate> {
+    use std::sync::OnceLock;
+    static HIST: OnceLock<regex::Regex> = OnceLock::new();
+    static SHORT: OnceLock<regex::Regex> = OnceLock::new();
+    let s = crate::planner::normalize_width(input);
+    let hist=HIST.get_or_init(||regex::Regex::new(r"^\s*(?:(?:把|将)?(?:当前隔离建筑(?:的)?)?(?:立面变体[1-4])?(?:墙厚|窗宽|窗洞宽度|层高|开间)恢复(?:到|成)?(?:之前尺寸|上一次|前一值|最早参数|之前的尺寸)|撤销(?:刚才|上次)(?:改参|墙厚修改|窗宽修改|层高修改)|恢复上一值|undo the last parameter change|restore previous (?:window width|wall thickness|storey height|bay width))\s*[。.]?\s*$").expect("history grammar"));
+    if hist.is_match(&s) {
+        return Some(Candidate::Clarify{route:LocalRoute::BuildingParameter,fields:vec!["building_scope".into(),"parameter".into(),"historical_target".into()],message:"请从当前隔离建筑已核验的历史中选择参数和原数值。恢复一个参数会产生新后继、保留其他参数，不等同撤销或切换旧档；尚未执行。".into()});
+    }
+    let short=SHORT.get_or_init(||regex::Regex::new(r"^\s*(?:把|将|set\s+|change\s+|raise\s+|lower\s+)?\s*(?P<scope>当前隔离建筑(?:的)?|(?:the\s+)?current isolated building(?:'s)?\s+)?\s*(?P<parameter>墙厚|层高|开间|wall thickness|floor-to-floor height|storey height|bay width|(?:立面变体(?P<cv>[1-4]))?(?:窗洞宽度|窗宽|窗(?:的)?宽度)|(?:红|蓝|绿|黄|白|黑|灰|橙|紫)色窗(?:的)?(?:宽度|宽)|(?:facade variant\s+(?P<ev>[1-4])\s+)?(?:window opening width|opening width|window width))\s*(?:再)?\s*(?P<verb>改为|改成|改|调为|调到|提高|降低|增加|减少|to|by)\s*(?P<n>[0-9]{1,6}(?:\.[0-9]{1,6})?)?\s*(?P<u>毫米|公厘|厘米|米|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|mm|cm|m)?\s*[。.]?\s*$").expect("short parameter grammar"));
+    let c = short.captures(&s)?;
+    let p = c.name("parameter")?.as_str();
+    let verb = c.name("verb")?.as_str();
+    let relative = matches!(verb, "提高" | "降低" | "增加" | "减少" | "by")
+        || s.trim_start().starts_with("raise ")
+        || s.trim_start().starts_with("lower ");
+    let window = p.contains('窗') || p.contains("window") || p.contains("opening");
+    let floor = p == "层高" || p.contains("height");
+    let mut fields = Vec::new();
+    if c.name("scope").is_none() {
+        fields.push("building_scope".into());
+    }
+    if window && c.name("cv").is_none() && c.name("ev").is_none() {
+        fields.push("variant_1based".into());
+    }
+    let n = c.name("n");
+    let u = c.name("u");
+    if n.is_none()
+        || relative
+        || n.zip(u).is_some_and(|(n, u)| {
+            crate::parametric_building::parameter_exact_mm(n.as_str(), u.as_str()).is_none()
+        })
+    {
+        fields.push("target_mm".into());
+    }
+    if u.is_none() {
+        fields.push("units".into());
+    }
+    let mut message = if floor {
+        "请确认整栋隔离建筑和最终层高（含楼板），按实际现值核对125毫米增量。".to_owned()
+    } else if window {
+        "请明确当前隔离建筑、立面变体编号及最终窗洞宽度。颜色不是唯一变体；修改影响该变体全部出现。"
+            .to_owned()
+    } else if p == "开间" || p == "bay width" {
+        "请明确建筑和最终中心线间距，并确认底部门架固定；楼板及屋面随开间改变。".to_owned()
+    } else {
+        "请明确当前隔离建筑全部受控墙厚或局部墙，并给出最终厚度。".to_owned()
+    };
+    if relative {
+        message.push_str("请先核对实际现值再给最终值；增量不等于目标值。");
+    }
+    message.push_str("使用能精确换算为整数毫米的值，补全后仍须宿主审阅和确认。");
+    if fields.is_empty() {
+        fields.push("explicit_parameter_request".into());
+    }
+    Some(Candidate::Clarify {
+        route: LocalRoute::BuildingParameter,
+        fields,
+        message,
+    })
+}
 pub fn ask(input: &str) -> AskResponse {
     let goal = plan_goal(input);
     // The goal parser's input bounds and explicit bypass/overwrite/script
@@ -282,6 +367,17 @@ pub fn ask(input: &str) -> AskResponse {
     collect_array(plan(input), &mut candidates, &mut faults);
     collect_move(plan_move(input), &mut candidates, &mut faults);
     collect_opening(plan_move_opening(input), &mut candidates, &mut faults);
+    match crate::parametric_building::recognize_parameter_goal(input) {
+        Ok(Some(intent)) => candidates.push(Candidate::Proposal(LocalIntent::BuildingParameter {
+            intent,
+        })),
+        Ok(None) => {
+            if let Some(c) = clarify_building_parameter(input) {
+                candidates.push(c)
+            }
+        }
+        Err(f) => faults.push(f),
+    }
     use crate::simple_box_intent::{recognize_simple_box, SimpleBoxRecognition};
     let primitive = recognize_simple_box(input);
     match primitive {
@@ -570,6 +666,141 @@ mod tests {
         assert!(matches!(
             outcome("你好，今天天气怎么样？"),
             AskOutcome::Unrecognized { .. }
+        ));
+    }
+}
+
+#[cfg(test)]
+mod building_parameter_tests {
+    use super::*;
+    #[test]
+    fn isolated_building_parameter_routes_never_authorize_execution() {
+        for (input, parameter, availability) in [
+            (
+                "把当前隔离建筑墙厚改为200mm",
+                "wall_thickness",
+                LocalAvailability::IsolatedParameterReviewRequired,
+            ),
+            (
+                "把当前隔离建筑立面变体2窗洞宽度改为1500毫米",
+                "opening_width",
+                LocalAvailability::IsolatedParameterReviewRequired,
+            ),
+            (
+                "把当前隔离建筑层高改为3200mm",
+                "floor_to_floor_height",
+                LocalAvailability::IsolatedParameterReviewRequired,
+            ),
+            (
+                "把当前隔离建筑开间改为4500mm",
+                "bay_width",
+                LocalAvailability::IsolatedParameterReviewRequired,
+            ),
+        ] {
+            let r = ask(input);
+            assert_eq!(
+                (
+                    r.model_calls,
+                    r.network_calls,
+                    r.host_calls,
+                    r.write_attempted
+                ),
+                (0, 0, 0, false)
+            );
+            let AskOutcome::LocalProposal {
+                intent: LocalIntent::BuildingParameter { intent },
+                availability: actual,
+                ..
+            } = r.outcome
+            else {
+                panic!("not a building parameter: {input}")
+            };
+            assert_eq!(actual, availability);
+            assert_eq!(
+                serde_json::to_value(intent).unwrap()["parameter"],
+                parameter
+            );
+        }
+        for input in [
+            "把当前隔离建筑墙厚改为241mm",
+            "把当前隔离建筑层高改为3200",
+            "把当前隔离建筑立面变体5窗洞宽度改为1500mm",
+            "把当前隔离建筑墙厚改为200mm并删除原工程",
+            "不要把当前隔离建筑墙厚改为200mm",
+        ] {
+            assert!(
+                !matches!(
+                    ask(input).outcome,
+                    AskOutcome::LocalProposal {
+                        intent: LocalIntent::BuildingParameter { .. },
+                        ..
+                    }
+                ),
+                "{input}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod everyday_parameter_tests {
+    use super::*;
+    use crate::parametric_building::BuildingParameterGoal;
+    #[test]
+    fn ordinary_units_and_clarifications() {
+        for input in [
+            "把当前隔离建筑墙厚改成20厘米",
+            "把当前隔离建筑墙厚改为0.2m",
+            "把当前隔离建筑墙厚改为２００ｍｍ",
+            "set the current isolated building wall thickness to 200.000mm",
+        ] {
+            assert!(
+                matches!(
+                    ask(input).outcome,
+                    AskOutcome::LocalProposal {
+                        intent: LocalIntent::BuildingParameter {
+                            intent: BuildingParameterGoal::WallThickness { target_mm: 200 }
+                        },
+                        ..
+                    }
+                ),
+                "{input}"
+            );
+        }
+        for input in [
+            "墙厚改200",
+            "蓝色窗宽度改1500",
+            "层高再提高125毫米",
+            "恢复上一值",
+            "把当前隔离建筑墙厚改为0.2001m",
+        ] {
+            let r = ask(input);
+            assert!(
+                matches!(r.outcome, AskOutcome::LocalClarify { .. }),
+                "{input}: {:?}",
+                r.outcome
+            );
+            assert_eq!(
+                (
+                    r.model_calls,
+                    r.network_calls,
+                    r.host_calls,
+                    r.write_attempted
+                ),
+                (0, 0, 0, false)
+            );
+        }
+        assert!(
+            matches!(ask("窗宽改1500").outcome, AskOutcome::LocalClarify{route:LocalRoute::BuildingParameter,fields,..} if fields==vec!["building_scope","variant_1based","units"])
+        );
+        assert!(matches!(
+            ask("将当前隔离建筑层高调到3.125米").outcome,
+            AskOutcome::LocalProposal {
+                intent: LocalIntent::BuildingParameter {
+                    intent: BuildingParameterGoal::FloorToFloorHeight { target_mm: 3125 }
+                },
+                ..
+            }
         ));
     }
 }

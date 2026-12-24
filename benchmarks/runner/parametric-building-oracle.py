@@ -2,7 +2,8 @@
 """Independent box/graph/STEP readback of legacy detached /1 and connected /2 drafts.
 Nothing here generates native geometry; STEP is a verification probe only.
 """
-import argparse, hashlib, itertools, json, math, pathlib, subprocess
+from fractions import Fraction
+import argparse, copy, hashlib, itertools, json, math, pathlib, subprocess
 import FreeCAD as App
 import Part
 EPS=1e-5 # mm, numeric readback, not native exact Q
@@ -104,13 +105,52 @@ def audit(draft,out,cli,pin,edit=None):
         def take(p):
             b=p.read_bytes();inputs[p]=b;return b
         eraw=take(edit/'result.json');e=json.loads(eraw);edit_sha=sha(eraw)
-        require(e['schema']=='tomoai.parametric-wall-edit/1' and e['state']=='isolated_same_history_parameter_successor_verified' and not e['project_write_authorized'] and not e['new_full_document_generated'] and e['original_source_unchanged'],'edit scope')
+        require(e['schema'] in ('tomoai.parametric-wall-edit/1','tomoai.parametric-opening-width-edit/1','tomoai.parametric-floor-height-edit/1','tomoai.parametric-bay-width-edit/1') and e['state']=='isolated_same_history_parameter_successor_verified' and not e['project_write_authorized'] and not e['new_full_document_generated'] and e['original_source_unchanged'],'edit scope')
         require(e['source_checkpoint_sha256']==sha(doc_bytes) and e['source_plan_sha256']==sha(plan_raw) and take(edit/'source.checkpoint.json')==doc_bytes,'edit source binding')
-        nxt=take(edit/'next-building-plan.json');require(sha(nxt)==e['next_plan_sha256'],'next plan pin');nr=json.loads(nxt)['recipe'];require({k:v for k,v in recipe.items() if k!='wall_thickness_mm'}=={k:v for k,v in nr.items() if k!='wall_thickness_mm'} and nr['wall_thickness_mm']!=recipe['wall_thickness_mm'],'not thickness-only');recipe=nr
+        nxt=take(edit/'next-building-plan.json');require(sha(nxt)==e['next_plan_sha256'],'next plan pin');nr=json.loads(nxt)['recipe']
+        pitch_delta=0;bay_delta=0
+        if e['schema']=='tomoai.parametric-opening-width-edit/1':
+            action=e['parameter_edit'];k=action['variant_1based']-1;expected_recipe=copy.deepcopy(recipe)
+            require(action['parameter']=='opening_width' and action['scope']=='all_occurrences_of_selected_variant' and 0<=k<len(expected_recipe['variants']),'opening edit scope')
+            require(action['from_mm']==expected_recipe['variants'][k]['opening_width_mm'] and action['to_mm']!=action['from_mm'],'opening width prior value')
+            expected_recipe['variants'][k]['opening_width_mm']=action['to_mm'];require(nr==expected_recipe,'not single selected opening width')
+        elif e['schema']=='tomoai.parametric-floor-height-edit/1':
+            action=e['parameter_edit']; expected_recipe=copy.deepcopy(recipe)
+            old_level=recipe['wall_height_mm']+recipe['slab_mm']
+            require(action['parameter']=='floor_to_floor_height' and action['scope']=='all_building_floors_and_roof' and action['from_mm']==old_level and action['to_mm']!=old_level,'floor edit scope')
+            pitch_delta=action['to_mm']-old_level
+            expected_recipe['wall_height_mm']=action['to_mm']-recipe['slab_mm']
+            require(nr==expected_recipe,'not only floor height edit')
+        elif e['schema']=='tomoai.parametric-bay-width-edit/1':
+            action=e['parameter_edit'];expected_recipe=copy.deepcopy(recipe);w=recipe['unit_centerline_mm'][0]
+            require(recipe['schema']=='tomoai.parametric-building/2' and action['parameter']=='bay_width' and action['scope']=='all_building_bays_fixed_frame_stations' and action['frame_station_policy']=='fixed_world_positions' and action['from_mm']==w and type(action['to_mm']) is int and action['to_mm']!=w,'bay edit scope')
+            bay_delta=action['to_mm']-w;require(bay_delta%125==0,'nonexact bay increment')
+            expected_recipe['unit_centerline_mm'][0]=action['to_mm'];expected_recipe['unit_stations_mm']=[j*action['to_mm'] for j in range(len(recipe['unit_stations_mm']))]
+            require(nr==expected_recipe,'bay changed independent frames/openings or other recipe')
+        else:
+            require({k:v for k,v in recipe.items() if k!='wall_thickness_mm'}=={k:v for k,v in nr.items() if k!='wall_thickness_mm'} and nr['wall_thickness_mm']!=recipe['wall_thickness_mm'],'not thickness-only')
+        recipe=nr
         sp=edit/'selected-seeds/master.checkpoint.json';sb=take(sp);sr=json.loads(take(edit/'selected-seeds/run-report.json'));selected=seed_archives(json.loads(sb));require(sha(sb)==e['selected_seed_checkpoint_sha256']==sr['checkpoint_sha256'] and sr['native_cli_sha256']==pin,'selected seed pin');require(set(selected)==set(e['selected_body_ids']) and len(selected)==len(e['selected_body_ids'])==e['selected_native_seed_count'] and set(selected)<=set(seed) and len(seed)-len(selected)==e['retained_seed_count'] and all(seed[k]!=v for k,v in selected.items()),'selected partition')
         for k in selected:seed[k]=selected[k];seed_paths[k]=sp
         successor=take(edit/'successor.checkpoint.json');require(sha(successor)==e['successor_checkpoint_sha256'],'successor pin');oldcp=json.loads(doc_bytes);newcp=json.loads(successor);require(oldcp['revision']==e['source_revision'] and newcp['revision']==e['successor_revision'] and newcp['edits'][:oldcp['cursor']]==oldcp['edits'][:oldcp['cursor']],'history binding');ng=current_graph(newcp)
-        require({k:v for k,v in graph.items() if k!='objects'}=={k:v for k,v in ng.items() if k!='objects'},'other graph tables drift');oo={o['id']:o for o in graph['objects']};no={o['id']:o for o in ng['objects']};require(set(oo)==set(no) and all({k:v for k,v in oo[i].items() if k!='geometry'}=={k:v for k,v in no[i].items() if k!='geometry'} for i in oo),'object metadata drift');graph=ng;doc_bytes=successor;plan_raw=nxt
+        expected_graph=copy.deepcopy(graph)
+        if pitch_delta or bay_delta:
+            for row in expected_graph['instances']:
+                name=row['name']
+                if pitch_delta:
+                    axis=2
+                    f=len(recipe['floors']) if name=='roof-instance' else int(name.split('-')[1]) if name.startswith(('slab-','unit-','party-')) else 0
+                    delta=Fraction(f*pitch_delta,1000)
+                else:
+                    axis=0
+                    f=int(name.split('-')[2]) if name.startswith(('unit-','party-')) else 0
+                    delta=Fraction(f*bay_delta,1000)
+                for field in ('native_transform','metre_transform'):
+                    exact=Fraction.from_float(float(row[field][axis][3]))+delta
+                    value=float(exact)
+                    require(Fraction.from_float(value)==exact,'nonrepresentable parameter instance shift')
+                    row[field][axis][3]=value
+        require({k:v for k,v in expected_graph.items() if k!='objects'}=={k:v for k,v in ng.items() if k!='objects'},'other graph tables drift');oo={o['id']:o for o in graph['objects']};no={o['id']:o for o in ng['objects']};require(set(oo)==set(no) and all({k:v for k,v in oo[i].items() if k!='geometry'}=={k:v for k,v in no[i].items() if k!='geometry'} for i in oo),'object metadata drift');graph=ng;doc_bytes=successor;plan_raw=nxt
     wants,voids,groups,protos,materials,contacts=expected(recipe)
     require(native['actual_occurrence_bounds_checked']==len(wants) and native['protected_voids_checked']==len(voids),'actual occurrence receipt count')
     if edits:require(e['world_occurrences_checked']==len(wants) and e['protected_voids_checked']==len(voids),'edit world coverage')

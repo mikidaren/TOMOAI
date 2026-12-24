@@ -92,6 +92,123 @@ fn main() {
     }
     if matches!(
         args.first().and_then(|s| s.to_str()),
+        Some("prepare-parametric-floor-height-review" | "confirm-parametric-floor-height-review")
+    ) {
+        let confirm = args[0] == "confirm-parametric-floor-height-review";
+        let code = if args.len() == (if confirm { 10 } else { 7 })
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && (!confirm
+                || args[7] == "--confirm-review-sha256" && args[9] == "--allow-isolated-draft")
+        {
+            raw_mode(32768, |b| {
+                let native = std::path::Path::new(&args[2]);
+                let pin = args[4].to_str().unwrap_or("");
+                let out = std::path::Path::new(&args[6]);
+                if confirm {
+                    tomoai_core::parametric_building_native::confirm_floor_height_review(
+                        b,
+                        native,
+                        pin,
+                        out,
+                        args[8].to_str().unwrap_or(""),
+                        true,
+                    )
+                } else {
+                    tomoai_core::parametric_building_native::prepare_floor_height_review(
+                        b, native, pin, out,
+                    )
+                }
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"code":"write_not_authorized","message":"prepare-parametric-floor-height-review | confirm-parametric-floor-height-review --native-cli ABS --native-sha256 SHA --out NEW [confirm requires --confirm-review-sha256 SHA --allow-isolated-draft]; pinned floor height request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("prepare-parametric-bay-width-review" | "confirm-parametric-bay-width-review")
+    ) {
+        let confirm = args[0] == "confirm-parametric-bay-width-review";
+        let code = if args.len() == (if confirm { 10 } else { 7 })
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && (!confirm
+                || args[7] == "--confirm-review-sha256" && args[9] == "--allow-isolated-draft")
+        {
+            raw_mode(32768, |b| {
+                let native = std::path::Path::new(&args[2]);
+                let pin = args[4].to_str().unwrap_or("");
+                let out = std::path::Path::new(&args[6]);
+                if confirm {
+                    tomoai_core::parametric_building_native::confirm_bay_width_review(
+                        b,
+                        native,
+                        pin,
+                        out,
+                        args[8].to_str().unwrap_or(""),
+                        true,
+                    )
+                } else {
+                    tomoai_core::parametric_building_native::prepare_bay_width_review(
+                        b, native, pin, out,
+                    )
+                }
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"code":"write_not_authorized","message":"prepare-parametric-bay-width-review | confirm-parametric-bay-width-review --native-cli ABS --native-sha256 SHA --out NEW [confirm requires --confirm-review-sha256 SHA --allow-isolated-draft]; pinned bay width request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("prepare-parametric-opening-width-review" | "confirm-parametric-opening-width-review")
+    ) {
+        let confirm = args[0] == "confirm-parametric-opening-width-review";
+        let code = if args.len() == (if confirm { 10 } else { 7 })
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && (!confirm
+                || args[7] == "--confirm-review-sha256" && args[9] == "--allow-isolated-draft")
+        {
+            raw_mode(32768, |b| {
+                let native = std::path::Path::new(&args[2]);
+                let pin = args[4].to_str().unwrap_or("");
+                let out = std::path::Path::new(&args[6]);
+                if confirm {
+                    tomoai_core::parametric_building_native::confirm_opening_width_review(
+                        b,
+                        native,
+                        pin,
+                        out,
+                        args[8].to_str().unwrap_or(""),
+                        true,
+                    )
+                } else {
+                    tomoai_core::parametric_building_native::prepare_opening_width_review(
+                        b, native, pin, out,
+                    )
+                }
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"code":"write_not_authorized","message":"prepare-parametric-opening-width-review | confirm-parametric-opening-width-review --native-cli ABS --native-sha256 SHA --out NEW [confirm requires --confirm-review-sha256 SHA --allow-isolated-draft]; pinned opening width request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
         Some("prepare-parametric-wall-advance-review" | "confirm-parametric-wall-advance-review")
     ) {
         let confirm = args[0] == "confirm-parametric-wall-advance-review";

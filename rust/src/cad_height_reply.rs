@@ -20,7 +20,7 @@ fn invalid() -> Fault {
 fn limit() -> Fault {
     Fault::new(ErrorCode::LimitExceeded, "概念高度或回复长度超出范围。")
 }
-fn exact_mm(number: &str, places: u32) -> Result<u64> {
+pub(crate) fn exact_mm(number: &str, places: u32) -> Result<u64> {
     let (integer, frac) = match number.split_once('.') {
         Some((integer, frac)) if !frac.is_empty() && (frac.bytes().all(|b| b.is_ascii_digit())) => {
             (integer, frac)

@@ -541,7 +541,14 @@ fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3
     }
     Ok(out)
 }
+pub(crate) type LayoutDatums = BTreeMap<String, (V3, V3)>;
 pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
+    prepare_component_layout_at_datums(bytes, None)
+}
+pub(crate) fn prepare_component_layout_at_datums(
+    bytes: &[u8],
+    datums: Option<&LayoutDatums>,
+) -> Result<Value> {
     let v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict component layout JSON required"))?;
     if !v.is_object()
@@ -660,6 +667,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut claims = Vec::new();
     let mut bindings = Vec::new();
     let mut seeds: BTreeMap<String, Seed> = BTreeMap::new();
+    if datums.is_some_and(|d| d.len() != r.prototypes.len()) {
+        return Err(bad("fixed datum coverage"));
+    }
     let mut staging_x = 0;
     let mut body_ids = BTreeSet::new();
     let mut body_roles = BTreeMap::<String, Role>::new();
@@ -682,7 +692,16 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             &format!("{proto_context} local domain"),
         )?;
         let mut seed = Seed {
-            stage: [staging_x, 0, 0],
+            stage: match datums {
+                None => [staging_x, 0, 0],
+                Some(d) => {
+                    let (lo, stage) = d.get(&p.key).ok_or_else(|| bad("missing fixed datum"))?;
+                    if *lo != p.local_min_mm || stage[1] != 0 || stage[2] != 0 || stage[0] < 0 {
+                        return Err(bad("changed fixed datum"));
+                    }
+                    *stage
+                }
+            },
             members: Vec::new(),
             parts: Vec::new(),
             voids: p.protected_voids.clone(),
