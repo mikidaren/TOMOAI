@@ -848,6 +848,12 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 info["source_sha256"] = pin.clone();
             }
             if let Some(facts) = v["numeric_observations"].as_array() {
+                info["numeric_source_url"] = v["numeric_projection"]["source_url"].clone();
+                info["numeric_context"] = json!(if facts.is_empty() {
+                    "no_admitted_numeric_observations"
+                } else {
+                    "reported_lexical_candidates_only"
+                });
                 info["numeric_observations"]=json!(facts.iter().take(32).map(|fact|json!({
                     "role":fact["role"],"normalized_value":fact["normalized_value"],"normalized_unit":fact["normalized_unit"],
                     "source_url":fact["source_url"],"original_source_sha256":fact["original_source_sha256"],"source_sha256":fact["source_sha256"],
@@ -934,8 +940,17 @@ fn researched_text_pin(v: &Value, id: u32) -> Option<(u16, Value)> {
     {
         return None;
     }
+    let projection = &v["numeric_projection"];
     let facts = v["numeric_observations"].as_array()?;
-    let url = facts.first()?["source_url"].as_str()?;
+    let url = projection["source_url"].as_str()?;
+    if projection["numeric_observations"] != v["numeric_observations"]
+        || projection["source_sha256"] != raw
+        || projection["derived_text_sha256"] != text
+        || projection["source_authority_verified"] != false
+        || projection["automatic_assumption_generated"] != false
+    {
+        return None;
+    }
     if !url.starts_with("https://")
         || v["operation"] == "acquire" && v["receipt"]["source_receipt"]["source"]["url"] != url
         || !facts.iter().all(|x| {
@@ -962,7 +977,7 @@ fn researched_text_pin(v: &Value, id: u32) -> Option<(u16, Value)> {
     }
     Some((
         lead,
-        json!({"lead_id":lead,"source_url":url,"source_sha256":raw,"derived_text_sha256":text,"receipt_pins":rp,"tool_receipt_id":id,"tool_receipt_sha256":hash(&bytes(v))}),
+        json!({"lead_id":lead,"source_url":url,"source_sha256":raw,"derived_text_sha256":text,"receipt_pins":rp,"tool_receipt_id":id,"tool_receipt_sha256":hash(&bytes(v)),"numeric_observation_count":facts.len(),"numeric_context":if facts.is_empty(){"no_admitted_numeric_observations"}else{"reported_lexical_candidates_only"}}),
     ))
 }
 pub fn run_loop(
@@ -1084,14 +1099,21 @@ pub fn run_loop(
         named_clarification && allowed.contains(&PrepareTool::PublicResearch);
     let reference_goal =
         route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
-    let named_public_reference = named_clarification || reference_goal;
     let requested_sha = hash(input.as_bytes());
-    let admission =
-        if named_public_reference && reference_observation::explicit_source_concept(input) {
-            h.take_reference_observation()
-        } else {
-            None
-        };
+    let named_concept_research = route == "concept_draft_intake"
+        && !explicitly_offline
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && explicit_researched_assumption_goal(input)
+        && h.allows_researched_assumption_draft(&requested_sha)
+        && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
+    let named_public_reference = named_clarification || reference_goal || named_concept_research;
+    let admission = if (named_clarification || reference_goal)
+        && reference_observation::explicit_source_concept(input)
+    {
+        h.take_reference_observation()
+    } else {
+        None
+    };
     if admission
         .as_ref()
         .is_some_and(|a| !a.matches(&requested_sha, h.reference_observation_context()))
@@ -1162,6 +1184,7 @@ pub fn run_loop(
     if !a["skill"].is_null()
         || route == "unrecognized"
         || named_public_clarification
+        || named_concept_research
         || assumption_preview
         || observed_concept
     {
@@ -1186,8 +1209,8 @@ pub fn run_loop(
             .push(json!({"event":"builtin_skill_loaded","sha256":s["instruction_sha256"]}));
         skill = json!({"id":reference_skill::ID,"sha256":s["instruction_sha256"],"instructions":s["instructions"]});
     }
-    let concept_draft = route == "concept_draft_intake";
-    let research_eligible = reference_goal
+    let concept_draft = route == "concept_draft_intake" && !named_concept_research;
+    let research_eligible = (reference_goal || named_concept_research)
         && !named_public_clarification
         && !assumption_preview
         && !observed_concept
@@ -1250,7 +1273,7 @@ pub fn run_loop(
         && !observed_concept
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
-        && (route == "goal_intake" || named_public_clarification);
+        && (route == "goal_intake" || named_public_clarification || named_concept_research);
     let mut primary_source_bytes_acquired = false;
     let mut secondary_concept_context = false;
     let mut last_prepared_tool = None;
@@ -1355,7 +1378,7 @@ pub fn run_loop(
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
         }
         if research_ready {
-            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose parametric_building /2 or component_layout with explicit_concept evidence and spatial_scope. Coverage is assumed envelope only, not actual building completeness. Public research remains available; no reported envelope or photo claim.");
+            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose parametric_building /2 or component_layout with explicit_concept evidence and spatial_scope. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
@@ -1790,6 +1813,32 @@ pub fn run_loop(
 /// Unknown, quoted, conditional and conflicting product modes remain closed.
 // A conservative eligibility check, never an authorization. Negation of a
 // hard requirement is recognized only as a complete, unambiguous clause.
+pub(crate) fn forbids_concept_assumptions(normalized: &str) -> bool {
+    static DENY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    DENY.get_or_init(|| regex::Regex::new(r"(?:不允许|不许|不得|禁止|拒绝|不使用|不能)[^。！？；，\n]{0,24}(?:假设|推断|估计)|(?:假设|推断|估计)[^。！？；，\n]{0,16}(?:不被允许|不允许|禁止|不得|不可接受)|\b(?:no|never|do not|must not|cannot|without|not allowed to)\b[^.!?;\n]{0,48}\b(?:assumptions?|assume|inference|infer|estimates?|estimate)\b|\b(?:assumptions?|estimates?)\b[^.!?;\n]{0,35}\b(?:not allowed|not permitted|forbidden|prohibited)\b").expect("fixed explicit assumption refusal")).is_match(normalized)
+}
+
+pub(crate) fn hard_field_measurement(text: &str) -> bool {
+    static HARD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re=HARD.get_or_init(||regex::Regex::new(r"现场(?:丈量|量测|测量)|(?:以|依据|按)[^，。]{0,12}(?:丈量|量测|测量|测定)数据|\bfield\s+measurements?\b").expect("fixed field measurement requirement"));
+    text.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .map(str::trim)
+        .filter(|c| {
+            !matches!(
+                *c,
+                "不需要现场丈量"
+                    | "不要求现场丈量"
+                    | "无需现场丈量"
+                    | "不用现场丈量"
+                    | "不需要现场测量"
+                    | "不要求现场测量"
+                    | "no field measurements required"
+                    | "field measurements are not required"
+            )
+        })
+        .any(|c| re.is_match(c))
+}
+
 fn admits_assumption_preview(input: &str) -> bool {
     let norm: String = input
         .chars()
@@ -1801,7 +1850,10 @@ fn admits_assumption_preview(input: &str) -> bool {
         })
         .flat_map(char::to_lowercase)
         .collect();
-    if norm.contains(['"', '“', '”', '「', '」', '『', '』', '`']) {
+    if hard_field_measurement(&norm)
+        || forbids_concept_assumptions(&norm)
+        || norm.contains(['"', '“', '”', '「', '」', '『', '』', '`'])
+    {
         return false;
     }
     let clauses = norm
@@ -1826,12 +1878,12 @@ fn admits_assumption_preview(input: &str) -> bool {
         r"不要(?:[^，。]{0,6})概念|不接受(?:[^，。]{0,6})概念|拒绝概念|只要真实|不要简化|",
         r"1\s*:\s*1|一比一|测绘级|精确(?:复原|重建|还原)|原样|照原貌|实际尺寸|真实尺寸|",
         r"(?:按|按照|以)[^，。]{0,12}(?:实物|原貌|现状)|恢复原貌|实测|按图|照图|按照片|根据[^，。]{0,8}照片|按[^，。]{0,5}参考图|",
-        r"照片|实景|实体图|摄影|参考图|图纸|施工图|测绘|现场(?:丈量|量测|测量)|(?:以|依据|按)[^，。]{0,12}(?:丈量|量测|测量|测定)数据|",
+        r"照片|实景|实体图|摄影|参考图|图纸|施工图|测绘|",
         r"(?:未|没)[^，。]{0,12}(?:不要|不许|不得|不能|不建)|有资料才|证据齐全才|找齐[^，。]{0,8}再|没有[^，。]{0,6}先别|先(?:取得|获取|核实|核验)[^，。]{0,20}(?:文件|资料|证据|原件|原图)|",
         r"如果|假如|除非|否则|但是|不过|然而|而不是|",
         r"当前(?:工程|方案|模型)|现有(?:工程|方案|模型)|修改我(?:的)?|提交项目|覆盖|不可逆|",
         r"\b(?:as[- ]built|survey[- ]grade|exact(?:ly)?\s+(?:restore|reconstruction|dimensions|match)|",
-        r"actual\s+(?:dimensions|building)|photographs?|photos?|field\s+measurements?|drawings?|point\s+cloud|",
+        r"actual\s+(?:dimensions|building)|photographs?|photos?|drawings?|point\s+cloud|",
         r"without\s+(?:concept|approximation)|do\s+not\s+(?:simplify|approximate)|",
         r"not\s+(?:a\s+)?concept|don't\s+want[^,.]{0,24}concept|no\s+concept|",
         r"if|unless|otherwise|but|however|(?:current|existing)\s+(?:document|project|model)|overwrite|commit)\b"
@@ -1859,7 +1911,7 @@ fn admits_assumption_preview(input: &str) -> bool {
         .any(|term| clauses.contains(*term))
 }
 
-fn explicit_researched_assumption_goal(input: &str) -> bool {
+pub(crate) fn explicit_researched_assumption_goal(input: &str) -> bool {
     if !explicit_concept_output(input) || !admits_assumption_preview(input) {
         return false;
     }
@@ -1932,7 +1984,7 @@ pub(crate) fn explicit_concept_output(input: &str) -> bool {
         })
         .flat_map(char::to_lowercase)
         .collect();
-    if text.contains(['"', '“', '”', '‘', '「', '」', '『', '』','`'])
+    if hard_field_measurement(&text) || forbids_concept_assumptions(&text) || text.contains(['"', '“', '”', '‘', '「', '」', '『', '』','`'])
         || CONFLICT.get_or_init(|| regex::Regex::new(
             r"如果|假如|除非|是否|也许|或者|还是|但是|不过|然而|而是|而非|测绘级|精确复原|还原实物|真实复原|实际尺寸|(?:必须|要求|需要|按照|按)[^。；;]{0,25}(?:现状|原貌|一比一|1\s*:\s*1)|\b(?:if|unless|whether|might|maybe|but|however|rather|instead|either|or|as-built|survey-grade|exact reconstruction|actual building)\b"
         ).expect("fixed product mode expression")).is_match(&text)

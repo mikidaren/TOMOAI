@@ -148,13 +148,19 @@ fn extract_subject(prompt: &str) -> Option<String> {
 /// A narrow rescue for a named public reference wish; not a general intent
 /// reclassification, and not permission to send a prompt, private input, or URL.
 pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
-    if !matches!(
-        ask(prompt).outcome,
-        AskOutcome::GoalClarify { candidate: None, fields, .. }
-            if fields.as_slice() == [GoalClarification::GoalKind]
-    ) {
-        return None;
-    }
+    let concept_route = match ask(prompt).outcome {
+        AskOutcome::GoalClarify {
+            candidate: None,
+            fields,
+            ..
+        } if fields.as_slice() == [GoalClarification::GoalKind] => false,
+        AskOutcome::ConceptDraftIntake { .. }
+            if crate::agent_loop::explicit_researched_assumption_goal(prompt) =>
+        {
+            true
+        }
+        _ => return None,
+    };
     let normalized: String = prompt
         .chars()
         .map(|c| match c as u32 {
@@ -163,6 +169,15 @@ pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
             _ => c,
         })
         .collect();
+    let lower = normalized.to_lowercase();
+    if crate::agent_loop::hard_field_measurement(&lower)
+        || crate::agent_loop::forbids_concept_assumptions(&lower)
+    {
+        return None;
+    }
+    if concept_route && Regex::new(r"(?i)虚构|假想|自行创作|自创|拟建|新建|未公开|内部|不对外|涉密|住址|住宅地址|(?-u:\b)(?:fictional|imaginary|invented|hypothetical|proposed|newly\s+designed|non[- ]public|not\s+public|undisclosed)(?-u:\b)").expect("new concept public name guard").is_match(&normalized) {
+        return None;
+    }
     let unsafe_input = Regex::new(concat!(
         r"(?i)[/\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
         r"这[张幅套份个栋座]|附件|随附|上传|参考图|图[0-9一二三四]|我发的|我给的|本地|现有工程|我的|我们的|",
@@ -869,6 +884,43 @@ pub fn run_commons_images(
             Ok(
                 json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":ms,"leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false}),
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod named_concept_route_tests {
+    use super::*;
+    #[test]
+    fn explicit_public_named_concept_only_and_private_fiction_guards() {
+        let rest = "做成可编辑建筑模型。请做一个可编辑的概念模型。允许使用可调概念假设。";
+        let input = format!("把蓝河市立图书馆{rest}");
+        assert_eq!(
+            named_public_subject_fallback(&input),
+            Some("蓝河市立图书馆".into())
+        );
+        for name in [
+            "虚构蓝河市立图书馆",
+            "拟建蓝河市立图书馆",
+            "未公开的蓝河图书馆",
+            "客户的蓝河图书馆",
+            "我家的蓝河图书馆",
+        ] {
+            assert!(
+                named_public_subject_fallback(&format!("把{name}{rest}")).is_none(),
+                "{name}"
+            );
+        }
+        for suffix in [
+            "不要上网",
+            "以实体照片为准",
+            "尺寸必须以现场丈量数据为准",
+            "不允许任何假设",
+        ] {
+            assert!(
+                named_public_subject_fallback(&format!("{input}{suffix}")).is_none(),
+                "{suffix}"
+            );
         }
     }
 }

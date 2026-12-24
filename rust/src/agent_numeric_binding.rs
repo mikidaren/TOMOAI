@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::path::Path;
 const ROLES: [&str; 3] = ["length", "width", "height"];
 fn bad(s: &str) -> Fault {
@@ -18,6 +19,7 @@ pub(crate) struct EnvelopeFacts {
     mm: [i64; 3],
 }
 impl EnvelopeFacts {
+    #[cfg(test)]
     pub(crate) fn load_acquired(root: &Path, directory: &str, subject: &str) -> Result<Self> {
         use crate::public_source_acquisition::prepare_acquired_ledger;
         let read = |style| {
@@ -27,6 +29,14 @@ impl EnvelopeFacts {
         };
         let dot = read("dot")?;
         let comma = read("comma")?;
+        if dot.mm != comma.mm || dot.selected != comma.selected {
+            return Err(bad("ambiguous decimal interpretation"));
+        }
+        Ok(dot)
+    }
+    pub(crate) fn from_paired_acquired(dot: &Value, comma: &Value) -> Result<Self> {
+        let dot = Self::from_acquired(dot)?;
+        let comma = Self::from_acquired(comma)?;
         if dot.mm != comma.mm || dot.selected != comma.selected {
             return Err(bad("ambiguous decimal interpretation"));
         }
@@ -359,5 +369,79 @@ mod tests {
         )
         .unwrap();
         assert!(EnvelopeFacts::load_acquired(&d.0, "archive-doc", "reading-gallery").is_err());
+    }
+
+    #[test]
+    fn paired_verified_ledgers_preserve_previous_envelope_wire() {
+        use crate::public_source_acquisition::prepare_acquired_ledger;
+        for (text, admitted) in [
+            ("Building 12 m long, 8 m wide, 4500 mm high.", true),
+            ("Building 12 m long, 8 m wide.", false),
+            ("Building 12 m long, 8 m wide, 4.5 m high.", false),
+            (
+                "Building 12 m long, 8 m wide, 4500 mm high. Building 13 m long.",
+                false,
+            ),
+        ] {
+            let d = fixture(text);
+            let make = |style: &str| {
+                let req = json!({"schema":"tomoai.acquired-reference-ledger/1","subject":"reading-gallery","sources":[{"directory":"archive-doc","epoch":"unknown","datum":"unknown","decimal_style":style}]});
+                prepare_acquired_ledger(req.to_string().as_bytes(), &d.0).unwrap()
+            };
+            let dot = make("dot");
+            let comma = make("comma");
+            let old = EnvelopeFacts::load_acquired(&d.0, "archive-doc", "reading-gallery").ok();
+            let new = EnvelopeFacts::from_paired_acquired(&dot, &comma).ok();
+            assert_eq!(new.is_some(), admitted, "{text}");
+            assert_eq!(old.map(|f| f.summary()), new.map(|f| f.summary()));
+        }
+    }
+
+    #[test]
+    #[ignore = "local interleaved ledger elapsed-time measurement; no remote or native"]
+    fn paired_ledger_local_cpu_measurement() {
+        use crate::public_source_acquisition::prepare_acquired_ledger;
+        use std::time::Instant;
+        for (tag, text) in [
+            ("complete", "Building 12 m long, 8 m wide, 4500 mm high."),
+            ("partial", "Building 12 m long, 8 m wide."),
+        ] {
+            let d = fixture(text);
+            let make = |style: &str| {
+                let req = json!({"schema":"tomoai.acquired-reference-ledger/1","subject":"reading-gallery","sources":[{"directory":"archive-doc","epoch":"unknown","datum":"unknown","decimal_style":style}]});
+                prepare_acquired_ledger(req.to_string().as_bytes(), &d.0).unwrap()
+            };
+            let old = || {
+                let e = EnvelopeFacts::load_acquired(&d.0, "archive-doc", "reading-gallery").ok();
+                let dot = make("dot");
+                let comma = make("comma");
+                std::hint::black_box((e.map(|f| f.summary()), dot, comma));
+            };
+            let paired = || {
+                let dot = make("dot");
+                let comma = make("comma");
+                let e = EnvelopeFacts::from_paired_acquired(&dot, &comma).ok();
+                std::hint::black_box((e.map(|f| f.summary()), dot, comma));
+            };
+            old();
+            paired();
+            let mut os = Vec::new();
+            let mut ps = Vec::new();
+            let measure = |f: &dyn Fn()| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_micros()
+            };
+            for i in 0..8 {
+                if i % 2 == 0 {
+                    os.push(measure(&old));
+                    ps.push(measure(&paired));
+                } else {
+                    ps.push(measure(&paired));
+                    os.push(measure(&old));
+                }
+            }
+            println!("ledger local elapsed only {tag}: old_us={os:?} paired_us={ps:?}");
+        }
     }
 }

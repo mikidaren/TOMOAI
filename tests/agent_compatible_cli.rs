@@ -1274,3 +1274,441 @@ exit 19
     assert_eq!(fs::read(work.join("catalog-called")).unwrap(), b"x");
     assert_eq!(fs::read(work.join("model-run-called")).unwrap(), b"x");
 }
+
+// No prefilled named-building facts: the fixture model selects an actual
+// attached text PDF and consumes the product's MCP lexical observations.
+#[cfg(unix)]
+fn width_level_pdf_fixture() -> Vec<u8> {
+    let text=b"BT /F1 12 Tf 72 720 Td (The gallery is 5 m wide.) Tj 0 -20 Td (Two storeys below the roof terrace.) Tj ET";
+    let objects=vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_vec(),b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),[format!("<< /Length {} >>\nstream\n",text.len()).into_bytes(),text.to_vec(),b"\nendstream".to_vec()].concat()];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(o);
+        out.extend(b"\nendobj\n");
+    }
+    let start = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).bytes());
+    for x in offsets {
+        out.extend(format!("{x:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n").bytes());
+    out
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local PDF/native/curl; synthetic inference only"]
+fn actual_cli_researched_pdf_layout_selects_native() {
+    run_researched_pdf_fixture(0);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local PDF/native/curl; synthetic inference only"]
+fn actual_cli_researched_pdf_wrong_parent_and_derivative_refuse() {
+    run_researched_pdf_fixture(1);
+    run_researched_pdf_fixture(2);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local source/native; synthetic inference and explicitly adjustable assumptions only"]
+fn actual_cli_researched_no_numeric_concept_and_source_tamper() {
+    run_researched_pdf_fixture(3);
+    run_researched_pdf_fixture(4);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local source/native; synthetic inference, exact explicit public concept grant"]
+fn actual_cli_named_concept_without_explicit_url_researches_then_builds() {
+    run_researched_pdf_fixture(5);
+}
+#[cfg(unix)]
+fn run_researched_pdf_fixture(mode: u8) {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let sha = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let np = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    assert_eq!(sha(&fs::read(&native).unwrap()), np);
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
+        .canonicalize()
+        .unwrap();
+    let cp = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+    assert_eq!(sha(&fs::read(&curl).unwrap()), cp);
+    let pdf_tool = PathBuf::from(std::env::var_os("TOMOAI_TEST_PDF_TOOL").unwrap())
+        .canonicalize()
+        .unwrap();
+    let pdf_tool_pin = std::env::var("TOMOAI_TEST_PDF_SHA").unwrap();
+    assert_eq!(sha(&fs::read(&pdf_tool).unwrap()), pdf_tool_pin);
+    let root = PathBuf::from(std::env::var_os("TOMOAI_RESEARCHED_BUILDING_WITNESS_OUT").unwrap());
+    let root = root.with_file_name(format!(
+        "{}-pdf-{mode}",
+        root.file_name().unwrap().to_str().unwrap()
+    ));
+    assert!(root.is_absolute() && !root.exists());
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let research = root.join("research");
+    fs::create_dir(&research).unwrap();
+    let out = root.join("draft");
+    let source = "https://www.docomomo.fr/synthetic-gallery";
+    let pdf_url = "https://www.docomomo.fr/synthetic/gallery-report.pdf";
+    let html = format!(
+        "<html><body><p>Gallery exhibition report.</p><a href='{pdf_url}'>Report</a></body></html>"
+    );
+    fs::write(root.join("html"), html.as_bytes()).unwrap();
+    let pdf = width_level_pdf_fixture();
+    fs::write(root.join("pdf"), &pdf).unwrap();
+    fs::write(root.join("search"),serde_json::to_vec(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]})).unwrap()).unwrap();
+    fs::write(root.join("links"),serde_json::to_vec(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}})).unwrap()).unwrap();
+    for p in [&root, &curl] {
+        assert!(!p.to_str().unwrap().contains(['\'', '\n', '\r']));
+    }
+    let wrapper = root.join("local-fixture-carrier");
+    let command = format!(
+        r#"#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = -q ] && [ "$2" = --config ] && [ "$3" = - ]; then exec '{0}' "$@"; fi
+case "$*" in
+*prop=extlinks*) /bin/cat '{1}/links'; printf '\nTOMOAI_HTTP:200';;
+*{3}*) /bin/cat '{1}/pdf'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:application/pdf';;
+*{2}*) /bin/cat '{1}/html'; printf '\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html';;
+*/search/page*) /bin/cat '{1}/search'; printf '\nTOMOAI_HTTP:200';;
+*) exit 63;;
+esac
+"#,
+        curl.display(),
+        root.display(),
+        source,
+        pdf_url
+    );
+    fs::write(&wrapper, command).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let wp = sha(&fs::read(&wrapper).unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    l.set_nonblocking(true).unwrap();
+    let prompt = if mode == 5 {
+        "把蓝河市立图书馆做成可编辑建筑模型。请做一个可编辑的概念模型。允许使用可调概念假设。"
+    } else {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。"
+    };
+    let retained = research.clone();
+    let server = thread::spawn(move || {
+        let (mut html_id, mut pdf_id) = (0u64, 0u64);
+        for step in 0..if mode == 1 {
+            6
+        } else if mode >= 3 {
+            5
+        } else {
+            8
+        } {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("local PDF fixture accept {step}: {e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
+            let f = request(&s);
+            assert_eq!(f["original"], prompt);
+            let row = f["observations"]
+                .as_array()
+                .unwrap()
+                .last()
+                .cloned()
+                .unwrap_or(Value::Null);
+            let last = &row["observation"];
+            let call =
+                |tool: &str, args: Value| json!({"type":"call","tool":tool,"arguments":args});
+            let decision = match step {
+                0 => call("public_research", json!({"operation":"search"})),
+                1 => call(
+                    "public_research",
+                    json!({"operation":"source_links","page_id":last["candidates"][0]["page_id"]}),
+                ),
+                2 => {
+                    html_id = last["leads"][0]["lead_id"].as_u64().unwrap();
+                    call(
+                        "public_research",
+                        json!({"operation":"acquire","lead_id":html_id}),
+                    )
+                }
+                3 => {
+                    assert_eq!(last["lead_id"], html_id);
+                    assert_eq!(last["numeric_observations"], json!([]));
+                    assert_eq!(last["numeric_context"], "no_admitted_numeric_observations");
+                    if mode >= 3 {
+                        assert!(f["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|r| r["tool"] == "component_layout"));
+                        // Explicit fixture assumptions, not derived source measurements.
+                        call("component_layout", scoped_from_observations(5000, 2))
+                    } else {
+                        call(
+                            "public_research",
+                            json!({"operation":"source_attachments","lead_id":html_id}),
+                        )
+                    }
+                }
+                4 if mode >= 3 => {
+                    assert_eq!(last["state"], "layout_draft_prepared");
+                    assert_eq!(last["actual_geometry_generated"], false);
+                    if mode == 4 {
+                        let p = retained.join("public-research-source/derived-text.txt");
+                        let mut b = fs::read(&p).unwrap();
+                        b[0] ^= 1;
+                        fs::write(p, b).unwrap();
+                    }
+                    json!({"type":"finish","receipt_id":row["receipt_id"]})
+                }
+                4 => {
+                    let lead = last["leads"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r["media"] == "pdf")
+                        .unwrap();
+                    assert_eq!(lead["parent_lead_id"], html_id);
+                    assert_eq!(last["parent_lead_id"], html_id);
+                    assert_eq!(
+                        last["parent_sha256"],
+                        sha(&fs::read(retained.join("public-research-source/source.bin")).unwrap())
+                    );
+                    pdf_id = lead["lead_id"].as_u64().unwrap();
+                    if mode == 1 {
+                        let p = retained.join("public-research-source/source.bin");
+                        let mut b = fs::read(&p).unwrap();
+                        b[0] ^= 1;
+                        fs::write(p, b).unwrap();
+                    }
+                    call(
+                        "public_research",
+                        json!({"operation":"acquire","lead_id":pdf_id}),
+                    )
+                }
+                5 if mode == 1 => {
+                    assert_eq!(row["status"], "rejected", "{row}");
+                    assert!(!retained
+                        .join(format!("public-research-source-{pdf_id}"))
+                        .exists());
+                    json!({"type":"stop","reason":"need_user_choice"})
+                }
+                5 => {
+                    assert_eq!(last["lead_id"], pdf_id);
+                    assert_eq!(last["state"], "source_bytes_acquired");
+                    call(
+                        "public_research",
+                        json!({"operation":"derive_pdf","lead_id":pdf_id}),
+                    )
+                }
+                6 => {
+                    assert_eq!(last["state"], "local_pdf_scoped_numeric_candidates");
+                    assert_eq!(last["lead_id"], pdf_id);
+                    assert!(f["offers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["tool"] == "component_layout"));
+                    let facts = last["numeric_observations"].as_array().unwrap();
+                    let value = |role: &str, unit: &str| {
+                        let matches = facts
+                            .iter()
+                            .filter(|v| v["role"] == role && v["normalized_unit"] == unit)
+                            .collect::<Vec<_>>();
+                        assert_eq!(matches.len(), 1);
+                        let r = matches[0];
+                        assert_eq!(r["source_url"], pdf_url);
+                        assert_eq!(r["derived_page_ordinal"], 1);
+                        assert_eq!(r["measurement_verified"], false);
+                        assert_eq!(r["identity_verified"], false);
+                        r["normalized_value"].as_i64().unwrap()
+                    };
+                    let (w, n) = (
+                        value("width", "mm"),
+                        value("storeys_below_terrace", "count"),
+                    );
+                    assert_eq!((w, n), (5000, 2));
+                    call("component_layout", scoped_from_observations(w, n))
+                }
+                7 => {
+                    assert_eq!(last["state"], "layout_draft_prepared");
+                    assert_eq!(last["actual_geometry_generated"], false);
+                    if mode == 2 {
+                        let p = retained
+                            .join(format!("public-research-source-{pdf_id}/derived-text.txt"));
+                        let mut b = fs::read(&p).unwrap();
+                        b[0] ^= 1;
+                        fs::write(p, b).unwrap();
+                    }
+                    json!({"type":"finish","receipt_id":row["receipt_id"]})
+                }
+                _ => unreachable!(),
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
+        pdf_id
+    });
+    let mut args = basic("local", wrapper, &wp);
+    args[0] = "agent-compatible-build".into();
+    args.extend([
+        "--local-port".into(),
+        port.to_string().into(),
+        "--allow-public-text".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        research.clone().into_os_string(),
+        "--pdf-text-tool".into(),
+        pdf_tool.into_os_string(),
+        "--pdf-text-tool-sha256".into(),
+        pdf_tool_pin.into(),
+        "--allow-isolated-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        np.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-researched-assumption-draft".into(),
+    ]);
+    let (rc, r) = invoke(child(&args), prompt);
+    let pdf_id = server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(
+        r["provider_boundary_attempts"],
+        if mode == 1 {
+            6
+        } else if mode >= 3 {
+            5
+        } else {
+            8
+        }
+    );
+    if matches!(mode, 1 | 2 | 4) {
+        assert_eq!(r["actual_geometry_generated"], false, "{r}");
+        assert!(!out.exists());
+        if matches!(mode, 2 | 4) {
+            assert_eq!(r["outcome"]["state"], "prepared_draft");
+            assert_eq!(
+                r["native_draft"]["state"],
+                "isolated_execution_refused_or_failed"
+            );
+        }
+        return;
+    }
+    assert_eq!(
+        r["total_reported_tokens"],
+        if matches!(mode, 3 | 5) { 100 } else { 160 }
+    );
+    assert_eq!(r["actual_geometry_generated"], true, "{r}");
+    assert_eq!(r["outcome"]["state"], "prepared_draft");
+    let n = &r["native_draft"];
+    assert_eq!(n["state"], "isolated_native_document_verified");
+    assert_eq!(n["fidelity_scope"], "editable_assumption_based_concept");
+    assert_eq!(n["named_reconstruction_completed"], false);
+    assert_eq!(n["actual_occurrence_bounds_checked"], 8);
+    assert_eq!(n["protected_voids_checked"], 4);
+    assert_eq!(n["native_document"]["native_definition_count"], 2);
+    assert_eq!(n["native_document"]["native_instance_count"], 4);
+    assert_eq!(n["native_document"]["native_group_count"], 2);
+    assert_eq!(n["native_document"]["native_graph_verified"], true);
+    let b = &n["binding"];
+    let e = &b["source_evidence"];
+    assert_eq!(e["state"], "research_context_assumption_isolated");
+    assert_eq!(e["original_prompt_sha256"], sha(prompt.as_bytes()));
+    for k in [
+        "subject_identity_verified",
+        "epoch_verified",
+        "measurement_verified",
+        "reported_envelope_bound",
+        "named_reconstruction_completed",
+        "asset_egress_authorized",
+        "project_write_authorized",
+    ] {
+        assert_eq!(e[k], false, "{k}");
+    }
+    let pins = e["source_pins"].as_array().unwrap();
+    if matches!(mode, 3 | 5) {
+        assert_eq!(pins.len(), 1);
+        let pin = &pins[0];
+        assert_eq!(pin["source_url"], source);
+        assert_eq!(pin["numeric_observation_count"], 0);
+        assert_eq!(pin["numeric_context"], "no_admitted_numeric_observations");
+        let dir = research.join("public-research-source");
+        assert_eq!(
+            pin["source_sha256"],
+            sha(&fs::read(dir.join("source.bin")).unwrap())
+        );
+        assert_eq!(
+            pin["derived_text_sha256"],
+            sha(&fs::read(dir.join("derived-text.txt")).unwrap())
+        );
+        for (field, file) in [
+            ("parent_receipt_json", "source-receipt.json"),
+            ("receipt_json", "derived-text-receipt.json"),
+            ("derivation_receipt_json", "derivation-receipt.json"),
+        ] {
+            assert_eq!(
+                pin["receipt_pins"][field],
+                sha(&fs::read(dir.join(file)).unwrap())
+            );
+        }
+        assert_eq!(
+            e["nominal_values"],
+            "explicit_adjustable_concept_assumptions"
+        );
+        assert!(out.join("document/master.checkpoint.json").is_file());
+        return;
+    }
+    let pin = pins.iter().find(|p| p["lead_id"] == pdf_id).unwrap();
+    assert_eq!(pin["source_url"], pdf_url);
+    let d = research.join(format!("public-research-source-{pdf_id}"));
+    assert_eq!(fs::read(d.join("source.bin")).unwrap(), pdf);
+    for (field, file) in [
+        ("source_sha256", "source.bin"),
+        ("derived_text_sha256", "derived-text.txt"),
+    ] {
+        assert_eq!(pin[field], sha(&fs::read(d.join(file)).unwrap()));
+    }
+    for (field, file) in [
+        ("parent_receipt_json", "source-receipt.json"),
+        ("receipt_json", "derived-text-receipt.json"),
+        ("derivation_receipt_json", "derivation-receipt.json"),
+    ] {
+        assert_eq!(
+            pin["receipt_pins"][field],
+            sha(&fs::read(d.join(file)).unwrap())
+        );
+    }
+    assert_eq!(
+        fs::read(research.join("public-research-source/source.bin")).unwrap(),
+        html.as_bytes()
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(out.join("agent-binding.json")).unwrap())
+            .unwrap(),
+        *b
+    );
+    assert!(out.join("document/master.checkpoint.json").is_file());
+}
