@@ -1,20 +1,20 @@
 # TOMOAI 当前交接
 
-本页只保留当前动作、证据与恢复条件；历史留在 Git 与 PR。主负责人每轮查询本仓全部开放 PR（含 Draft），最多一个。
+本页保留当前动作、证据及恢复条件，完整历史留 Git/PR。本仓最多一个开放 PR（含 Draft）。
 
 ## 用户动作
 
-使用显式配置的兼容模型服务在 TOMOAI 中进行自然语言只读规划；完整流式响应到达后才接受结构化决策。没有密钥或文本授权时明确显示离线确定性回退；拒绝、取消、超时、未知终态不悄悄切其他模型或自动写入。隔离建模另需本地原生 pin 与新输出路径的明确授权。
+在本地宿主明确选定资料册、卡片及参考模型原文件后，通过带独立 SHA 的清单读取专业构造参数、关系和用途，并查看原生程序可读范围。缺失或未明确的来源/材料/施工顺序/法向仍为未知，不能自动生成工程标准或权益。
 
 ## 当前证据
 
-- [#89](https://github.com/mikidaren/TOMOAI/pull/89) 已合入：20批568张旧卡本地元数据可读、24项参考模型来源关联；旧正式授权门禁仍严格，非模型导入、公开许可或执行证明。
-- [#91](https://github.com/mikidaren/TOMOAI/pull/91) 已合入 [c0d3684](https://github.com/mikidaren/TOMOAI/commit/c0d3684cca29609a944d72bb4c4a74599c923ab4)，[实际 CI](https://github.com/mikidaren/TOMOAI/actions/runs/51544598638) Linux/Windows/交接检查全绿；native/WASM8/8、零imports，真实浏览器只读面板3/3、定向37/37，尚不证明活体工程事务。
-- 阶段2本批新增 `agent-compatible-plan` / `agent-compatible-build`；真实本机 TCP/curl SSE 和 CLI 实跑，取消/429/超时/缺 usage/非法 flags 均明确拒绝或冻结，实际 MCP 同轮选择。解析单元3/3、两独立 CLI 默认测试2/2、明确启用本地真实传输6/6（合成服务，不是实际远程模型）。真实远端 LLM 调用 0。
-- 显式模型配置、文本授权、原生隔离输出分别受限；真实 usage 字段未知保留 null。不能由本地 HTTP 载体成功推断真实模型推理或计费成功。
+- [#91](https://github.com/mikidaren/TOMOAI/pull/91) 只读 Rust/WASM 及真实隔离面板已验收合并。[#92](https://github.com/mikidaren/TOMOAI/pull/92) 已合入 [10cf5c9](https://github.com/mikidaren/TOMOAI/commit/10cf5c97941d64e3baaf31783701c96243e58104)，[Linux/Windows/Native-WASM CI](https://github.com/mikidaren/TOMOAI/actions/runs/51546681629) 全绿；实际本机 HTTP/SSE 6/6，远端真实推理未验。
+- 本批结构化本地目录 `LocalCatalog` 容量 4096，真实20批568卡与24原模型绑定可读；保留原始行、来源、量值、明确缺项，不改原文件。旧正式授权目录和普通 MCP 不吸收未知权利资料；不称公开许可或正式远端模型授权。
+- 显式本地 `construction-knowledge-catalog-mcp`、摘要、参数、关系、用途、原生诊断 CLI 仅以固定宿主清单和明确选集读取，命中搜索不等于选取。实际默认定向与单独原生 opt-in 测试结果见本 PR。参考模型诊断不是原生完整导入；不能读取的表、属性、几何所有者及对象类别明确列为限制。
+- 创作领域真实独立测试仅使用公开/选中的资料；模型、文档与用户权限各自绑定。不得使用预填案例答案或声称模拟推理是 live LLM。
 
 ## 下一步
 
-按单 PR 队列收口当前 Provider，再接本地结构化知识目录、自主证据 MCP 与模型摘要、通用参数化建筑规划、真实宿主事务、独立视觉和盲测。每份工作独立通过实际测试，最新 Linux/Windows/Native-WASM 门禁通过才合并。建筑案例只作为盲测之一，规划器、内核无特定建筑答案；图纸/照片/知识卡不得未经明确许可外发。模型未实际调用就标离线或合成；原生精确内核是唯一建模交付。
+逐条合入本仓队列：当前知识目录，继而自主证据工具与 Agent 真实同轮摘要、通用建筑参数化、宿主真实事务闭环、视觉复检与独立盲测。保持最新双平台/Native-WASM门禁全绿才合并；原生几何、专业证据、视觉一致性和真实模型调用分开证明。
 
-[此前完整交接](https://github.com/mikidaren/TOMOAI/blob/c0d3684cca29609a944d72bb4c4a74599c923ab4/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)
+[此前交接](https://github.com/mikidaren/TOMOAI/blob/10cf5c97941d64e3baaf31783701c96243e58104/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)

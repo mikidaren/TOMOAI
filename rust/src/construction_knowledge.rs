@@ -1,4 +1,6 @@
 //! Local construction-reference summaries only. Neither retrieval nor a citation grants execution.
+#[path = "construction_knowledge_catalog.rs"]
+pub mod catalog;
 #[path = "construction_knowledge_local_review.rs"]
 pub mod local_review;
 use crate::{
