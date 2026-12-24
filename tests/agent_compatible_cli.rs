@@ -981,6 +981,12 @@ fn opencode_providers_fall_back_without_key_and_reject_local_port() {
         let (rc, r) = invoke(child(&a), "把选中的柱排一排。");
         assert_eq!(rc, 0, "{provider}: {r}");
         assert_eq!(r["mode"], "offline_fallback", "{provider}: {r}");
+        assert_eq!(r["provider"], provider);
+        assert_eq!(r["transport_scope"], "configured_https_service");
+        assert_eq!(r["reason"], "credential_unavailable");
+        assert_eq!(r["actual_remote_model_calls"], 0);
+        assert_eq!(r["automatic_replay_authorized"], false);
+        assert_eq!(r["reported_usage"], Value::Null);
         assert_eq!(r["actual_provider_attempts"], 0, "{provider}: {r}");
         assert_eq!(r["actual_geometry_generated"], false, "{provider}: {r}");
 
@@ -990,4 +996,281 @@ fn opencode_providers_fall_back_without_key_and_reject_local_port() {
         let (rc_bad, _) = invoke(child(&bad), "把选中的柱排一排。");
         assert_ne!(rc_bad, 0, "{provider} must reject --local-port");
     }
+}
+
+#[test]
+fn compatible_help_exits_without_stdin_or_provider_configuration() {
+    for command in ["agent-compatible-plan", "agent-compatible-build"] {
+        let args = [command.into(), "--help".into()];
+        let mut c = child(&args);
+        c.env("DEEPSEEK_API_KEY", "invalid synthetic key");
+        let mut p = c.spawn().unwrap();
+        let held = p.stdin.take().unwrap();
+        let (mut o, mut e) = (p.stdout.take().unwrap(), p.stderr.take().unwrap());
+        let ot = thread::spawn(move || {
+            let mut b = vec![];
+            o.read_to_end(&mut b).unwrap();
+            b
+        });
+        let et = thread::spawn(move || {
+            let mut b = vec![];
+            e.read_to_end(&mut b).unwrap();
+            b
+        });
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = p.try_wait().unwrap() {
+                break Some(s);
+            }
+            if std::time::Instant::now() >= end {
+                let _ = p.kill();
+                let _ = p.wait();
+                break None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(held);
+        let raw = ot.join().unwrap();
+        assert!(et.join().unwrap().is_empty());
+        assert!(status.is_some_and(|s| s.success()));
+        let v: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(v["schema"], "tomoai.compatible-agent-help/1");
+        assert_eq!(v["command"], command);
+        assert_eq!(v["actual_network_calls"], 0);
+        assert_eq!(v["actual_provider_calls"], 0);
+        assert_eq!(v["execution_authorized"], false);
+        assert!(v["permissions"]["allow_researched_assumption_draft"].is_string());
+    }
+}
+#[test]
+#[ignore = "requires pinned curl and local loopback; no external service"]
+fn actual_cli_build_http_429_reports_advisory_and_never_replays() {
+    use sha2::{Digest, Sha256};
+    let tmp = Temp::new();
+    let native = tmp.0.join("must-not-launch");
+    let out = tmp.0.join("never-built");
+    let raw = b"non-executable refusal fixture";
+    fs::write(&native, raw).unwrap();
+    let pin = Sha256::digest(raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    a.extend([
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+    ]);
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => panic!("no local refusal request: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let f = request(&s);
+        assert_eq!(f["original"], PROMPT);
+        write!(s,"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+    });
+    let (rc, r) = invoke(child(&a), PROMPT);
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["mode"], "provider_attempt_unverified");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["total_reported_tokens"], Value::Null);
+    assert_eq!(r["token_usage_complete"], false);
+    assert_eq!(r["native_draft"], Value::Null);
+    assert_eq!(r["actual_geometry_generated"], false);
+    assert!(!out.exists());
+    let rows = r["provider_http_receipts"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let q = &rows[0];
+    assert_eq!(q["http_status"], 429);
+    assert_eq!(q["state"], "http_refused_no_replay");
+    assert_eq!(q["provider_http_refusal_kind"], "rate_limit_response");
+    assert_eq!(q["retry_after_reported_seconds"], 7);
+    assert_eq!(q["automatic_retry_authorized"], false);
+    assert_eq!(q["reported_usage"], Value::Null);
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_paid_only_catalog_without_paid_model_is_not_inference_refusal() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let sha = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    for (catalog, expected_count, expected_message) in [
+        (
+            "opencode/deepseek-v4.1-flash-free",
+            1usize,
+            "no currently eligible OpenCode model; model inference not attempted",
+        ),
+        (
+            "opencode-go/unlisted-test-fixture",
+            0usize,
+            "no permitted model in official catalog; model inference not attempted",
+        ),
+    ] {
+        let tmp = Temp::new();
+        let cli = tmp.0.join("pinned-local-opencode-fixture");
+        let work = tmp.0.join("carrier-work");
+        let out = tmp.0.join("no-draft");
+        let native = tmp.0.join("must-not-execute");
+        let program=format!("#!/bin/sh\nif [ \"$#\" = 2 ] && [ \"$1\" = --standalone ] && [ \"$2\" = models ]; then printf x >> \"$HOME/catalog-called\"; printf '%s\\n' '{}'; exit 0; fi\nprintf x >> \"$HOME/model-run-called\"; exit 99\n",catalog);
+        fs::write(&cli, program.as_bytes()).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let pin = sha(program.as_bytes());
+        let native_bytes = b"non-executable refusal fixture";
+        fs::write(&native, native_bytes).unwrap();
+        let np = sha(native_bytes);
+        let args = [
+            "agent-opencode-build".into(),
+            "--opencode".into(),
+            cli.into_os_string(),
+            "--opencode-sha256".into(),
+            pin.into(),
+            "--provider-work".into(),
+            work.clone().into_os_string(),
+            "--native-cli".into(),
+            native.into_os_string(),
+            "--native-sha256".into(),
+            np.into(),
+            "--out".into(),
+            out.clone().into_os_string(),
+            "--allow-public-text".into(),
+            "--allow-isolated-draft".into(),
+            "--allow-paid-deepseek".into(),
+            "--prefer-paid-deepseek".into(),
+            "--paid-deepseek-only".into(),
+        ];
+        let mut c = child(&args);
+        c.env(
+            "TOMOAI_OPENCODE_API_KEY",
+            "synthetic-fixture-not-a-real-key",
+        );
+        let (rc, r) = invoke(c, PROMPT);
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["outcome"]["state"], "stopped");
+        assert_eq!(r["outcome"]["fault"]["message"], expected_message);
+        assert_eq!(r["provider_boundary_attempts"], 1);
+        assert_eq!(r["catalog_metadata_receipts_observed"], 1);
+        assert_eq!(r["model_carrier_attempt_receipts_observed"], 0);
+        assert_eq!(r["actual_geometry_generated"], false);
+        assert_eq!(r["native_draft"], Value::Null);
+        assert_eq!(r["full_billed_cost_known"], false);
+        assert!(!out.exists());
+        let receipts = r["provider_carrier_receipts"].as_array().unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["state"], "official_model_catalog");
+        assert_eq!(
+            receipts[0]["available_permitted_models"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected_count
+        );
+        assert_eq!(fs::read(work.join("catalog-called")).unwrap(), b"x");
+        assert!(!work.join("model-run-called").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_contradictory_terminal_never_advances_to_second_model() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let sha = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let tmp = Temp::new();
+    let cli = tmp.0.join("pinned-local-opencode-fixture");
+    let work = tmp.0.join("carrier-work");
+    let out = tmp.0.join("no-draft");
+    let native = tmp.0.join("must-not-execute");
+    let program = r#"#!/bin/sh
+if [ "$#" = 2 ] && [ "$1" = --standalone ] && [ "$2" = models ]; then
+ printf x >> "$HOME/catalog-called"
+ printf '%s\n' 'opencode/deepseek-v4.1-flash-free' 'opencode-go/iceman-contributor-free'
+ exit 0
+fi
+printf x >> "$HOME/model-run-called"
+printf '%s\n' '{"type":"step_start","sessionID":"fixture","part":{"messageID":"example"}}' '{"type":"error","sessionID":"fixture","error":{"type":"provider.free-limit","status":429,"retryAfterMs":77}}' '{"type":"text","sessionID":"fixture","part":{"messageID":"example","text":"contradictory response"}}'
+exit 19
+"#;
+    fs::write(&cli, program.as_bytes()).unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let pin = sha(program.as_bytes());
+    let native_bytes = b"non-executable refusal fixture";
+    fs::write(&native, native_bytes).unwrap();
+    let np = sha(native_bytes);
+    let args = [
+        "agent-opencode-build".into(),
+        "--opencode".into(),
+        cli.into_os_string(),
+        "--opencode-sha256".into(),
+        pin.into(),
+        "--provider-work".into(),
+        work.clone().into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        np.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-public-text".into(),
+        "--allow-isolated-draft".into(),
+    ];
+    let mut c = child(&args);
+    c.env(
+        "TOMOAI_OPENCODE_API_KEY",
+        "synthetic-fixture-not-a-real-key",
+    );
+    let (rc, r) = invoke(c, PROMPT);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["outcome"]["state"], "stopped");
+    assert_eq!(r["catalog_metadata_receipts_observed"], 1);
+    assert_eq!(r["model_carrier_attempt_receipts_observed"], 1);
+    assert_eq!(r["unreported_usage_attempt_count"], 1);
+    assert_eq!(r["actual_geometry_generated"], false);
+    assert!(!out.exists());
+    let rows = r["provider_carrier_receipts"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0]["available_permitted_models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(rows[1]["state"], "invalid_or_unknown_no_replay");
+    assert_eq!(rows[1]["diagnostic"]["process_started"], true);
+    assert_eq!(rows[1]["diagnostic"]["error_event_observed"], true);
+    assert_eq!(rows[1]["diagnostic"]["retry_allowed"], false);
+    assert_eq!(rows[1]["diagnostic"]["tokens"], Value::Null);
+    assert_eq!(fs::read(work.join("catalog-called")).unwrap(), b"x");
+    assert_eq!(fs::read(work.join("model-run-called")).unwrap(), b"x");
 }
