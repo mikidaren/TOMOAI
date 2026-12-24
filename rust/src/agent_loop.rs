@@ -65,24 +65,27 @@ pub enum PrepareTool {
     ReferencePlan,
     ArchitecturalAssembly,
     ComponentLayout,
+    FamilyLayout,
     AnalyticComponentLayout,
     ParametricWallBlueprint,
     ParametricBuilding,
     PublicResearch,
 }
 impl PrepareTool {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::FamilyLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
         Self::ParametricBuilding,
     ];
-    pub const WITH_PUBLIC_RESEARCH: [Self; 7] = [
+    pub const WITH_PUBLIC_RESEARCH: [Self; 8] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::FamilyLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
         Self::ParametricBuilding,
@@ -93,6 +96,7 @@ impl PrepareTool {
             Self::ReferencePlan => "tomoai_plan_reference_session",
             Self::ArchitecturalAssembly => "tomoai_prepare_architectural_assembly",
             Self::ComponentLayout => "tomoai_prepare_component_layout",
+            Self::FamilyLayout => "tomoai_prepare_family_layout",
             Self::AnalyticComponentLayout => "tomoai_prepare_analytic_component_layout",
             Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
             Self::ParametricBuilding => "tomoai_prepare_parametric_building",
@@ -333,6 +337,7 @@ fn researched_layout_scope(v: &Value) -> bool {
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
         PrepareTool::ComponentLayout => crate::component_layout::prepare_component_layout(raw),
+        PrepareTool::FamilyLayout => crate::window_family::prepare_family_layout(raw),
         PrepareTool::AnalyticComponentLayout => {
             crate::component_layout_analytic::prepare_analytic_component_layout(raw)
         }
@@ -666,6 +671,7 @@ fn tool(
     if r["isError"] == true {
         let s = &r["structuredContent"];
         if (name == "tomoai_prepare_component_layout"
+            || name == "tomoai_prepare_family_layout"
             || name == "tomoai_prepare_parametric_building")
             && s["schema"] == "tomoai.component-layout-error/1"
         {
@@ -742,7 +748,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 json!({"state":"draft_prepared","component_count":v["component_count"],"components":v["components"].as_array().into_iter().flatten().take(12).map(|x|json!({"id":x["id"],"role":x["role"],"origin_mm":x["origin_mm"]})).collect::<Vec<_>>()}),
             )
         }
-        PrepareTool::ComponentLayout
+        PrepareTool::ComponentLayout | PrepareTool::FamilyLayout
             if v["schema"] == "tomoai.component-layout-plan/1"
                 && (v["evidence"]["state"] == "explicit_concept"
                     || v["evidence"]["state"] == "declared_only"
@@ -1323,6 +1329,13 @@ pub fn run_loop(
     }
     let concept_draft =
         route == "concept_draft_intake" && !named_concept_research && !natural_public_intent;
+    let family_only = concept_draft
+        && !assumption_preview
+        && !observed_concept
+        && !named_public_clarification
+        && !needs_independent_binding
+        && crate::window_family::explicit_family_only(input)
+        && allowed.contains(&PrepareTool::FamilyLayout);
     let research_eligible = (reference_goal || named_concept_research)
         && !named_public_clarification
         && !assumption_preview
@@ -1334,6 +1347,7 @@ pub fn run_loop(
     let offers: Vec<_> = allowed
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
+        .filter(|&&t| t != PrepareTool::FamilyLayout || family_only)
         .filter(|&&t| {
             t != PrepareTool::ParametricBuilding
                 || (concept_draft
@@ -1355,6 +1369,7 @@ pub fn run_loop(
                 || matches!(
                     t,
                     PrepareTool::ComponentLayout
+                        | PrepareTool::FamilyLayout
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ParametricWallBlueprint
@@ -1439,12 +1454,12 @@ pub fn run_loop(
             && h.allows_researched_assumption_draft(&requested_sha);
         let skill_for_turn = if research_eligible {
             if research_ready {
-                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { "Select fixed_rectangular_window/1 with explicit integer-mm dimensions, material keys, strictly interior opening, centered even depths, placements by wall local zero, unique short lowercase keys. No arbitrary geometry, source or project writes. Complete isolated proposal: finish_if_prepared=true; return one exact call object." } else { CONCEPT_RULES }})
             } else {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"research-concept/1","instructions":RESEARCH_CONCEPT_RULES})
             }
         } else if concept_draft || assumption_preview || observed_concept {
-            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { "Select fixed_rectangular_window/1 with explicit integer-mm dimensions, material keys, strictly interior opening, centered even depths, placements by wall local zero, unique short lowercase keys. No arbitrary geometry, source or project writes. Complete isolated proposal: finish_if_prepared=true; return one exact call object." } else { CONCEPT_RULES }})
         } else if turn_index == 0 {
             skill.clone()
         } else {
@@ -1493,7 +1508,9 @@ pub fn run_loop(
             offered
                 .into_iter()
                 .filter(|v| {
-                    if explicit_template {
+                    if family_only && !curved && !explicit_template {
+                        v["tool"] == json!(PrepareTool::FamilyLayout)
+                    } else if explicit_template {
                         v["tool"] == json!(PrepareTool::ParametricBuilding)
                     } else {
                         v["tool"] == json!(PrepareTool::ComponentLayout)
@@ -1696,7 +1713,8 @@ pub fn run_loop(
             } => {
                 let draft_tool = matches!(
                     t,
-                    PrepareTool::ArchitecturalAssembly
+                    PrepareTool::FamilyLayout
+                        | PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ComponentLayout
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
@@ -1713,6 +1731,14 @@ pub fn run_loop(
                         || finish_if_prepared.is_some())
                 {
                     return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope, photo or inline finish"));
+                }
+                if t == PrepareTool::FamilyLayout
+                    && (reported_envelope.is_some()
+                        || !family_only
+                        || public_required
+                        || photo_required)
+                {
+                    return Err(invalid("family-only placement accepts no independent evidence binding or reported envelope"));
                 }
                 if t == PrepareTool::ParametricBuilding
                     && (reported_envelope.is_some()
@@ -1846,8 +1872,10 @@ pub fn run_loop(
                     Err(e) => return Err(e),
                 };
                 awaiting_correction = None;
-                if t == PrepareTool::ParametricBuilding
-                    || (research_ready && t == PrepareTool::ComponentLayout)
+                if matches!(
+                    t,
+                    PrepareTool::ParametricBuilding | PrepareTool::FamilyLayout
+                ) || (research_ready && t == PrepareTool::ComponentLayout)
                 {
                     if source_binding
                         .as_ref()

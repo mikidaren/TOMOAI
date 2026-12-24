@@ -75,7 +75,9 @@ fn real_mcp_handshake_and_tool_are_read_only() {
     assert_eq!(out[0]["error"]["code"], -32002);
     assert_eq!(out[1]["result"]["protocolVersion"], "2025-11-25");
     let tools = out[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 23);
+    assert_eq!(tools.len(), 24);
+    assert_eq!(tools[23]["name"], "tomoai_prepare_family_layout");
+    assert_eq!(tools[23]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[22]["name"], "tomoai_prepare_parametric_building");
     assert_eq!(tools[22]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[0]["name"], "tomoai_plan");

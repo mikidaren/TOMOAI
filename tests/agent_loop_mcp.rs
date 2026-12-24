@@ -136,6 +136,21 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 47 | 48) {
+            let offers = turn["offers"].as_array().unwrap();
+            if self.mode == 48 {
+                assert!(offers.iter().any(|x| x["tool"] == "component_layout"));
+                assert!(offers.iter().all(|x| x["tool"] != "family_layout"));
+                return Ok(
+                    serde_json::to_vec(&json!({"type":"stop","reason":"need_user_choice"}))
+                        .unwrap(),
+                );
+            }
+            assert_eq!(offers.len(), 1);
+            assert_eq!(offers[0]["tool"], "family_layout");
+            let args = json!({"schema":"tomoai.family-layout/1","building_key":"pair","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
+            return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
         if matches!(self.mode, 43 | 44 | 45 | 46) {
             let d = if self.calls == 1 {
                 assert!(turn["offers"]
@@ -1734,4 +1749,38 @@ fn ordinary_concept_cannot_drop_explicit_field_measurement_or_no_assumption_requ
         assert_eq!(j.provider_attempts, 0);
         assert_eq!(j.mcp_tool_attempts, 1);
     }
+}
+
+#[test]
+fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
+    let mut h = Harness::new(true, 47);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        "生成一个可编辑的概念模型。仅生成固定窗族，两扇同规格固定窗分别放在两面墙上。",
+        &PrepareTool::ALL,
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("family draft not prepared")
+    };
+    assert_eq!(j.provider_attempts, 1);
+    assert_eq!(
+        j.local_result(receipt_id).unwrap()["fixed_window_families"]["families"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(inline_selected(&j));
+    let mut mixed = Harness::new(true, 48);
+    let mut j = Journal::default();
+    run_loop(
+        &mut mixed,
+        "生成一个可编辑的概念模型。只生成固定窗族，并需要整栋建筑的楼板和屋顶。",
+        &PrepareTool::ALL,
+        &mut j,
+    )
+    .unwrap();
+    assert_eq!(mixed.calls, 1);
 }

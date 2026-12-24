@@ -272,6 +272,69 @@ pub(crate) fn schema() -> Value {
         "items":object(json!({"family_id":{"const":FAMILY_ID},"key":key,"wall_size_mm":{"type":"array","minItems":3,"maxItems":3,"items":dim},"opening_x_mm":dim,"sill_mm":dim,"width_mm":dim,"height_mm":dim,"frame_width_mm":dim,"frame_depth_mm":dim,"glass_depth_mm":dim,"wall_material":material,"frame_material":material,"glass_material":material,"occurrences":{"type":"array","minItems":1,"maxItems":32,"items":occurrence}}))})
 }
 
+pub fn family_layout_schema() -> Value {
+    let full = crate::component_layout::layout_schema();
+    let mut families = schema();
+    families["description"] = json!("Choose indexed self-authored native family ID and explicit dimensions, material roles, and wall-local-zero placements. No arbitrary geometry.");
+    json!({"type":"object","additionalProperties":false,"required":["schema","building_key","materials","families"],"properties":{"schema":{"const":"tomoai.family-layout/1"},"building_key":full["properties"]["building_key"],"materials":full["properties"]["materials"],"families":families}})
+}
+pub fn prepare_family_layout(raw: &[u8]) -> Result<Value> {
+    let mut v = crate::request::strict_json_bounded(raw, crate::component_layout::MAX_INPUT)
+        .map_err(|_| bad("strict family-layout JSON required"))?;
+    let mut fuel = 8000;
+    if let Some(issue) =
+        crate::component_layout::layout_schema_issue(&v, &family_layout_schema(), "$", 0, &mut fuel)
+    {
+        return Err(bad(&issue));
+    }
+    let o = v
+        .as_object_mut()
+        .ok_or_else(|| bad("family-layout named object required"))?;
+    if o.len() != 4
+        || o.get("schema") != Some(&json!("tomoai.family-layout/1"))
+        || !["building_key", "materials", "families"]
+            .iter()
+            .all(|k| o.contains_key(*k))
+    {
+        return Err(bad(
+            "family-layout/1 requires exactly schema, building_key, materials, families",
+        ));
+    }
+    let expanded = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":o.remove("building_key"),"evidence":{"kind":"explicit_concept"},"materials":o.remove("materials"),"prototypes":[],"instances":[],"hosted_window_families":o.remove("families")});
+    crate::component_layout::prepare_component_layout(
+        &serde_json::to_vec(&expanded).map_err(|_| bad("family transport encoding"))?,
+    )
+}
+pub(crate) fn explicit_family_only(input: &str) -> bool {
+    let t = input.to_lowercase();
+    [
+        "family-layout/1",
+        "family-only placement",
+        "仅放置固定窗族",
+        "只做固定窗族",
+        "仅生成固定窗族",
+        "只生成固定窗族",
+    ]
+    .iter()
+    .any(|m| t.contains(m))
+        && ![
+            "整栋",
+            "整座",
+            "整层",
+            "楼板",
+            "屋顶",
+            "楼梯",
+            "门族",
+            "whole building",
+            "roof",
+            "stair",
+            "mixed architecture",
+            "slab",
+        ]
+        .iter()
+        .any(|m| t.contains(m))
+}
+
 fn bounds(v: &Value) -> Result<Bounds> {
     let o: V3 =
         serde_json::from_value(v["origin_mm"].clone()).map_err(|_| bad("family bound origin"))?;
@@ -468,7 +531,13 @@ pub(crate) fn verify_native(
 /// Explicit local operator path: no fabricated agent receipt. Take only a
 /// raw typed family-bearing component-layout request, not a native plan.
 pub fn run_local(raw: &[u8], native: &Path, pin: &str, out: &Path) -> Result<Value> {
-    let plan = crate::component_layout::prepare_component_layout(raw)?;
+    let v = crate::request::strict_json_bounded(raw, crate::component_layout::MAX_INPUT)
+        .map_err(|_| bad("strict family request JSON required"))?;
+    let plan = if v["schema"] == "tomoai.family-layout/1" {
+        prepare_family_layout(raw)?
+    } else {
+        crate::component_layout::prepare_component_layout(raw)?
+    };
     if plan.get("fixed_window_families").is_none() {
         return Err(bad("hosted_window_families required"));
     }
