@@ -21,11 +21,11 @@ use std::{
 };
 
 const MAX_FRAME: usize = 64 * 1024;
-const MAX_WIRE: usize = 1024 * 1024;
+const MAX_WIRE: usize = 8 * 1024 * 1024;
 const MAX_EVENT: usize = 64 * 1024;
 const MAX_REPLY: usize = 32 * 1024;
-const MAX_TOKENS: u64 = 4096;
-const MAX_TOTAL: u64 = 32_000;
+const MAX_TOKENS: u64 = 32_768;
+const MAX_TOTAL: u64 = 80_000;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
 #[derive(Clone, Copy)]
@@ -106,7 +106,7 @@ impl CompatibleConfig {
     ) -> Result<Self> {
         if !model_id(model)
             || matches!(provider, CompatibleProvider::Local { port: 0 })
-            || !(1..=120).contains(&timeout_seconds)
+            || !(1..=480).contains(&timeout_seconds)
             || credential.as_ref().is_some_and(|s| {
                 s.is_empty()
                     || s.len() > 1024
@@ -203,6 +203,14 @@ fn body(config: &CompatibleConfig, exact: &[u8]) -> Result<Vec<u8>> {
     } else {
         "max_tokens"
     }] = json!(MAX_TOKENS);
+    // This Go model's official catalog advertises low/high/max reasoning effort.
+    // Geometry planning should spend its output budget on the answer rather than
+    // exhausting it on reasoning before emitting the decision.
+    if matches!(config.provider, CompatibleProvider::OpenCodeGo)
+        && config.model == "deepseek-v4.1-flash"
+    {
+        body["reasoning_effort"] = json!("low");
+    }
     serde_json::to_vec(&body).map_err(|_| err(ErrorCode::Unknown, "provider body encoding failed"))
 }
 
@@ -219,6 +227,7 @@ struct Sse<'a> {
     id: Option<String>,
     usage: Option<Value>,
     stopped: bool,
+    failed_reason: Option<&'static str>,
     done: bool,
 }
 impl<'a> Sse<'a> {
@@ -234,6 +243,7 @@ impl<'a> Sse<'a> {
             id: None,
             usage: None,
             stopped: false,
+            failed_reason: None,
             done: false,
         }
     }
@@ -331,18 +341,14 @@ impl<'a> Sse<'a> {
         let choices = v["choices"]
             .as_array()
             .ok_or_else(|| err(ErrorCode::Unknown, "provider SSE choices missing"))?;
-        if let Some(u) = v.get("usage").filter(|x| !x.is_null()) {
-            let terminal_usage = (self.stopped && choices.is_empty())
-                || (!self.stopped && choices.len() == 1 && choices[0]["finish_reason"] == "stop");
-            if !terminal_usage {
-                return Err(err(
-                    ErrorCode::Unknown,
-                    "provider usage before terminal choice",
-                ));
-            }
-            if self.usage.is_some() {
-                return Err(err(ErrorCode::Unknown, "duplicate provider usage"));
-            }
+        // OpenCode Go streamed actual interim usage before finish_reason. It
+        // may be cumulative/provisional: do not treat it as a final charge or
+        // reject a completed decision solely for that ordering.
+        let terminal_usage = (self.stopped && choices.is_empty())
+            || (!self.stopped
+                && choices.len() == 1
+                && choices[0]["finish_reason"].as_str().is_some());
+        if let Some(u) = v.get("usage").filter(|x| !x.is_null() && terminal_usage) {
             let n = |key: &str| {
                 u[key]
                     .as_u64()
@@ -361,7 +367,30 @@ impl<'a> Sse<'a> {
                     "provider reported token budget mismatch",
                 ));
             }
-            self.usage = Some(json!({"prompt_tokens":p,"completion_tokens":c,"total_tokens":t}));
+            let mut reported = json!({"prompt_tokens":p,"completion_tokens":c,"total_tokens":t});
+            // Official OpenCode usage includes cost and Go allowance; keep the
+            // provider's numbers without deriving a charge from token counts.
+            if let Some(cost) = u["cost"].as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
+                reported["cost"] = json!(cost);
+            }
+            if let Some(allowance) = u["opencode"]["allowance"]
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+            {
+                reported["opencode_allowance"] = json!(allowance);
+            }
+            // A repeated terminal counter is not another billable call.
+            if self
+                .usage
+                .as_ref()
+                .is_some_and(|previous| previous != &reported)
+            {
+                return Err(err(
+                    ErrorCode::Unknown,
+                    "conflicting terminal provider usage",
+                ));
+            }
+            self.usage = Some(reported);
         }
         if choices.is_empty() {
             return Ok(());
@@ -398,16 +427,32 @@ impl<'a> Sse<'a> {
         }
         if !c["finish_reason"].is_null() {
             if c["finish_reason"] != "stop" {
-                return Err(err(
-                    ErrorCode::Unknown,
-                    "provider completion did not stop normally",
-                ));
+                let reason = match c["finish_reason"].as_str() {
+                    Some("length") => "provider stopped at completion token limit",
+                    Some("content_filter") => "provider stopped by content filter",
+                    Some("tool_calls") | Some("function_call") => {
+                        "provider returned tool calls rather than a complete JSON decision"
+                    }
+                    Some("error") => "provider reported completion error",
+                    Some("cancelled") | Some("canceled") => {
+                        "provider reported cancelled completion"
+                    }
+                    _ => "provider completion did not stop normally",
+                };
+                self.failed_reason = Some(reason);
             }
             self.stopped = true;
         }
         Ok(())
     }
     fn finish(self) -> Result<(Vec<u8>, Value)> {
+        // A non-stop terminal decision is never admitted, even when the later
+        // final usage chunk supplies valid billable counters.
+        if self.done && self.stopped {
+            if let Some(reason) = self.failed_reason {
+                return Err(err(ErrorCode::Unknown, reason));
+            }
+        }
         if !self.pending.is_empty()
             || !self.event.is_empty()
             || !self.done
@@ -894,6 +939,19 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn deadline_seconds(&self, public_research: bool) -> u64 {
+        // A declared per-request budget must not be cut short by the older
+        // 90-second concept loop. Allow a bounded second corrective turn.
+        let requested = self
+            .config
+            .timeout
+            .as_secs()
+            .saturating_mul(2)
+            .saturating_add(30);
+        requested
+            .max(if public_research { 180 } else { 90 })
+            .min(990)
+    }
     fn allows_researched_assumption_draft(&self, sha: &str) -> bool {
         self.research_isolated
             && !self.cancel.is_cancelled()
@@ -1340,7 +1398,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_nontext_model_drift_early_or_invalid_usage() {
+    fn rejects_nontext_model_drift_and_invalid_terminal_usage() {
         let rejected = |wire: &[u8]| {
             let mut p = Sse::new("fixture", 1024);
             p.push(wire).and_then(|_| p.finish()).is_err()
@@ -1365,7 +1423,11 @@ mod tests {
             Value::Null,
         )));
         w.extend_from_slice(b"data: [DONE]\n\n");
-        assert!(rejected(&w));
+        let mut p = Sse::new("fixture", 1024);
+        p.push(&w).unwrap();
+        let (decision, receipt) = p.finish().unwrap();
+        assert_eq!(decision, b"{}");
+        assert!(receipt["usage"].is_null()); // provisional counters are not terminal usage
         let mut drift = chunk(json!({"content":"}"}), json!("stop"), usage.clone());
         drift["model"] = json!("changed");
         let mut w = event(chunk(json!({"content":"{"}), Value::Null, Value::Null));
@@ -1376,7 +1438,7 @@ mod tests {
             json!({"prompt_tokens":3,"completion_tokens":2}),
             json!({"prompt_tokens":3,"completion_tokens":2,"total_tokens":4}),
             json!({"prompt_tokens":-1,"completion_tokens":2,"total_tokens":1}),
-            json!({"prompt_tokens":1,"completion_tokens":4097,"total_tokens":4098}),
+            json!({"prompt_tokens":1,"completion_tokens":32769,"total_tokens":32770}),
         ] {
             let mut w = event(chunk(json!({"content":"{}"}), json!("stop"), u));
             w.extend_from_slice(b"data: [DONE]\n\n");

@@ -416,11 +416,15 @@ fn actual_cli_sse_parametric_auto_preview() {
 fn actual_desktop_agent_run_parametric_preview() {
     run_parametric_cli(None, true, PARAMETRIC_PROMPT);
 }
-const PARAMETRIC_PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
+const PARAMETRIC_PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。明确使用 parametric_building/2 共享墙住宅参数模板。";
 #[test]
 #[ignore = "pinned local curl and native, synthetic decisions only"]
-fn actual_cli_plain_new_home_uses_parametric_offer() {
-    run_parametric_cli(None, false, "帮我做一栋两层共享墙的住宅");
+fn actual_cli_explicit_shared_wall_template_uses_parametric_offer() {
+    run_parametric_cli(
+        None,
+        false,
+        "帮我做一栋两层共享墙的住宅。明确使用 parametric_building/2 共享墙住宅参数模板。",
+    );
 }
 #[test]
 fn actual_cli_designer_natural_wish_routes_without_model_consent() {
@@ -874,6 +878,8 @@ esac
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。以实体照片为准。"
     } else if mode == 2 {
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。不允许任何假设。"
+    } else if matches!(mode, 0 | 1) {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。明确使用 parametric_building/2 共享墙住宅参数模板。"
     } else {
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。"
     };

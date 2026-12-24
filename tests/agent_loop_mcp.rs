@@ -271,17 +271,8 @@ impl LoopHost for Harness {
                 "请做一个可编辑的概念模型。一个小型活动室，便于我继续调整，不用查网络资料。"
             );
             let offered = turn["offers"].as_array().unwrap();
-            assert!(!offered.is_empty());
-            assert!(offered.iter().all(|o| matches!(
-                o["tool"].as_str(),
-                Some(
-                    "component_layout"
-                        | "analytic_component_layout"
-                        | "parametric_wall_blueprint"
-                        | "parametric_building"
-                        | "architectural_assembly"
-                )
-            )));
+            assert_eq!(offered.len(), 1);
+            assert_eq!(offered[0]["tool"], "component_layout");
             assert_eq!(turn["builtinSkill"]["projection"], "concept-decision/1");
             if self.calls == 1 {
                 let catalog = self.catalog.as_ref().unwrap().as_array().unwrap();
@@ -292,7 +283,7 @@ impl LoopHost for Harness {
                     turn["builtinSkill"]["sha256"],
                     full_skill["instruction_sha256"]
                 );
-                assert_eq!(offered.len(), 5);
+                assert_eq!(offered.len(), 1);
                 for offer in offered {
                     let t: PrepareTool = serde_json::from_value(offer["tool"].clone()).unwrap();
                     let actual = catalog.iter().find(|x| x["name"] == t.name()).unwrap();
@@ -929,7 +920,12 @@ fn inline_flag_does_not_select_refused_tampered_unknown_or_unsupported_receipts(
     for mode in [33, 34, 35, 36, 39] {
         let mut h = Harness::new(true, mode);
         let mut j = Journal::default();
-        let r = run_loop(&mut h, prompt, &PrepareTool::ALL, &mut j);
+        let chosen_prompt = if mode == 35 {
+            "请做一个可编辑的概念模型。设计圆环墙和圆柱，中心保持透空，不用查网络资料。"
+        } else {
+            prompt
+        };
+        let r = run_loop(&mut h, chosen_prompt, &PrepareTool::ALL, &mut j);
         assert!(!matches!(r, Ok(End::PreparedDraft { .. })), "mode {mode}");
         assert!(!inline_selected(&j), "mode {mode}");
         if mode == 36 || mode == 39 {
@@ -1077,7 +1073,7 @@ fn real_mcp_local_cad_intake_is_local_only_and_requires_a_matching_host() {
 fn building_recipe() -> Value {
     json!({"schema":"tomoai.parametric-building/2","joint_policy":"shared_party_wall","slab_policy":"single_per_floor","building_key":"generic","basis":"explicit_concept_assumption","unit_centerline_mm":[4000,5000],"wall_thickness_mm":240,"max_wall_thickness_mm":400,"wall_height_mm":2750,"slab_mm":250,"roof_mm":250,"unit_stations_mm":[0,4000],"floors":[[0,1],[1,0]],"variants":[{"opening_x_mm":1250,"opening_width_mm":1250,"opening_sill_mm":0,"opening_height_mm":2000,"rgb":[160,50,70]},{"opening_x_mm":1000,"opening_width_mm":1750,"opening_sill_mm":500,"opening_height_mm":1750,"rgb":[60,90,180]}],"frame_stations_mm":[125,4000,7750],"frame_height_mm":3000,"post_mm":250,"beam_height_mm":250,"deck_mm":250})
 }
-const BUILDING_PROMPT: &str = "请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
+const BUILDING_PROMPT: &str = "请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。明确使用 parametric_building/2 共享墙住宅参数模板。";
 #[test]
 fn selected_building_receipt_cannot_replay_failed_output() {
     let mut h = Harness::new(true, 41);

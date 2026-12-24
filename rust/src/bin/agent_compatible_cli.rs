@@ -25,7 +25,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -69,7 +69,7 @@ fn integer(s: &str) -> Result<u64> {
     s.parse()
         .map_err(|_| invalid("provider numeric argument outside range"))
 }
-fn fresh_path(path: &Path) -> Result<()> {
+fn fresh_path(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(invalid("absolute new local path required"));
     }
@@ -82,10 +82,24 @@ fn fresh_path(path: &Path) -> Result<()> {
         .ok_or_else(|| invalid("local path parent required"))?;
     let parent_actual =
         fs::canonicalize(parent).map_err(|_| invalid("local path parent unavailable"))?;
-    if parent_actual != parent || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
+    // Windows canonicalize adds the verbatim drive prefix to the same directory.
+    // Accept that representation of an ordinary absolute path, not a different
+    // resolved directory, and use the canonical value for all subsequent work.
+    #[cfg(windows)]
+    let same_parent = parent_actual == parent
+        || parent_actual
+            .to_str()
+            .and_then(|x| x.strip_prefix("\\\\?\\"))
+            .is_some_and(|x| parent.to_str() == Some(x));
+    #[cfg(not(windows))]
+    let same_parent = parent_actual == parent;
+    if !same_parent || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
         return Err(invalid("canonical existing local directory required"));
     }
-    Ok(())
+    Ok(parent_actual.join(
+        path.file_name()
+            .ok_or_else(|| invalid("local filename required"))?,
+    ))
 }
 fn verify_native(path: &Path, expected: &str) -> Result<()> {
     const MAX: u64 = 256 * 1024 * 1024;
@@ -231,8 +245,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         })
         .transpose()?
         .unwrap_or(35);
-    if !(1..=120).contains(&timeout) {
-        return Err(invalid("provider timeout must be 1..120 seconds"));
+    if !(1..=480).contains(&timeout) {
+        return Err(invalid("provider timeout must be 1..480 seconds"));
     }
     let expected_model = values
         .get("--expected-model")
@@ -248,10 +262,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     }
     let curl_pin = pin(&values, "--curl-sha256")?.to_owned();
     let model = text(&values, "--model")?.to_owned();
-    let cancel_file = values.get("--cancel-file").map(PathBuf::from);
-    if let Some(path) = &cancel_file {
-        fresh_path(path)?;
-    }
+    let cancel_file = values
+        .get("--cancel-file")
+        .map(|p| fresh_path(Path::new(p)))
+        .transpose()?;
     let build_args = if build {
         if !switches.contains("--allow-isolated-draft") {
             return Err(Fault::new(
@@ -261,8 +275,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         }
         let native = PathBuf::from(required(&values, "--native-cli")?);
         let native_pin = pin(&values, "--native-sha256")?.to_owned();
-        let output = PathBuf::from(required(&values, "--out")?);
-        fresh_path(&output)?;
+        let output = fresh_path(Path::new(required(&values, "--out")?))?;
         if cancel_file
             .as_ref()
             .is_some_and(|p| p == &output || p.starts_with(&output))
@@ -342,14 +355,16 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         None
     };
     let preview_grant = switches.contains("--allow-local-render");
-    let preview_out = values.get("--preview-out").map(PathBuf::from);
+    let preview_out = values
+        .get("--preview-out")
+        .map(|p| fresh_path(Path::new(p)))
+        .transpose()?;
     if preview_grant != preview_out.is_some() || preview_grant && !build {
         return Err(invalid(
             "explicit paired build-only local preview authorization required",
         ));
     }
     if let Some(p) = &preview_out {
-        fresh_path(p)?;
         let overlaps = |other: &Path| p.starts_with(other) || other.starts_with(p);
         if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
             || research.as_ref().is_some_and(|r| overlaps(&r.root))

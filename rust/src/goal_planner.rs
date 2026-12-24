@@ -175,7 +175,12 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let generic_ref_subject =
         re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
             .is_match(&s);
-    let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&s);
+    // A request explicitly rejecting an effect image is not a source-image request.
+    let photo_scope = s
+        .replace("而不是效果图", "")
+        .replace("不要效果图", "")
+        .replace("不是效果图", "");
+    let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&photo_scope);
     let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:image|drawing|picture)(?-u:\b)").is_match(&s);
 
     if source_intent.as_ref() != s && public {
@@ -207,7 +212,16 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     if re!(r"^(?:请|帮我|请帮我)?(?:严格|精确|一比一|1:1)(?:地)?(?:按|按照|依据)实景(?:照片)?(?:还原|复原|重建)(?:建筑)?[。！]?$").is_match(&s) && !photo && !public && !cad && !osm {
         return clarify(Some(GoalKind::ReferenceReconstruction),vec![GoalClarification::ReferenceSubject,GoalClarification::InputSource], "请明确建筑名称或提供要参考的实景资料；严格还原需要可核对的图纸、比例或尺寸，不能凭空猜测。");
     }
-    let explicit_concept = crate::agent_loop::explicit_concept_output(original);
+    // A natural affirmative request may name any building or functional object
+    // before the requested concept model. Do not enumerate architectural types.
+    // Reuse the stricter shared concept conflict/negation check on the original
+    // text; this accepts intake only, never source authority or execution.
+    let natural_concept = s
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        .map(str::trim)
+        .any(|clause| re!(r"^(?:(?:请帮我|请你|请|帮我|给我)\s*)?(?:做|制作|创建|设计|生成|搭建|构建|建模)[^，。！？；,;!?]{0,120}概念(?:建筑)?(?:模型|草案)$|(?-u:^)(?:please\s+)?(?:make|create|build|design|draft|generate)\s+[^.!?;]{0,160}\b(?:concept|conceptual)\s+(?:building\s+)?(?:model|draft)(?:\s+(?:of|for|with|including)\s+[^.!?;]{1,100})?$").is_match(clause));
+    let explicit_concept = crate::agent_loop::explicit_concept_output(original)
+        || natural_concept && crate::agent_loop::concept_output_check(original, false);
     let existing = re!(r"现有|已有|当前(?:方案|设计|模型|项目|工程)|原(?:有)?(?:方案|模型|设计)|我的(?:方案|设计|模型)|已上传|刚上传|(?-u:\b)(?:existing|current|previous|uploaded)\s+(?:design|model|project|drawing|scheme)(?-u:\b)").is_match(&protected_intent);
     let create = re!(r"帮我|给我|给个|设计|做|生成|搭建|建模|(?-u:\b)(?:make|create|build|design|draft|generate)(?-u:\b)").is_match(&s);
     // Plain requests to create a generic new building are concepts until
@@ -221,7 +235,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         && create
         && !cad
         && !osm
-        && !site
+        && (!site || explicit_concept && !mass)
         && !public
         && !photo
         && !generic_drawing
@@ -559,6 +573,50 @@ mod tests {
             GoalClarification::GoalKind,
         );
     }
+    #[test]
+    fn natural_explicit_concept_keeps_original_prompt_and_source_priorities() {
+        for prompt in [
+            "做一个可编辑的社区花园管理用房建筑概念模型，包含工具储藏间、公共活动空间、能打开的出入口与采光窗、带遮阳顶的室外工作区。尺寸和材料由你自主决定。",
+            "Create an editable community workshop concept model with a sheltered outdoor workspace.",
+            "设计一个带采光庭院的社区活动用房概念模型，尺寸和材质自行决定。",
+        ] {
+            assert_eq!(
+                plan_goal(prompt),
+                GoalPlan::ConceptDraftIntake {
+                    user_goal: prompt.into(),
+                    model_calls: 0,
+                }
+            );
+        }
+        expect_intake(
+            "根据我上传的CAD图纸做一个社区花园用房建筑概念模型。",
+            GoalKind::CadReconstruction,
+            GoalSource::LocalCad,
+        );
+        expect_intake(
+            "根据公开资料重建历史建筑，做一个可编辑的建筑概念模型。",
+            GoalKind::ReferenceReconstruction,
+            GoalSource::PublicResearch,
+        );
+        expect_intake(
+            "用开放街图给这片场地生成白模，做一个可编辑概念模型。",
+            GoalKind::SiteMassing,
+            GoalSource::OpenStreetMap,
+        );
+        for prompt in [
+            "做一个可编辑的社区用房建筑概念模型，修改我的现有方案。",
+            "如果允许的话做一个社区用房概念模型。",
+            "不要做一个社区用房概念模型。",
+            "做一个社区用房建筑概念模型，必须依据现场丈量。",
+            "根据我上传的照片做一个社区用房建筑概念模型。",
+        ] {
+            assert!(
+                !matches!(plan_goal(prompt), GoalPlan::ConceptDraftIntake { .. }),
+                "{prompt}"
+            );
+        }
+    }
+
     #[test]
     fn goal_intake_refuses_bypass_and_unknown_prompts() {
         for s in [
