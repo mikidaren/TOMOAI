@@ -1222,6 +1222,119 @@ pub fn run_section_stack_variant(
     Ok(out)
 }
 
+fn verify_nested_occurrence_queries(
+    plan: &Value,
+    native: &Path,
+    pin: &str,
+    checkpoint: &Path,
+    after: &[u8],
+    dir: &Path,
+    revision: u64,
+) -> Result<Value> {
+    let expected = crate::reference_document_assembly::nested_occurrence_expectations(plan, after)?;
+    let start = Instant::now();
+    let mut leaves = 0usize;
+    let mut receipts = Vec::new();
+    let key = |v: &Value| -> Result<String> {
+        serde_json::to_string(&json!([v["instance_path"], v["object_id"]]))
+            .map_err(|_| bad("nested occurrence identity"))
+    };
+    for (i, (root, rows)) in expected.into_iter().enumerate() {
+        if digest_file(native, 1024 * 1024 * 1024)? != pin
+            || read_bounded(checkpoint, MAX_CP)?.as_slice() != after
+        {
+            return Err(bad("nested query inputs changed"));
+        }
+        if !(1..=1024).contains(&rows.len()) || start.elapsed() > Duration::from_secs(120) {
+            return Err(bad("nested query execution budget"));
+        }
+        let out = dir.join(format!("occurrence-{i:03}.stdout.json"));
+        let err = dir.join(format!("occurrence-{i:03}.stderr.txt"));
+        let file = |p: &Path| {
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(p)
+                .map_err(|_| bad("cannot create nested query receipt"))
+        };
+        let mut child = Command::new(native)
+            .arg("kernel")
+            .arg("3dm-occurrences")
+            .arg(checkpoint)
+            .arg("--root")
+            .arg(&root)
+            .arg("--expect-revision")
+            .arg(revision.to_string())
+            .arg("--limit")
+            .arg(rows.len().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(file(&out)?))
+            .stderr(Stdio::from(file(&err)?))
+            .spawn()
+            .map_err(|_| bad("cannot launch pinned native occurrence query"))?;
+        let state = loop {
+            if let Some(s) = child
+                .try_wait()
+                .map_err(|_| bad("nested query status unavailable"))?
+            {
+                break s;
+            }
+            if start.elapsed() > Duration::from_secs(120)
+                || fs::metadata(&out).map_or(true, |m| m.len() > 4 * 1024 * 1024)
+                || fs::metadata(&err).map_or(true, |m| m.len() > 65536)
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(bad("nested query budget exceeded; no retry"));
+            }
+            thread::sleep(Duration::from_millis(25));
+        };
+        if !state.success() {
+            return Err(bad("native occurrence query refused; no automatic retry"));
+        }
+        let raw = read_bounded(&out, 4 * 1024 * 1024)?;
+        let result: Value = serde_json::from_slice(&raw)
+            .map_err(|_| bad("invalid native occurrence query receipt"))?;
+        if result["revision"].as_u64() != Some(revision)
+            || result["inspection_only"] != true
+            || result["source_omissions"] != json!([])
+        {
+            return Err(bad("native occurrence receipt scope differs"));
+        }
+        let mut wanted = BTreeMap::new();
+        for row in rows {
+            if wanted.insert(key(&row)?, row).is_some() {
+                return Err(bad("duplicate expected nested leaf"));
+            }
+        }
+        let actual = result["leaves"]
+            .as_array()
+            .ok_or_else(|| bad("nested occurrence leaves missing"))?;
+        if actual.len() != wanted.len() {
+            return Err(bad("nested occurrence leaf count differs"));
+        }
+        for row in actual {
+            if wanted.remove(&key(row)?).as_ref() != Some(row) {
+                return Err(bad(
+                    "actual nested occurrence identity, transform or material differs",
+                ));
+            }
+        }
+        if !wanted.is_empty() {
+            return Err(bad("incomplete nested occurrence verification"));
+        }
+        leaves += actual.len();
+        receipts.push(json!({"root_instance_id":root,"leaf_count":actual.len(),"receipt_sha256":digest(&raw)}));
+    }
+    if digest_file(native, 1024 * 1024 * 1024)? != pin
+        || read_bounded(checkpoint, MAX_CP)?.as_slice() != after
+        || plan["expanded_leaf_count"].as_u64() != Some(leaves as u64)
+    {
+        return Err(bad("nested occurrence query inputs or total changed"));
+    }
+    Ok(json!({"actual_cold_queries":receipts.len(),"leaves_verified":leaves,"receipts":receipts}))
+}
+
 pub(crate) fn run_document_assembly(
     bytes: &[u8],
     checkpoint: &Path,
@@ -1250,6 +1363,18 @@ pub(crate) fn run_document_assembly(
     let native_receipt = execute_stage(native, out, &batch, Some(&copied), &next, 0)?;
     let after = read_bounded(&next, MAX_CP)?;
     let mut report = crate::reference_document_assembly::verify(&plan, &source, &after)?;
+    if plan["schema"] == "tomoai.reference-document-assembly-plan/2" {
+        let rev = report["native_revision"]
+            .as_u64()
+            .ok_or_else(|| bad("nested revision missing"))?;
+        let observed =
+            verify_nested_occurrence_queries(&plan, native, expected_sha, &next, &after, out, rev)?;
+        if read_bounded(checkpoint, MAX_CP)? != source || read_bounded(&copied, MAX_CP)? != source {
+            return Err(bad("nested source changed during native verification"));
+        }
+        report["native_occurrence_query_verified"] = json!(true);
+        report["native_nested_query_evidence"] = observed;
+    }
     report["native_receipt"] = native_receipt;
     report["native_cli_sha256"] = json!(expected_sha);
     report["actual_native_document_written"] = json!(true);

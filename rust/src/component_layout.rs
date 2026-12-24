@@ -101,6 +101,13 @@ struct InstancePattern {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ModuleRepeat {
+    key: String,
+    root_key_prefix: String,
+    slot_patterns: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Material {
     key: String,
     rgb: [u8; 3],
@@ -118,6 +125,8 @@ struct Request {
     instances: Vec<Instance>,
     #[serde(default)]
     instance_patterns: Option<Vec<InstancePattern>>,
+    #[serde(default)]
+    module_repeat: Option<ModuleRepeat>,
     #[serde(default)]
     support_graph: Option<SupportGraph>,
     #[serde(default)]
@@ -555,6 +564,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if v.get("instance_patterns").is_some() && !named_rows(&v, "instance_patterns") {
         return Err(bad("named instance patterns required"));
     }
+    if v.get("module_repeat").is_some_and(|x| !x.is_object()) {
+        return Err(bad("named repeated module required"));
+    }
     if let Some(scope) = v.get("spatial_scope") {
         if !scope.is_object()
             || !scope["envelope_mm"].is_object()
@@ -622,6 +634,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             )
         }
     };
+    let nested = derive_module_repeat(&r, photo_declared)?;
     expand_instance_patterns(&mut r)?;
     if !(1..=16).contains(&r.prototypes.len())
         || !(1..=128).contains(&r.instances.len())
@@ -959,6 +972,11 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         return Err(bad("assembly body mapping differs"));
     }
     let mut plan = json!({"schema":"tomoai.component-layout-plan/1","evidence":evidence,"survey_verified":false,"scope":"orthogonal_component_concept","assembly_plan":assembly,"world_components":world,"world_protected_voids":world_voids,"document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},"native_document_written":false,"actual_geometry_generated":false,"execution_authorized":false});
+    if let Some(module) = nested {
+        plan["document_manifest_template"]["schema"] =
+            json!("tomoai.reference-document-assembly/2");
+        plan["document_manifest_template"]["module"] = module;
+    }
     if let Some(s) = declared_support {
         plan["declared_support"] = s;
     }
@@ -967,6 +985,92 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     }
     Ok(plan)
 }
+fn derive_module_repeat(r: &Request, photo: bool) -> Result<Option<Value>> {
+    let Some(m) = &r.module_repeat else {
+        return Ok(None);
+    };
+    let p = r
+        .instance_patterns
+        .as_ref()
+        .ok_or_else(|| bad("module_repeat needs instance_patterns"))?;
+    if photo
+        || r.support_graph.is_some()
+        || !r.instances.is_empty()
+        || !key(&m.key)
+        || !key(&m.root_key_prefix)
+        || !(2..=32).contains(&p.len())
+        || m.slot_patterns.len() != p.len()
+        || r.prototypes.iter().any(|p| p.key == m.key)
+    {
+        return Err(bad("unsupported repeated module scope"));
+    }
+    let mut by = BTreeMap::new();
+    for x in p {
+        if !key(&x.key_prefix) || by.insert(x.key_prefix.as_str(), x).is_some() {
+            return Err(bad("duplicate module pattern prefix"));
+        }
+    }
+    let mut order = Vec::new();
+    let mut known = BTreeSet::new();
+    for x in &m.slot_patterns {
+        if !known.insert(x.as_str()) {
+            return Err(bad("duplicate module slot pattern"));
+        }
+        order.push(
+            *by.get(x.as_str())
+                .ok_or_else(|| bad("unknown module slot pattern"))?,
+        );
+    }
+    let first = order[0];
+    if first.axis > 2
+        || !(2..=32).contains(&first.count)
+        || !positive(first.pitch_mm)
+        || order.iter().any(|p| {
+            !matches!(p.group_mode, PatternGroup::Indexed)
+                || p.group_key != first.group_key
+                || p.axis != first.axis
+                || p.count != first.count
+                || p.pitch_mm != first.pitch_mm
+        })
+    {
+        return Err(bad(
+            "module patterns must share indexed groups and one repeat axis/count/pitch",
+        ));
+    }
+    let mut flat_keys = BTreeSet::new();
+    for p in &order {
+        for i in 0..p.count {
+            let k = format!("{}{}", p.key_prefix, i);
+            if !key(&k) || !flat_keys.insert(k) {
+                return Err(bad("generated module member key"));
+            }
+        }
+    }
+    let mut roots = Vec::new();
+    for i in 0..first.count {
+        let k = format!("{}{}", m.root_key_prefix, i);
+        let group = format!("{}{}", first.group_key, i);
+        if !key(&k) || !key(&group) || known.contains(k.as_str()) || flat_keys.contains(&k) {
+            return Err(bad("module root name collides or exceeds key bound"));
+        }
+        let mut t = first.origin_mm;
+        check_translation(t, "module anchor")?;
+        let z = i128::from(t[first.axis]) + i128::from(first.pitch_mm) * i128::from(i);
+        if z < -i128::from(LIMIT) || z > i128::from(LIMIT) {
+            return Err(bad("module root origin bound"));
+        }
+        t[first.axis] = z as i64;
+        let children = order
+            .iter()
+            .map(|p| format!("{}{}", p.key_prefix, i))
+            .collect::<Vec<_>>();
+        roots.push(json!({"key":k,"group":group,"translation_mm":t,"flat_instances":children}));
+    }
+    Ok(Some(
+        json!({"key":m.key,"slots":m.slot_patterns,"roots":roots}),
+    ))
+}
+
 fn expand_instance_patterns(r: &mut Request) -> Result<()> {
     let Some(patterns) = r.instance_patterns.as_ref() else {
         return Ok(());
@@ -1175,6 +1279,10 @@ pub fn layout_schema() -> Value {
     );
     r["allOf"] = json!([{"if":{"not":{"required":["instance_patterns"]}},"then":{"properties":{"instances":{"minItems":1}}}}]);
     r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. Expanded total <=128; ordinary geometry checks apply.");
+    r["properties"]["module_repeat"] = obj(
+        json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),
+    );
+    r["properties"]["module_repeat"]["description"]=json!("Shared nested module: all patterns share indexed groups, axis/count/pitch. No explicit instances/photo/support graph. Requires native occurrence checks; no nested preview yet.");
     let vertical = obj(json!({"kind":{"const":"vertical_bearing"},
         "support":leaf.clone(),"supported":leaf.clone()}));
     let v1 = obj(json!({"schema":{"const":SUPPORT_SCHEMA},

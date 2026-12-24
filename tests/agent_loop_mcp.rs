@@ -136,21 +136,21 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if matches!(self.mode, 43 | 44 | 45) {
+        if matches!(self.mode, 43 | 44 | 45 | 46) {
             let d = if self.calls == 1 {
                 assert!(turn["offers"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .any(|v| v["tool"] == "component_layout"));
-                json!({"type":"call","tool":"component_layout","arguments":if self.mode==44 {split_level_duplex_recipe()} else if self.mode==45 {compact_split_level_recipe()} else {scoped_heterogeneous_recipe()}})
+                json!({"type":"call","tool":"component_layout","arguments":if self.mode==44 {split_level_duplex_recipe()} else if self.mode==45 {compact_split_level_recipe()} else if self.mode==46 {nested_split_level_recipe()} else {scoped_heterogeneous_recipe()}})
             } else {
                 let o = turn["observations"].as_array().unwrap().last().unwrap();
                 assert_eq!(
                     o["observation"]["nominal_spatial_scope"]["all_group_spans_checked"],
                     true
                 );
-                if matches!(self.mode, 44 | 45) {
+                if matches!(self.mode, 44 | 45 | 46) {
                     let l = &o["observation"]["nominal_spatial_scope"]["physical_levels"];
                     assert_eq!(l["material_counts"], json!([8, 8]));
                     assert_eq!(l["cross_level_material_count"], 4);
@@ -306,7 +306,12 @@ impl LoopHost for Harness {
                     "id":tomoai_core::reference_skill::ID,
                     "sha256":full_skill["instruction_sha256"],"instructions":full_skill["instructions"]});
                 let baseline = serde_json::to_vec(&prior).unwrap().len();
-                assert!(exact.len() * 100 < baseline * 60);
+                assert!(
+                    exact.len() * 100 < baseline * 60,
+                    "compact {} vs baseline {}",
+                    exact.len(),
+                    baseline
+                );
                 self.concept_measurement = Some((baseline, exact.len()));
             }
             if self.mode == 14 && self.calls == 2 {
@@ -1525,4 +1530,138 @@ fn actual_compact_explicit_split_level_native_checkpoints_are_byte_identical() {
         );
     }
     assert_eq!(ra["nominal_spatial_scope"], rb["nominal_spatial_scope"]);
+}
+
+fn nested_split_level_recipe() -> Value {
+    let mut r = compact_split_level_recipe();
+    r["module_repeat"] =
+        json!({"key":"pair","root_key_prefix":"pair-","slot_patterns":["unit-a","unit-b"]});
+    r
+}
+#[test]
+fn actual_mcp_nested_module_derives_paths_without_expanding_model_indices() {
+    let (a, i) = select_split_level_agent_plan_for_mode(45);
+    let (b, j) = select_split_level_agent_plan_for_mode(46);
+    let x = a.local_result(i).unwrap();
+    let y = b.local_result(j).unwrap();
+    for k in [
+        "assembly_plan",
+        "world_components",
+        "world_protected_voids",
+        "spatial_scope_receipt",
+        "evidence",
+    ] {
+        assert_eq!(x[k], y[k], "{k}");
+    }
+    let d = &y["document_manifest_template"];
+    assert_eq!(d["schema"], "tomoai.reference-document-assembly/2");
+    assert_eq!(
+        d["module"],
+        json!({"key":"pair","slots":["unit-a","unit-b"],"roots":[{"key":"pair-0","group":"zone-0","translation_mm":[0,0,0],"flat_instances":["unit-a0","unit-b0"]},{"key":"pair-1","group":"zone-1","translation_mm":[5000,0,0],"flat_instances":["unit-a1","unit-b1"]}]})
+    );
+    assert_eq!(y["actual_geometry_generated"], false);
+    assert_eq!(y["execution_authorized"], false);
+    let mut h = Harness::new(false, 0);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"nested-gate","version":"1"}}});
+    h.mcp(&serde_json::to_vec(&init).unwrap(), deadline)
+        .unwrap()
+        .unwrap();
+    let note = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    h.mcp(&serde_json::to_vec(&note).unwrap(), deadline)
+        .unwrap();
+    let good = nested_split_level_recipe();
+    let mut bads = vec![];
+    for v in [
+        json!(["unit-a", "unit-a"]),
+        json!(["unit-a"]),
+        json!(["unit-a", "unknown"]),
+    ] {
+        let mut q = good.clone();
+        q["module_repeat"]["slot_patterns"] = v;
+        bads.push(q);
+    }
+    for (k, v) in [
+        ("group_mode", json!("fixed")),
+        ("axis", json!(2)),
+        ("count", json!(3)),
+        ("pitch_mm", json!(5001)),
+        ("group_key", json!("other-")),
+    ] {
+        let mut q = good.clone();
+        q["instance_patterns"][1][k] = v;
+        bads.push(q);
+    }
+    let mut q = good.clone();
+    q["module_repeat"]["root_key_prefix"] = json!("unit-a");
+    bads.push(q);
+    let mut q = good.clone();
+    q["module_repeat"] = Value::Null;
+    bads.push(q);
+    for (i, q) in bads.iter().enumerate() {
+        let f = json!({"jsonrpc":"2.0","id":2+i,"method":"tools/call","params":{"name":"tomoai_prepare_component_layout","arguments":q}});
+        let raw = h
+            .mcp(&serde_json::to_vec(&f).unwrap(), deadline)
+            .unwrap()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(v["result"]["isError"], true, "{v}");
+        assert!(v["result"]["structuredContent"]
+            .get("assembly_plan")
+            .is_none());
+    }
+}
+#[test]
+#[ignore = "requires actual pinned native executable, synthetic Agent decisions only"]
+fn actual_nested_module_native_occurrence_paths_and_source_archives() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_NESTED_LAYOUT_OUT").unwrap());
+    assert!(!out.exists());
+    let (mut j, id) = select_split_level_agent_plan_for_mode(46);
+    let r = j
+        .execute_prepared_isolated(id, &native, &pin, &out)
+        .unwrap();
+    let n = &r["native_document"];
+    for (k, v) in [
+        ("native_definition_count", 3),
+        ("native_instance_count", 4),
+        ("native_root_instance_count", 2),
+        ("native_nested_slot_count", 2),
+        ("native_group_count", 2),
+        ("source_body_archives_byte_identical", 6),
+        ("persisted_material_bindings", 6),
+        ("native_material_count", 2),
+        ("expanded_leaf_count", 12),
+    ] {
+        assert_eq!(n[k], v, "{k}");
+    }
+    assert_eq!(n["native_graph_verified"], true);
+    assert_eq!(n["native_occurrence_query_verified"], true);
+    assert_eq!(n["native_nested_query_evidence"]["actual_cold_queries"], 2);
+    assert_eq!(n["native_nested_query_evidence"]["leaves_verified"], 12);
+    assert_eq!(n["visual_appearance_verified"], false);
+    assert_eq!(n["render_supported"], false);
+    assert_eq!(r["project_write_authorized"], false);
+    assert_eq!(
+        std::fs::read(out.join("geometry/master.checkpoint.json")).unwrap(),
+        std::fs::read(out.join("document/source.checkpoint.json")).unwrap()
+    );
+    let result: Value = serde_json::from_slice(
+        &std::fs::read(out.join("document/master.checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["revision"], 19);
+    for i in 0..2 {
+        let v: Value = serde_json::from_slice(
+            &std::fs::read(
+                out.join("document")
+                    .join(format!("occurrence-{i:03}.stdout.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["leaves"].as_array().unwrap().len(), 6);
+        assert_eq!(v["inspection_only"], true);
+    }
 }

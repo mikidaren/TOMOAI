@@ -13,6 +13,9 @@ use std::{
     path::Path,
 };
 
+#[path = "reference_document_nested.rs"]
+mod nested;
+
 pub const MAX_INPUT: usize = 512 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -131,6 +134,9 @@ fn current(cp: &Value) -> Result<BTreeMap<String, String>> {
 pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
     let v =
         strict_json_bounded(bytes, MAX_INPUT).map_err(|_| bad("strict native document request"))?;
+    if v["schema"] == "tomoai.reference-document-assembly/2" {
+        return nested::prepare_module(v, cp_bytes);
+    }
     if !v.is_object()
         || !["materials", "bindings", "prototypes", "groups"]
             .iter()
@@ -272,6 +278,10 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
 /// Compare native readback against the exact planned edits: source bodies must
 /// be either identical surviving roots or identical definition leaves.
 pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
+    let is_nested = plan["schema"] == "tomoai.reference-document-assembly-plan/2";
+    if is_nested && plan["source_checkpoint_sha256"] != sha(old) {
+        return Err(bad("nested source pin mismatch"));
+    }
     let a: Value = serde_json::from_slice(old).map_err(|_| bad("source checkpoint"))?;
     let b: Value = serde_json::from_slice(new).map_err(|_| bad("new checkpoint"))?;
     let old = current(&a)?;
@@ -292,6 +302,24 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
                 .and_then(|n| n.checked_add(expected.len() as u64))
     {
         return Err(bad("native document archive revision/schema"));
+    }
+    if is_nested {
+        let prior = a["edits"]
+            .as_array()
+            .ok_or_else(|| bad("nested source history absent"))?;
+        let seeds = a["snapshots"]
+            .as_array()
+            .ok_or_else(|| bad("nested source snapshots absent"))?;
+        let new_seeds = b["snapshots"]
+            .as_array()
+            .ok_or_else(|| bad("nested successor snapshots absent"))?;
+        if a["cursor"].as_u64() != Some(prior.len() as u64)
+            || prior.len().checked_add(expected.len()) != Some(edits.len())
+            || edits.get(..prior.len()) != Some(prior.as_slice())
+            || new_seeds.get(..seeds.len()) != Some(seeds.as_slice())
+        {
+            return Err(bad("nested source history prefix differs"));
+        }
     }
     let graph = edits[..cursor]
         .iter()
@@ -372,8 +400,17 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
                     }
                 } else if v["operation"] == "insert" {
                     let i = &v["instance"];
-                    if find("instances", &i["id"])? != i {
-                        return Err(bad("occurrence transform readback differs"));
+                    let mut expected_instance = i.clone();
+                    if is_nested {
+                        if let Some(owner) = plan["nested_slot_owners"]
+                            .get(i["id"].as_str().ok_or_else(|| bad("instance id"))?)
+                        {
+                            expected_instance["owner"] = json!({"kind":"definition","id":owner});
+                            expected_instance["mode"] = json!("definition_member");
+                        }
+                    }
+                    if find("instances", &i["id"])? != &expected_instance {
+                        return Err(bad("occurrence transform or ownership readback differs"));
                     }
                 } else {
                     return Err(bad("unexpected block plan"));
@@ -388,11 +425,34 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
             _ => return Err(bad("unexpected document operation")),
         }
     }
-    Ok(
-        json!({"source_body_archives_byte_identical":old.len(),"live_root_body_count":root.len(),"persisted_material_bindings":count,"native_material_count":graph["materials"].as_array().map_or(0,Vec::len),
+    if is_nested {
+        nested::verify_nested(plan, graph, root.is_empty(), cursor, edits.len())?;
+    }
+    let mut report = json!({"source_body_archives_byte_identical":old.len(),"live_root_body_count":root.len(),"persisted_material_bindings":count,"native_material_count":graph["materials"].as_array().map_or(0,Vec::len),
  "native_definition_count":graph["definitions"].as_array().map_or(0,Vec::len),"native_instance_count":graph["instances"].as_array().map_or(0,Vec::len),"native_group_count":graph["groups"].as_array().map_or(0,Vec::len),
- "native_revision":b["revision"],"native_checkpoint_sha256":sha(new),"native_graph_verified":true,"visual_appearance_verified":false,"desktop_or_3dm_export_verified":false}),
-    )
+  "native_revision":b["revision"],"native_checkpoint_sha256":sha(new),"native_graph_verified":true,"visual_appearance_verified":false,"desktop_or_3dm_export_verified":false});
+    if is_nested {
+        report["native_nested_paths_graph_verified"] = json!(true);
+        report["native_root_instance_count"] = json!(graph["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["owner"]["kind"] == "model")
+            .count());
+        report["native_nested_slot_count"] =
+            json!(plan["nested_slot_owners"].as_object().unwrap().len());
+        report["flat_instance_paths"] = plan["flat_instance_paths"].clone();
+        report["native_occurrence_query_verified"] = json!(false);
+        report["expanded_leaf_count"] = plan["expanded_leaf_count"].clone();
+        report["render_supported"] = json!(false);
+    }
+    Ok(report)
+}
+pub(crate) fn nested_occurrence_expectations(
+    plan: &Value,
+    new: &[u8],
+) -> Result<BTreeMap<String, Vec<Value>>> {
+    nested::expected_occurrences(plan, new)
 }
 pub fn run(
     bytes: &[u8],
