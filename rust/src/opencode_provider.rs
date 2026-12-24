@@ -98,10 +98,9 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
         .map_err(|_| fault(ErrorCode::Unknown, "invalid OpenCode transcript UTF-8"))?;
     let (mut session, mut message, mut text, mut finish, mut start) =
         (String::new(), String::new(), String::new(), None, false);
-    for row in data.lines() {
-        if row.trim().is_empty() {
-            continue;
-        }
+    let mut text_seen = false;
+    let mut rows = data.lines().filter(|row| !row.trim().is_empty()).peekable();
+    while let Some(row) = rows.next() {
         let r = strict_json_bounded(row.as_bytes(), MAX_EVENTS)
             .map_err(|_| fault(ErrorCode::Unknown, "invalid CLI event"))?;
         let sid = r["sessionID"]
@@ -126,17 +125,14 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
                     .into();
             }
             Some("text") => {
-                if !start
-                    || finish.is_some()
-                    || r["part"]["messageID"] != message
-                    || !text.is_empty()
-                {
+                if !start || finish.is_some() || r["part"]["messageID"] != message || text_seen {
                     return Err(fault(ErrorCode::Unknown, "ambiguous carrier text"));
                 }
                 text = r["part"]["text"]
                     .as_str()
                     .ok_or_else(|| fault(ErrorCode::Unknown, "carrier text absent"))?
                     .to_owned();
+                text_seen = true;
             }
             Some("step_finish") => {
                 if !start
@@ -154,8 +150,10 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
                 let kind = e["type"].as_str().unwrap_or("");
                 if !ok
                     && start
+                    && !text_seen
                     && text.is_empty()
                     && finish.is_none()
+                    && rows.peek().is_none()
                     && matches!(status, Some(400 | 403 | 429))
                     && matches!(
                         kind,
@@ -167,7 +165,7 @@ fn parse(raw: &[u8], ok: bool, max_reply: usize) -> Result<Parsed> {
                     )
                 {
                     return Ok(Parsed::Refused(
-                        json!({"state":"explicit_provider_refusal","carrier_session_id":session,"carrier_message_id":message,"provider_status":status,"error_type":kind,"retry_after_ms":e["retryAfterMs"],"transcript_sha256":hash(raw)}),
+                        json!({"state":"explicit_provider_refusal","carrier_session_id":session,"carrier_message_id":message,"provider_status":status,"error_type":kind,"retry_after_ms":e["retryAfterMs"].as_u64().filter(|n|*n<=86_400_000),"transcript_sha256":hash(raw)}),
                     ));
                 }
                 return Err(fault(
@@ -274,6 +272,15 @@ impl CaptureProblem {
 struct Captured {
     raw: Vec<u8>,
     status: ExitStatus,
+}
+fn parse_completed(c: &Captured, max_reply: usize) -> Result<Parsed> {
+    if c.status.code().is_none() {
+        return Err(fault(
+            ErrorCode::Unknown,
+            "carrier terminated without normal exit code; no fallback",
+        ));
+    }
+    parse(&c.raw, c.status.success(), max_reply)
 }
 
 fn capture_problem(
@@ -646,7 +653,7 @@ impl OpenCodeCarrier {
         } else {
             json!(native["actual_geometry_generated"] == true)
         };
-        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"draft_scope":if assumption_preview {Some("isolated_assumption_preview")}else{None},"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
+        json!({"schema":"tomoai.opencode-agent-run/1","outcome":outcome,"provider_configured":self.credential.is_some(),"provider_boundary_attempts":j.provider_attempts,"catalog_metadata_receipts_observed":self.receipts.iter().filter(|x|x["state"]=="official_model_catalog").count(),"model_carrier_attempt_receipts_observed":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog").count(),"provider_carrier_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"total_cli_reported_cost":self.total_reported_cost,"unreported_usage_attempt_count":self.receipts.iter().filter(|x|x["state"]!="official_model_catalog"&&x["state"]!="valid_response_carrier_receipt").count(),"full_billed_cost_known":false,"mcp_journal":j,"prepared_draft":prepared,"draft_scope":if assumption_preview {Some("isolated_assumption_preview")}else{None},"native_draft":native,"actual_geometry_generated":generated,"project_write_authorized":false,"paid_concurrency_limit":3})
     }
     fn base_command(&self) -> Result<Command> {
         let token = self.credential.as_deref().ok_or_else(|| {
@@ -739,14 +746,15 @@ impl OpenCodeCarrier {
             .filter(|s| FREE_MODELS.contains(s) || *s == PAID_MODEL)
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>();
-        if ids.is_empty() {
-            return Err(fault(
-                ErrorCode::Unsupported,
-                "no permitted model in official catalog",
-            ));
-        }
+        let empty = ids.is_empty();
         self.receipts.push(json!({"state":"official_model_catalog","catalog_sha256":hash(&raw),"available_permitted_models":ids}));
         self.catalog = Some(ids);
+        if empty {
+            return Err(fault(
+                ErrorCode::Unsupported,
+                "no permitted model in official catalog; model inference not attempted",
+            ));
+        }
         Ok(())
     }
     fn one(
@@ -881,7 +889,7 @@ impl OpenCodeCarrier {
                 return Err(e.fault());
             }
         };
-        let parsed = parse(&captured.raw, captured.status.success(), max_reply);
+        let parsed = parse_completed(&captured, max_reply);
         match parsed {
             Ok(Parsed::Decision(reply, mut receipt)) => {
                 receipt["carrier_terminal_admitted"] = json!(true);
@@ -1022,11 +1030,16 @@ impl LoopHost for OpenCodeCarrier {
         if self.paid_only {
             models.retain(|m| *m == PAID_MODEL);
         }
+        models.retain(|m| {
+            !self.unavailable.contains(m) && self.catalog.as_ref().is_some_and(|c| c.contains(*m))
+        });
+        if models.is_empty() {
+            return Err(fault(
+                ErrorCode::Unsupported,
+                "no currently eligible OpenCode model; model inference not attempted",
+            ));
+        }
         for m in models {
-            if self.unavailable.contains(m) || !self.catalog.as_ref().is_some_and(|c| c.contains(m))
-            {
-                continue;
-            }
             match self.one(m, frame, deadline, max_reply)? {
                 Parsed::Decision(reply, _) => {
                     self.selected = Some(m);
@@ -1055,6 +1068,22 @@ mod tests {
             Parsed::Refused(_)
         ));
         assert!(parse(raw, true, 1024).is_err());
+        let mut contradiction = raw.to_vec();
+        contradiction.extend_from_slice(b"{\"type\":\"text\",\"sessionID\":\"s\",\"part\":{\"messageID\":\"m\",\"text\":\"contradictory response\"}}\n");
+        assert!(parse(&contradiction, false, 1024).is_err());
+        let pos = raw.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let mut with_empty = raw[..pos].to_vec();
+        with_empty.extend_from_slice(b"{\"type\":\"text\",\"sessionID\":\"s\",\"part\":{\"messageID\":\"m\",\"text\":\"\"}}\n");
+        with_empty.extend_from_slice(&raw[pos..]);
+        assert!(parse(&with_empty, false, 1024).is_err());
+
+        let mut blank = raw.to_vec();
+        blank.extend_from_slice(b" \n\n");
+        assert!(matches!(
+            parse(&blank, false, 1024).unwrap(),
+            Parsed::Refused(_)
+        ));
+
         assert!(parse(b"", false, 1024).is_err());
         assert!(parse(b"{\"type\":\"tool\",\"sessionID\":\"s\"}\n", true, 1024).is_err());
     }
@@ -1203,6 +1232,15 @@ mod local_subprocess_fixture {
     }
     #[test]
     fn strict_terminal_and_explicit_refusal_stay_distinct() {
+        let killed = completed(
+            r#"printf '%s\n' "$1" "$2"; kill -TERM $$"#,
+            &[START, REFUSE],
+        );
+        assert!(killed.status.code().is_none());
+        let err = parse_completed(&killed, 4096)
+            .err()
+            .expect("signal termination is unknown");
+        unknown(&diagnose_completed_rejection(&killed, &err));
         let c = completed("printf '%s\n' \"$1\" \"$2\" \"$3\"", &[START, TEXT, FINISH]);
         let Parsed::Decision(decision, v) = parse(&c.raw, true, 4096).unwrap() else {
             panic!()

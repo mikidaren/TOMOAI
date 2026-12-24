@@ -420,17 +420,30 @@ impl<'a> Sse<'a> {
         ))
     }
 }
-fn http_trailer(data: &[u8], completed: bool) -> Option<(usize, &str, &str)> {
+const RETRY_TRAILER: &[u8] = b"\nTOMOAI_RETRY_AFTER:";
+fn http_trailer(data: &[u8], completed: bool) -> Option<(usize, &str, &str, Option<u32>)> {
     if !completed {
         return None;
     }
     let i = data.windows(TRAILER.len()).rposition(|x| x == TRAILER)?;
-    if i > MAX_WIRE {
+    let tail = &data[i + TRAILER.len()..];
+    let split = tail
+        .windows(RETRY_TRAILER.len())
+        .position(|x| x == RETRY_TRAILER)?;
+    let head = &tail[..split];
+    // curl stdout may translate the two write-out newlines to CRLF on Windows.
+    let (end, head) = if let Some(h) = head.strip_suffix(b"\r") {
+        if i == 0 || data[i - 1] != b'\r' {
+            return None;
+        }
+        (i - 1, h)
+    } else {
+        (i, head)
+    };
+    if end > MAX_WIRE {
         return None;
     }
-    let (code, id) = std::str::from_utf8(&data[i + TRAILER.len()..])
-        .ok()?
-        .split_once(':')?;
+    let (code, id) = std::str::from_utf8(head).ok()?.split_once(':')?;
     if code.len() != 3
         || !code.bytes().all(|b| b.is_ascii_digit())
         || !(100..=599).contains(&code.parse::<u16>().ok()?)
@@ -438,7 +451,16 @@ fn http_trailer(data: &[u8], completed: bool) -> Option<(usize, &str, &str)> {
     {
         return None;
     }
-    Some((i, code, id))
+    // Malformed or nonnumeric advisory must not invalidate a confirmed status.
+    let retry = &tail[split + RETRY_TRAILER.len()..];
+    let wait = std::str::from_utf8(retry).ok().and_then(|r| {
+        let r = r.trim_matches([' ', '\t']);
+        if r.is_empty() || r.len() > 5 || !r.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        r.parse::<u32>().ok().filter(|n| *n <= 86_400)
+    });
+    Some((end, code, id, wait))
 }
 const CARRIER_ENV: &[&str] = &[
     "PATH",
@@ -686,7 +708,10 @@ impl CompatibleHost {
         if !self.allow_text || !self.config.credential_ready() {
             return json!({
                 "schema":"tomoai.compatible-agent-plan-run/1",
-                "mode":"offline_fallback",
+                 "mode":"offline_fallback",
+                "provider":self.config.provider.name(),
+                "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
+                "automatic_replay_authorized":false,
                 "reason":if !self.allow_text{"text_egress_not_authorized"}else{"credential_unavailable"},
                 "local_outcome":crate::ask::ask(prompt),
                 "actual_provider_attempts":0,"actual_remote_model_calls":0,"reported_usage":null,
@@ -736,7 +761,9 @@ impl CompatibleHost {
             .and_then(|id| j.local_result(id))
             .cloned();
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        let complete_streams = valid && self.receipts.iter().all(|r| r["state"] == "valid_reply");
+        let complete_streams = valid
+            && self.receipts.len() == usize::from(j.provider_attempts)
+            && self.receipts.iter().all(|r| r["state"] == "valid_reply");
         let native_draft = match (
             isolated,
             outcome["receipt_id"]
@@ -891,7 +918,7 @@ impl LoopHost for CompatibleHost {
             "=https"
         };
         let mut conf = format!(
-            "url = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: text/event-stream\"\ndata-binary = {}\nmax-time = {:.3}\nconnect-timeout = 10\nmax-filesize = {}\nproto = {}\nmax-redirs = 0\nsilent\nno-buffer\nwrite-out = \"\\nTOMOAI_HTTP:%{{http_code}}:%header{{x-request-id}}\"\n",
+            "url = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: text/event-stream\"\ndata-binary = {}\nmax-time = {:.3}\nconnect-timeout = 10\nmax-filesize = {}\nproto = {}\nmax-redirs = 0\nsilent\nno-buffer\nwrite-out = \"\\nTOMOAI_HTTP:%{{http_code}}:%header{{x-request-id}}\\nTOMOAI_RETRY_AFTER:%header{{retry-after}}\"\n",
             quote(&self.config.provider.endpoint()), quote(body_text), timeout, MAX_WIRE, quote(protocol)
         );
         if self.config.provider.is_local() {
@@ -1052,7 +1079,7 @@ impl LoopHost for CompatibleHost {
                 "compatible provider interrupted; no replay",
             ));
         }
-        if let Some((i, code, id)) =
+        if let Some((i, code, id, retry_after)) =
             http_trailer(&data, status.as_ref().is_some_and(|s| s.success()))
         {
             receipt["http_status"] =
@@ -1107,6 +1134,16 @@ impl LoopHost for CompatibleHost {
                 }
             } else if code.parse::<u16>().is_ok_and(|s| (400..=599).contains(&s)) {
                 receipt["state"] = json!("http_refused_no_replay");
+                if matches!(code, "429" | "503") {
+                    receipt["provider_http_refusal_kind"] = json!(if code == "429" {
+                        "rate_limit_response"
+                    } else {
+                        "service_unavailable_response"
+                    });
+                    receipt["retry_after_reported_seconds"] = json!(retry_after);
+                    receipt["retry_policy"] = json!("explicit_new_operator_request_only");
+                    receipt["automatic_retry_authorized"] = json!(false);
+                }
             }
         }
         self.receipts.push(receipt);
@@ -1249,17 +1286,45 @@ mod tests {
         assert_eq!(reply, text.as_bytes());
         assert_eq!(meta["usage"]["total_tokens"], 5);
         assert_eq!(
-            http_trailer(b"body\nTOMOAI_HTTP:429:fixture", true),
-            Some((4, "429", "fixture"))
+            http_trailer(b"body\nTOMOAI_HTTP:429:fixture\nTOMOAI_RETRY_AFTER:7", true),
+            Some((4, "429", "fixture", Some(7)))
         );
         assert_eq!(
-            http_trailer(b"body\nTOMOAI_HTTP:200:", true),
-            Some((4, "200", ""))
+            http_trailer(b"body\r\nTOMOAI_HTTP:200:\r\nTOMOAI_RETRY_AFTER:", true),
+            Some((4, "200", "", None))
         );
-        assert!(http_trailer(b"body\nTOMOAI_HTTP:429:fixture", false).is_none());
-        assert!(http_trailer(b"body\nTOMOAI_HTTP:004:fixture", true).is_none());
-        assert!(http_trailer(b"body\nTOMOAI_HTTP:20:fixture", true).is_none());
-        assert!(http_trailer(b"body\nTOMOAI_HTTP:200:fixture\nextra", true).is_none());
+        assert_eq!(http_trailer(b"\xff\0\nTOMOAI_HTTP:503:fixture\nTOMOAI_RETRY_AFTER:Wed, 24 Dec 2026 00:00:00 GMT",true),Some((2,"503","fixture",None)));
+        assert_eq!(
+            http_trailer(
+                b"body\nTOMOAI_HTTP:429:fixture\nTOMOAI_RETRY_AFTER:\xff",
+                true
+            ),
+            Some((4, "429", "fixture", None))
+        );
+        assert_eq!(
+            http_trailer(
+                b"body\nTOMOAI_HTTP:429:fixture\nTOMOAI_RETRY_AFTER:90000",
+                true
+            ),
+            Some((4, "429", "fixture", None))
+        );
+        assert!(http_trailer(
+            b"body\nTOMOAI_HTTP:429:fixture\nTOMOAI_RETRY_AFTER:7",
+            false
+        )
+        .is_none());
+        assert!(
+            http_trailer(b"body\nTOMOAI_HTTP:004:fixture\nTOMOAI_RETRY_AFTER:7", true).is_none()
+        );
+        assert!(
+            http_trailer(b"body\nTOMOAI_HTTP:20:fixture\nTOMOAI_RETRY_AFTER:7", true).is_none()
+        );
+        assert!(http_trailer(
+            b"body\nTOMOAI_HTTP:200:fixture\nextra\nTOMOAI_RETRY_AFTER:7",
+            true
+        )
+        .is_none());
+        assert!(http_trailer(b"body\nTOMOAI_HTTP:200:fixture", true).is_none());
     }
     #[test]
     fn carrier_environment_requests_only_transport_configuration() {

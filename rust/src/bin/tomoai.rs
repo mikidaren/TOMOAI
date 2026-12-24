@@ -65,6 +65,12 @@ fn main() {
         args.first().and_then(|s| s.to_str()),
         Some("agent-compatible-plan" | "agent-compatible-build")
     ) {
+        if args.len() == 2 && args[1] == "--help" {
+            std::process::exit(emit(
+                &agent_compatible_cli::help(args[0].to_str().unwrap()),
+                0,
+            ));
+        }
         std::process::exit(raw_mode(agent_compatible_cli::MAX_INPUT, |raw| {
             agent_compatible_cli::run(&args, raw)
         }));
@@ -973,7 +979,7 @@ fn main() {
             }
         } else {
             emit(
-                &json!({"ok":false,"message":"agent-opencode-build --opencode ABS --opencode-sha256 SHA --provider-work NEW --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft [--allow-paid-deepseek] [--prefer-paid-deepseek] [--allow-assumption-preview] [--research-root ABS --curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
+                &json!({"ok":false,"message":"agent-opencode-build --opencode ABS --opencode-sha256 SHA --provider-work NEW --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft [--allow-paid-deepseek] [--prefer-paid-deepseek] [--paid-deepseek-only] [--allow-assumption-preview] [--research-root ABS --curl ABS --curl-sha256 SHA --allow-public-research [--allow-public-images]]"}),
                 2,
             )
         };

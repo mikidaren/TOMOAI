@@ -176,17 +176,36 @@ fn actual_curl_cancellation_never_returns_partial_decision_or_retries() {
 fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
     for (kind, expected_state) in [
         ("refusal", "http_refused_no_replay"),
+        ("unavailable", "http_refused_no_replay"),
         ("missing_usage", "invalid_stream_no_replay"),
         ("timeout", "timeout_no_replay"),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
         let server = thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut s = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("loopback expected: {e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
             read_request(&s);
             match kind {
                 "refusal" => {
-                    write!(s,"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                    write!(s,"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                }
+                "unavailable" => {
+                    write!(s,"HTTP/1.1 503 Service Unavailable\r\nRetry-After: Wed, 24 Dec 2026 00:00:00 GMT\r\nContent-Length: 2\r\nConnection: close\r\n\r\n").unwrap();
+                    s.write_all(&[0xff, 0]).unwrap();
                 }
                 "missing_usage" => {
                     let data = format!(
@@ -217,6 +236,17 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
         assert_eq!(r["reported_usage"], Value::Null);
         if kind == "refusal" {
             assert_eq!(r["http_status"], 429);
+            assert_eq!(r["retry_after_reported_seconds"], 7);
+            assert_eq!(r["automatic_retry_authorized"], false);
+        }
+        if kind == "unavailable" {
+            assert_eq!(r["http_status"], 503);
+            assert_eq!(
+                r["provider_http_refusal_kind"],
+                "service_unavailable_response"
+            );
+            assert_eq!(r["retry_after_reported_seconds"], Value::Null);
+            assert_eq!(r["automatic_retry_authorized"], false);
         }
         if kind == "missing_usage" {
             assert_eq!(r["http_status"], 200);
@@ -231,10 +261,49 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
 #[test]
 #[ignore = "requires explicit pinned curl and allowed loopback socket"]
 fn actual_compatible_sse_agent_selects_real_local_mcp_receipt() {
+    actual_two_turn(false);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_carrier_pin_mutation_blocks_second_boundary() {
+    actual_two_turn(true);
+}
+
+struct TestCarrierDir(PathBuf);
+impl Drop for TestCarrierDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+fn actual_two_turn(mutate: bool) {
+    let (original, pin) = curl();
+    let scratch = if mutate {
+        let p = std::env::temp_dir().join(format!(
+            "tomoai-carrier-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&p).unwrap();
+        let guard = TestCarrierDir(p);
+        std::fs::copy(&original, guard.0.join("curl")).unwrap();
+        Some(guard)
+    } else {
+        None
+    };
+    let carrier = scratch
+        .as_ref()
+        .map(|p| p.0.join("curl"))
+        .unwrap_or(original);
+    let mutate_path = mutate.then(|| carrier.clone());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
-        for turn in 0..2 {
+        for turn in 0..if mutate { 1 } else { 2 } {
             let (mut s, _) = listener.accept().unwrap();
             let r = read_request(&s);
             let frame: Value =
@@ -255,6 +324,10 @@ fn actual_compatible_sse_agent_selects_real_local_mcp_receipt() {
                     .expect("actual same-run receipt ID");
                 json!({"type":"finish","receipt_id":id})
             };
+            if let Some(p) = &mutate_path {
+                std::fs::rename(p, p.with_extension("old")).unwrap();
+                std::fs::write(p, b"test-only non-executable replacement").unwrap();
+            }
             let usage = format!(
                 "data: {}\n\n",
                 json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}})
@@ -268,12 +341,43 @@ fn actual_compatible_sse_agent_selects_real_local_mcp_receipt() {
             );
             write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
         }
+        listener
     });
-    let mut h = host(port, CancelToken::default(), 10);
+    let mut h = CompatibleHost::new(
+        CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, 10).unwrap(),
+        carrier,
+        pin,
+        true,
+        CancelToken::default(),
+    )
+    .unwrap();
     let out = h.run("请做一个可编辑的概念模型。设计一个虚构火车站入口，便于调整。");
     assert_eq!(out["mode"], "live_llm", "{out}");
-    assert_eq!(out["outcome"]["state"], "prepared_draft", "{out}");
     assert_eq!(out["provider_boundary_attempts"], 2);
+    if mutate {
+        assert_eq!(out["outcome"]["state"], "stopped", "{out}");
+        assert_eq!(out["outcome"]["fault"]["code"], "incompatible_host");
+        assert_eq!(
+            out["outcome"]["fault"]["message"],
+            "compatible curl pin mismatch"
+        );
+        let rs = out["provider_http_receipts"].as_array().unwrap();
+        assert_eq!(rs.len(), 1);
+        assert_eq!(rs[0]["state"], "valid_reply");
+        assert_eq!(rs[0]["http_status"], 200);
+        assert_eq!(out["total_reported_tokens"], 30);
+        assert_eq!(out["provider_streams_complete"], false);
+        assert_eq!(out["token_usage_complete"], false);
+        assert_eq!(out["actual_remote_model_calls"], 0);
+        assert_eq!(out["native_draft"], Value::Null);
+        assert_eq!(out["actual_geometry_generated"], false);
+        assert_eq!(out["automatic_replay_authorized"], false);
+        let listener = server.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(matches!(listener.accept(),Err(ref e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        return;
+    }
+    assert_eq!(out["outcome"]["state"], "prepared_draft", "{out}");
     assert_eq!(out["provider_streams_complete"], true);
     assert_eq!(out["total_reported_tokens"], 60);
     assert_eq!(out["actual_remote_model_calls"], 0);

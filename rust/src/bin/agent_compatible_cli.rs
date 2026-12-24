@@ -25,6 +25,16 @@ use tomoai_core::{
 pub(crate) const MAX_INPUT: usize = 8192;
 pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
 
+pub(crate) fn help(command: &str) -> Value {
+    serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
+        "input":"Bounded UTF-8 prompt on stdin; EOF starts the run.",
+        "credentials":{"openai":"OPENAI_API_KEY","deepseek":"DEEPSEEK_API_KEY","gemini":"GEMINI_API_KEY","openrouter":"OPENROUTER_API_KEY","opencode":"OPENCODE_API_KEY","opencode-go":"OPENCODE_API_KEY","local":null},
+        "permissions":{"allow_public_text":"Send original public goal and bounded text observations to selected service; no standalone source lookup.","allow_public_research":"Separate fixed public-source acquisition; requires text consent and dedicated local root.","pdf_text_tool":"Optional pinned local extraction; no raw asset upload.","allow_isolated_draft":"Build only; pinned native and fresh isolated destination, not current project.","allow_researched_assumption_draft":"Additional explicit researched concept grant; source-bound, not surveyed or complete reconstruction."},
+        "no_credential_or_text_consent":"With valid configuration: local ask only; no provider request.",
+        "local_only_command":"tomoai ask","cancellation":"Request stop via new cancel file. Already-started work or billing may remain unknown.",
+        "retry":"HTTP status and optional numeric Retry-After are reported. No automatic retry or fallback.",
+        "actual_provider_calls":0,"actual_network_calls":0,"execution_authorized":false})
+}
 fn invalid(message: &'static str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, message)
 }
