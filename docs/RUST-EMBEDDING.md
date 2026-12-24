@@ -1,5 +1,28 @@
 # TOMO3D 桌面 P0：在现有助手中接入只读 Rust 规划
 
+
+## 只读桌面规划桥与本仓离线门禁（阶段 1）
+
+本仓原生 CLI `desktop-plan` 与 WASM example `desktop_plan` 共用 `tomoai.desktop-plan/1`（`request_id`、`input`），仅返回相关性标识和只读 `ask` 结果。相关性标识不是权限，宿主绑定、原生预览、执行授权、实际几何生成均为 false。不经模型、网络或宿主写入；无效、超长、伪造权限字段拒绝。
+
+同一检出及锁文件复现：
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked --bin tomoai
+cargo build --locked --example desktop_plan --release --target wasm32-unknown-unknown
+node tools/check-desktop-plan.mjs
+node --test tools/check-handoff.test.mjs
+node tools/check-handoff.mjs
+```
+
+实际 CLI/WASM JSON 深等值与零 imports，原试点阵列、移动、澄清、超限、单盒、复合意图拒绝及非法输入；仅证明同一离线只读规划行为，非真实模型、选集、工程预览或 CAD 写入。Rust CI 在 Linux/Windows 执行相同离线门禁及原有默认和 all-features 测试，不拉取其他仓库。
+
+如宿主负责人已明确选择兼容的独立本地 checkout，可使用 `node tools/pair-desktop.mjs <canonical-host-checkout> --wasm-sha256 <wasm-sha256> --native-sha256 <native-sha256>`。仅核验并配对生成模块到已忽略的未跟踪目标，既有不同内容拒绝覆盖；不拉取或修改宿主跟踪文件，不属于 CI 跨仓门。实际浏览器面板、Tauri/WebView、原生几何、提交分别验收。当前进度见 [STATUS](STATUS.md)。
+
+## 历史交接方案（供追溯）
+
+
 **交接方案，不是已接通桌面的声明。** 核查的是 TOMO3D GitHub 主线
 [`a401dfc4a6a1be046890f65eac3f4201bf0d9177`](https://github.com/mikidaren/OpenRhino-RS/commit/a401dfc4a6a1be046890f65eac3f4201bf0d9177)
 与 TOMOAI 主线 [`19fffd80cfae4796410ac63eb00b6f2afa77b19c`](https://github.com/mikidaren/TOMOAI/commit/19fffd80cfae4796410ac63eb00b6f2afa77b19c)。
