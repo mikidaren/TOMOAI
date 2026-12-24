@@ -183,7 +183,7 @@ fn actual_cli_local_stream_keeps_usage_and_never_calls_remote_model() {
     });
     let (rc, r) = invoke(child(&a), PROMPT);
     assert_eq!(rc, 0, "{r}");
-    assert_eq!(r["mode"], "live_llm");
+    assert_eq!(r["mode"], "loopback_response");
     assert_eq!(r["outcome"]["state"], "stopped");
     assert_eq!(r["provider_boundary_attempts"], 1);
     assert_eq!(r["total_reported_tokens"], 20);

@@ -177,7 +177,7 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
     for (kind, expected_state) in [
         ("refusal", "http_refused_no_replay"),
         ("unavailable", "http_refused_no_replay"),
-        ("missing_usage", "invalid_stream_no_replay"),
+        ("missing_usage", "valid_reply"),
         ("timeout", "timeout_no_replay"),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -210,7 +210,10 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
                 "missing_usage" => {
                     let data = format!(
                         "{}data: [DONE]\n\n",
-                        chunk(json!({"role":"assistant","content":"{}"}), json!("stop"))
+                        chunk(
+                            json!({"role":"assistant","content":"```json\n{}\n```"}),
+                            json!("stop")
+                        )
                     );
                     write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", data.len(),data).unwrap();
                 }
@@ -225,9 +228,12 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
             CancelToken::default(),
             if kind == "timeout" { 1 } else { 10 },
         );
-        assert!(h
-            .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
-            .is_err());
+        let reply = h.infer(b"{}", Instant::now() + Duration::from_secs(10), 8192);
+        if kind == "missing_usage" {
+            assert_eq!(reply.unwrap(), b"{}");
+        } else {
+            assert!(reply.is_err());
+        }
         server.join().unwrap();
         let [r] = h.receipts() else {
             panic!("one actual transport attempt")
@@ -250,6 +256,9 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
         }
         if kind == "missing_usage" {
             assert_eq!(r["http_status"], 200);
+            assert_eq!(r["usage_complete"], false);
+            assert_eq!(r["usage_state"], "usage_unavailable");
+            continue;
         }
         assert!(h
             .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
@@ -261,14 +270,14 @@ fn actual_curl_refusal_missing_usage_and_timeout_are_not_offline_fallbacks() {
 #[test]
 #[ignore = "requires explicit pinned curl and allowed loopback socket"]
 fn actual_compatible_sse_agent_selects_real_local_mcp_receipt() {
-    actual_two_turn(false);
+    actual_two_turn(false, false);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "requires explicit pinned curl and allowed loopback socket"]
 fn actual_carrier_pin_mutation_blocks_second_boundary() {
-    actual_two_turn(true);
+    actual_two_turn(true, false);
 }
 
 struct TestCarrierDir(PathBuf);
@@ -277,7 +286,12 @@ impl Drop for TestCarrierDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-fn actual_two_turn(mutate: bool) {
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_compatible_sse_missing_usage_still_finishes_real_mcp_receipt() {
+    actual_two_turn(false, true);
+}
+fn actual_two_turn(mutate: bool, missing_final_usage: bool) {
     let (original, pin) = curl();
     let scratch = if mutate {
         let p = std::env::temp_dir().join(format!(
@@ -328,10 +342,14 @@ fn actual_two_turn(mutate: bool) {
                 std::fs::rename(p, p.with_extension("old")).unwrap();
                 std::fs::write(p, b"test-only non-executable replacement").unwrap();
             }
-            let usage = format!(
-                "data: {}\n\n",
-                json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}})
-            );
+            let usage = if missing_final_usage && turn == 1 {
+                String::new()
+            } else {
+                format!(
+                    "data: {}\n\n",
+                    json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}})
+                )
+            };
             let data = format!(
                 "{}{usage}data: [DONE]\n\n",
                 chunk(
@@ -352,7 +370,7 @@ fn actual_two_turn(mutate: bool) {
     )
     .unwrap();
     let out = h.run("请做一个可编辑的概念模型。设计一个虚构火车站入口，便于调整。");
-    assert_eq!(out["mode"], "live_llm", "{out}");
+    assert_eq!(out["mode"], "loopback_response", "{out}");
     assert_eq!(out["provider_boundary_attempts"], 2);
     if mutate {
         assert_eq!(out["outcome"]["state"], "stopped", "{out}");
@@ -379,7 +397,11 @@ fn actual_two_turn(mutate: bool) {
     }
     assert_eq!(out["outcome"]["state"], "prepared_draft", "{out}");
     assert_eq!(out["provider_streams_complete"], true);
-    assert_eq!(out["total_reported_tokens"], 60);
+    assert_eq!(
+        out["total_reported_tokens"],
+        if missing_final_usage { 30 } else { 60 }
+    );
+    assert_eq!(out["token_usage_complete"], !missing_final_usage);
     assert_eq!(out["actual_remote_model_calls"], 0);
     assert_eq!(out["actual_geometry_generated"], false);
     assert_eq!(out["prepared_draft"]["execution_authorized"], false);

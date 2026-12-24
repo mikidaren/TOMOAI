@@ -211,6 +211,8 @@ fn body(config: &CompatibleConfig, exact: &[u8]) -> Result<Vec<u8>> {
 struct Sse<'a> {
     model: &'a str,
     max_reply: usize,
+    prefix: Option<&'static str>,
+    observed_model: Option<String>,
     pending: Vec<u8>,
     event: Vec<u8>,
     content: Vec<u8>,
@@ -224,6 +226,8 @@ impl<'a> Sse<'a> {
         Self {
             model,
             max_reply,
+            prefix: None,
+            observed_model: None,
             pending: Vec::new(),
             event: Vec::new(),
             content: Vec::new(),
@@ -232,6 +236,17 @@ impl<'a> Sse<'a> {
             stopped: false,
             done: false,
         }
+    }
+    fn with_provider(mut self, provider: CompatibleProvider) -> Self {
+        self.prefix = match provider {
+            CompatibleProvider::OpenCode => Some("opencode/"),
+            CompatibleProvider::OpenCodeGo => Some("opencode-go/"),
+            CompatibleProvider::OpenAi => Some("openai/"),
+            CompatibleProvider::DeepSeek => Some("deepseek/"),
+            CompatibleProvider::Gemini => Some("models/"),
+            _ => None,
+        };
+        self
     }
     fn push(&mut self, raw: &[u8]) -> Result<()> {
         for b in raw {
@@ -289,7 +304,14 @@ impl<'a> Sse<'a> {
             .map_err(|_| err(ErrorCode::Unknown, "invalid provider SSE JSON"))?;
         if !v.is_object()
             || v["object"] != "chat.completion.chunk"
-            || v["model"] != self.model
+            || !v["model"].as_str().is_some_and(|m| {
+                model_id(m)
+                    && matching_model(self.model, m, self.prefix)
+                    && self
+                        .observed_model
+                        .as_deref()
+                        .is_none_or(|o| matching_model(o, m, self.prefix))
+            })
             || v.get("error").is_some_and(|e| !e.is_null())
         {
             return Err(err(
@@ -297,6 +319,7 @@ impl<'a> Sse<'a> {
                 "unexpected provider SSE model or object",
             ));
         }
+        self.observed_model = Some(v["model"].as_str().unwrap().to_owned());
         let id = v["id"]
             .as_str()
             .filter(|s| marker(s))
@@ -341,9 +364,6 @@ impl<'a> Sse<'a> {
             self.usage = Some(json!({"prompt_tokens":p,"completion_tokens":c,"total_tokens":t}));
         }
         if choices.is_empty() {
-            if !self.stopped || self.usage.is_none() || v["usage"].is_null() {
-                return Err(err(ErrorCode::Unknown, "unexpected empty provider choice"));
-            }
             return Ok(());
         }
         if self.stopped || choices.len() != 1 {
@@ -399,10 +419,8 @@ impl<'a> Sse<'a> {
                 "incomplete provider SSE; no replay",
             ));
         }
-        let usage = self
-            .usage
-            .ok_or_else(|| err(ErrorCode::Unknown, "provider usage unavailable; no replay"))?;
-        let parsed = strict_json_bounded(&self.content, self.max_reply).map_err(|_| {
+        let decision = decision_content(&self.content)?.to_vec();
+        let parsed = strict_json_bounded(&decision, self.max_reply).map_err(|_| {
             err(
                 ErrorCode::InvalidIntent,
                 "strict provider decision JSON required",
@@ -415,10 +433,41 @@ impl<'a> Sse<'a> {
             ));
         }
         Ok((
-            self.content,
-            json!({"completion_id":self.id,"model":self.model,"usage":usage}),
+            decision,
+            json!({"completion_id":self.id,"model":self.observed_model,"usage":self.usage}),
         ))
     }
+}
+fn matching_model(expected: &str, actual: &str, prefix: Option<&str>) -> bool {
+    if expected == actual {
+        return true;
+    }
+    let Some(p) = prefix else { return false };
+    fn base<'a>(s: &'a str, p: &str) -> Option<&'a str> {
+        let x = s.strip_prefix(p).unwrap_or(s);
+        (!x.is_empty() && !x.starts_with(p)).then_some(x)
+    }
+    matches!((base(expected, p), base(actual, p)), (Some(a), Some(b)) if a == b)
+}
+fn decision_content(raw: &[u8]) -> Result<&[u8]> {
+    let s = std::str::from_utf8(raw)
+        .map_err(|_| err(ErrorCode::InvalidIntent, "provider decision UTF-8 required"))?;
+    let t = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'));
+    if !t.starts_with("```") {
+        return Ok(raw);
+    }
+    let (head, rest) = t
+        .split_once('\n')
+        .ok_or_else(|| err(ErrorCode::InvalidIntent, "complete JSON fence required"))?;
+    let (body, tail) = rest
+        .rsplit_once('\n')
+        .ok_or_else(|| err(ErrorCode::InvalidIntent, "complete JSON fence required"))?;
+    if !matches!(head.trim_end_matches('\r'), "```json" | "```") || tail != "```" {
+        return Err(err(ErrorCode::InvalidIntent, "single JSON fence required"));
+    }
+    Ok(body
+        .trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'))
+        .as_bytes())
 }
 const RETRY_TRAILER: &[u8] = b"\nTOMOAI_RETRY_AFTER:";
 fn http_trailer(data: &[u8], completed: bool) -> Option<(usize, &str, &str, Option<u32>)> {
@@ -525,6 +574,7 @@ fn verify_carrier(path: &Path, pin: &str) -> Result<()> {
 
 pub struct CompatibleHost {
     config: CompatibleConfig,
+    provider_session: String,
     curl: PathBuf,
     curl_pin: String,
     allow_text: bool,
@@ -552,8 +602,16 @@ impl CompatibleHost {
                 "explicit pinned compatible curl required",
             ));
         }
+        use std::hash::{BuildHasher, Hasher};
+        let token = || {
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        };
+        let provider_session = format!("tomoai-{:016x}{:016x}", token(), token());
         Ok(Self {
             config,
+            provider_session,
             curl,
             curl_pin,
             allow_text,
@@ -810,7 +868,9 @@ impl CompatibleHost {
             } else {
                 json!(native_draft["actual_geometry_generated"] == true)
             };
-        let mode = if valid {
+        let mode = if valid && self.config.provider.is_local() {
+            "loopback_response"
+        } else if valid {
             "live_llm"
         } else if self.receipts.is_empty() && j.provider_attempts == 0 {
             "local_only"
@@ -826,7 +886,7 @@ impl CompatibleHost {
             "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
             "actual_remote_model_calls":if self.config.provider.is_local() {json!(0)} else {Value::Null},
             "total_reported_tokens":self.receipts.iter().any(|r| r["reported_usage"].is_object()).then_some(self.total_tokens),
-            "token_usage_complete":complete_streams,
+            "token_usage_complete":complete_streams && self.receipts.iter().all(|r| r["usage_complete"] == true),
             "native_draft":native_draft,"mcp_journal":j,"actual_geometry_generated":actual_geometry_generated,"execution_authorized":false,
             "automatic_replay_authorized":false
         })
@@ -924,6 +984,16 @@ impl LoopHost for CompatibleHost {
         if self.config.provider.is_local() {
             conf.push_str("noproxy = \"*\"\n");
         }
+        if matches!(
+            self.config.provider,
+            CompatibleProvider::OpenCode | CompatibleProvider::OpenCodeGo
+        ) {
+            conf.push_str(&format!(
+                "header = {}\nuser-agent = {}\n",
+                quote(&format!("x-opencode-session: {}", self.provider_session)),
+                quote(concat!("TOMOAI/", env!("CARGO_PKG_VERSION")))
+            ));
+        }
         if let Some(key) = self.config.key.as_ref() {
             conf.push_str(&format!(
                 "header = {}\n",
@@ -980,7 +1050,9 @@ impl LoopHost for CompatibleHost {
             }
         });
         let mut data = Vec::new();
-        let mut observer = Some(Sse::new(&self.config.expected_model, max_reply));
+        let mut observer = Some(
+            Sse::new(&self.config.expected_model, max_reply).with_provider(self.config.provider),
+        );
         let mut first_content = None;
         let mut failure = None;
         loop {
@@ -1088,7 +1160,8 @@ impl LoopHost for CompatibleHost {
                 receipt["http_request_id"] = json!(id);
             }
             if code == "200" {
-                let mut p = Sse::new(&self.config.expected_model, max_reply);
+                let mut p = Sse::new(&self.config.expected_model, max_reply)
+                    .with_provider(self.config.provider);
                 let pushed = p.push(&data[..i]);
                 // Preserve exactly the observed service usage even when
                 // the final decision subsequently fails strict admission.
@@ -1103,7 +1176,12 @@ impl LoopHost for CompatibleHost {
                 match result {
                     Ok((decision, metadata)) => {
                         receipt["reported_usage"] = metadata["usage"].clone();
-                        receipt["usage_complete"] = json!(true);
+                        receipt["usage_complete"] = json!(metadata["usage"].is_object());
+                        receipt["usage_state"] = json!(if metadata["usage"].is_object() {
+                            "reported"
+                        } else {
+                            "usage_unavailable"
+                        });
                         if self.cancel.is_cancelled() {
                             receipt["state"] = json!("cancelled_no_replay");
                             self.receipts.push(receipt);
@@ -1202,7 +1280,7 @@ mod tests {
     }
 
     #[test]
-    fn sse_refuses_truncation_wrong_model_and_unavailable_usage() {
+    fn sse_refuses_truncation_wrong_model_and_accepts_unreported_usage() {
         let good = good();
         let check = |x: &[u8], model| {
             let mut parser = Sse::new(model, 1024);
@@ -1212,7 +1290,9 @@ mod tests {
         assert!(check(&good, "other"));
         let mut bad = event(chunk(json!({"content":"{}"}), json!("stop"), Value::Null));
         bad.extend_from_slice(b"data: [DONE]\n\n");
-        assert!(check(&bad, "fixture"));
+        let mut parser = Sse::new("fixture", 1024);
+        parser.push(&bad).unwrap();
+        assert!(parser.finish().unwrap().1["usage"].is_null());
         let mut bad = event(chunk(
             json!({"content":"{}","tool_calls":[{}]}),
             json!("stop"),
@@ -1223,6 +1303,40 @@ mod tests {
         let mut bad = good.clone();
         bad.extend(event(chunk(json!({}), Value::Null, Value::Null)));
         assert!(check(&bad, "fixture"));
+    }
+
+    #[test]
+    fn provider_prefix_empty_chunks_and_fenced_json_without_usage_are_usable() {
+        let mut p = Sse::new("fixture", 1024).with_provider(CompatibleProvider::OpenCodeGo);
+        let mut prelude = chunk(json!({}), Value::Null, Value::Null);
+        prelude["model"] = json!("opencode-go/fixture");
+        prelude["choices"] = json!([]);
+        p.push(&event(prelude)).unwrap();
+        for (delta, finish) in [
+            (json!({"reasoning_content":"internal"}), Value::Null),
+            (json!({}), Value::Null),
+            (
+                json!({"content":"```json\n{\"type\":\"stop\","}),
+                Value::Null,
+            ),
+            (
+                json!({"content":"\"reason\":\"unsupported\"}\n```"}),
+                Value::Null,
+            ),
+            (json!({}), json!("stop")),
+        ] {
+            let mut c = chunk(delta, finish, Value::Null);
+            c["model"] = json!("opencode-go/fixture");
+            p.push(&event(c)).unwrap();
+        }
+        p.push(b"data: [DONE]\n\n").unwrap();
+        let (decision, meta) = p.finish().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&decision).unwrap(),
+            json!({"type":"stop","reason":"unsupported"})
+        );
+        assert_eq!(meta["model"], "opencode-go/fixture");
+        assert!(meta["usage"].is_null());
     }
 
     #[test]
