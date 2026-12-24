@@ -4,9 +4,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
 };
 use tomoai_core::construction_knowledge::catalog::{
     local_host::HOST_SCHEMA,
@@ -37,30 +38,97 @@ fn base() -> PathBuf {
         .join("knowledge/cards/Fundamentals of Building Construction")
 }
 struct Scratch(PathBuf);
+static NEXT: AtomicU64 = AtomicU64::new(0);
 impl Scratch {
     fn new() -> Self {
-        let p = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "tomoai-catalog-cli-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&p).unwrap();
-        Self(p)
+        let parent = std::env::temp_dir().canonicalize().unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let prefix = format!("tomoai-catalog-cli-test-{}-{stamp}", std::process::id());
+        Self::reserve(&parent, &prefix, || NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+    fn reserve(parent: &Path, prefix: &str, mut nonce: impl FnMut() -> u64) -> Self {
+        assert!(parent.is_absolute());
+        // Windows clock granularity is not a unique allocation token.
+        // Only own a directory after create_dir succeeds; never delete a collision.
+        for _ in 0..128 {
+            let p = parent.join(format!("{prefix}-{}", nonce()));
+            match std::fs::create_dir(&p) {
+                Ok(()) => return Self(p),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create private test scratch: {e}"),
+            }
+        }
+        panic!("private scratch allocation collision budget exhausted");
     }
     fn manifest(&self, name: &str, h: &Value) -> (PathBuf, String) {
         let p = self.0.join(name);
         let raw = serde_json::to_vec(h).unwrap();
-        std::fs::write(&p, &raw).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&p)
+            .unwrap();
+        f.write_all(&raw).unwrap();
         (p, digest(&raw))
     }
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if self.0.is_absolute()
+            && std::fs::symlink_metadata(&self.0)
+                .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+            && std::fs::canonicalize(&self.0).is_ok_and(|p| p == self.0)
+        {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
+}
+#[test]
+fn parallel_scratch_allocation_never_reuses_or_cleans_an_occupied_directory() {
+    use std::sync::{Arc, Barrier};
+    let parent = Scratch::new();
+    let occupied = parent.0.join("collision-1");
+    std::fs::create_dir(&occupied).unwrap();
+    let sentinel = occupied.join("sentinel");
+    std::fs::write(&sentinel, b"must not be overwritten or cleaned").unwrap();
+    let mut nonces = [1u64, 2].into_iter();
+    let chosen = Scratch::reserve(&parent.0, "collision", || nonces.next().unwrap());
+    assert_eq!(chosen.0, parent.0.join("collision-2"));
+    drop(chosen);
+    assert_eq!(
+        std::fs::read(&sentinel).unwrap(),
+        b"must not be overwritten or cleaned"
+    );
+    let barrier = Arc::new(Barrier::new(8));
+    let workers = (0..8)
+        .map(|_| {
+            let root = parent.0.clone();
+            let ready = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                ready.wait();
+                Scratch::reserve(&root, "parallel", || NEXT.fetch_add(1, Ordering::Relaxed))
+            })
+        })
+        .collect::<Vec<_>>();
+    let dirs = workers
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect::<Vec<_>>();
+    let names = dirs
+        .iter()
+        .map(|d| d.0.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), 8);
+    assert!(names.iter().all(|p| p.is_dir()));
+    drop(dirs);
+    assert!(names.iter().all(|p| !p.exists()));
+    assert_eq!(
+        std::fs::read(&sentinel).unwrap(),
+        b"must not be overwritten or cleaned"
+    );
 }
 fn host() -> Value {
     let b = base();
@@ -292,4 +360,36 @@ fn actual_opt_in_native_catalog_cli_stays_read_only() {
     );
     assert_eq!(r["host_manifest_sha256"], h);
     refused(&argv(NATIVE, &p, &h, &["--card-id", FIRST]));
+}
+
+#[test]
+fn parallel_cli_scratch_allocates_distinct_owned_directories() {
+    let workers = 8;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(workers));
+    let jobs = (0..workers)
+        .map(|_| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                let scratch = Scratch::new();
+                let marker = scratch.0.join("owner");
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(marker)
+                    .unwrap();
+                scratch
+            })
+        })
+        .collect::<Vec<_>>();
+    let dirs = jobs
+        .into_iter()
+        .map(|j| j.join().unwrap())
+        .collect::<Vec<_>>();
+    let paths = dirs
+        .iter()
+        .map(|d| d.0.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(paths.len(), workers);
+    assert!(dirs.iter().all(|d| d.0.join("owner").is_file()));
 }
