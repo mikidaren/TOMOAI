@@ -294,7 +294,37 @@ pub(crate) fn relaxed_reference_fidelity_clause(clause: &str) -> bool {
 
 pub(crate) fn public_media_reference_clause(clause: &str) -> bool {
     static MEDIA: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    MEDIA.get_or_init(|| Regex::new(r"^(?:以|参考|参照)(?:公开(?:的)?)?(?:真实(?:的)?)?(?:实体|实景)?照片(?:(?:和|与|及)(?:公开(?:的)?|可用(?:的)?|已公开(?:的)?)?图纸)?(?:为参考|作为参考)?$").unwrap()).is_match(clause.trim())
+    MEDIA.get_or_init(|| Regex::new(r"^(?:以|用|参考|参照)(?:(?:公开|真实|实体|实景|可信|可靠|可用|建筑)(?:的)?){0,6}(?:照片|图片)(?:(?:和|与|及|以及)(?:(?:公开|可用|已公开|建筑)(?:的)?){0,4}(?:图纸|资料|照片|图片))?(?:仅|只)?(?:为参考|作为参考|作参考|用作参考)?$").unwrap()).is_match(clause.trim())
+}
+
+/// Explicit named public research intent, not an authorization. Subject can
+/// occur in the research clause rather than be repeated in the output clause.
+fn named_research_capture(clause: &str) -> Option<String> {
+    static NAMED: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re=NAMED.get_or_init(||Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:(?:上网|网上|联网)\s*)?(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一下)?\s*(?P<name>[^，。；！？,;]{2,48}?)的(?P<media>(?:(?:可信|可靠|可用|公开|相关|建筑|真实|实景|实体)(?:的)?){1,6}(?:照片|图片|资料|信息|图纸)(?:(?:和|与|及|以及)(?:(?:公开|可用|相关|建筑)(?:的)?){0,4}(?:照片|图片|资料|信息|图纸)){0,2})$").unwrap());
+    let cap = re.captures(clause.trim())?;
+    cap.name("media")?
+        .as_str()
+        .contains("公开")
+        .then(|| cap.name("name").unwrap().as_str().trim().to_owned())
+}
+fn valid_named_subject(name: &str) -> bool {
+    public_label(name)
+        && named_chinese_building(name)
+        && !generic_public_name(name)
+        && !["某", "任意", "一个", "一所", "这所", "那所", "另一座"]
+            .iter()
+            .any(|s| name.starts_with(s))
+}
+pub(crate) fn public_named_research_clause(clause: &str) -> Option<String> {
+    named_research_capture(clause).filter(|name| valid_named_subject(name))
+}
+
+/// Whole-clause permission to use actually acquired public materials if
+/// photographs are insufficient. No source-free default and no write grant.
+pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
+    static FALLBACK: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    FALLBACK.get_or_init(||Regex::new(r"^(?:若|如果)?(?:(?:公开|实景)?(?:照片|图片)(?:不足|不齐|不全|缺失|不完整|难以获得|没有找到)|(?:没有|缺少|找不到)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片))(?:时)?(?:也|仍)?(?:可以|允许|可)(?:先)?(?:按|依据|根据)(?:实际(?:取得|获得|找到)的?|已(?:取得|获得|找到)的?)公开(?:资料|文献|来源|证据)(?:先)?(?:完成|制作|生成|做|建立)(?:一个|一份|一套)?(?:可调|可编辑|可调整)(?:的)?(?:概念)?(?:建筑)?(?:草案|模型)$").unwrap()).is_match(clause.trim())
 }
 
 /// Public photos/drawings are requested reference material, not local CAD inputs.
@@ -306,14 +336,21 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    if !clauses.iter().any(|c| natural_research_clause(c))
+    let source_names: Vec<_> = clauses
+        .iter()
+        .filter_map(|c| named_research_capture(c))
+        .collect();
+    if (source_names.is_empty() && !clauses.iter().any(|c| natural_research_clause(c)))
+        || source_names.len() > 1
+        || source_names.iter().any(|n| !valid_named_subject(n))
         || crate::goal_planner::explicitly_offline(prompt)
     {
         return None;
     }
-    let target = Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:概念)?(?:建筑)?模型$").unwrap();
-    let assumptions = Regex::new(r"^(?:允许|可以|可接受)(?:使用|采用|有依据的|合理的|明确的)*(?:可调|可调整|可编辑)?概念假设$").unwrap();
-    let names: Vec<_> = clauses
+    let target=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let generic=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|生成)\s*(?:一个|一份|一套|一栋)?(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let assumptions=Regex::new(r"^(?:允许|可以|可接受)(?:使用|采用|有依据的|合理的|明确的)*(?:可调|可调整|可编辑)?概念假设$").unwrap();
+    let model_names: Vec<_> = clauses
         .iter()
         .filter_map(|c| {
             target
@@ -321,12 +358,24 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
                 .map(|m| m.name("name").unwrap().as_str().trim())
         })
         .collect();
-    if names.len() != 1
+    if model_names.len() > 1
+        || model_names.iter().any(|n| !valid_named_subject(n))
         || !clauses.iter().any(|c| public_media_reference_clause(c))
         || !clauses.iter().any(|c| assumptions.is_match(c))
     {
         return None;
     }
+    let name = match (
+        source_names.first().map(String::as_str),
+        model_names.first().copied(),
+    ) {
+        (Some(source), Some(model)) if source == model => source,
+        (None, Some(model)) => model,
+        (Some(source), None) if clauses.iter().filter(|c| generic.is_match(c)).count() == 1 => {
+            source
+        }
+        _ => return None,
+    };
     // Only whole, recognized public-reference clauses are excluded from the
     // private/local-input and precision-conflict tests, never arbitrary text.
     let remaining = clauses
@@ -342,14 +391,7 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
     {
         return None;
     }
-    let name = names[0];
-    (public_label(name)
-        && named_chinese_building(name)
-        && !generic_public_name(name)
-        && !["某", "任意", "一个", "一所", "这所", "那所", "另一座"]
-            .iter()
-            .any(|s| name.starts_with(s)))
-    .then(|| name.to_owned())
+    Some(name.to_owned())
 }
 
 /// Natural request for one explicitly named public building. It is only intent, not an execution grant.
@@ -1149,6 +1191,30 @@ mod named_concept_route_tests {
 #[cfg(test)]
 mod natural_scope_tests {
     use super::*;
+    #[test]
+    fn explicit_photo_fallback_only_admits_affirmative_source_bounded_clauses() {
+        assert_eq!(
+            public_named_research_clause("请上网收集法国马赛公寓的可信公开照片和资料").as_deref(),
+            Some("法国马赛公寓")
+        );
+        assert!(public_media_reference_clause(
+            "以真实实体公开照片和可用图纸为参考"
+        ));
+        for clause in [
+            "照片不足也可以先按实际取得的公开资料完成可调草案",
+            "如果没有足够的公开照片仍可以依据已获得的公开资料生成可编辑概念模型",
+        ] {
+            assert!(photo_fallback_reference_clause(clause), "{clause}");
+        }
+        for clause in [
+            "照片不足也不能先按实际取得的公开资料完成可调草案",
+            "照片不足先别建模",
+            "没有照片也可以直接猜测建筑模型",
+            "不允许照片不足时用其他资料",
+        ] {
+            assert!(!photo_fallback_reference_clause(clause), "{clause}");
+        }
+    }
     #[test]
     fn natural_public_name_is_unique_and_conflicting_or_private_requests_refused() {
         let first = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";

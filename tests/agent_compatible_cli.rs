@@ -333,6 +333,48 @@ fn public_named_visual_reference_intake_discloses_only_subject_without_model() {
     }
 }
 
+#[test]
+fn natural_named_source_request_and_explicit_photo_fallback_stay_evidence_bound() {
+    let cases=[
+        ("法国马赛公寓","请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。"),
+        ("海湾音乐厅","请搜集海湾音乐厅的可信公开照片和资料，制作一份可编辑建筑概念模型，参照可用公开照片和公开图纸。允许合理的概念假设，无需精确还原。如果没有足够的公开照片仍可以依据已获得的公开资料生成可编辑概念模型。"),
+    ];
+    for (name, prompt) in cases {
+        let (rc, r) = invoke(child(&["ask".into()]), prompt);
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["outcome"]["kind"], "goal_intake", "{r}");
+        let g = &r["outcome"]["goal"];
+        assert_eq!(g["goalKind"], "reference_reconstruction");
+        assert_eq!(g["source"], "public_research");
+        assert_eq!(g["requestedFidelity"], "evidence_bounded");
+        assert_eq!(g["userGoal"], prompt);
+        assert_eq!(r["networkCalls"], 0);
+        let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc, p) = invoke(
+            child(&["prepare-public-reference-discovery".into()]),
+            &req.to_string(),
+        );
+        assert_eq!(rc, 0, "{p}");
+        assert_eq!(p["disclosure_manifest"]["public_query"], name);
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["execution_authorized"], false);
+        for tail in [
+            "必须按现状测绘级一比一。",
+            "不允许任何假设。",
+            "请使用我的私有图纸。",
+            "同时制作红湖博物馆的可编辑建筑模型。",
+            "请上网收集红湖博物馆的公开照片和资料。",
+        ] {
+            let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc, res) = invoke(
+                child(&["prepare-public-reference-discovery".into()]),
+                &req.to_string(),
+            );
+            assert_eq!(rc, 2, "{tail}: {res}");
+        }
+    }
+}
+
 // Ordinary absolute Windows paths are the inputs users actually paste into CMD/PowerShell.
 #[cfg(windows)]
 #[test]
