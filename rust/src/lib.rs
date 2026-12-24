@@ -157,3 +157,6 @@ mod architectural_dyadic;
 pub mod parametric_building;
 
 pub mod parametric_building_native;
+
+pub mod native_preview_capture;
+pub mod reference_visual_revision;

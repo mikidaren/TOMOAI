@@ -90,6 +90,23 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("inspect-parametric-wall-controls") {
+        let c = if args.len() == 5 && args[1] == "--native-cli" && args[3] == "--native-sha256" {
+            raw_mode(32768, |b| {
+                tomoai_core::parametric_building_native::inspect_wall_controls(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"inspect-parametric-wall-controls --native-cli ABS --native-sha256 SHA; pinned read-only control request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("advance-parametric-wall-thickness") {
         let c = if args.len() == 8
             && args[1] == "--native-cli"
@@ -1184,6 +1201,63 @@ fn main() {
         } else {
             emit(
                 &json!({"ok":false,"message":"run-typical-section-concept --source-root ABS --diagram-dir ABS --native-cli ABS --native-sha256 SHA --out NEW"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("capture-native-preview-local") {
+        let result = if args.len() == 16
+            && args[1] == "--checkpoint"
+            && args[3] == "--checkpoint-sha256"
+            && args[5] == "--renderer"
+            && args[7] == "--renderer-sha256"
+            && args[9] == "--out"
+            && args[11] == "--revision"
+            && args[13] == "--occurrences"
+            && args[15] == "--allow-local-render"
+        {
+            match (
+                args[12].to_str().and_then(|s| s.parse::<u64>().ok()),
+                args[14].to_str().and_then(|s| s.parse::<u64>().ok()),
+            ) {
+                (Some(revision), Some(occurrences)) => {
+                    tomoai_core::native_preview_capture::capture_local_preview(
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[6]),
+                        args[8].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[10]),
+                        revision,
+                        occurrences,
+                        true,
+                    )
+                }
+                _ => Err(tomoai_core::types::Fault::new(
+                    tomoai_core::types::ErrorCode::InvalidIntent,
+                    "integer revision and occurrence count required",
+                )),
+            }
+        } else {
+            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::InvalidIntent,"capture-native-preview-local --checkpoint ABS --checkpoint-sha256 SHA --renderer ABS --renderer-sha256 SHA --out NEW --revision N --occurrences N --allow-local-render"))
+        };
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("review-visual-revision-local") {
+        let c = if args.len() == 5 && args[1] == "--manifest" && args[3] == "--manifest-sha256" {
+            raw_mode(tomoai_core::reference_visual_revision::MAX_INPUT, |b| {
+                tomoai_core::reference_visual_revision::review_local_manifest(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"review-visual-revision-local --manifest ABS --manifest-sha256 SHA"}),
                 2,
             )
         };

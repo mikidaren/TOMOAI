@@ -247,3 +247,8 @@ pub fn advance_wall_thickness(
     }
     crate::reference_runner::parametric_delta::run_advance(raw, native, pin, out)
 }
+
+/// Read-only recovery of the current controls from a pinned isolated history.
+pub fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Result<Value> {
+    crate::reference_runner::parametric_delta::inspect_wall_controls(raw, native, pin)
+}

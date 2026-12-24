@@ -934,19 +934,7 @@ pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> R
     {
         return Err(bad("pinned isolated continuation required"));
     }
-    let mut dirs = BTreeSet::new();
-    for p in std::iter::once(&q.original.dir).chain(q.stages.iter().map(|s| &s.dir)) {
-        if !p.is_absolute()
-            || fs::canonicalize(p)
-                .map_err(|_| bad("pinned directory missing"))?
-                .as_path()
-                != p.as_path()
-            || !p.is_dir()
-            || !dirs.insert(p.clone())
-        {
-            return Err(bad("canonical unique predecessor directories required"));
-        }
-    }
+    let dirs = verified_chain_dirs(&q.original, &q.stages)?;
     let parent = out
         .parent()
         .ok_or_else(|| bad("isolated output parent required"))?;
@@ -958,6 +946,41 @@ pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> R
         ));
     }
     let a = q.original;
+    let h = load_verified_chain(&a, &q.stages, native, pin)?;
+    let metadata = chain_metadata(&a, &q.stages);
+    execute_delta(h, q.thickness_mm, native, pin, out, Some((raw, metadata)))
+}
+
+fn verified_chain_dirs(a: &OriginalAnchor, stages: &[PinnedStage]) -> Result<BTreeSet<PathBuf>> {
+    let mut dirs = BTreeSet::new();
+    for p in std::iter::once(&a.dir).chain(stages.iter().map(|s| &s.dir)) {
+        if !p.is_absolute()
+            || fs::canonicalize(p)
+                .map_err(|_| bad("pinned directory missing"))?
+                .as_path()
+                != p.as_path()
+            || !p.is_dir()
+            || !dirs.insert(p.clone())
+        {
+            return Err(bad("canonical unique predecessor directories required"));
+        }
+    }
+    Ok(dirs)
+}
+
+fn load_verified_chain(
+    a: &OriginalAnchor,
+    stages: &[PinnedStage],
+    native: &Path,
+    pin: &str,
+) -> Result<EditHead> {
+    if !(1..=8).contains(&stages.len())
+        || !native.is_absolute()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("pinned isolated continuation required"));
+    }
+    verified_chain_dirs(a, stages)?;
     for name in [
         "recipe.json",
         "building-plan.json",
@@ -992,9 +1015,57 @@ pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> R
         p.canonical = true;
     }
     verify_all_pins(&h.pins)?;
-    for (i, s) in q.stages.iter().enumerate() {
-        verify_previous_stage(&mut h, s, pin, &a, &q.stages[..i])?;
+    for (i, s) in stages.iter().enumerate() {
+        verify_previous_stage(&mut h, s, pin, a, &stages[..i])?;
     }
-    let metadata = chain_metadata(&a, &q.stages);
-    execute_delta(h, q.thickness_mm, native, pin, out, Some((raw, metadata)))
+    verify_all_pins(&h.pins)?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed during parameter review"));
+    }
+    Ok(h)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ControlsRequest {
+    schema: String,
+    original: OriginalAnchor,
+    stages: Vec<PinnedStage>,
+}
+pub(crate) fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Result<Value> {
+    let v = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict isolated control request"))?;
+    if !v.is_object()
+        || !v["original"].is_object()
+        || !v["stages"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_object))
+    {
+        return Err(bad("named isolated control records required"));
+    }
+    let q: ControlsRequest =
+        serde_json::from_value(v).map_err(|_| bad("isolated control request fields"))?;
+    if q.schema != "tomoai.parametric-wall-controls/1" {
+        return Err(bad("isolated control schema"));
+    }
+    let h = load_verified_chain(&q.original, &q.stages, native, pin)?;
+    let r = &h.plan["recipe"];
+    let current = r["wall_thickness_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("verified wall parameter absent"))?;
+    let max = r["max_wall_thickness_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("verified maximum parameter absent"))?;
+    let side = &h.plan["side_wall_blueprint"];
+    if side["controls"] != json!([{"key":"wall","max_mm":max,"min_mm":20,"value_mm":current}])
+        || current < 20
+        || current > max
+        || current % 2 != 0
+    {
+        return Err(bad("verified wall control differs from recipe"));
+    }
+    verify_all_pins(&h.pins)?;
+    Ok(
+        json!({"schema":"tomoai.parametric-wall-controls-result/1","state":"verified_isolated_control_state","revision":h.doc["revision"],"checkpoint_sha256":digest(&h.doc_raw),"plan_sha256":digest(&encode(&h.plan)?),"wall_thickness_mm":current,"slider":{"key":"wall_thickness_mm","current_mm":current,"minimum_mm":20,"maximum_mm":max,"step_mm":2},"side_wall_blueprint_graph":side["graph"],"blueprint_scope":h.plan["blueprint_scope"],"graph_role":"side_wall_recipe_diagram_not_native_associative_binding","current_stage_count":q.stages.len(),"advance_available":q.stages.len()<8,"advance_availability_scope":"stage_count_only_not_preview_or_permission","controls_request_sha256":digest(raw),"execution_authorized_by_status":false,"project_write_authorized":false,"live_desktop_verified":false,"native_associative_graph_persisted":false,"single_native_undo":false,"native_invocations":0,"model_calls":0}),
+    )
 }
