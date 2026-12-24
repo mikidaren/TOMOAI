@@ -1075,8 +1075,24 @@ impl LoopHost for CompatibleHost {
         }
         verify_carrier(&self.curl, &self.curl_pin)?;
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
-        let output_limit = turn_output_limit(&self.config, exact, remaining);
         let body = body(&self.config, exact, remaining)?;
+        self.send_compatible_body(body, deadline, max_reply)
+    }
+}
+
+impl CompatibleHost {
+    fn send_compatible_body(
+        &mut self,
+        body: Vec<u8>,
+        deadline: Instant,
+        max_reply: usize,
+    ) -> Result<Vec<u8>> {
+        let remaining = self.config.total_limit().saturating_sub(self.budget_used());
+        let parsed: Value = serde_json::from_slice(&body).map_err(|_| err(ErrorCode::InvalidIntent,"compatible request encoding"))?;
+        let output_limit = parsed["max_tokens"].as_u64().or_else(|| parsed["max_completion_tokens"].as_u64())
+            .filter(|v| *v > 0 && *v <= self.config.output_limit() && *v <= remaining)
+            .ok_or_else(|| err(ErrorCode::LimitExceeded,"compatible request output budget"))?;
+        let input_reservation = body.len() as u64 + 1024;
         let start = Instant::now();
         let deadline = deadline.min(start + self.config.timeout);
         if deadline <= start || self.cancel.is_cancelled() {
@@ -1117,7 +1133,7 @@ impl LoopHost for CompatibleHost {
         }
 
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
-            "requested_model":self.config.model,"request_sha256":hash(&body),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"unreported_token_reservation":output_limit.saturating_add(exact.len() as u64+1024),
+            "requested_model":self.config.model,"request_sha256":hash(&body),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"unreported_token_reservation":output_limit.saturating_add(input_reservation),
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
         let mut command = Command::new(&self.curl);
         // Selected credential travels through stdin only; preserve only host transport/system environment.
@@ -1355,6 +1371,10 @@ impl LoopHost for CompatibleHost {
         ))
     }
 }
+
+#[path = "agent_compatible_vision.rs"]
+mod vision;
+pub use vision::DocumentedVisionCapability;
 
 #[cfg(test)]
 mod tests {

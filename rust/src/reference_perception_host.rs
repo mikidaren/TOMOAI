@@ -9,6 +9,11 @@ use crate::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
+#[path = "reference_qualitative_vision.rs"]
+mod qualitative;
+pub use qualitative::{
+    prepare_qualitative_public_image, QualitativeImageBinding, QualitativePublicImage,
+};
 const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES: usize = 32 * 1024;
 const APPROVAL_TTL: Duration = Duration::from_secs(120);
@@ -77,6 +82,8 @@ pub struct DisclosureManifest {
     pub payload_sha256: String,
     pub packet_class: DisclosureClass,
     pub assets: Vec<AssetIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualitative_image: Option<QualitativeImageBinding>,
 }
 pub struct PreparedHostPerception {
     manifest: DisclosureManifest,
@@ -208,6 +215,7 @@ pub fn prepare_host_perception(
         payload_sha256: sha(&payload),
         packet_class,
         assets: identities,
+        qualitative_image: None,
     };
     let disclosure_sha256 =
         sha(&serde_json::to_vec(&manifest)
@@ -280,6 +288,8 @@ pub struct HostPerceptionReceipt {
     pub execution_authorized: bool,
     // Host trait and checksum alone do not authenticate actual provider calls.
     pub authenticates_live_provider: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualitative_image: Option<QualitativeImageBinding>,
 }
 pub struct HostPerceptionResult {
     observed_assets: Vec<AssetIdentity>,
@@ -340,6 +350,7 @@ pub fn call_host_perception(
         retry_allowed: false,
         execution_authorized: false,
         authenticates_live_provider: false,
+        qualitative_image: m.qualitative_image.clone(),
     };
     let mut reply = None;
     if elapsed <= Duration::from_millis(m.budget.timeout_ms) && transport.identity() == m.backend {
@@ -359,9 +370,14 @@ pub fn call_host_perception(
                     if output_tokens.is_none_or(|n| n <= m.budget.max_output_tokens)
                         && strict_json_bounded(&reply_bytes, m.budget.max_reply_bytes).is_ok_and(
                             |v| {
-                                v.is_object()
-                                    && v["schema"] == "tomoai.reference-perception-reply/1"
-                                    && v["packet_sha256"].as_str() == Some(m.packet_sha256.as_str())
+                                if m.protocol == qualitative::PROTOCOL {
+                                    qualitative::valid_reply(&prepared, &v)
+                                } else {
+                                    v.is_object()
+                                        && v["schema"] == "tomoai.reference-perception-reply/1"
+                                        && v["packet_sha256"].as_str()
+                                            == Some(m.packet_sha256.as_str())
+                                }
                             },
                         )
                     {
