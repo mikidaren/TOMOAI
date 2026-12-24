@@ -162,7 +162,19 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
     let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&current_intent);
     let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
-    let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&s);
+    let public_media_reference =
+        crate::reference_public_discovery::public_media_reference_subject(original).is_some();
+    let cad_scope = if public_media_reference {
+        s.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|clause| {
+                !crate::reference_public_discovery::public_media_reference_clause(clause)
+            })
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        s.clone()
+    };
+    let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&cad_scope);
     let osm =
         re!(r"(?-u:\b)(?:osm|openstreetmap|open\s+street\s+map)(?-u:\b)|开放街图|开放街道地图")
             .is_match(&s);
@@ -170,7 +182,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let mass =
         re!(r"白[模膜]|体量|场地建模|(?-u:\b)(?:massing|white\s+model|site\s+model)(?-u:\b)")
             .is_match(&s);
-    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&source_intent);
+    let public=public_media_reference || re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&source_intent);
     let ref_subject=re!(r"参考建筑|地标|著名建筑|历史建筑|(?-u:\b)(?:reference\s+building|landmark|historic\s+building)(?-u:\b)").is_match(&s);
     let generic_ref_subject =
         re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
@@ -190,8 +202,18 @@ pub fn plan_goal(input: &str) -> GoalPlan {
             "同时要求离线与公开检索，请明确使用哪种资料范围；未启动网络。",
         );
     }
-    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&s)
-        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&s) {
+    let fidelity_scope = if public_media_reference {
+        s.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|clause| {
+                !crate::reference_public_discovery::relaxed_reference_fidelity_clause(clause)
+            })
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        s.clone()
+    };
+    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&fidelity_scope)
+        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&fidelity_scope) {
         return clarify(None, vec![GoalClarification::EvidenceScope], "概念草案与现状精确还原有冲突，请明确成果要求。");
     }
     // An unqualified photo mention is not an admitted image, and a strict
@@ -273,7 +295,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     // A generic existing-building noun describes site/CAD contents, not a
     // separate reference reconstruction. Explicit landmark/reference wording
     // remains an independent candidate even alongside a site/CAD request.
-    if build
+    if (build || public_media_reference)
         && (ref_subject
             || ((generic_ref_subject || public || photo) && !cad && !osm && !(site && mass)))
     {

@@ -298,6 +298,41 @@ fn research_flags_are_host_only_and_missing_key_does_not_search() {
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
+#[test]
+fn public_named_visual_reference_intake_discloses_only_subject_without_model() {
+    for (name, prompt) in [
+        ("法国马赛公寓", "请上网收集公开资料，帮我做法国马赛公寓的可编辑建筑模型。以真实实体照片和可用图纸为参考，允许有依据的可调概念假设，不要求测绘级一比一。请自主完成资料查找和建模，不是效果图。"),
+        ("海湾音乐厅", "请搜索公开建筑资料，帮我建立海湾音乐厅的可编辑概念建筑模型。以公开照片和公开图纸为参考，可以采用合理的概念假设，无需精确还原。"),
+    ] {
+        let (rc, a) = invoke(child(&["ask".into()]), prompt);
+        assert_eq!(rc, 0, "{a}");
+        assert_eq!(a["outcome"]["kind"], "goal_intake", "{a}");
+        assert_eq!(a["outcome"]["goal"]["goalKind"], "reference_reconstruction");
+        assert_eq!(a["outcome"]["goal"]["source"], "public_research");
+        assert_eq!(a["outcome"]["goal"]["requestedFidelity"], "evidence_bounded");
+        assert_eq!(a["networkCalls"], 0);
+        assert_eq!(a["modelCalls"], 0);
+        let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc, r) = invoke(child(&["prepare-public-reference-discovery".into()]), &req.to_string());
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["disclosure_manifest"]["public_query"], name);
+        assert_eq!(r["full_prompt_not_in_disclosure"], true);
+        assert_eq!(r["requires_operator_disclosure_approval"], true);
+        assert_eq!(r["actual_network_calls"], 0);
+        assert_eq!(r["actual_model_calls"], 0);
+        assert_eq!(r["execution_authorized"], false);
+        let mut wrong = req.clone();
+        wrong["public_subject"] = json!("另一个建筑");
+        assert_eq!(invoke(child(&["prepare-public-reference-discovery".into()]), &wrong.to_string()).0, 2);
+
+        for tail in ["请同时做蓝湖图书馆的可编辑建筑模型。", "必须按实景一比一精确还原。", "不允许任何假设。", "使用我的私有图纸。", "禁止联网。"] {
+            let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc, r) = invoke(child(&["prepare-public-reference-discovery".into()]), &req.to_string());
+            assert_eq!(rc, 2, "{tail}: {r}");
+        }
+    }
+}
+
 // Ordinary absolute Windows paths are the inputs users actually paste into CMD/PowerShell.
 #[cfg(windows)]
 #[test]

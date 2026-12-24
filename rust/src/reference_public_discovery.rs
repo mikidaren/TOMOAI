@@ -280,8 +280,85 @@ fn generic_public_name(name: &str) -> bool {
     .contains(&name)
 }
 
+pub(crate) fn relaxed_reference_fidelity_clause(clause: &str) -> bool {
+    static RELAXED: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RELAXED
+        .get_or_init(|| {
+            Regex::new(
+                r"^(?:不要求|不需要|无需)(?:测绘级)?(?:一比一|精确复原|精确还原|测绘级精度|1:1)$",
+            )
+            .unwrap()
+        })
+        .is_match(clause.trim())
+}
+
+pub(crate) fn public_media_reference_clause(clause: &str) -> bool {
+    static MEDIA: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    MEDIA.get_or_init(|| Regex::new(r"^(?:以|参考|参照)(?:公开(?:的)?)?(?:真实(?:的)?)?(?:实体|实景)?照片(?:(?:和|与|及)(?:公开(?:的)?|可用(?:的)?|已公开(?:的)?)?图纸)?(?:为参考|作为参考)?$").unwrap()).is_match(clause.trim())
+}
+
+/// Public photos/drawings are requested reference material, not local CAD inputs.
+/// This route only admits the named search subject; visual evidence is still
+/// unbound and this helper cannot grant researched-assumption execution.
+pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
+    let clauses: Vec<_> = prompt
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !clauses.iter().any(|c| natural_research_clause(c))
+        || crate::goal_planner::explicitly_offline(prompt)
+    {
+        return None;
+    }
+    let target = Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let assumptions = Regex::new(r"^(?:允许|可以|可接受)(?:使用|采用|有依据的|合理的|明确的)*(?:可调|可调整|可编辑)?概念假设$").unwrap();
+    let names: Vec<_> = clauses
+        .iter()
+        .filter_map(|c| {
+            target
+                .captures(c)
+                .map(|m| m.name("name").unwrap().as_str().trim())
+        })
+        .collect();
+    if names.len() != 1
+        || !clauses.iter().any(|c| public_media_reference_clause(c))
+        || !clauses.iter().any(|c| assumptions.is_match(c))
+    {
+        return None;
+    }
+    // Only whole, recognized public-reference clauses are excluded from the
+    // private/local-input and precision-conflict tests, never arbitrary text.
+    let remaining = clauses
+        .iter()
+        .copied()
+        .filter(|c| !public_media_reference_clause(c) && !relaxed_reference_fidelity_clause(c))
+        .collect::<Vec<_>>()
+        .join("，");
+    if !safe_named_prompt(&remaining, true)
+        || prompt.contains(['"', '“', '”', '‘', '’', '「', '」', '『', '』', '`'])
+        || Regex::new(r"测绘级|一比一|1:1|精确还原|精确复原|严格还原|严格按|必须[^，。]{0,20}(?:原貌|现状|真实尺寸)|不接受[^，。]{0,20}概念").unwrap().is_match(&remaining)
+        || clauses.iter().any(|c| Regex::new(r"^(?:请|请你)?(?:再|还|也|并|同时)(?:帮我)?(?:做|制作|建立|重建|复原|还原|生成)").unwrap().is_match(c))
+    {
+        return None;
+    }
+    let name = names[0];
+    (public_label(name)
+        && named_chinese_building(name)
+        && !generic_public_name(name)
+        && !["某", "任意", "一个", "一所", "这所", "那所", "另一座"]
+            .iter()
+            .any(|s| name.starts_with(s)))
+    .then(|| name.to_owned())
+}
+
 /// Natural request for one explicitly named public building. It is only intent, not an execution grant.
 pub(crate) fn natural_adjustable_subject(prompt: &str) -> Result<Option<String>> {
+    // A public visual-reference wish must retain the evidence-bound route,
+    // even when its output wording also matches ordinary concept intake.
+    if public_media_reference_subject(prompt).is_some() {
+        return Ok(None);
+    }
     let norm: String = prompt
         .chars()
         .map(|c| match c as u32 {
@@ -349,8 +426,22 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
                 && goal.source == GoalSource::PublicResearch
                 && goal.budget_profile != BudgetProfile::LocalOnly
     );
-    let natural = natural_adjustable_subject(&r.prompt)?;
-    let (name, basis) = if let Some(name) = natural {
+    let media_reference = public_media_reference_subject(&r.prompt);
+    let natural = if media_reference.is_none() {
+        natural_adjustable_subject(&r.prompt)?
+    } else {
+        None
+    };
+    let (name, basis) = if let Some(name) = media_reference {
+        if !fully_classified
+            || r.public_subject
+                .as_deref()
+                .is_some_and(|s| s.trim() != name)
+        {
+            return Err(bad("public subject must match original named wish"));
+        }
+        (name, "local_prompt_subject_hypothesis")
+    } else if let Some(name) = natural {
         let compatible = match ask(&r.prompt).outcome {
             AskOutcome::ConceptDraftIntake { .. } | AskOutcome::Unrecognized { .. } => true,
             AskOutcome::GoalClarify {
