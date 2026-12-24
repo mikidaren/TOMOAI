@@ -563,7 +563,48 @@ fn actual_research_physical_photo_requirement_never_downgrades() {
 }
 
 #[cfg(unix)]
+fn scoped_from_observations(width: i64, levels: i64) -> Value {
+    assert!((2000..=20000).contains(&width) && (2..=6).contains(&levels));
+    // Fictional 2:3 concept assumption, not an observed measurement.
+    assert_eq!(width % 5, 0);
+    let wa = width * 2 / 5;
+    let wb = width - wa;
+    let depth = 1600;
+    let h = 3000;
+    let slab = 200;
+    assert!(wa > 200 && wb > 200);
+    let part = |key: &str, role: &str, mat: &str, o: [i64; 3], s: [i64; 3]| json!({"key":key,"role":role,"material":mat,"rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Unmeasured adjustable concept"});
+    let prototype = |key: &str, w: i64, mat: &str| json!({"key":key,"extent_mm":[w,depth,h],"parts":[part("slab","floor","stone",[0,0,0],[w,depth,slab]),part("back","wall",mat,[0,depth-100,slab],[w,100,h-slab])],"protected_voids":[{"origin_mm":[100,100,slab],"size_mm":[w-200,depth-200,h-slab]}]});
+    let (mut instances, mut private, mut groups) = (vec![], vec![], vec![]);
+    for floor in 0..levels {
+        let group = format!("floor-{floor}");
+        let z = floor * h;
+        groups.push(json!({"key":group,"z_mm":[z,z+h]}));
+        for (key, x) in [("a", 0), ("b", wa)] {
+            let id = format!("f{floor}-{key}");
+            instances.push(json!({"key":id,"prototype":key,"group":group,"origin_mm":[x,0,z]}));
+            private.push(json!({"instance":id,"void_index":0}));
+        }
+    }
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"mixed-unit","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]},{"key":"blue","rgb":[70,90,180]}],"prototypes":[prototype("a",wa,"stone"),prototype("b",wb,"blue")],"instances":instances,"spatial_scope":{"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":{"origin_mm":[0,0,0],"size_mm":[width,depth,levels*h]},"exclusive_private_voids":private,"group_z_spans":groups}})
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local native/curl; synthetic inference only"]
+fn actual_cli_researched_scoped_layout_selects_native() {
+    run_researched_fixture(5);
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "pinned actual local native/curl; synthetic inference only"]
+fn actual_cli_researched_layout_source_tamper_and_measurement_refuse() {
+    run_researched_fixture(6);
+    run_researched_fixture(7);
+}
+#[cfg(unix)]
 fn run_researched_fixture(mode: u8) {
+    let scoped = matches!(mode, 5 | 6);
+    let stop_before_geometry = matches!(mode, 2 | 3 | 4 | 7);
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
     let sha = |b: &[u8]| {
@@ -593,7 +634,11 @@ fn run_researched_fixture(mode: u8) {
     fs::create_dir(&research).unwrap();
     let out = root.join("draft");
     let source = "https://www.docomomo.fr/synthetic-gallery";
-    let html=b"<html><body><p>The gallery is 12 m wide. The gallery has four concrete portal frames. Three storeys below the roof terrace.</p></body></html>";
+    let html: &[u8] = if scoped {
+        b"<html><body><p>The gallery is 5 m wide. Two storeys below the roof terrace.</p></body></html>"
+    } else {
+        b"<html><body><p>The gallery is 12 m wide. The gallery has four concrete portal frames. Three storeys below the roof terrace.</p></body></html>"
+    };
     fs::write(root.join("html"), html).unwrap();
     fs::write(root.join("search"),serde_json::to_vec(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]})).unwrap()).unwrap();
     fs::write(root.join("links"),serde_json::to_vec(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}})).unwrap()).unwrap();
@@ -621,7 +666,9 @@ esac
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     l.set_nonblocking(true).unwrap();
-    let prompt = if mode == 4 {
+    let prompt = if mode == 7 {
+        "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。尺寸必须以现场丈量数据为准。"
+    } else if mode == 4 {
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。以实体照片为准。"
     } else if mode == 2 {
         "请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。不允许任何假设。"
@@ -630,7 +677,7 @@ esac
     };
     let source_to_mutate = research.join("public-research-source/derived-text.txt");
     let server = thread::spawn(move || {
-        for step in 0..if mode >= 2 { 4 } else { 5 } {
+        for step in 0..if stop_before_geometry { 4 } else { 5 } {
             let deadline = std::time::Instant::now() + Duration::from_secs(25);
             let mut s = loop {
                 match l.accept() {
@@ -666,16 +713,50 @@ esac
                     "public_research",
                     json!({"operation":"acquire","lead_id":last["leads"][0]["lead_id"]}),
                 ),
-                3 if mode >= 2 => {
+                3 if stop_before_geometry => {
                     assert!(
                         !f["offers"]
                             .as_array()
                             .unwrap()
                             .iter()
-                            .any(|r| r["tool"] == "parametric_building"),
+                            .any(|r| r["tool"] == "parametric_building"
+                                || r["tool"] == "component_layout"),
                         "{f}"
                     );
                     json!({"type":"stop","reason":"need_user_choice"})
+                }
+                3 if scoped => {
+                    let offered = f["offers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r["tool"] == "component_layout")
+                        .unwrap();
+                    assert!(
+                        offered["inputSchema"]["properties"]["spatial_scope"]["description"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Concept-only")
+                    );
+                    let facts = last["numeric_observations"].as_array().unwrap();
+                    let value = |role: &str, unit: &str| {
+                        let matching = facts
+                            .iter()
+                            .filter(|v| v["role"] == role && v["normalized_unit"] == unit)
+                            .collect::<Vec<_>>();
+                        assert_eq!(matching.len(), 1);
+                        let row = matching[0];
+                        assert_eq!(row["source_url"], source);
+                        assert_eq!(row["measurement_verified"], false);
+                        assert_eq!(row["identity_verified"], false);
+                        row["normalized_value"].as_i64().unwrap()
+                    };
+                    let (width, levels) = (
+                        value("width", "mm"),
+                        value("storeys_below_terrace", "count"),
+                    );
+                    assert_eq!((width, levels), (5000, 2));
+                    call("component_layout", scoped_from_observations(width, levels))
                 }
                 3 => {
                     assert!(
@@ -715,9 +796,16 @@ esac
                     )
                 }
                 4 => {
-                    assert_eq!(last["state"], "parametric_building_prepared");
+                    assert_eq!(
+                        last["state"],
+                        if scoped {
+                            "layout_draft_prepared"
+                        } else {
+                            "parametric_building_prepared"
+                        }
+                    );
                     assert_eq!(last["actual_geometry_generated"], false);
-                    if mode == 1 {
+                    if mode == 1 || mode == 6 {
                         let mut bytes = fs::read(&source_to_mutate).unwrap();
                         bytes[0] ^= 1;
                         fs::write(&source_to_mutate, bytes).unwrap();
@@ -759,14 +847,14 @@ esac
     server.join().unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["actual_remote_model_calls"], 0);
-    if mode != 0 {
+    if mode != 0 && mode != 5 {
         assert_eq!(r["actual_geometry_generated"], false, "{r}");
         assert!(!out.exists());
         assert_eq!(
             r["provider_boundary_attempts"],
-            if mode == 1 { 5 } else { 4 }
+            if matches!(mode, 1 | 6) { 5 } else { 4 }
         );
-        if mode == 1 {
+        if matches!(mode, 1 | 6) {
             assert_eq!(
                 r["native_draft"]["state"],
                 "isolated_execution_refused_or_failed"
@@ -778,6 +866,79 @@ esac
     assert_eq!(r["provider_boundary_attempts"], 5);
     assert_eq!(r["total_reported_tokens"], 100);
     assert_eq!(r["outcome"]["state"], "prepared_draft");
+    if scoped {
+        assert_eq!(
+            r["prepared_draft"]["world_components"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
+        assert_eq!(r["actual_geometry_generated"], true, "{r}");
+        let n = &r["native_draft"];
+        assert_eq!(n["state"], "isolated_native_document_verified");
+        assert_eq!(n["fidelity_scope"], "editable_assumption_based_concept");
+        assert_eq!(n["named_reconstruction_completed"], false);
+        let b = &n["binding"];
+        let e = &b["source_evidence"];
+        assert_eq!(e["state"], "research_context_assumption_isolated");
+        assert_eq!(e["original_prompt_sha256"], sha(prompt.as_bytes()));
+        for k in [
+            "subject_identity_verified",
+            "measurement_verified",
+            "epoch_verified",
+            "reported_envelope_bound",
+            "named_reconstruction_completed",
+            "asset_egress_authorized",
+            "project_write_authorized",
+        ] {
+            assert_eq!(e[k], false, "{k}");
+        }
+        assert_eq!(e["source_pins"].as_array().unwrap().len(), 1);
+        let pin = &e["source_pins"][0];
+        let d = root.join("research/public-research-source");
+        assert_eq!(pin["source_url"], source);
+        for (field, file) in [
+            ("source_sha256", "source.bin"),
+            ("derived_text_sha256", "derived-text.txt"),
+        ] {
+            assert_eq!(pin[field], sha(&fs::read(d.join(file)).unwrap()));
+        }
+        for (field, file) in [
+            ("parent_receipt_json", "source-receipt.json"),
+            ("receipt_json", "derived-text-receipt.json"),
+            ("derivation_receipt_json", "derivation-receipt.json"),
+        ] {
+            assert_eq!(
+                pin["receipt_pins"][field],
+                sha(&fs::read(d.join(file)).unwrap())
+            );
+        }
+        assert_eq!(n["actual_occurrence_bounds_checked"], 8);
+        assert_eq!(n["protected_voids_checked"], 4);
+        assert_eq!(n["native_document"]["native_definition_count"], 2);
+        assert_eq!(n["native_document"]["native_instance_count"], 4);
+        assert_eq!(n["native_document"]["native_group_count"], 2);
+        assert_eq!(n["native_document"]["native_graph_verified"], true);
+        let scope = &n["nominal_spatial_scope"];
+        assert_eq!(scope["private_cross_instance_pairs_checked"], 6);
+        assert_eq!(
+            scope["actual_world_exact_private_occupancy_verified"],
+            false
+        );
+        assert_eq!(scope["all_group_spans_checked"], true);
+        assert_eq!(scope["all_voids_declared_private"], true);
+        assert_eq!(scope["envelope_min_mm"], json!([0, 0, 0]));
+        assert_eq!(scope["envelope_max_mm"], json!([5000, 1600, 6000]));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(out.join("agent-binding.json")).unwrap())
+                .unwrap(),
+            *b
+        );
+        assert_eq!(sha(&fs::read(root.join("html")).unwrap()), sha(html));
+        assert!(out.join("document/master.checkpoint.json").is_file());
+        return;
+    }
     assert_eq!(
         r["prepared_draft"]["component_layout_plan"]["world_components"]
             .as_array()

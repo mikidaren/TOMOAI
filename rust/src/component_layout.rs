@@ -982,6 +982,7 @@ pub fn layout_schema() -> Value {
     r["properties"]["spatial_scope"] = obj(
         json!({"basis":{"const":"explicit_concept_assumption"},"coverage":{"enum":["partial","whole_nominal_envelope"]},"envelope_mm":rect,"exclusive_private_voids":arr(obj(json!({"instance":key.clone(),"void_index":int(0,31)})),0,128),"group_z_spans":arr(obj(json!({"key":key,"z_mm":arr(int(-LIMIT,LIMIT),2,2)})),0,128)}),
     );
+    r["properties"]["spatial_scope"]["description"] = json!("Concept-only: partial for incomplete scope; whole_nominal_envelope requires matching material extrema, not completeness. Private voids use instance and zero-based prototype void index; spans cover all groups or remain empty.");
     r["properties"]["support_graph"] = json!({"type":"object","additionalProperties":false,
         "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
         "oneOf":[v1,v2]});

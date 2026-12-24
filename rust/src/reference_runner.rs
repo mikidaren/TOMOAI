@@ -1437,6 +1437,10 @@ pub(crate) fn run_agent_draft(
                 json!(false);
             result["nominal_spatial_scope"]
                 ["actual_geometry_corresponds_to_plan_at_existing_tolerance"] = json!(true);
+            if binding["source_evidence"]["state"] == "research_context_assumption_isolated" {
+                result["fidelity_scope"] = json!("editable_assumption_based_concept");
+                result["named_reconstruction_completed"] = json!(false);
+            }
         }
 
         if candidate.get("declared_support").is_some() {
