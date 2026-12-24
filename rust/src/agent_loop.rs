@@ -660,6 +660,23 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     .is_some_and(|a| !a.is_empty()) =>
         {
             let mut info = json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()});
+            if let Some(scope) = v.get("spatial_scope_receipt") {
+                if scope["schema"] != "tomoai.component-spatial-scope/1"
+                    || scope["nominal_only"] != true
+                    || scope["survey_verified"] != false
+                    || scope["execution_authorized"] != false
+                {
+                    return Err(invalid(
+                        "spatial scope cannot authorize work or claim survey",
+                    ));
+                }
+                let mut summary = scope.clone();
+                if let Some(o) = summary.as_object_mut() {
+                    o.remove("exclusive_private_voids");
+                    o.remove("group_z_spans");
+                }
+                info["nominal_spatial_scope"] = summary;
+            }
             if let Some(s) = v.get("declared_support") {
                 let v2 = s["schema"] == "tomoai.component-support-graph/2";
                 if (!v2 && s["schema"] != "tomoai.component-support-graph/1")

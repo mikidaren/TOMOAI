@@ -100,7 +100,37 @@ struct Request {
     instances: Vec<Instance>,
     #[serde(default)]
     support_graph: Option<SupportGraph>,
+    #[serde(default)]
+    spatial_scope: Option<SpatialScope>,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Coverage {
+    Partial,
+    WholeNominalEnvelope,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrivateVoid {
+    instance: String,
+    void_index: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupSpan {
+    key: String,
+    z_mm: [i64; 2],
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpatialScope {
+    basis: Basis,
+    coverage: Coverage,
+    envelope_mm: Rect,
+    exclusive_private_voids: Vec<PrivateVoid>,
+    group_z_spans: Vec<GroupSpan>,
+}
+
 const SUPPORT_SCHEMA: &str = "tomoai.component-support-graph/1";
 const SUPPORT_SCHEMA_V2: &str = "tomoai.component-support-graph/2";
 const SUPPORT_BODIES: usize = 128;
@@ -500,6 +530,15 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     {
         return Err(bad("named component layout records required"));
     }
+    if let Some(scope) = v.get("spatial_scope") {
+        if !scope.is_object()
+            || !scope["envelope_mm"].is_object()
+            || !named_rows(scope, "exclusive_private_voids")
+            || !named_rows(scope, "group_z_spans")
+        {
+            return Err(bad("named spatial scope and reference records required"));
+        }
+    }
     if let Some(g) = v.get("support_graph") {
         if !g.is_object()
             || !named_rows(g, "anchors")
@@ -677,6 +716,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut voids: Vec<Solid> = Vec::new();
     let mut world = Vec::new();
     let mut world_voids = Vec::new();
+    let mut void_keys = Vec::<(String, usize)>::new();
     let mut support_bodies = BTreeMap::new();
     for i in &r.instances {
         if !key(&i.key)
@@ -707,6 +747,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             let placed = rect.moved(i.origin_mm);
             let solid = Solid::new(format!("{instance_context} protected void {idx}"), placed)?;
             world_voids.push(json!({"instance":i.key,"bounds_mm":placed}));
+            void_keys.push((i.key.clone(), idx));
             voids.push(solid);
         }
         for (id, part, repeat_index, rect) in &a.parts {
@@ -748,6 +789,101 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             a.name, b.name
         )));
     }
+    let scope_receipt = if let Some(scope) = &r.spatial_scope {
+        if photo_declared || scope.basis != Basis::ExplicitConceptAssumption {
+            return Err(bad("spatial scope is explicit concept only"));
+        }
+        let lo = scope.envelope_mm.origin_mm;
+        let hi = scope
+            .envelope_mm
+            .checked_in(WORLD_MIN, WORLD_MAX, "declared concept envelope")?;
+        for solid in solids.iter().chain(voids.iter()) {
+            solid.rect.checked_in(lo, hi, &solid.name)?;
+        }
+        if matches!(scope.coverage, Coverage::WholeNominalEnvelope) {
+            let overall_lo: V3 = std::array::from_fn(|k| {
+                solids
+                    .iter()
+                    .map(|s| s.rect.origin_mm[k])
+                    .min()
+                    .unwrap_or(i64::MAX)
+            });
+            let overall_hi: V3 =
+                std::array::from_fn(|k| solids.iter().map(|s| s.hi[k]).max().unwrap_or(i64::MIN));
+            if overall_lo != lo || overall_hi != hi {
+                return Err(bad(
+                    "whole conceptual envelope differs from actual material bounds",
+                ));
+            }
+        }
+        if voids.len() > 128 || scope.exclusive_private_voids.len() > 128 {
+            return Err(bad("spatial private void pair budget"));
+        }
+        let mut private = BTreeSet::new();
+        for v in &scope.exclusive_private_voids {
+            let k = (v.instance.clone(), v.void_index);
+            if !void_keys.contains(&k) || !private.insert(k) {
+                return Err(bad("unknown or duplicate declared private void"));
+            }
+        }
+        let mut checked = 0usize;
+        for i in 0..voids.len() {
+            for j in i + 1..voids.len() {
+                if void_keys[i].0 != void_keys[j].0
+                    && (private.contains(&void_keys[i]) || private.contains(&void_keys[j]))
+                {
+                    checked += 1;
+                    if voids[i].intersects(&voids[j]) {
+                        return Err(bad(
+                            "declared private void overlaps a different instance's protected space",
+                        ));
+                    }
+                }
+            }
+        }
+        let mut spans = BTreeMap::new();
+        for g in &scope.group_z_spans {
+            if !groups.contains_key(g.key.as_str())
+                || spans.insert(g.key.as_str(), g.z_mm).is_some()
+                || g.z_mm[0] < lo[2]
+                || g.z_mm[1] > hi[2]
+                || g.z_mm[0] >= g.z_mm[1]
+            {
+                return Err(bad("invalid or repeated group vertical span"));
+            }
+        }
+        if !spans.is_empty() && spans.len() != groups.len() {
+            return Err(bad("all realized groups must be covered by declared spans"));
+        }
+        if !spans.is_empty() {
+            let group_for = r
+                .instances
+                .iter()
+                .map(|i| (i.key.as_str(), i.group.as_str()))
+                .collect::<BTreeMap<_, _>>();
+            for (row, solid) in world.iter().zip(&solids) {
+                let group = row["group"]
+                    .as_str()
+                    .ok_or_else(|| bad("world group missing"))?;
+                let [low, high] = spans[group];
+                if solid.rect.origin_mm[2] < low || solid.hi[2] > high {
+                    return Err(bad("material outside group vertical span"));
+                }
+            }
+            for (k, solid) in void_keys.iter().zip(&voids) {
+                let group = group_for[k.0.as_str()];
+                let [low, high] = spans[group];
+                if solid.rect.origin_mm[2] < low || solid.hi[2] > high {
+                    return Err(bad("protected void outside group vertical span"));
+                }
+            }
+        }
+        Some(
+            json!({"schema":"tomoai.component-spatial-scope/1","basis":"explicit_concept_assumption","coverage":match scope.coverage{Coverage::Partial=>"partial",Coverage::WholeNominalEnvelope=>"whole_nominal_envelope"},"envelope_min_mm":lo,"envelope_max_mm":hi,"world_material_count":solids.len(),"world_protected_void_count":voids.len(),"declared_private_void_count":private.len(),"exclusive_private_voids":private.iter().map(|(instance,void_index)|json!({"instance":instance,"void_index":void_index})).collect::<Vec<_>>(),"group_z_spans":spans.iter().map(|(key,z)|json!({"key":key,"z_mm":z})).collect::<Vec<_>>(),"private_cross_instance_pairs_checked":checked,"all_voids_declared_private":private.len()==voids.len(),"declared_group_span_count":spans.len(),"all_group_spans_checked":spans.len()==groups.len(),"nominal_only":true,"survey_verified":false,"structural_verified":false,"execution_authorized":false}),
+        )
+    } else {
+        None
+    };
     if occurrences.len() != seeds.len() {
         return Err(bad("unused prototype has no actual occurrence"));
     }
@@ -786,6 +922,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if let Some(s) = declared_support {
         plan["declared_support"] = s;
     }
+    if let Some(s) = scope_receipt {
+        plan["spatial_scope_receipt"] = s;
+    }
     Ok(plan)
 }
 pub fn layout_schema() -> Value {
@@ -808,7 +947,7 @@ pub fn layout_schema() -> Value {
         json!({"key":key,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},"rect":rect,"repeats":arr(repeat,0,2),"material":key,"basis":{"enum":["reference_image_estimate","explicit_concept_assumption"]},"photo_region_note":{"type":"string","minLength":1,"maxLength":256}}),
     );
     let mut proto = obj(
-        json!({"key":key,"extent_mm":size,"parts":arr(part,1,256),"protected_voids":arr(rect,0,32)}),
+        json!({"key":key,"extent_mm":size,"parts":arr(part,1,256),"protected_voids":arr(rect.clone(),0,32)}),
     );
     proto["properties"]["local_min_mm"] = json!({
         "type":"array","items":int(-LIMIT,LIMIT),"minItems":3,"maxItems":3,
@@ -840,6 +979,9 @@ pub fn layout_schema() -> Value {
     );
     // Preserve the pre-existing top-level schema marker for v1 readers;
     // oneOf enforces each version's constants, required fields and extras.
+    r["properties"]["spatial_scope"] = obj(
+        json!({"basis":{"const":"explicit_concept_assumption"},"coverage":{"enum":["partial","whole_nominal_envelope"]},"envelope_mm":rect,"exclusive_private_voids":arr(obj(json!({"instance":key.clone(),"void_index":int(0,31)})),0,128),"group_z_spans":arr(obj(json!({"key":key,"z_mm":arr(int(-LIMIT,LIMIT),2,2)})),0,128)}),
+    );
     r["properties"]["support_graph"] = json!({"type":"object","additionalProperties":false,
         "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
         "oneOf":[v1,v2]});
