@@ -134,7 +134,7 @@
         "role_geometry_measurements_mm": {
           "clear-gap": 50.8
         },
-        "preview_file": "previews/fbc5-veneer-cavity.png",
+        "preview_file": "fbc5-veneer-cavity.png",
         "preview_sha256": "98111a58205b1a25e8721df49dd6f5a87b52d5f954ea5e9998995c5836c22b6c",
         "scope": "Rhino OpenNURBS file readback; no Rhino/TOMO UI run. Preview uses editable section curves read from saved 3DM."
       },
@@ -294,7 +294,7 @@
           "coreboard-thickness": 25.4,
           "type-x-thickness": 15.875
         },
-        "preview_file": "previews/fbc5-shaft-stud.png",
+        "preview_file": "fbc5-shaft-stud.png",
         "preview_sha256": "8a3096219aa1846e2798ef09824f497e44a3740610d1c3fd6bc82042ba603a93",
         "scope": "Rhino OpenNURBS file readback; no Rhino/TOMO UI run. Preview uses editable section curves read from saved 3DM."
       },
