@@ -136,7 +136,7 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if matches!(self.mode, 47 | 48) {
+        if matches!(self.mode, 47 | 48 | 49) {
             let offers = turn["offers"].as_array().unwrap();
             if self.mode == 48 {
                 assert!(offers.iter().any(|x| x["tool"] == "component_layout"));
@@ -148,7 +148,27 @@ impl LoopHost for Harness {
             }
             assert_eq!(offers.len(), 1);
             assert_eq!(offers[0]["tool"], "family_layout");
-            let args = json!({"schema":"tomoai.family-layout/1","building_key":"pair","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
+            let mut args = json!({"schema":"tomoai.family-layout/1","building_key":"pair","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
+            if self.mode == 49 {
+                if self.calls == 1 {
+                    args["families"][0]["wall_size_mm"] = json!([2500, 240, 2000]);
+                } else {
+                    let rejected = turn["observations"].as_array().unwrap().last().unwrap();
+                    let message = rejected["message"].as_str().unwrap();
+                    assert!(
+                        message.contains("wall_size_mm[0] > opening_x_mm+width_mm"),
+                        "{message}"
+                    );
+                    assert!(
+                        message.contains("wall_size_mm[2] > sill_mm+height_mm"),
+                        "{message}"
+                    );
+                    assert_eq!(
+                        rejected["previous_arguments"]["families"][0]["width_mm"],
+                        1500
+                    );
+                }
+            }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
         }
         if matches!(self.mode, 43 | 44 | 45 | 46) {
@@ -1751,6 +1771,28 @@ fn ordinary_concept_cannot_drop_explicit_field_measurement_or_no_assumption_requ
     }
 }
 
+#[test]
+fn compact_family_mcp_corrects_host_bounds_without_changing_window() {
+    let mut h = Harness::new(true, 49);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        "请做一个可编辑的概念模型。只生成固定窗族，两个相同固定窗分别放在两堵墙上。",
+        &PrepareTool::ALL,
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("corrected family draft not prepared")
+    };
+    assert_eq!(j.provider_attempts, 2);
+    let plan = j.local_result(receipt_id).unwrap();
+    let parameters = &plan["fixed_window_families"]["families"][0]["parameter_recipe"];
+    assert_eq!(parameters["wall_size_mm"], json!([4000, 240, 3200]));
+    assert_eq!(parameters["width_mm"], 1500);
+    assert_eq!(parameters["height_mm"], 1200);
+    assert_eq!(parameters["occurrences"].as_array().unwrap().len(), 2);
+    assert!(inline_selected(&j));
+}
 #[test]
 fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
     let mut h = Harness::new(true, 47);
