@@ -1652,6 +1652,14 @@ fn actual_cli_natural_adjustable_host_grant() {
 }
 #[cfg(unix)]
 #[test]
+#[ignore = "pinned local source/native; actual source receipts, synthetic inference, no photo fidelity claim"]
+fn actual_cli_public_photo_preference_with_explicit_concept_grant() {
+    run_researched_pdf_fixture_scoped(7, "-photo");
+    run_researched_pdf_fixture_scoped(8, "-photo");
+    run_researched_pdf_fixture_scoped(4, "-photo");
+}
+#[cfg(unix)]
+#[test]
 #[ignore = "pinned local source/native, synthetic model only"]
 fn actual_cli_natural_subject_choice_and_empty_search() {
     run_researched_pdf_fixture(10);
@@ -1817,7 +1825,10 @@ esac
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     l.set_nonblocking(true).unwrap();
-    let prompt = if mode >= 12 {
+    let photo_preference = scope == "-photo";
+    let prompt = if photo_preference {
+        "上网找资料，帮我做蓝河市立图书馆的可调概念模型。以公开照片为参考，允许有依据的可调概念假设，不要求测绘级一比一。"
+    } else if mode >= 12 {
         "请上网查找公开资料，帮我做青湖市蓝河市立图书馆的可调概念模型。"
     } else if matches!(mode, 6 | 8 | 10 | 11) {
         "上网找资料，帮我做蓝河市立图书馆的可调概念模型。"
@@ -1904,6 +1915,20 @@ esac
                 }
                 3 => {
                     assert_eq!(last["lead_id"], html_id);
+                    if photo_preference && mode != 8 {
+                        assert_eq!(
+                            f["provisional_reference_scope"]["photo_observation_verified"],
+                            false
+                        );
+                        assert_eq!(
+                            f["provisional_reference_scope"]["editable_concept_only"],
+                            true
+                        );
+                        assert_eq!(
+                            f["provisional_reference_scope"]["visual_likeness_verified"],
+                            false
+                        );
+                    }
                     assert_eq!(last["numeric_observations"], json!([]));
                     assert_eq!(last["numeric_context"], "no_admitted_numeric_observations");
                     if mode == 8 {
@@ -2159,6 +2184,12 @@ esac
     let e = &b["source_evidence"];
     assert_eq!(e["state"], "research_context_assumption_isolated");
     assert_eq!(e["original_prompt_sha256"], sha(prompt.as_bytes()));
+    if photo_preference {
+        assert_eq!(e["provisional_concept_only"], true);
+        assert_eq!(e["photo_requested_as_reference"], true);
+        assert_eq!(e["photo_observation_verified"], false);
+        assert_eq!(e["visual_likeness_verified"], false);
+    }
     for k in [
         "subject_identity_verified",
         "epoch_verified",

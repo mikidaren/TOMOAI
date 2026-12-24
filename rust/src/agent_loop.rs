@@ -1243,6 +1243,10 @@ pub fn run_loop(
             || (route == "goal_clarify"
                 && a["outcome"]["fields"] == json!(["goal_kind"])
                 && a["outcome"]["candidate"].is_null()));
+    let provisional_concept_grant = !explicitly_offline
+        && provisional_reference_concept(input)
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && h.allows_researched_assumption_draft(&requested_sha);
     let natural_concept_grant = natural_public_intent
         && allowed.contains(&PrepareTool::PublicResearch)
         && h.allows_researched_assumption_draft(&requested_sha)
@@ -1254,6 +1258,7 @@ pub fn run_loop(
         && crate::reference_public_discovery::named_public_subject_fallback(input).is_some();
     let named_public_clarification = named_clarification
         && !natural_public_intent
+        && !provisional_concept_grant
         && allowed.contains(&PrepareTool::PublicResearch);
     let named_concept_research = route == "concept_draft_intake"
         && !explicitly_offline
@@ -1261,7 +1266,8 @@ pub fn run_loop(
         && explicit_researched_assumption_goal(input)
         && h.allows_researched_assumption_draft(&requested_sha)
         && crate::reference_public_discovery::named_public_subject_fallback(input).is_some()
-        || natural_concept_grant;
+        || natural_concept_grant
+        || (provisional_concept_grant && (named_clarification || natural_public_intent));
     let named_public_reference =
         named_clarification || reference_goal || named_concept_research || natural_public_intent;
     let admission = if !natural_public_intent
@@ -1335,6 +1341,7 @@ pub fn run_loop(
             if named_public_clarification
                 || assumption_preview
                 || observed_concept
+                || named_concept_research
                 || natural_public_intent => {}
         "local_proposal" | "local_clarify" | "goal_clarify" | "focus_question" | "refuse" => {
             if route == "goal_clarify" {
@@ -1394,7 +1401,9 @@ pub fn run_loop(
         && !observed_concept
         && !explicitly_offline
         && allowed.contains(&PrepareTool::PublicResearch)
-        && (explicit_researched_assumption_goal(input) || natural_concept_grant)
+        && (explicit_researched_assumption_goal(input)
+            || natural_concept_grant
+            || provisional_concept_grant)
         && h.allows_researched_assumption_draft(&requested_sha);
     let offers: Vec<_> = allowed
         .iter()
@@ -1460,12 +1469,15 @@ pub fn run_loop(
     let mut primary_source_bytes_acquired = false;
     let mut secondary_concept_context = false;
     let mut last_prepared_tool = None;
-    let photo_required = public_required
+    let photo_requested = public_required
         && (named_public_clarification
             || input.contains("照片")
             || input.contains("实景")
             || input.contains("参考图")
-            || input.to_ascii_lowercase().contains("photo"));
+            || input.to_ascii_lowercase().contains("photo")
+            || (provisional_concept_grant && input.contains("图片")));
+    // Concept permission never proves the photo or removes the actual source gate.
+    let photo_required = photo_requested && !provisional_concept_grant;
     let mut research_pins = std::collections::BTreeMap::<u16, Value>::new();
     let inline_finish_route = (concept_draft || assumption_preview)
         && !needs_independent_binding
@@ -1606,6 +1618,14 @@ pub fn run_loop(
         }
         if research_ready {
             frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence and spatial_scope; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
+        }
+        if research_ready && provisional_concept_grant {
+            frame_value["provisional_reference_scope"] = json!({
+                "editable_concept_only":true,"public_text_context_retained":true,
+                "photo_requested_as_reference":photo_requested,"photo_observation_verified":false,
+                "visual_likeness_verified":false,"survey_verified":false,
+                "instruction":"Use actual retained public textual context and admitted descriptive cues; unresolved form, dimensions and appearance are adjustable concept assumptions. Do not claim a photo was seen or the original appearance reconstructed."
+            });
         }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
@@ -1912,7 +1932,14 @@ pub fn run_loop(
                 let invoked=t.validate(&a,input).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
-                    else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;source_binding=Some(json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false}));}
+                    else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;let mut binding=json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false});
+                        if provisional_concept_grant {
+                            binding["provisional_concept_only"]=json!(true);
+                            binding["photo_requested_as_reference"]=json!(photo_requested);
+                            binding["photo_observation_verified"]=json!(false);
+                            binding["visual_likeness_verified"]=json!(false);
+                        }
+                        source_binding=Some(binding);}
                     else {
                         source_binding=h.evidence_binding(t,&a)?;
                         if let Some(n)=h.numeric_binding(t,reported_envelope.as_ref(),&a)? {
@@ -2251,6 +2278,66 @@ fn assumption_preview_check(input: &str, require_affirmative: bool) -> bool {
         .any(|term| clauses.contains(*term))
 }
 
+/// A photo/drawing reference preference in an editable concept wish is not
+/// a demand to reproduce the original. This classifier confers no permission.
+fn provisional_reference_concept(input: &str) -> bool {
+    use std::sync::OnceLock;
+    static REFERENCE: OnceLock<regex::Regex> = OnceLock::new();
+    static ASSUMPTION: OnceLock<regex::Regex> = OnceLock::new();
+    let normalized: String = input
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    if hard_field_measurement(&normalized)
+        || forbids_concept_assumptions(&normalized)
+        || normalized.contains(['"', '“', '”', '‘', '「', '」', '『', '』', '\u{0060}'])
+    {
+        return false;
+    }
+    let reference = REFERENCE.get_or_init(|| regex::Regex::new(concat!(
+        r"^(?:(?:请)?(?:以|用|把|将)\s*(?:(?:公开|可用|真实|实体|建筑|实景|网上|网络|建筑网站|权威网站|主流网站|的)\s*)*",
+        r"(?:照片|图片)(?:(?:和|与|及|以及)(?:可用|公开|建筑)?(?:图纸|资料|图片|照片))?\s*(?:仅|只)?(?:作为|作|为|用作)参考|",
+        r"(?:照片|图片|公开照片|公开图片|实景照片)(?:仅|只)?(?:供|作为|用作)参考)$"
+    )).expect("fixed reference preference clauses"));
+    let assumptions = ASSUMPTION.get_or_init(|| regex::Regex::new(
+        r"^(?:允许|可以|可)(?:使用|采用|做出|作出|进行)?(?:有依据的|合理的|必要的|明确的)?(?:可调|可调整|可编辑的?)?概念假设$"
+    ).expect("fixed affirmative assumption clauses"));
+    let mut photo_preference = false;
+    let mut permits_assumptions = false;
+    let mut remaining = Vec::new();
+    for clause in normalized
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+    {
+        if reference.is_match(clause) {
+            photo_preference = true;
+        } else if assumptions.is_match(clause) {
+            permits_assumptions = true;
+            remaining.push(clause);
+        } else if matches!(
+            clause,
+            "不要求测绘级一比一" | "不要求测绘级精度" | "不要求一比一复原" | "不要求精确复原"
+        ) {
+            // Only complete, explicit exclusions of survey precision.
+        } else {
+            remaining.push(clause);
+        }
+    }
+    let residual = remaining.join("。");
+    photo_preference
+        && permits_assumptions
+        && ["可编辑", "可调", "可调整"]
+            .iter()
+            .any(|word| residual.contains(word))
+        && residual.contains("模型")
+        && researched_assumption_goal_check(&residual, false)
+}
+
 pub(crate) fn explicit_researched_assumption_goal(input: &str) -> bool {
     researched_assumption_goal_check(input, true)
 }
@@ -2364,6 +2451,31 @@ pub(crate) fn concept_output_check(input: &str, require_affirmative: bool) -> bo
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+    #[test]
+    fn public_photo_reference_permits_provisional_but_not_strict_reconstruction() {
+        let p = "请上网收集公开资料，帮我做法国马赛公寓的可编辑建筑模型。以真实实体照片和可用图纸为参考，允许有依据的可调概念假设，不要求测绘级一比一。请自主完成资料查找和建模，不是效果图。";
+        assert!(provisional_reference_concept(p));
+        assert!(!explicit_researched_assumption_goal(p));
+        let q = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。公开图片仅供参考。可以采用合理的概念假设。";
+        assert!(provisional_reference_concept(q));
+        for tail in [
+            "必须严格按照片复原。",
+            "不允许任何假设。",
+            "必须完全保持原建筑真实尺寸。",
+            "没有照片先别建模。",
+            "以施工图为准。",
+            "请提交当前工程。",
+        ] {
+            assert!(
+                !provisional_reference_concept(&format!("{p}{tail}")),
+                "{tail}"
+            );
+        }
+        assert!(!provisional_reference_concept(
+            &p.replace("允许有依据的可调概念假设，", "")
+        ));
+    }
+
     #[test]
     fn researched_assumption_requires_explicit_affirmative_and_no_conflict() {
         let p="请根据公开资料把示例图书馆建成可编辑建筑。请做一个可编辑的概念模型。允许使用可调概念假设。";
