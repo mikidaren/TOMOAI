@@ -26,6 +26,7 @@ fn child(args: &[OsString]) -> Command {
         "DEEPSEEK_API_KEY",
         "OPENROUTER_API_KEY",
         "GEMINI_API_KEY",
+        "OPENCODE_API_KEY",
     ] {
         c.env_remove(key);
     }
@@ -970,4 +971,23 @@ esac
     );
     assert_eq!(sha(&fs::read(root.join("html")).unwrap()), sha(html));
     assert!(out.exists());
+}
+
+#[test]
+fn opencode_providers_fall_back_without_key_and_reject_local_port() {
+    for provider in ["opencode", "opencode-go"] {
+        let mut a = basic(provider, dummy(), &"0".repeat(64));
+        a.push("--allow-public-text".into());
+        let (rc, r) = invoke(child(&a), "把选中的柱排一排。");
+        assert_eq!(rc, 0, "{provider}: {r}");
+        assert_eq!(r["mode"], "offline_fallback", "{provider}: {r}");
+        assert_eq!(r["actual_provider_attempts"], 0, "{provider}: {r}");
+        assert_eq!(r["actual_geometry_generated"], false, "{provider}: {r}");
+
+        let mut bad = basic(provider, dummy(), &"0".repeat(64));
+        bad.push("--local-port".into());
+        bad.push("12345".into());
+        let (rc_bad, _) = invoke(child(&bad), "把选中的柱排一排。");
+        assert_ne!(rc_bad, 0, "{provider} must reject --local-port");
+    }
 }

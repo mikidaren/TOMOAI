@@ -23,7 +23,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..120] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; raw UTF-8 prompt on stdin";
 
 fn invalid(message: &'static str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, message)
@@ -188,6 +188,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         "deepseek" => CompatibleProvider::DeepSeek,
         "gemini" => CompatibleProvider::Gemini,
         "openrouter" => CompatibleProvider::OpenRouter,
+        "opencode" => CompatibleProvider::OpenCode,
+        "opencode-go" => CompatibleProvider::OpenCodeGo,
         "local" => {
             let n = integer(text(&values, "--local-port")?)?;
             let port = u16::try_from(n)
