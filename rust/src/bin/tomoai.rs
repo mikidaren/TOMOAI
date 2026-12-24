@@ -1,3 +1,4 @@
+mod agent_compatible_cli;
 mod knowledge_import_cli;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -55,6 +56,16 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("agent-compatible-plan" | "agent-compatible-build")
+    ) {
+        std::process::exit(raw_mode(agent_compatible_cli::MAX_INPUT, |raw| {
+            agent_compatible_cli::run(&args, raw)
+        }));
+    }
+
     if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-import") {
         let code = match knowledge_import_cli::run(&args) {
             Ok(receipt) => emit(&receipt, 0),
