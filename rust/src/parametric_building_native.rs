@@ -252,3 +252,80 @@ pub fn advance_wall_thickness(
 pub fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Result<Value> {
     crate::reference_runner::parametric_delta::inspect_wall_controls(raw, native, pin)
 }
+
+/// Read-only current preview, proposed target and immutable output binding.
+pub fn prepare_wall_advance_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    capture: &Path,
+    complete_pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    prepare_wall_advance_review_with_renderer(raw, native, pin, pin, capture, complete_pin, out)
+}
+pub fn prepare_wall_advance_review_with_renderer(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    renderer_pin: &str,
+    capture: &Path,
+    complete_pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::prepare_wall_advance_review(
+        raw,
+        native,
+        pin,
+        renderer_pin,
+        capture,
+        complete_pin,
+        out,
+    )
+}
+/// Explicit local operator confirmation of a freshly recomputed review.
+pub fn confirm_wall_advance_review(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    capture: &Path,
+    complete_pin: &str,
+    out: &Path,
+    review_pin: &str,
+    allow: bool,
+) -> Result<Value> {
+    confirm_wall_advance_review_with_renderer(
+        raw,
+        native,
+        pin,
+        pin,
+        capture,
+        complete_pin,
+        out,
+        review_pin,
+        allow,
+    )
+}
+pub fn confirm_wall_advance_review_with_renderer(
+    raw: &[u8],
+    native: &Path,
+    pin: &str,
+    renderer_pin: &str,
+    capture: &Path,
+    complete_pin: &str,
+    out: &Path,
+    review_pin: &str,
+    allow: bool,
+) -> Result<Value> {
+    crate::reference_runner::parametric_delta::confirm_wall_advance_review(
+        raw,
+        native,
+        pin,
+        renderer_pin,
+        capture,
+        complete_pin,
+        out,
+        review_pin,
+        allow,
+    )
+}

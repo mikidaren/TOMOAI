@@ -90,6 +90,60 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("prepare-parametric-wall-advance-review" | "confirm-parametric-wall-advance-review")
+    ) {
+        let confirm = args[0] == "confirm-parametric-wall-advance-review";
+        let explicit_renderer = args.get(11).and_then(|s| s.to_str()) == Some("--renderer-sha256");
+        let offset = if explicit_renderer { 2 } else { 0 };
+        let c = if args.len() == (if confirm { 14 } else { 11 }) + offset
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--capture"
+            && args[7] == "--capture-complete-sha256"
+            && args[9] == "--out"
+            && (!confirm
+                || args[11 + offset] == "--confirm-review-sha256"
+                    && args[13 + offset] == "--allow-isolated-draft")
+        {
+            raw_mode(32768, |b| {
+                let native = std::path::Path::new(&args[2]);
+                let pin = args[4].to_str().unwrap_or("");
+                let renderer_pin = if explicit_renderer {
+                    args[12].to_str().unwrap_or("")
+                } else {
+                    pin
+                };
+                let capture = std::path::Path::new(&args[6]);
+                let complete = args[8].to_str().unwrap_or("");
+                let out = std::path::Path::new(&args[10]);
+                if confirm {
+                    tomoai_core::parametric_building_native::confirm_wall_advance_review_with_renderer(
+                        b,
+                        native,
+                        pin,
+                        renderer_pin,
+                        capture,
+                        complete,
+                        out,
+                        args[12+offset].to_str().unwrap_or(""),
+                        true,
+                    )
+                } else {
+                    tomoai_core::parametric_building_native::prepare_wall_advance_review_with_renderer(
+                        b, native, pin, renderer_pin, capture, complete, out,
+                    )
+                }
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-parametric-wall-advance-review | confirm-parametric-wall-advance-review --native-cli ABS --native-sha256 SHA --capture ABS --capture-complete-sha256 SHA --out NEW [--renderer-sha256 SHA] [confirm requires --confirm-review-sha256 SHA --allow-isolated-draft]; original advance request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("inspect-parametric-wall-controls") {
         let c = if args.len() == 5 && args[1] == "--native-cli" && args[3] == "--native-sha256" {
             raw_mode(32768, |b| {

@@ -481,6 +481,7 @@ fn execute_delta(
     pin: &str,
     out: &Path,
     chain: Option<(&[u8], Value)>,
+    confirmed_review: Option<Value>,
 ) -> Result<Value> {
     if !native.is_absolute()
         || !out.is_absolute()
@@ -599,6 +600,10 @@ fn execute_delta(
         }
         report["advance_request_sha256"] = json!(digest(raw));
         report["verified_predecessor_chain"] = meta;
+    }
+    if let Some(review) = confirmed_review {
+        report["confirmed_review_sha256"] = json!(digest(&encode(&review)?));
+        report["confirmed_review"] = review;
     }
     json_new(&dir.join("result.json"), &report)?;
     Ok(report)
@@ -881,6 +886,7 @@ pub(crate) fn run(
         pin,
         out,
         None,
+        None,
     )
 }
 #[derive(PartialEq, Eq, serde::Deserialize)]
@@ -948,7 +954,15 @@ pub(crate) fn run_advance(raw: &[u8], native: &Path, pin: &str, out: &Path) -> R
     let a = q.original;
     let h = load_verified_chain(&a, &q.stages, native, pin)?;
     let metadata = chain_metadata(&a, &q.stages);
-    execute_delta(h, q.thickness_mm, native, pin, out, Some((raw, metadata)))
+    execute_delta(
+        h,
+        q.thickness_mm,
+        native,
+        pin,
+        out,
+        Some((raw, metadata)),
+        None,
+    )
 }
 
 fn verified_chain_dirs(a: &OriginalAnchor, stages: &[PinnedStage]) -> Result<BTreeSet<PathBuf>> {
@@ -1069,3 +1083,7 @@ pub(crate) fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Res
         json!({"schema":"tomoai.parametric-wall-controls-result/1","state":"verified_isolated_control_state","revision":h.doc["revision"],"checkpoint_sha256":digest(&h.doc_raw),"plan_sha256":digest(&encode(&h.plan)?),"wall_thickness_mm":current,"slider":{"key":"wall_thickness_mm","current_mm":current,"minimum_mm":20,"maximum_mm":max,"step_mm":2},"side_wall_blueprint_graph":side["graph"],"blueprint_scope":h.plan["blueprint_scope"],"graph_role":"side_wall_recipe_diagram_not_native_associative_binding","current_stage_count":q.stages.len(),"advance_available":q.stages.len()<8,"advance_availability_scope":"stage_count_only_not_preview_or_permission","controls_request_sha256":digest(raw),"execution_authorized_by_status":false,"project_write_authorized":false,"live_desktop_verified":false,"native_associative_graph_persisted":false,"single_native_undo":false,"native_invocations":0,"model_calls":0}),
     )
 }
+
+#[path = "parametric_delta_review.rs"]
+mod review;
+pub(crate) use review::{confirm_wall_advance_review, prepare_wall_advance_review};
