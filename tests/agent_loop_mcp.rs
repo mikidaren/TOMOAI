@@ -136,21 +136,21 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if self.mode == 43 || self.mode == 44 {
+        if matches!(self.mode, 43 | 44 | 45) {
             let d = if self.calls == 1 {
                 assert!(turn["offers"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .any(|v| v["tool"] == "component_layout"));
-                json!({"type":"call","tool":"component_layout","arguments":if self.mode==44 {split_level_duplex_recipe()} else {scoped_heterogeneous_recipe()}})
+                json!({"type":"call","tool":"component_layout","arguments":if self.mode==44 {split_level_duplex_recipe()} else if self.mode==45 {compact_split_level_recipe()} else {scoped_heterogeneous_recipe()}})
             } else {
                 let o = turn["observations"].as_array().unwrap().last().unwrap();
                 assert_eq!(
                     o["observation"]["nominal_spatial_scope"]["all_group_spans_checked"],
                     true
                 );
-                if self.mode == 44 {
+                if matches!(self.mode, 44 | 45) {
                     let l = &o["observation"]["nominal_spatial_scope"]["physical_levels"];
                     assert_eq!(l["material_counts"], json!([8, 8]));
                     assert_eq!(l["cross_level_material_count"], 4);
@@ -1274,8 +1274,8 @@ fn split_level_duplex_recipe() -> Value {
         .collect::<Vec<_>>();
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"split-level","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]},{"key":"blue","rgb":[70,90,180]}],"prototypes":[proto("a",2000,"stone"),proto("b",3000,"blue")],"instances":instances,"spatial_scope":{"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":{"origin_mm":[0,0,0],"size_mm":[10000,1600,6000]},"exclusive_private_voids":private,"group_z_spans":[{"key":"zone-0","z_mm":[0,6000]},{"key":"zone-1","z_mm":[0,6000]}],"physical_levels":[0,3000,6000]}})
 }
-fn select_split_level_agent_plan() -> (Journal, u32) {
-    let mut h = Harness::new(true, 44);
+fn select_split_level_agent_plan_for_mode(mode: u8) -> (Journal, u32) {
+    let mut h = Harness::new(true, mode);
     let mut j = Journal::default();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut h,
@@ -1288,6 +1288,17 @@ fn select_split_level_agent_plan() -> (Journal, u32) {
     };
     assert_eq!(h.calls, 2);
     (j, receipt_id)
+}
+fn select_split_level_agent_plan() -> (Journal, u32) {
+    select_split_level_agent_plan_for_mode(44)
+}
+fn compact_split_level_recipe() -> Value {
+    let mut r = split_level_duplex_recipe();
+    r["instances"] = json!([]);
+    r["instance_patterns"] = json!([
+ {"key_prefix":"unit-a","prototype":"a","group_key":"zone-","group_mode":"indexed","origin_mm":[0,0,0],"axis":0,"count":2,"pitch_mm":5000},
+ {"key_prefix":"unit-b","prototype":"b","group_key":"zone-","group_mode":"indexed","origin_mm":[2000,0,0],"axis":0,"count":2,"pitch_mm":5000}]);
+    r
 }
 #[test]
 fn actual_mcp_agent_scope_summarizes_split_levels_without_claiming_rebinding() {
@@ -1348,4 +1359,170 @@ fn actual_native_split_level_instances_keep_original_cross_level_groups() {
         .all(|r| r["levels"] == json!([0, 1])));
     assert_eq!(l["native_group_rebinding_performed"], false);
     assert_eq!(r["project_write_authorized"], false);
+}
+
+#[test]
+fn actual_mcp_compact_pattern_is_identical_to_explicit_receipt() {
+    let (old, id1) = select_split_level_agent_plan_for_mode(44);
+    let (new, id2) = select_split_level_agent_plan_for_mode(45);
+    assert_eq!(
+        old.local_result(id1).unwrap(),
+        new.local_result(id2).unwrap()
+    );
+}
+fn tall_repeat_recipes() -> (Value, Value) {
+    let mut expanded = split_level_duplex_recipe();
+    let mut rows = vec![];
+    let mut groups = vec![];
+    let mut private = vec![];
+    for i in 0..16 {
+        let z = 6000 * i;
+        let group = format!("zone-{i}");
+        groups.push(json!({"key":group,"z_mm":[z,z+6000]}));
+        for (k, x) in [("a", 0), ("b", 2000)] {
+            let key = format!("unit-{k}{i}");
+            rows.push(json!({"key":key,"prototype":k,"group":group,"origin_mm":[x,0,z]}));
+            for idx in 0..3 {
+                private.push(json!({"instance":key,"void_index":idx}));
+            }
+        }
+    }
+    expanded["instances"] = json!(rows);
+    expanded["spatial_scope"]["group_z_spans"] = json!(groups);
+    expanded["spatial_scope"]["exclusive_private_voids"] = json!(private);
+    expanded["spatial_scope"]["envelope_mm"]["size_mm"] = json!([5000, 1600, 96000]);
+    expanded["spatial_scope"]["physical_levels"] =
+        json!((0..=32).map(|z| z * 3000).collect::<Vec<_>>());
+    let mut compact = expanded.clone();
+    compact["instances"] = json!([]);
+    compact["instance_patterns"] = json!([
+ {"key_prefix":"unit-a","prototype":"a","group_key":"zone-","group_mode":"indexed","origin_mm":[0,0,0],"axis":2,"count":16,"pitch_mm":6000},
+ {"key_prefix":"unit-b","prototype":"b","group_key":"zone-","group_mode":"indexed","origin_mm":[2000,0,0],"axis":2,"count":16,"pitch_mm":6000}]);
+    (expanded, compact)
+}
+#[test]
+fn actual_mcp_32_occurrence_pattern_is_byte_equal_with_bounded_rejections() {
+    let (explicit, compact) = tall_repeat_recipes();
+    let mut h = Harness::new(false, 0);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"pattern-test","version":"1"}}});
+    assert!(h
+        .mcp(&serde_json::to_vec(&init).unwrap(), deadline)
+        .unwrap()
+        .is_some());
+    let notice = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    assert!(h
+        .mcp(&serde_json::to_vec(&notice).unwrap(), deadline)
+        .unwrap()
+        .is_none());
+    let mut call = |args: &Value, id: u32| {
+        let frame = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"tomoai_prepare_component_layout","arguments":args}});
+        let raw = h
+            .mcp(&serde_json::to_vec(&frame).unwrap(), deadline)
+            .unwrap()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&raw).unwrap();
+        v["result"].clone()
+    };
+    let a = call(&explicit, 2);
+    let b = call(&compact, 3);
+    assert_eq!(a["isError"], false, "{a}");
+    assert_eq!(b["isError"], false, "{b}");
+    assert_eq!(a["structuredContent"], b["structuredContent"]);
+    assert_eq!(
+        serde_json::to_vec(&a["structuredContent"]).unwrap(),
+        serde_json::to_vec(&b["structuredContent"]).unwrap()
+    );
+    assert_eq!(
+        a["structuredContent"]["world_components"]
+            .as_array()
+            .unwrap()
+            .len(),
+        96
+    );
+    let scope = &a["structuredContent"]["spatial_scope_receipt"];
+    assert_eq!(scope["world_protected_void_count"], 96);
+    assert_eq!(scope["private_cross_instance_pairs_checked"], 4464);
+    assert_eq!(
+        scope["physical_levels"]["material_counts"],
+        json!(vec![4; 32])
+    );
+    let e = serde_json::to_vec(&explicit).unwrap().len();
+    let c = serde_json::to_vec(&compact).unwrap().len();
+    assert!(c < e);
+    println!("actual 32 instance args bytes explicit={e} compact={c}; no model calls");
+    let small = compact_split_level_recipe();
+    let mut bads = vec![];
+    let mut dup = small.clone();
+    dup["instances"] =
+        json!([{"key":"unit-a0","prototype":"a","group":"zone-0","origin_mm":[0,0,0]}]);
+    bads.push(dup);
+    for (key, v) in [
+        ("count", json!(1)),
+        ("count", json!(33)),
+        ("axis", json!(3)),
+        ("pitch_mm", json!(i64::MAX)),
+        ("pitch_mm", json!(1)),
+        ("prototype", json!("not-a")),
+        ("group_mode", json!("unknown")),
+        ("key_prefix", json!("1234567890123456")),
+    ] {
+        let mut x = small.clone();
+        x["instance_patterns"][0][key] = v;
+        bads.push(x);
+    }
+    let mut endpoint = small.clone();
+    endpoint["instance_patterns"][0]["origin_mm"] = json!([1000000000, 0, 0]);
+    endpoint["instance_patterns"][0]["pitch_mm"] = json!(1);
+    bads.push(endpoint);
+    let mut conflict = small.clone();
+    conflict["instance_patterns"][1]["key_prefix"] = json!("unit-a");
+    bads.push(conflict);
+    let mut null = small.clone();
+    null["instance_patterns"] = Value::Null;
+    bads.push(null);
+    let mut empty = small.clone();
+    empty["instance_patterns"] = json!([]);
+    bads.push(empty);
+    let mut cap = small.clone();
+    cap["instance_patterns"]=json!((0..4).map(|i|json!({"key_prefix":format!("p{i}-"),"prototype":"a","group_key":"zone","group_mode":"fixed","origin_mm":[0,0,0],"axis":0,"count":32,"pitch_mm":5000})).collect::<Vec<_>>());
+    cap["instances"] = json!([{"key":"proof","prototype":"a","group":"zone","origin_mm":[0,0,0]}]);
+    bads.push(cap);
+    for (i, x) in bads.iter().enumerate() {
+        let r = call(x, 4 + i as u32);
+        assert_eq!(r["isError"], true, "case {i}: {r}");
+        assert!(r["structuredContent"].get("assembly_plan").is_none());
+    }
+}
+#[test]
+#[ignore = "requires pinned native local CLI and fresh parent directory; synthetic Agent"]
+fn actual_compact_explicit_split_level_native_checkpoints_are_byte_identical() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("TOMOAI_PATTERN_WITNESS_OUT").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let (mut a, id1) = select_split_level_agent_plan_for_mode(44);
+    let (mut b, id2) = select_split_level_agent_plan_for_mode(45);
+    let x = root.join("explicit");
+    let y = root.join("compact");
+    let ra = a.execute_prepared_isolated(id1, &native, &pin, &x).unwrap();
+    let rb = b.execute_prepared_isolated(id2, &native, &pin, &y).unwrap();
+    assert_eq!(ra["candidate_sha256"], rb["candidate_sha256"]);
+    assert_eq!(ra["binding"]["plan_sha256"], rb["binding"]["plan_sha256"]);
+    assert_ne!(
+        ra["binding"]["arguments_sha256"],
+        rb["binding"]["arguments_sha256"]
+    );
+    for f in [
+        "geometry/master.checkpoint.json",
+        "document/master.checkpoint.json",
+        "document/document-plan.json",
+    ] {
+        assert_eq!(
+            std::fs::read(x.join(f)).unwrap(),
+            std::fs::read(y.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+    assert_eq!(ra["nominal_spatial_scope"], rb["nominal_spatial_scope"]);
 }
