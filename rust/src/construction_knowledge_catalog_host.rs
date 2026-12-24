@@ -308,6 +308,30 @@ pub fn migration_summary_local(host_manifest: &Path, pin: &str) -> Result<Value>
     r["host_visible_card_count"] = json!(c.visible_card_ids.len());
     Ok(r)
 }
+/// Owner-local, independently pinned search hints. The same host manifest
+/// determines visible cards; an alias hit does not select a card for detail.
+pub fn search_aliases_local(
+    host_manifest: &Path,
+    pin: &str,
+    alias_file: &Path,
+    alias_pin: &str,
+    query: &[String],
+    limit: usize,
+) -> Result<Value> {
+    let c = config(host_manifest, pin)?;
+    let files = load_batches(&c)?;
+    let index = make_catalog(&files)?;
+    check_visible(&c, &index)?;
+    let search = super::alias_search::AliasSearch::from_pinned_local_file(
+        &index,
+        &c.visible_card_ids,
+        alias_file,
+        alias_pin,
+    )?;
+    let mut r = search.search(query, limit)?;
+    r["host_manifest_sha256"] = json!(pin);
+    Ok(r)
+}
 fn detail(
     host_manifest: &Path,
     pin: &str,
@@ -388,4 +412,97 @@ pub fn inspect_selected_native_local(
     })?;
     result["host_manifest_sha256"] = json!(pin);
     Ok(result)
+}
+
+fn local_read_scope(r: &mut Value, pin: &str) {
+    r["host_manifest_sha256"] = json!(pin);
+    r["rights_status"] = json!("unknown_local_review_only");
+    r["public_redistribution_authorized"] = json!(false);
+    r["model_egress_authorized"] = json!(false);
+    r["execution_authorized"] = json!(false);
+}
+pub fn search_exact_tags_local(
+    host_manifest: &Path,
+    pin: &str,
+    tags: &[String],
+    limit: usize,
+) -> Result<Value> {
+    super::local_mcp::validate_exact_tag_query(tags, limit)?;
+    let c = config(host_manifest, pin)?;
+    let files = load_batches(&c)?;
+    let index = make_catalog(&files)?;
+    check_visible(&c, &index)?;
+    let tools = LocalCatalogTools::new(&index, &c.visible_card_ids, &[], &[])?;
+    let args = serde_json::to_vec(&json!({"tags":tags,"limit":limit}))
+        .map_err(|_| bad("local tag input encoding"))?;
+    let mut r = tools.call(super::local_mcp::SEARCH_TOOL, &args)?;
+    for hit in r["matches"]
+        .as_array_mut()
+        .ok_or_else(|| bad("invalid local tag result"))?
+    {
+        let key = hit["card_id"]
+            .as_str()
+            .ok_or_else(|| bad("invalid local tag match"))?;
+        let e = index
+            .entries
+            .get(key)
+            .ok_or_else(|| bad("local tag match unavailable"))?;
+        hit["card_title"] = json!(e.card.title);
+        hit["declared_source_book_title"] = json!(e.card.source.book_title);
+        hit["declared_printed_page"] = json!(e.card.source.printed_page);
+        hit["raw_record_sha256"] = json!(e.row_sha256);
+        hit["batch_sha256"] = json!(e.batch_sha256);
+        hit["detail_selection_authorized"] = json!(false);
+    }
+    r["schema"] = json!("tomoai.construction-local-tag-search-summary/1");
+    r["detail_selection_authorized"] = json!(false);
+    local_read_scope(&mut r, pin);
+    Ok(r)
+}
+pub fn locate_model_local(host_manifest: &Path, pin: &str, card_id: &str) -> Result<Value> {
+    let c = config(host_manifest, pin)?;
+    let m = c
+        .model_selections
+        .iter()
+        .find(|m| m.card_id == card_id)
+        .ok_or_else(|| {
+            Fault::new(
+                ErrorCode::WriteNotAuthorized,
+                "local model manifest not selected for card",
+            )
+        })?;
+    let files = load_batches(&c)?;
+    let index = make_catalog(&files)?;
+    check_visible(&c, &index)?;
+    let manifest = read_local(&m.manifest.path, &m.manifest.sha256, MAX_MANIFEST)?;
+    let mut r = index.locate_declared_model(card_id, manifest.pin())?;
+    local_read_scope(&mut r, pin);
+    Ok(r)
+}
+pub fn bind_model_local(host_manifest: &Path, pin: &str, card_id: &str) -> Result<Value> {
+    let c = config(host_manifest, pin)?;
+    if !c
+        .model_selections
+        .iter()
+        .any(|m| m.card_id == card_id && m.selected_asset.is_some())
+    {
+        return Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "local model bytes not selected for card",
+        ));
+    }
+    let files = load_batches(&c)?;
+    let index = make_catalog(&files)?;
+    check_visible(&c, &index)?;
+    let models = load_models(&c, Some(card_id))?;
+    let [m] = models.as_slice() else {
+        return Err(bad("one selected local model required"));
+    };
+    let asset = m
+        .asset
+        .as_ref()
+        .ok_or_else(|| bad("selected local model bytes absent"))?;
+    let mut r = index.bind_model(card_id, m.manifest.pin(), asset.pin())?;
+    local_read_scope(&mut r, pin);
+    Ok(r)
 }

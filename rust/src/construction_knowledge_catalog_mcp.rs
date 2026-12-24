@@ -80,6 +80,19 @@ fn parse<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T> {
 fn diagnostic(id: &str, state: &str) -> Value {
     json!({"schema":"tomoai.construction-local-catalog-diagnostic/2","state":state,"card_id":id,"model_bytes_verified":false,"native_readback_verified":false,"geometry_imported":false,"rights_status":"unknown_local_review_only","execution_authorized":false,"model_egress_authorized":false})
 }
+pub(super) fn validate_exact_tag_query(tags: &[String], limit: usize) -> Result<BTreeSet<String>> {
+    if !(1..=8).contains(&tags.len())
+        || !(1..=MAX_HITS).contains(&limit)
+        || tags.iter().any(|t| !txt(t, 64))
+    {
+        return Err(bad("bounded local exact tag query required"));
+    }
+    let wanted = tags.iter().map(|t| norm(t)).collect::<BTreeSet<_>>();
+    if wanted.len() != tags.len() {
+        return Err(bad("duplicate normalized local tag query"));
+    }
+    Ok(wanted)
+}
 impl<'a> LocalCatalogTools<'a> {
     pub fn new(
         catalog: &'a LocalCatalog,
@@ -146,16 +159,7 @@ impl<'a> LocalCatalogTools<'a> {
             }
             SEARCH_TOOL => {
                 let q: TagRequest = parse(raw)?;
-                if !(1..=8).contains(&q.tags.len())
-                    || !(1..=MAX_HITS).contains(&q.limit)
-                    || q.tags.iter().any(|t| !txt(t, 64))
-                {
-                    return Err(bad("bounded local exact tag query required"));
-                }
-                let wanted = q.tags.iter().map(|t| norm(t)).collect::<BTreeSet<_>>();
-                if wanted.len() != q.tags.len() {
-                    return Err(bad("duplicate normalized local tag query"));
-                }
+                let wanted = validate_exact_tag_query(&q.tags, q.limit)?;
                 let mut hits = Vec::new();
                 let mut total = 0usize;
                 for key in &self.visible {

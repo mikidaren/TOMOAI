@@ -2,6 +2,8 @@
 //! This is not KnowledgeIndex, cannot create its handles, and is not a model
 //! payload or an execution grant. Source bytes are never rewritten.
 use super::*;
+#[path = "construction_knowledge_catalog_alias.rs"]
+pub mod alias_search;
 #[path = "construction_knowledge_catalog_detail.rs"]
 pub mod declared_review;
 #[path = "construction_knowledge_catalog_host.rs"]

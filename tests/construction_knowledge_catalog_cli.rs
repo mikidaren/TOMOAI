@@ -393,3 +393,155 @@ fn parallel_cli_scratch_allocates_distinct_owned_directories() {
     assert_eq!(paths.len(), workers);
     assert!(dirs.iter().all(|d| d.0.join("owner").is_file()));
 }
+
+#[test]
+fn actual_chinese_tag_selection_and_model_bytes_are_separate_local_steps() {
+    const TAGS: &str = "construction-knowledge-catalog-tags-local";
+    const LOCATE: &str = "construction-knowledge-catalog-model-locate-local";
+    const BIND: &str = "construction-knowledge-catalog-model-bind-local";
+    const ID: &str = "building-structures-double-angle-beam";
+    let b = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards/Building Structures");
+    let batch = b.join("cards-01.jsonl");
+    let original = std::fs::read(&batch).unwrap();
+    let rows = original
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice::<Value>(l).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 25);
+    let ids = rows
+        .iter()
+        .map(|r| r["card_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let row = rows.iter().find(|r| r["card_id"] == ID).unwrap();
+    let scratch = Scratch::new();
+    let mut h = json!({"schema":HOST_SCHEMA,"batches":[file_pin(&batch)],"visible_card_ids":ids,"detail_selected_card_ids":[],"model_selections":[],"native_inspection":null});
+    let (p, pin) = scratch.manifest("discover.json", &h);
+    let mut bad_batch = h.clone();
+    bad_batch["batches"][0]["sha256"] = json!("0".repeat(64));
+    let (bp, bh) = scratch.manifest("bad-source-pin.json", &bad_batch);
+    let duplicate = refused(&argv(
+        TAGS,
+        &bp,
+        &bh,
+        &["--limit", "8", "--tag", "角钢", "--tag", " 角钢 "],
+    ));
+    assert_eq!(duplicate["message"], "duplicate normalized local tag query");
+    assert_eq!(
+        refused(&argv(TAGS, &bp, &bh, &["--limit", "8", "--tag", "角钢"]))["code"],
+        "stale"
+    );
+
+    let rights = |r: &Value| {
+        assert_eq!(r["rights_status"], "unknown_local_review_only");
+        for k in [
+            "public_redistribution_authorized",
+            "model_egress_authorized",
+            "execution_authorized",
+        ] {
+            assert_eq!(r[k], false, "{k}");
+        }
+    };
+    let tags = good(&argv(TAGS, &p, &pin, &["--limit", "8", "--tag", "角钢"]));
+    rights(&tags);
+    assert_eq!(tags["total_matches"], 1);
+    assert_eq!(tags["detail_selection_authorized"], false);
+    assert_eq!(tags["matches"][0]["card_id"], ID);
+    assert_eq!(tags["matches"][0]["card_title"], row["title"]);
+    assert_eq!(
+        tags["matches"][0]["declared_printed_page"],
+        row["source"]["printed_page"]
+    );
+    let detail = ["--card-id", ID];
+    for command in [LOCATE, BIND] {
+        assert_eq!(
+            refused(&argv(command, &p, &pin, &detail))["code"],
+            "write_not_authorized"
+        );
+    }
+    assert_eq!(
+        refused(&argv(APPLICATION, &p, &pin, &detail))["code"],
+        "limit_exceeded"
+    );
+    h["detail_selected_card_ids"] = json!([ID]);
+    h["model_selections"] = json!([{"card_id":ID,"manifest":file_pin(&b.join("models/manifest.json")),"selected_asset":null}]);
+    let (q, qp) = scratch.manifest("locate.json", &h);
+    let l = good(&argv(LOCATE, &q, &qp, &detail));
+    rights(&l);
+    assert_eq!(
+        l["model_label"],
+        "building-structures-double-angle-beam.3dm"
+    );
+    assert_eq!(l["actual_model_bytes_verified"], false);
+    assert_eq!(l["native_readback_verified"], false);
+    assert_eq!(
+        refused(&argv(BIND, &q, &qp, &detail))["code"],
+        "write_not_authorized"
+    );
+    let asset = b.join("models/building-structures-double-angle-beam.3dm");
+    let before = std::fs::read(&asset).unwrap();
+    let asset_pin = file_pin(&asset);
+    assert_eq!(l["producer_declared_model_sha256"], asset_pin["sha256"]);
+    assert_eq!(l["producer_declared_model_bytes"], before.len());
+    h["model_selections"][0]["selected_asset"] = asset_pin;
+    let (r, rp) = scratch.manifest("bind.json", &h);
+    let v = good(&argv(BIND, &r, &rp, &detail));
+    rights(&v);
+    assert_eq!(
+        v["state"],
+        "declared_identity_and_selected_model_bytes_matched"
+    );
+    assert_eq!(
+        v["selected_model_sha256"],
+        l["producer_declared_model_sha256"]
+    );
+    assert_eq!(v["selected_model_bytes"], before.len());
+    for k in [
+        "native_readback_verified",
+        "geometry_imported",
+        "role_geometry_verified",
+    ] {
+        assert_eq!(v[k], false, "{k}");
+    }
+    let other = ids.iter().copied().find(|x| *x != ID).unwrap();
+    assert_eq!(
+        refused(&argv(BIND, &r, &rp, &["--card-id", other]))["code"],
+        "write_not_authorized"
+    );
+    h["model_selections"][0]["selected_asset"]["sha256"] = json!("0".repeat(64));
+    let (w, wp) = scratch.manifest("bad-asset.json", &h);
+    let still_locator = good(&argv(LOCATE, &w, &wp, &detail));
+    assert_eq!(still_locator["actual_model_bytes_verified"], false);
+    refused(&argv(BIND, &w, &wp, &detail));
+    refused(&argv(
+        BIND,
+        &r,
+        &rp,
+        &["--card-id", ID, "--approve", "true"],
+    ));
+    assert_eq!(std::fs::read(batch).unwrap(), original);
+    assert_eq!(std::fs::read(asset).unwrap(), before);
+}
+
+#[test]
+fn actual_local_catalog_help_is_bounded_and_needs_no_host_or_source() {
+    let cmd = "construction-knowledge-catalog-help-local";
+    let r = good(&[cmd.into()]);
+    assert_eq!(r["schema"], "tomoai.construction-local-cli-help/1");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        r["steps"][0]["command"],
+        "construction-knowledge-catalog-tags-local"
+    );
+    for k in [
+        "model_egress_authorized",
+        "execution_authorized",
+        "public_redistribution_authorized",
+    ] {
+        assert_eq!(r[k], false);
+    }
+    assert_eq!(
+        refused(&[cmd.into(), "--unexpected".into()])["code"],
+        "invalid_intent"
+    );
+}

@@ -13,13 +13,31 @@ const PARAMETER: &str = "construction-knowledge-catalog-parameter-local";
 const RELATIONSHIP: &str = "construction-knowledge-catalog-relationship-local";
 const APPLICATION: &str = "construction-knowledge-catalog-application-local";
 const NATIVE: &str = "construction-knowledge-catalog-native-inspect-local";
+const HELP: &str = "construction-knowledge-catalog-help-local";
+const TAGS: &str = "construction-knowledge-catalog-tags-local";
+const LOCATE: &str = "construction-knowledge-catalog-model-locate-local";
+const BIND: &str = "construction-knowledge-catalog-model-bind-local";
+const ALIAS_SEARCH: &str = "construction-knowledge-catalog-alias-search-local";
 pub(super) fn matches(args: &[OsString]) -> bool {
     args.first().and_then(|s| s.to_str()).is_some_and(|cmd| {
-        [MCP, SUMMARY, PARAMETER, RELATIONSHIP, APPLICATION, NATIVE].contains(&cmd)
+        [
+            MCP,
+            SUMMARY,
+            PARAMETER,
+            RELATIONSHIP,
+            APPLICATION,
+            NATIVE,
+            ALIAS_SEARCH,
+            TAGS,
+            HELP,
+            LOCATE,
+            BIND,
+        ]
+        .contains(&cmd)
     })
 }
 fn usage() -> Fault {
-    Fault::new(ErrorCode::InvalidIntent,"explicit local catalog command --host-manifest ABS --host-manifest-sha256 SHA; detail requires exact --card-id ID and --role ROLE --parameter KEY or --from-role ROLE --to-role ROLE --kind KIND; native inspection requires --card-id ID")
+    Fault::new(ErrorCode::InvalidIntent,"explicit local catalog command --host-manifest ABS --host-manifest-sha256 SHA; detail requires exact --card-id ID and --role ROLE --parameter KEY or --from-role ROLE --to-role ROLE --kind KIND; native inspection requires --card-id ID; alias search requires --alias-hints ABS --alias-hints-sha256 SHA --limit N --tag TERM [--tag TERM ...]; exact tags --limit N --tag TERM [--tag TERM ...]; model locate/bind --card-id ID requires host-selected manifest/asset")
 }
 fn is_sha(s: &str) -> bool {
     s.len() == 64
@@ -71,6 +89,50 @@ fn json_result(args: &[OsString]) -> Result<Value> {
         Some(NATIVE) if args.len() == 7 => {
             local_host::inspect_selected_native_local(path, pin, text(args, 5, "--card-id")?)
         }
+        Some(TAGS) if (9..=23).contains(&args.len()) && args.len() % 2 == 1 => {
+            let n = text(args, 5, "--limit")?;
+            let limit = n
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| n.parse::<usize>().ok())
+                .flatten()
+                .filter(|n| (1..=32).contains(n))
+                .ok_or_else(usage)?;
+            let tags = (7..args.len())
+                .step_by(2)
+                .map(|i| text(args, i, "--tag").map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?;
+            local_host::search_exact_tags_local(path, pin, &tags, limit)
+        }
+        Some(LOCATE) if args.len() == 7 => {
+            local_host::locate_model_local(path, pin, text(args, 5, "--card-id")?)
+        }
+        Some(BIND) if args.len() == 7 => {
+            local_host::bind_model_local(path, pin, text(args, 5, "--card-id")?)
+        }
+        Some(ALIAS_SEARCH) if (13..=27).contains(&args.len()) && args.len() % 2 == 1 => {
+            if args[5] != "--alias-hints" {
+                return Err(usage());
+            }
+            let aliases = Path::new(&args[6]);
+            let alias_pin = text(args, 7, "--alias-hints-sha256")?;
+            if !aliases.is_absolute() || !is_sha(alias_pin) {
+                return Err(usage());
+            }
+            let n = text(args, 9, "--limit")?;
+            let limit = n
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| n.parse::<usize>().ok())
+                .flatten()
+                .filter(|n| (1..=32).contains(n))
+                .ok_or_else(usage)?;
+            let tags = (11..args.len())
+                .step_by(2)
+                .map(|i| text(args, i, "--tag").map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?;
+            local_host::search_aliases_local(path, pin, aliases, alias_pin, &tags, limit)
+        }
         _ => Err(usage()),
     }
 }
@@ -78,6 +140,19 @@ fn json_result(args: &[OsString]) -> Result<Value> {
 /// errors on stderr). All other commands return exactly one JSON response on
 /// stdout, including structured errors. No command takes path data on stdin.
 pub(super) fn run(args: &[OsString]) -> i32 {
+    if args.first().and_then(|s| s.to_str()) == Some(HELP) {
+        if args.len() != 1 {
+            return super::emit(
+                &json!({"ok":false,"code":"invalid_intent","message":"local catalog help takes no arguments"}),
+                2,
+            );
+        }
+        return super::emit(
+            &json!({"schema":"tomoai.construction-local-cli-help/1","state":"local_help_only","common":"--host-manifest ABS --host-manifest-sha256 SHA","steps":[{"command":TAGS,"arguments":"--limit 8 --tag TERM","purpose":"本机精确标签候选，未选卡"},{"command":PARAMETER,"arguments":"--card-id ID --role ROLE --parameter KEY","purpose":"另行确认所选卡的原声明"},{"command":LOCATE,"arguments":"--card-id ID","purpose":"独立选择模型清单，仅定位"},{"command":BIND,"arguments":"--card-id ID","purpose":"独立选择实际3DM及sha256，非几何导入"},{"command":NATIVE,"arguments":"--card-id ID","purpose":"另选固定原生验证程序，仅只读诊断"},{"command":ALIAS_SEARCH,"arguments":"--alias-hints ABS --alias-hints-sha256 SHA --limit 8 --tag TERM","purpose":"可选人工同义提示，非翻译"}],"rights_status":"unknown_local_review_only","model_egress_authorized":false,"execution_authorized":false,"public_redistribution_authorized":false}),
+            0,
+        );
+    }
+
     if args.first().and_then(|s| s.to_str()) == Some(MCP) {
         let result = (|| {
             if args.len() != 5 {

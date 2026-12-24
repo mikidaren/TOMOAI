@@ -204,3 +204,47 @@ fn actual_local_multilingual_search_and_separate_detail_selection() {
     assert_eq!(amb["match_count"], 2);
     no_authority(&amb);
 }
+
+#[test]
+fn actual_beam_end_card_does_not_invent_section_or_verified_bearing() {
+    let a = actual_batch("Building Structures/cards-01.jsonl");
+    let catalog = LocalCatalog::from_pinned_batches(&[PinnedBatch {
+        bytes: &a.0,
+        sha256: &a.1,
+    }])
+    .unwrap();
+    let id = "building-structures-coped-beam-end";
+    let review = LocalDeclaredReview::new(&catalog, &[id.into()]).unwrap();
+    let size = review
+        .review_declared_parameter(id, "main-beam", "section-size")
+        .unwrap();
+    assert_eq!(size["state"], "quantity_explicitly_unspecified");
+    assert_eq!(size["project_parameter_value"], Value::Null);
+    assert_eq!(size["quantity"]["state"], "unspecified");
+    no_authority(&size);
+    let absent = review
+        .review_declared_parameter(id, "framed-beam", "section-size")
+        .unwrap();
+    assert_eq!(absent["state"], "parameter_not_declared");
+    assert_eq!(absent["quantity"], Value::Null);
+    no_authority(&absent);
+    let support = review
+        .review_declared_relationship(id, "main-beam", "framed-beam", "support")
+        .unwrap();
+    assert_eq!(support["state"], "relationship_declared_only");
+    assert_eq!(support["match_count"], 1);
+    assert_eq!(
+        support["relationship"]["gap_or_offset"]["state"],
+        "unspecified"
+    );
+    assert_eq!(support["clearance_verified"], false);
+    assert_eq!(support["normal_declared"], false);
+    assert_eq!(support["support_verified"], false);
+    assert_eq!(support["relationship"]["normal"], Value::Null);
+    no_authority(&support);
+    let reversed = review
+        .review_declared_relationship(id, "framed-beam", "main-beam", "support")
+        .unwrap();
+    assert_eq!(reversed["state"], "relationship_not_declared");
+    no_authority(&reversed);
+}
