@@ -66,9 +66,8 @@ struct LoadedModel {
     asset: Option<LoadedFile>,
 }
 
-fn read_local(path: &Path, expected: &str, max: usize) -> Result<LoadedFile> {
+fn snapshot_local(path: &Path, max: usize) -> Result<LoadedFile> {
     if !path.is_absolute()
-        || !sha(expected)
         || path.components().any(|c| {
             matches!(
                 c,
@@ -109,7 +108,6 @@ fn read_local(path: &Path, expected: &str, max: usize) -> Result<LoadedFile> {
         .map_err(|_| bad("cannot read bounded local catalog file"))?;
     if bytes.len() as u64 != before.len()
         || bytes.len() > max
-        || hash(&bytes) != expected
         || fs::canonicalize(path).map_err(|_| bad("local catalog file changed"))? != path
     {
         return Err(Fault::new(
@@ -117,11 +115,24 @@ fn read_local(path: &Path, expected: &str, max: usize) -> Result<LoadedFile> {
             "local catalog file pin differs",
         ));
     }
-    Ok(LoadedFile {
-        bytes,
-        sha256: expected.into(),
-    })
+    let sha256 = hash(&bytes);
+    Ok(LoadedFile { bytes, sha256 })
 }
+fn read_local(path: &Path, expected: &str, max: usize) -> Result<LoadedFile> {
+    if !sha(expected) {
+        return Err(bad("canonical absolute pinned local catalog file required"));
+    }
+    let file = snapshot_local(path, max)?;
+    if file.sha256 != expected {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "local catalog file pin differs",
+        ));
+    }
+    Ok(file)
+}
+#[path = "construction_knowledge_catalog_manifest.rs"]
+pub mod manifest_builder;
 fn path_type(p: &Path, ext: &str) -> bool {
     p.is_absolute()
         && p.extension()
