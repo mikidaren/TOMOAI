@@ -1023,37 +1023,30 @@ impl Session {
                 if textual_count > 1 {
                     self.envelope_facts = None;
                 }
-                if textual_count == 1
+                let envelope_candidate = textual_count == 1
                     && r["state"] == "source_bytes_acquired"
                     && r["verified_http_successes"] == 1
                     && r["disclosure_sha256"] == approved
-                    && r["extraction_state"] == "bounded_lexical_text_derived"
-                {
-                    let subject = format!("goal-{}", &self.original_sha[..16]);
-                    let matching_bytes = crate::public_source_acquisition::bounded_file(
+                    && r["extraction_state"] == "bounded_lexical_text_derived";
+                let envelope_bytes_ok = envelope_candidate
+                    && crate::public_source_acquisition::bounded_file(
                         &dest.join("source.bin"),
                         16 * 1024 * 1024,
                     )
                     .ok()
                     .is_some_and(|b| {
                         r["source_receipt"]["acquisition"]["sha256"] == crate::agent_loop::hash(&b)
-                    }) && crate::public_source_acquisition::bounded_file(
+                    })
+                    && crate::public_source_acquisition::bounded_file(
                         &dest.join("derived-text.txt"),
                         16 * 1024 * 1024,
                     )
                     .ok()
                     .is_some_and(|b| r["derived"]["sha256"] == crate::agent_loop::hash(&b));
-                    self.envelope_facts = if matching_bytes {
-                        crate::agent_numeric_binding::EnvelopeFacts::load_acquired(
-                            &self.root, &directory, &subject,
-                        )
-                        .ok()
-                    } else {
-                        None
-                    };
+                if envelope_candidate {
+                    self.envelope_facts = None;
                 }
-                let numeric_projection = if r["extraction_state"] == "bounded_lexical_text_derived"
-                {
+                let projected = if r["extraction_state"] == "bounded_lexical_text_derived" {
                     let (retained, _) = self.retained_source(lead_id)?;
                     match r["derived"]["sha256"].as_str() {
                         Some(pin) => self.project_numeric(&retained, pin).ok(),
@@ -1061,6 +1054,20 @@ impl Session {
                     }
                 } else {
                     None
+                };
+                let numeric_projection = match projected {
+                    Some((projection, envelope)) => {
+                        if envelope_candidate {
+                            self.envelope_facts = if envelope_bytes_ok { envelope } else { None };
+                        }
+                        Some(projection)
+                    }
+                    None => {
+                        if envelope_candidate {
+                            self.envelope_facts = None;
+                        }
+                        None
+                    }
                 };
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 Ok(
@@ -1601,7 +1608,11 @@ impl Session {
             json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"inspect_image","state":"downloaded_raster_locally_decoded","lead_id":lead_id,"source_url":url,"source_sha256":a.raw_sha,"decoded_rgb_sha256":crate::agent_loop::hash(&rgb),"pixel_dimensions":{"value":[w,h],"unit":"px","basis":"measured_decoded_raster_only"},"building_identity":"unknown","view_role":"unknown","metadata_declared_view_hint":self.links.get(&lead_id).map(|v|&v["declared_view_hint"]),"epoch":"unknown","physical_dimensions_verified":false,"provider_egress_authorized":false,"raw_bytes_exposed":false,"actual_network_calls":0,"execution_authorized":false}),
         )
     }
-    fn project_numeric(&self, a: &AcquiredResearchSource, expected_sha: &str) -> Result<Value> {
+    fn project_numeric(
+        &self,
+        a: &AcquiredResearchSource,
+        expected_sha: &str,
+    ) -> Result<(Value, Option<crate::agent_numeric_binding::EnvelopeFacts>)> {
         // No raw text is returned to provider. The ledger is constructed from actual parent/derivation files.
         let dir = self.root.join(&a.directory);
         let subject = format!("goal-{}", &self.original_sha[..16]);
@@ -1688,6 +1699,11 @@ impl Session {
         let other_facts = other["ledger_report"]["observations"]
             .as_array()
             .ok_or_else(|| bad("PDF alternate observations absent"))?;
+        let crate::source_receipt::SourceLocation::PublicHttps { url: source_url } =
+            &a.receipt.source
+        else {
+            return Err(bad("not a public source"));
+        };
         let mut observations = vec![];
         let mut ambiguous_count = 0usize;
         for f in facts {
@@ -1718,11 +1734,14 @@ impl Session {
             } else {
                 None
             };
-            observations.push(json!({"role":f["role"],"normalized_value":f["normalized_value"],"normalized_unit":f["normalized_unit"],"source_id":f["source_id"],"source_sha256":f["source_sha256"],"number_byte_span":f["number_byte_span"],"derived_page_ordinal":page,"entity_scope_hint":f["entity_scope_hint"],"evidence_state":"source_reported_lexical_candidate","basis":"reported_not_measured","source_url":match &a.receipt.source{crate::source_receipt::SourceLocation::PublicHttps{url}=>url,_=>return Err(bad("not a public source"))},"original_source_sha256":a.raw_sha,"derived_page_basis":"form_feed_in_pinned_layout_text_only","measurement_verified":false,"inferred":false,"adjustable_assumption":false,"identity_verified":false,"survey_verified":false}));
+            observations.push(json!({"role":f["role"],"normalized_value":f["normalized_value"],"normalized_unit":f["normalized_unit"],"source_id":f["source_id"],"source_sha256":f["source_sha256"],"number_byte_span":f["number_byte_span"],"derived_page_ordinal":page,"entity_scope_hint":f["entity_scope_hint"],"evidence_state":"source_reported_lexical_candidate","basis":"reported_not_measured","source_url":source_url,"original_source_sha256":a.raw_sha,"derived_page_basis":"form_feed_in_pinned_layout_text_only","measurement_verified":false,"inferred":false,"adjustable_assumption":false,"identity_verified":false,"survey_verified":false}));
         }
-        Ok(
-            json!({"numeric_observations":observations,"receipt_pins":receipt_pins.ok_or_else(||bad("receipt pins absent"))?,"total_observation_count":facts.len(),"ambiguous_or_unmatched_dot_observation_count":ambiguous_count,"alternate_observation_count":other_facts.len(),"source_sha256":a.raw_sha,"derived_text_sha256":expected_sha,"source_authority_verified":false,"automatic_assumption_generated":false}),
-        )
+        let envelope =
+            crate::agent_numeric_binding::EnvelopeFacts::from_paired_acquired(&ledger, &other).ok();
+        Ok((
+            json!({"numeric_observations":observations,"source_url":source_url,"receipt_pins":receipt_pins.ok_or_else(||bad("receipt pins absent"))?,"total_observation_count":facts.len(),"ambiguous_or_unmatched_dot_observation_count":ambiguous_count,"alternate_observation_count":other_facts.len(),"source_sha256":a.raw_sha,"derived_text_sha256":expected_sha,"source_authority_verified":false,"automatic_assumption_generated":false}),
+            envelope,
+        ))
     }
     fn derive_pdf(&mut self, lead_id: u16, deadline: Instant) -> Result<Value> {
         if self.pdf_attempted.contains(&lead_id) {
@@ -1742,13 +1761,12 @@ impl Session {
         if result["state"] != "pdf_layout_text_derived" || result["parent_sha256"] != a.raw_sha {
             return Err(bad("PDF derivative source pin differs"));
         }
-        let projection = self.project_numeric(
+        let (projection, paired_envelope) = self.project_numeric(
             &a,
             result["derived_text_sha256"]
                 .as_str()
                 .ok_or_else(|| bad("PDF derivative SHA absent"))?,
         )?;
-        let subject = format!("goal-{}", &self.original_sha[..16]);
         // Multiple textual sources require independent scope adjudication. Never replace a bound envelope silently.
         if self
             .acquired_sources
@@ -1759,12 +1777,7 @@ impl Session {
         {
             self.envelope_facts = None;
         } else {
-            self.envelope_facts = crate::agent_numeric_binding::EnvelopeFacts::load_acquired(
-                &self.root,
-                &a.directory,
-                &subject,
-            )
-            .ok();
+            self.envelope_facts = paired_envelope;
         }
         let envelope=self.envelope_facts.as_ref().map(|f|f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
         Ok(
@@ -1972,7 +1985,7 @@ mod research_chain_tests {
         let png_url = "https://www.docomomo.fr/synthetic/gallery-view.png";
         fs::write(p.join("search"),as_bytes(&json!({"pages":[{"id":77,"key":"Example_Gallery","title":"Example Gallery","description":"Synthetic public candidate"}]}))).unwrap();
         fs::write(p.join("links"),as_bytes(&json!({"query":{"pages":[{"pageid":77,"title":"Example Gallery","extlinks":[{"url":source}]}]}}))).unwrap();
-        fs::write(p.join("html"),format!("<html><body><p>The gallery is 12 m wide.</p><a href='{pdf_url}'>Report</a><a href='{png_url}'>Raster view</a></body></html>")).unwrap();
+        fs::write(p.join("html"),format!("<html><body><p>Building 12 m long, 8 m wide, 4500 mm high.</p><a href='{pdf_url}'>Report</a><a href='{png_url}'>Raster view</a></body></html>")).unwrap();
         let pdf = pdf_fixture();
         fs::write(p.join("pdf"), &pdf).unwrap();
         let mut png_bytes = Vec::new();
@@ -2077,6 +2090,24 @@ esac
             70,
         ));
         assert_eq!(html["receipt"]["state"], "source_bytes_acquired");
+        assert_eq!(
+            html["numeric_envelope"]["schema"],
+            "tomoai.agent-envelope-facts/1"
+        );
+        assert_eq!(
+            html["numeric_envelope"]["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["mm"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![12000, 8000, 4500]
+        );
+        assert_eq!(html["raw_bytes_exposed"], false);
+        let old_sha = html["numeric_envelope"]["ledger_sha256"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let subs = result(call(
             TOOL,
             json!({"operation":"source_attachments","lead_id":html_id}),
@@ -2103,11 +2134,16 @@ esac
             )["result"]["isError"],
             true
         );
-        result(call(
+        let second = result(call(
             TOOL,
             json!({"operation":"acquire","lead_id":pdf_id}),
             70,
         ));
+        assert_eq!(second["receipt"]["state"], "source_bytes_acquired");
+        assert_eq!(
+            second["numeric_envelope"]["state"],
+            "no_unambiguous_complete_reported_envelope"
+        );
         let d = result(call(
             TOOL,
             json!({"operation":"derive_pdf","lead_id":pdf_id}),
@@ -2122,12 +2158,21 @@ esac
                 && x["measurement_verified"] == false
                 && x["source_url"] == pdf_url));
         assert_eq!(d["actual_network_calls"], 0);
+        assert_eq!(d["raw_bytes_exposed"], false);
+        assert_eq!(
+            d["numeric_envelope"]["state"],
+            "no_unambiguous_complete_reported_envelope"
+        );
         assert_eq!(d["execution_authorized"], false);
-        result(call(
+        let image_scope = result(call(
             TOOL,
             json!({"operation":"acquire","lead_id":png_id}),
             70,
         ));
+        assert_eq!(
+            image_scope["numeric_envelope"]["state"],
+            "no_unambiguous_complete_reported_envelope"
+        );
         let pic = result(call(
             TOOL,
             json!({"operation":"inspect_image","lead_id":png_id}),
@@ -2140,6 +2185,20 @@ esac
         assert_eq!(
             call(TOOL, json!({"operation":"acquire","lead_id":pdf_id}), 70)["result"]["isError"],
             true
+        );
+        drop(call);
+        assert!(!mcp.has_numeric_envelope());
+        let stale = crate::agent_numeric_binding::EnvelopeBinding {
+            schema: "tomoai.bind-reported-envelope/1".into(),
+            ledger_sha256: old_sha,
+            axis_convention: "length_x_width_y_height_z_nominal".into(),
+            fact_ids: [1, 2, 3],
+        };
+        assert_eq!(
+            mcp.bind_numeric(Some(&stale), &json!({}))
+                .unwrap_err()
+                .message,
+            "no same-run acquired nominal envelope"
         );
     }
 

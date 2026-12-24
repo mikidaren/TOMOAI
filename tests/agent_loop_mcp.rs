@@ -1665,3 +1665,77 @@ fn actual_nested_module_native_occurrence_paths_and_source_archives() {
         assert_eq!(v["inspection_only"], true);
     }
 }
+
+#[test]
+fn ordinary_concept_cannot_drop_explicit_field_measurement_or_no_assumption_requirement() {
+    let soft =
+        "把蓝河市立图书馆做成可编辑建筑模型。请做一个可编辑的概念模型。允许使用可调概念假设。";
+    let mut h = Harness::new(true, 32);
+    let mut j = Journal::default();
+    assert!(matches!(
+        run_loop(&mut h, soft, &PrepareTool::ALL, &mut j).unwrap(),
+        End::PreparedDraft { .. }
+    ));
+    assert_eq!(h.calls, 2);
+    assert_eq!(j.mcp_tool_attempts, 3);
+    for suffix in ["不需要现场丈量。", "No field measurements required."] {
+        let mut h = Harness::new(true, 32);
+        let mut j = Journal::default();
+        assert!(
+            matches!(
+                run_loop(
+                    &mut h,
+                    &format!("{soft}{suffix}"),
+                    &PrepareTool::ALL,
+                    &mut j
+                )
+                .unwrap(),
+                End::PreparedDraft { .. }
+            ),
+            "{suffix}"
+        );
+        assert_eq!(h.calls, 2);
+    }
+    for suffix in [
+        "尺寸必须以现场丈量数据为准。",
+        "不需要现场丈量，但尺寸必须以现场丈量数据为准。",
+        "不允许任何假设。",
+        "假设不被允许。",
+        "No assumptions permitted.",
+    ] {
+        let input = format!("{soft}{suffix}");
+        let mut h = Harness::new(true, 32);
+        let mut j = Journal::default();
+        let end = run_loop(&mut h, &input, &PrepareTool::ALL, &mut j).unwrap();
+        assert!(
+            matches!(
+                end,
+                End::LocalOnly
+                    | End::Stopped {
+                        reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+                    }
+            ),
+            "{suffix}"
+        );
+        assert_eq!(h.calls, 0, "{suffix}");
+        assert_eq!(j.provider_attempts, 0);
+        assert_eq!(j.mcp_tool_attempts, 1);
+        let mut h = Harness::new(true, 32);
+        h.assumption_sha = Some(fixture_sha(&input));
+        let mut j = Journal::default();
+        let end = run_loop(&mut h, &input, &PrepareTool::ALL, &mut j).unwrap();
+        assert!(
+            matches!(
+                end,
+                End::LocalOnly
+                    | End::Stopped {
+                        reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+                    }
+            ),
+            "{suffix}: host grant"
+        );
+        assert_eq!(h.calls, 0);
+        assert_eq!(j.provider_attempts, 0);
+        assert_eq!(j.mcp_tool_attempts, 1);
+    }
+}
