@@ -1,4 +1,5 @@
 mod agent_compatible_cli;
+mod knowledge_catalog_cli;
 mod knowledge_import_cli;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -56,6 +57,9 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if knowledge_catalog_cli::matches(&args) {
+        std::process::exit(knowledge_catalog_cli::run(&args));
+    }
 
     if matches!(
         args.first().and_then(|s| s.to_str()),
