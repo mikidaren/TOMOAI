@@ -189,10 +189,35 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&s) {
         return clarify(None, vec![GoalClarification::EvidenceScope], "概念草案与现状精确还原有冲突，请明确成果要求。");
     }
+    // An unqualified photo mention is not an admitted image, and a strict
+    // reconstruction without a subject cannot become a source-free draft.
+    let early_photo_concept = photo
+        && !build
+        && re!(
+            r"先(?:出|做|给出|生成)(?:一个|一份)?(?:可编辑|可调|可调整)(?:的)?概念(?:模型|草稿)?"
+        )
+        .is_match(&s);
+    if early_photo_concept && !cad && !osm && !public && !optimize {
+        return clarify(
+            Some(GoalKind::ReferenceReconstruction),
+            vec![GoalClarification::InputSource],
+            "请选择要参考的照片，或确认先按可调假设做纯概念草案。未绑定照片时不会声称已参考实景。",
+        );
+    }
+    if re!(r"^(?:请|帮我|请帮我)?(?:严格|精确|一比一|1:1)(?:地)?(?:按|按照|依据)实景(?:照片)?(?:还原|复原|重建)(?:建筑)?[。！]?$").is_match(&s) && !photo && !public && !cad && !osm {
+        return clarify(Some(GoalKind::ReferenceReconstruction),vec![GoalClarification::ReferenceSubject,GoalClarification::InputSource], "请明确建筑名称或提供要参考的实景资料；严格还原需要可核对的图纸、比例或尺寸，不能凭空猜测。");
+    }
     let explicit_concept = crate::agent_loop::explicit_concept_output(original);
     let existing = re!(r"现有|已有|当前(?:方案|设计|模型|项目|工程)|原(?:有)?(?:方案|模型|设计)|我的(?:方案|设计|模型)|已上传|刚上传|(?-u:\b)(?:existing|current|previous|uploaded)\s+(?:design|model|project|drawing|scheme)(?-u:\b)").is_match(&protected_intent);
     let create = re!(r"帮我|给我|给个|设计|做|生成|搭建|建模|(?-u:\b)(?:make|create|build|design|draft|generate)(?-u:\b)").is_match(&s);
-    if explicit_concept
+    // Plain requests to create a generic new building are concepts until
+    // evidence is actually bound; no dimensions or existing project are inferred.
+    let generic_new_build = re!(r"^(?:请|帮我|请帮我|给我)?(?:做|建|设计|生成|搭建)(?:一栋|一幢|一座|一个|一套)(?:[一二三四五六七八九十两0-9]{1,3}层)?(?:(?:有|带)?(?:共享墙|联排|共墙)(?:的)?)?(?:小型|普通|简单)?(?:住宅|公寓|办公楼|图书馆|展亭|住宅楼)(?:[，,。；;！]|$)").is_match(&s);
+    if (explicit_concept
+        || generic_new_build
+            && !crate::agent_loop::hard_field_measurement(&s)
+            && !crate::agent_loop::forbids_concept_assumptions(&s)
+            && !re!(r"实景|原貌|现状|还原|重建|施工级|结构安全|保证合规|严格按").is_match(&s))
         && create
         && !cad
         && !osm

@@ -16,6 +16,18 @@ pub extern "C" fn tomoai_buffer_v1() -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn tomoai_review_v1(len: usize) -> usize {
+    run_review(len, review)
+}
+
+#[no_mangle]
+pub extern "C" fn tomoai_session_review_v1(len: usize) -> usize {
+    run_review(len, tomoai_core::desktop_session::review)
+}
+
+fn run_review(
+    len: usize,
+    review: fn(&[u8]) -> tomoai_core::types::Result<serde_json::Value>,
+) -> usize {
     BUFFER.with(|slot| {
         let mut bytes = slot.borrow_mut();
         let result = bytes

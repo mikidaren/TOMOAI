@@ -2015,6 +2015,10 @@ fn main() {
             tomoai_core::evidence_reference_concept::MAX_EVIDENCE_CONCEPT_BYTES,
             tomoai_core::evidence_reference_concept::prepare_evidence_concept,
         ),
+        Some("desktop-session") => raw_mode(
+            tomoai_core::desktop_session::MAX_INPUT,
+            tomoai_core::desktop_session::review,
+        ),
         Some("desktop-plan") => raw_mode(
             tomoai_core::desktop_plan::MAX_INPUT,
             tomoai_core::desktop_plan::review,

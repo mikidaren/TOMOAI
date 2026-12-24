@@ -130,7 +130,10 @@ pub mod provider_usage;
 
 pub mod simple_box_intent;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desktop_agent_run;
 pub mod desktop_plan;
+pub mod desktop_session;
 
 pub mod analytic_native_runner;
 pub mod component_layout;

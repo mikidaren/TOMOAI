@@ -169,50 +169,14 @@ pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
             _ => c,
         })
         .collect();
-    let lower = normalized.to_lowercase();
-    if crate::agent_loop::hard_field_measurement(&lower)
-        || crate::agent_loop::forbids_concept_assumptions(&lower)
-    {
+    if !safe_named_prompt(&normalized, concept_route) {
         return None;
     }
-    if concept_route && Regex::new(r"(?i)虚构|假想|自行创作|自创|拟建|新建|未公开|内部|不对外|涉密|住址|住宅地址|(?-u:\b)(?:fictional|imaginary|invented|hypothetical|proposed|newly\s+designed|non[- ]public|not\s+public|undisclosed)(?-u:\b)").expect("new concept public name guard").is_match(&normalized) {
-        return None;
-    }
-    let unsafe_input = Regex::new(concat!(
-        r"(?i)[/\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
-        r"这[张幅套份个栋座]|附件|随附|上传|参考图|图[0-9一二三四]|我发的|我给的|本地|现有工程|我的|我们的|",
-        r"图纸|不(?:要|得|允许|可|用)?(?:联网|上网|搜索|检索)|离线|仅本地|禁止联网|",
-        r"(?-u:\b)(?:cad|dwg|dxf|ifc|pdf|bim|osm|private|confidential|attachment|attached|upload|local|offline|my|our|client|internal|existing project)(?-u:\b)|",
-        r"\b(?:do not|don't|never|without)\s+(?:search|browse|look up|use the (?:internet|web))\b|",
-        r"(?:门牌|地址|电话|密码|密钥|令牌)|\d+\s*(?:号|室|单元)"
-    ))
-    .expect("fixed private-input guard");
-    if unsafe_input.is_match(&normalized) {
-        return None;
-    }
-    let named_architecture = Regex::new(concat!(
-        r"(?i)(?:住宅|公寓|博物馆|图书馆|美术馆|纪念馆|音乐厅|歌剧院|教堂|别墅|",
-        r"宫殿|大楼|大厦|车站|体育馆|体育场|馆|宫|塔|桥)$"
-    ))
-    .expect("fixed building-name suffix");
     let chinese =
         Regex::new(r"(?:做成|建成|重建为|还原为|复原为).*模型").expect("fixed modeling wish");
     if chinese.is_match(&normalized) {
         let name = extract_subject(&normalized)?;
-        let suffix = named_architecture.find(&name)?;
-        let prefix = name[..suffix.start()].trim();
-        if prefix.chars().count() >= 2
-            && ![
-                "这个", "这座", "这栋", "那座", "那栋", "一个", "一座", "一栋", "某座", "某栋",
-                "附近", "现有", "参考", "示例",
-            ]
-            .iter()
-            .any(|s| prefix.starts_with(s))
-            && !name.chars().any(|c| c.is_numeric())
-            && !Regex::new(r"(?:住宅|公寓|馆|院|教堂|别墅|宫|楼|厦|塔|桥)[和与或及]")
-                .expect("fixed multiple-building guard")
-                .is_match(&name)
-        {
+        if named_chinese_building(&name) {
             return Some(name);
         }
     }
@@ -241,6 +205,133 @@ pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
         .then(|| name.to_owned())
 }
 
+fn safe_named_prompt(normalized: &str, concept_route: bool) -> bool {
+    let lower = normalized.to_lowercase();
+    if crate::agent_loop::hard_field_measurement(&lower)
+        || crate::agent_loop::forbids_concept_assumptions(&lower)
+    {
+        return false;
+    }
+    if concept_route && Regex::new(r"(?i)虚构|假想|自行创作|自创|拟建|新建|未公开|内部|不对外|涉密|住址|住宅地址|(?-u:\b)(?:fictional|imaginary|invented|hypothetical|proposed|newly\s+designed|non[- ]public|not\s+public|undisclosed)(?-u:\b)").expect("new concept public name guard").is_match(&normalized) {
+        return false;
+    }
+    let unsafe_input = Regex::new(concat!(
+        r"(?i)[/\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
+        r"这[张幅套份个栋座]|附件|随附|上传|参考图|图[0-9一二三四]|我发的|我给的|本地|现有工程|我的|我们的|",
+        r"图纸|不(?:要|得|允许|可|用)?(?:联网|上网|搜索|检索)|离线|仅本地|禁止联网|",
+        r"(?-u:\b)(?:cad|dwg|dxf|ifc|pdf|bim|osm|private|confidential|attachment|attached|upload|local|offline|my|our|client|internal|existing project)(?-u:\b)|",
+        r"\b(?:do not|don't|never|without)\s+(?:search|browse|look up|use the (?:internet|web))\b|",
+        r"(?:门牌|地址|电话|密码|密钥|令牌)|\d+\s*(?:号|室|单元)"
+    ))
+    .expect("fixed private-input guard");
+    if unsafe_input.is_match(&normalized) {
+        return false;
+    }
+    true
+}
+fn named_chinese_building(name: &str) -> bool {
+    let named_architecture = Regex::new(concat!(
+        r"(?i)(?:住宅|公寓|博物馆|图书馆|美术馆|纪念馆|音乐厅|歌剧院|教堂|别墅|",
+        r"宫殿|大楼|大厦|车站|体育馆|体育场|馆|宫|塔|桥)$"
+    ))
+    .expect("fixed building-name suffix");
+    let Some(suffix) = named_architecture.find(name) else {
+        return false;
+    };
+    let prefix = name[..suffix.start()].trim();
+    prefix.chars().count() >= 2
+        && ![
+            "这个", "这座", "这栋", "那座", "那栋", "一个", "一座", "一栋", "某座", "某栋", "附近",
+            "现有", "参考", "示例",
+        ]
+        .iter()
+        .any(|s| prefix.starts_with(s))
+        && !name.chars().any(|c| c.is_numeric())
+        && !Regex::new(r"(?:住宅|公寓|馆|院|教堂|别墅|宫|楼|厦|塔|桥)[和与或及]")
+            .expect("fixed multiple-building guard")
+            .is_match(name)
+}
+
+const PUBLIC_SUBJECT_QUESTION: &str =
+    "请说明要查找的公开建筑名称；如果同名，请补充所在城市或国家。";
+fn natural_research_clause(c: &str) -> bool {
+    use std::sync::OnceLock;
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(?:请你|请帮我|请|帮我|给我)?\s*(?:(?:上网|网上|联网)\s*(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一些|些|相关)?\s*(?:公开)?(?:建筑)?(?:资料|信息)?|(?:查找|搜索|搜寻|搜集|收集|检索|查询|查|搜)\s*(?:一些|相关)?公开(?:建筑)?(?:资料|信息))$").expect("public research clause")).is_match(c.trim())
+}
+fn asks_natural_research(prompt: &str) -> bool {
+    prompt
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .any(natural_research_clause)
+}
+fn generic_public_name(name: &str) -> bool {
+    [
+        "市立图书馆",
+        "中央图书馆",
+        "公共图书馆",
+        "国家图书馆",
+        "市图书馆",
+        "社区图书馆",
+        "大学图书馆",
+        "市立博物馆",
+        "市立美术馆",
+        "中央车站",
+    ]
+    .contains(&name)
+}
+
+/// Natural request for one explicitly named public building. It is only intent, not an execution grant.
+pub(crate) fn natural_adjustable_subject(prompt: &str) -> Result<Option<String>> {
+    let norm: String = prompt
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap(),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .collect();
+    let clauses = norm
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    if !clauses.iter().any(|c| natural_research_clause(c)) {
+        return Ok(None);
+    }
+    let pattern = r"(?:建立|制作|设计|做|建|生成)\s*(?P<name>[^，。；！？,;]{2,48}?)\s*的(?:可调|可调整|可编辑的?)概念(?:建筑)?模型$";
+    let re = Regex::new(&format!(r"^(?:请你|请帮我|请|帮我|给我)?{pattern}"))
+        .expect("natural named concept");
+    let extra = Regex::new(&format!(r"^(?:再|还|也|并|同时)(?:帮我)?{pattern}"))
+        .expect("additional named concept");
+    let names = clauses
+        .iter()
+        .filter_map(|c| {
+            re.captures(c)
+                .map(|m| m.name("name").unwrap().as_str().trim().to_owned())
+        })
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    if names.len() != 1
+        || clauses.iter().any(|c| extra.is_match(c))
+        || !safe_named_prompt(&norm, true)
+        || norm.contains(['"', '“', '”', '‘', '’', '「', '」', '『', '』', '`'])
+    {
+        return Err(bad(
+            "公开资料请求包含多个目标、私有或矛盾范围，请明确一座公开建筑。",
+        ));
+    }
+    if !public_label(&names[0])
+        || !named_chinese_building(&names[0])
+        || generic_public_name(&names[0])
+        || ["某", "任意", "一个", "一所", "这所", "那所", "另一座"]
+            .iter()
+            .any(|s| names[0].starts_with(s))
+    {
+        return Err(bad(PUBLIC_SUBJECT_QUESTION));
+    }
+    Ok(names.into_iter().next())
+}
 fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
     let v = strict_json_bounded(bytes, MAX_DISCOVERY_INPUT)
         .map_err(|_| bad("strict discovery input"))?;
@@ -258,14 +349,31 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
                 && goal.source == GoalSource::PublicResearch
                 && goal.budget_profile != BudgetProfile::LocalOnly
     );
-    let (name, basis) = if fully_classified {
+    let natural = natural_adjustable_subject(&r.prompt)?;
+    let (name, basis) = if let Some(name) = natural {
+        let compatible = match ask(&r.prompt).outcome {
+            AskOutcome::ConceptDraftIntake { .. } | AskOutcome::Unrecognized { .. } => true,
+            AskOutcome::GoalClarify {
+                candidate: None,
+                fields,
+                ..
+            } => fields.as_slice() == [GoalClarification::GoalKind],
+            _ => false,
+        };
+        if !(fully_classified || (r.allow_named_public_fallback && compatible))
+            || r.public_subject
+                .as_deref()
+                .is_some_and(|s| s.trim() != name)
+        {
+            return Err(bad("public subject must match original named wish"));
+        }
+        (name, "operator_enabled_named_public_subject_hypothesis")
+    } else if fully_classified {
         match r.public_subject {
             Some(s) if public_label(&s) => (s.trim().to_string(), "host_declared_public_subject"),
             Some(_) => return Err(bad("invalid public subject")),
             None => (
-                extract_subject(&r.prompt).ok_or_else(|| {
-                    bad("public building identity needed; do not send whole prompt")
-                })?,
+                extract_subject(&r.prompt).ok_or_else(|| bad(PUBLIC_SUBJECT_QUESTION))?,
                 "local_prompt_subject_hypothesis",
             ),
         }
@@ -274,7 +382,13 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
             .allow_named_public_fallback
             .then(|| named_public_subject_fallback(&r.prompt))
             .flatten()
-            .ok_or_else(|| bad("recognized reference goal requesting public research required"))?;
+            .ok_or_else(|| {
+                if asks_natural_research(&r.prompt) && safe_named_prompt(&r.prompt, true) {
+                    bad(PUBLIC_SUBJECT_QUESTION)
+                } else {
+                    bad("recognized reference goal requesting public research required")
+                }
+            })?;
         if r.public_subject
             .as_deref()
             .is_some_and(|s| s.trim() != name)
@@ -922,5 +1036,33 @@ mod named_concept_route_tests {
                 "{suffix}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod natural_scope_tests {
+    use super::*;
+    #[test]
+    fn natural_public_name_is_unique_and_conflicting_or_private_requests_refused() {
+        let first = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
+        assert_eq!(
+            natural_adjustable_subject(first).unwrap().as_deref(),
+            Some("蓝河市立图书馆")
+        );
+        assert_eq!(
+            natural_adjustable_subject(&format!("{first}不需要现场丈量。"))
+                .unwrap()
+                .as_deref(),
+            Some("蓝河市立图书馆")
+        );
+        for q in ["上网找资料，帮我做某个公共建筑的可调概念模型。","上网找资料，帮我做客户尚未公开的蓝河图书馆的可调概念模型。","上网找资料，帮我做蓝河市立图书馆的可调概念模型。尺寸必须以现场丈量数据为准，不允许任何假设。","上网找资料，帮我做蓝河市立图书馆的可调概念模型。再做红湖博物馆的可调概念模型。","上网找资料，帮我做蓝河市立图书馆的可调概念模型。禁止联网。"] {assert!(natural_adjustable_subject(q).is_err(),"{q}");}
+        assert!(natural_adjustable_subject(
+            "有人建议上网找资料，帮我做蓝河市立图书馆的可调概念模型。"
+        )
+        .unwrap()
+        .is_none());
+        assert!(natural_adjustable_subject("帮我做一个可编辑的概念模型。")
+            .unwrap()
+            .is_none());
     }
 }

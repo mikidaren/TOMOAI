@@ -534,7 +534,7 @@ const CARRIER_ENV: &[&str] = &[
     "SSL_CERT_DIR",
     "CURL_CA_BUNDLE",
 ];
-fn carrier_environment(
+pub(crate) fn carrier_environment(
     command: &mut Command,
     mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
 ) {
