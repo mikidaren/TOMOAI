@@ -197,6 +197,15 @@ impl RegistryCache {
     }
 }
 
+/// One actual decoded public image in the current research session. It is not
+/// serializable and carries no permission to transmit or infer identity.
+pub(crate) struct AcquiredReferenceAsset {
+    pub(crate) goal_sha256: String,
+    pub(crate) source: crate::source_receipt::SourceReceipt,
+    pub(crate) encoded_bytes: Vec<u8>,
+    pub(crate) rgb_sha256: String,
+}
+
 pub struct Session {
     base: Vec<u8>,
     original_sha: String,
@@ -233,6 +242,7 @@ pub struct Session {
     openverse_acquire_attempted: bool,
     openverse_rows: BTreeMap<u16, Value>,
     openverse_report_sha: Option<String>,
+    local_candidate_image: Option<AcquiredReferenceAsset>,
     envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
@@ -309,6 +319,7 @@ impl Session {
             openverse_acquire_attempted: false,
             openverse_rows: BTreeMap::new(),
             openverse_report_sha: None,
+            local_candidate_image: None,
             envelope_facts: None,
         })
     }
@@ -322,6 +333,11 @@ impl Session {
     /// Decode only authorizes local review; no exact attachment egress grant is implemented.
     pub(crate) fn admitted_image(&self) -> Result<Option<(Vec<u8>, Value)>> {
         Ok(None)
+    }
+    /// Trusted host-only one-use handoff. Acquiring an image does not authorize
+    /// the caller to send it to any service. The legacy egress path stays closed.
+    pub(crate) fn take_local_candidate_image(&mut self) -> Option<AcquiredReferenceAsset> {
+        self.local_candidate_image.take()
     }
     pub(crate) fn has_numeric_envelope(&self) -> bool {
         self.envelope_facts.is_some()
@@ -1127,7 +1143,7 @@ impl Session {
                 let dest=self.root.join(format!("openverse-image-{lead_id}"));
                 let r=crate::public_source_acquisition::run_openverse_source_acquisition(&bytes,&self.curl,&self.curl_sha,&approved,&dest)?;
                 let local = if r["state"]=="source_bytes_acquired"{
-                    openverse_image::local_decode(&r,&dest,&lead).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
+                    self.remember_openverse_candidate(&r,&dest,&lead).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
                 }else{Value::Null};
                 Ok(json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":lead_id,"receipt":r,"local_image":local,
                     "reference_candidate":lead,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false,"rights_or_authority_verified":false}))
@@ -1735,6 +1751,51 @@ impl Session {
         self.pdf_text_tool = Some((path, pin));
         Ok(())
     }
+    fn remember_openverse_candidate(
+        &mut self,
+        report: &Value,
+        directory: &std::path::Path,
+        lead: &Value,
+    ) -> Result<Value> {
+        if !self.armed
+            || !self.openverse_acquire_attempted
+            || self.local_candidate_image.is_some()
+            || report["state"] != "source_bytes_acquired"
+            || report["verified_http_successes"] != 1
+            || lead["acquisition_eligible"] != true
+        {
+            return Err(bad(
+                "current successful selected image acquisition required",
+            ));
+        }
+        let request = openverse_image::request_for_lead(lead)?;
+        let (review, source, encoded_bytes) =
+            openverse_image::decode_candidate_asset(report, directory, lead)?;
+        let stored = crate::public_source_acquisition::bounded_file(
+            &directory.join("source-receipt.json"),
+            256 * 1024,
+        )?;
+        let stored = crate::source_receipt::parse_source_receipt(
+            std::str::from_utf8(&stored).map_err(|_| bad("retained image receipt UTF-8"))?,
+        )?;
+        if source != stored
+            || source.source_id != request["source_id"].as_str().unwrap_or("")
+            || !matches!(&source.source, crate::source_receipt::SourceLocation::PublicHttps { url } if Some(url.as_str()) == request["url"].as_str())
+        {
+            return Err(bad("same-run selected image source receipt differs"));
+        }
+        let rgb_sha256 = review["decoded_rgb_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("decoded image digest absent"))?
+            .to_owned();
+        self.local_candidate_image = Some(AcquiredReferenceAsset {
+            goal_sha256: self.original_sha.clone(),
+            source,
+            encoded_bytes,
+            rgb_sha256,
+        });
+        Ok(review)
+    }
     fn remember_acquired(
         &mut self,
         lead_id: u16,
@@ -2144,6 +2205,98 @@ mod research_chain_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn acquired_candidate_is_exact_process_local_one_use_and_not_egress() {
+        struct NoNetwork;
+        impl ResearchAuthority for NoNetwork {
+            fn permit(&mut self, _: Phase, _: &Value) -> bool {
+                panic!("no network expected")
+            }
+            fn bind_source(&mut self, _: &str, _: &str) -> Option<Value> {
+                None
+            }
+        }
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("unused-curl"),
+            "0".repeat(64),
+            p.clone(),
+            Box::new(NoNetwork),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        assert!(s.take_local_candidate_image().is_none());
+        let dir = p.join("image");
+        fs::create_dir(&dir).unwrap();
+        let rgb = vec![85; 80 * 80 * 3];
+        let mut encoded = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut encoded, 80, 80);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header().unwrap().write_image_data(&rgb).unwrap();
+        }
+        let lead = json!({"lead_id":1,"provider_asset_id":"fixture","title":"Synthetic public fixture",
+            "source":"wikimedia","creator":"Test author","source_page":"https://commons.wikimedia.org/wiki/File:Fixture.png",
+            "asset_url":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture.png",
+            "reported_license":"by-sa","reported_license_version":"4.0","reported_license_url":"https://creativecommons.org/licenses/by-sa/4.0/",
+            "dimensions_px":[80,80],"acquisition_eligible":true});
+        let req = openverse_image::request_for_lead(&lead).unwrap();
+        let receipt = SourceReceipt {
+            schema: "tomoai.source-receipt/1".into(),
+            source_id: req["source_id"].as_str().unwrap().into(),
+            publisher: "Synthetic fixture".into(),
+            title: "Synthetic fixture".into(),
+            source: SourceLocation::PublicHttps {
+                url: req["url"].as_str().unwrap().into(),
+            },
+            acquisition: AcquisitionReceipt::Bytes {
+                acquired_utc: "2026-12-24".into(),
+                media_type: "image/png".into(),
+                bytes: encoded.len() as u64,
+                sha256: crate::agent_loop::hash(&encoded),
+                retention: Retention::AvailableForLocalRecheck,
+            },
+            rights: serde_json::from_value(req["rights"].clone()).unwrap(),
+            claims: vec![],
+        };
+        fs::write(
+            dir.join("source-receipt.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("source.bin"), &encoded).unwrap();
+        // Simulated *transport result*, actual production decode and local bytes.
+        let report = json!({"state":"source_bytes_acquired","verified_http_successes":1,"source_receipt":receipt});
+        assert!(s
+            .remember_openverse_candidate(&report, &dir, &lead)
+            .is_err());
+        s.openverse_acquire_attempted = true;
+        fs::write(dir.join("source.bin"), b"mutated").unwrap();
+        assert!(s
+            .remember_openverse_candidate(&report, &dir, &lead)
+            .is_err());
+        assert!(s.take_local_candidate_image().is_none());
+        fs::write(dir.join("source.bin"), &encoded).unwrap();
+        let review = s
+            .remember_openverse_candidate(&report, &dir, &lead)
+            .unwrap();
+        assert_eq!(review["raw_bytes_exposed"], false);
+        assert_eq!(review["provider_egress_authorized"], false);
+        assert!(s.admitted_image().unwrap().is_none());
+        let asset = s.take_local_candidate_image().unwrap();
+        assert_eq!(
+            asset.goal_sha256,
+            crate::agent_loop::hash(prompt.as_bytes())
+        );
+        assert_eq!(asset.source, receipt);
+        assert_eq!(asset.encoded_bytes, encoded);
+        assert_eq!(asset.rgb_sha256, crate::agent_loop::hash(&rgb));
+        assert!(s.take_local_candidate_image().is_none());
     }
     fn fixture(s: &mut Session, id: u16, url: &str, media: &str, raw: &[u8]) {
         let directory = format!("fixture-{id}");

@@ -298,6 +298,15 @@ pub(crate) fn request_for_lead(lead: &Value) -> Result<Value> {
     Ok(req)
 }
 pub(crate) fn local_decode(report: &Value, root: &Path, lead: &Value) -> Result<Value> {
+    decode_candidate_asset(report, root, lead).map(|(review, _, _)| review)
+}
+
+/// Local readback of the exact acquired source, never a provider grant.
+pub(crate) fn decode_candidate_asset(
+    report: &Value,
+    root: &Path,
+    lead: &Value,
+) -> Result<(Value, crate::source_receipt::SourceReceipt, Vec<u8>)> {
     use crate::source_receipt::{parse_source_receipt, verify_supplied_bytes, ByteCheck};
     let raw =
         crate::public_source_acquisition::bounded_file(&root.join("source.bin"), 4 * 1024 * 1024)?;
@@ -310,14 +319,13 @@ pub(crate) fn local_decode(report: &Value, root: &Path, lead: &Value) -> Result<
         Some("image/png") => crate::reference_input::decode(&raw)?,
         _ => return Err(bad("unexpected local image type")),
     };
-    Ok(
-        json!({"state":"downloaded_and_decode_checked","lead_id":lead["lead_id"],"source_id":report["source_receipt"]["sourceId"],
+    let review = json!({"state":"downloaded_and_decode_checked","lead_id":lead["lead_id"],"source_id":report["source_receipt"]["sourceId"],
         "encoded_sha256":sha(&raw),"decoded_rgb_sha256":sha(&rgb),"dimensions_px":[w,h],
         "reported_dimensions_match":lead["dimensions_px"].as_array().map(|_|lead["dimensions_px"]==json!([w,h])),
         "source_page":lead["source_page"],"reported_license":lead["reported_license"],
         "building_identity_verified":false,"physical_photo_verified":false,"view_epoch_binding_verified":false,
-        "license_independently_verified":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false}),
-    )
+        "license_independently_verified":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false});
+    Ok((review, receipt, raw))
 }
 /// Cold local operator selection from actual retained Openverse metadata.
 /// The owner pins the previous receipt; this does not authenticate an external
@@ -520,6 +528,40 @@ mod tests {
         lead["reported_license"] = json!("by-nc-nd");
         lead["reported_license_url"] = json!("https://creativecommons.org/licenses/by-nc-nd/2.0/");
         assert!(request_for_lead(&lead).is_err());
+    }
+    #[test]
+    #[ignore = "actual earlier public image bytes/receipt; cold local read only"]
+    fn actual_retained_public_image_redecodes_with_typed_source_and_bytes() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("TOMOAI_OPENVERSE_EXISTING_IMAGE_ROOT").unwrap(),
+        );
+        let pin = std::env::var("TOMOAI_OPENVERSE_EXISTING_IMAGE_REVIEW_SHA").unwrap();
+        let raw = crate::public_source_acquisition::bounded_file(
+            &root.join("local-image-review.json"),
+            256 * 1024,
+        )
+        .unwrap();
+        assert_eq!(sha(&raw), pin);
+        let saved: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(saved["receipt"]["verified_http_successes"], 1);
+        let (review, source, bytes) =
+            decode_candidate_asset(&saved["receipt"], &root, &saved["selected_public_metadata"])
+                .unwrap();
+        assert_eq!(review, saved["local_image"]);
+        assert_eq!(
+            serde_json::to_value(&source).unwrap(),
+            saved["receipt"]["source_receipt"]
+        );
+        assert_eq!(sha(&bytes), review["encoded_sha256"].as_str().unwrap());
+        assert_eq!(review["provider_egress_authorized"], false);
+        assert_eq!(
+            sha(&crate::public_source_acquisition::bounded_file(
+                &root.join("local-image-review.json"),
+                256 * 1024
+            )
+            .unwrap()),
+            pin
+        );
     }
     #[test]
     #[ignore = "actual frozen public Openverse retained response, no network"]

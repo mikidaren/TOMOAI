@@ -565,6 +565,14 @@ impl LocalAgentMcp {
             Ok(None)
         }
     }
+    pub(crate) fn take_local_candidate_image(
+        &mut self,
+    ) -> Option<crate::public_research_mcp::AcquiredReferenceAsset> {
+        self.0
+            .research
+            .as_mut()
+            .and_then(|s| s.take_local_candidate_image())
+    }
     pub fn exchange(
         &mut self,
         frame: &[u8],
