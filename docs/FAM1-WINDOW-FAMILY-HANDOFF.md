@@ -46,3 +46,6 @@ Native cold proof: two host/window pairs, 2 shared definitions and 4 instances,
 measured 2.7166400000000004 m³. This does not certify raw exact contacts,
 native 3DM export, live resize, or real external-model behavior. No external model
 was called for this compact verification.
+## FAM2 compact transport
+
+Exact same family compiler, fewer required transport fields. The actual first new blind attempt returned four valid model decisions (26,154 tokens, 182 s) but no native model due to unclear wall/rough-opening constraints. Actionable field diagnostics and compact-only instructions fixed that: a separate fresh analogous wish produced one HTTP 200 decision, 1,542 input + 1,223 completion = 2,765 tokens, 9.509 s model and 75.801 s end-to-end, real `family_layout` receipt 5 selected and native 1200×600 preview. Model chose 1500×1350 mm windows, 240 mm walls and 850 mm sill, two shared placements. This is not a paired performance benchmark. Native world exact contact, live resize and 3DM interchange still not certified in this branch; model chose overly deep glass as a concept assumption, motivating catalog defaults.
