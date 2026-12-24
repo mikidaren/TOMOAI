@@ -1799,6 +1799,44 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("run-openverse-image-discovery") {
+        let c = if (args.len() == 7 || (args.len() == 9 && args[7] == "--out"))
+            && args[1] == "--curl"
+            && args[3] == "--curl-sha256"
+            && args[5] == "--approve-disclosure-sha256"
+        {
+            raw_mode(
+                tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+                |b| {
+                    use tomoai_core::reference_public_discovery as discovery;
+                    let curl = std::path::Path::new(&args[2]);
+                    let pin = args[4].to_str().ok_or_else(|| {
+                        Fault::new(ErrorCode::InvalidIntent, "invalid binary SHA")
+                    })?;
+                    let approve = args[6].to_str().ok_or_else(|| {
+                        Fault::new(ErrorCode::InvalidIntent, "invalid approval SHA")
+                    })?;
+                    if args.len() == 9 {
+                        discovery::run_openverse_images_retained(
+                            b,
+                            curl,
+                            pin,
+                            approve,
+                            std::path::Path::new(&args[8]),
+                        )
+                    } else {
+                        discovery::run_openverse_images(b, curl, pin, approve)
+                    }
+                },
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-openverse-image-discovery --curl ABS --curl-sha256 SHA --approve-disclosure-sha256 SHA [--out NEW]"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-public-reference-discovery") {
         let c = if args.len() == 7
             && args[1] == "--curl"
@@ -2020,6 +2058,10 @@ fn main() {
         Some("prepare-public-source-links") => raw_mode(
             tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
             tomoai_core::reference_public_discovery::prepare_public_source_links,
+        ),
+        Some("prepare-openverse-image-discovery") => raw_mode(
+            tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,
+            tomoai_core::reference_public_discovery::prepare_openverse_images,
         ),
         Some("prepare-public-reference-discovery") => raw_mode(
             tomoai_core::reference_public_discovery::MAX_DISCOVERY_INPUT,

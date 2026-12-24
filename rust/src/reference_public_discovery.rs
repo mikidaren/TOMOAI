@@ -580,7 +580,7 @@ fn candidate_rows(response: &[u8], m: &Manifest) -> Result<Vec<Value>> {
 }
 enum HttpAttempt {
     Success(Vec<u8>, u128),
-    Failed(&'static str, u128),
+    Failed(&'static str, u128, Option<u16>, Option<i32>),
 }
 // Only fixed endpoint and typed internal query builders call this helper.
 fn pinned_public_get(
@@ -656,13 +656,29 @@ fn pinned_public_get(
         return Ok(HttpAttempt::Failed(
             "response_budget_or_read_failure",
             start.elapsed().as_millis(),
+            None,
+            None,
         ));
     }
     let status = child.wait().map_err(|_| bad("transport wait failed"))?;
     let marker = b"\nTOMOAI_HTTP:200";
     let elapsed = start.elapsed().as_millis();
     if !status.success() || !output.ends_with(marker) {
-        return Ok(HttpAttempt::Failed("failed_or_unknown_no_replay", elapsed));
+        let observed = output
+            .get(output.len().saturating_sub(3)..)
+            .filter(|_| {
+                output.len() >= marker.len()
+                    && &output[output.len() - marker.len()..output.len() - 3] == b"\nTOMOAI_HTTP:"
+            })
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(|v| v.parse::<u16>().ok())
+            .filter(|n| (100..=599).contains(n));
+        return Ok(HttpAttempt::Failed(
+            "failed_or_unknown_no_replay",
+            elapsed,
+            observed,
+            status.code(),
+        ));
     }
     output.truncate(output.len() - marker.len());
     Ok(HttpAttempt::Success(output, elapsed))
@@ -689,7 +705,7 @@ pub fn run_public_discovery(
         &[format!("q={}", m.public_query), "limit=5".into()],
     )? {
         HttpAttempt::Success(body, elapsed) => (body, elapsed),
-        HttpAttempt::Failed(state, elapsed) => {
+        HttpAttempt::Failed(state, elapsed, _, _) => {
             return Ok(
                 json!({"schema":"tomoai.public-discovery-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
             );
@@ -874,7 +890,7 @@ pub fn run_public_source_links(
     ];
     let (body, elapsed) = match pinned_public_get(curl, curl_sha256, &m.endpoint, &params)? {
         HttpAttempt::Success(b, e) => (b, e),
-        HttpAttempt::Failed(state, e) => {
+        HttpAttempt::Failed(state, e, _, _) => {
             return Ok(
                 json!({"schema":"tomoai.public-source-link-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":e,"retry_allowed":false,"execution_authorized":false}),
             );
@@ -1075,7 +1091,7 @@ pub fn run_commons_images(
         "https://commons.wikimedia.org/w/api.php",
         &args,
     )? {
-        HttpAttempt::Failed(state, ms) => Ok(
+        HttpAttempt::Failed(state, ms, _, _) => Ok(
             json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"retry_allowed":false}),
         ),
         HttpAttempt::Success(body, ms) => {
@@ -1157,3 +1173,9 @@ mod natural_scope_tests {
             .is_none());
     }
 }
+
+#[path = "openverse_image.rs"]
+pub(crate) mod openverse_image;
+pub use openverse_image::{
+    prepare_openverse_images, run_openverse_images, run_openverse_images_retained,
+};

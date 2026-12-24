@@ -86,7 +86,7 @@ impl LoopHost for Harness {
                     fixture["receipt"] = json!({"state":"search_leads","verified_http_successes":1,"candidates":[{"page_id":7,"title":"Example Gallery"}]})
                 }
                 "discover_authority" => fixture["state"] = json!("no_results"),
-                "commons_images" => {
+                "commons_images" | "openverse_images" => {
                     fixture["receipt"] =
                         json!({"state":"no_candidates","verified_http_successes":1,"leads":[]})
                 }
@@ -215,9 +215,10 @@ impl LoopHost for Harness {
                 1 => json!({"operation":"search"}),
                 2 => json!({"operation":"discover_authority","provider":"unesco"}),
                 3 => json!({"operation":"commons_images"}),
-                4 => json!({"operation":"source_links","page_id":7}),
-                5 => json!({"operation":"acquire","lead_id":1}),
-                6 => {
+                4 => json!({"operation":"openverse_images"}),
+                5 => json!({"operation":"source_links","page_id":7}),
+                6 => json!({"operation":"acquire","lead_id":1}),
+                7 => {
                     let o =
                         &turn["observations"].as_array().unwrap().last().unwrap()["observation"];
                     assert_eq!(o["http_status"], 302);
@@ -226,14 +227,14 @@ impl LoopHost for Harness {
                         .to_string()
                         .into_bytes());
                 }
-                7 => {
+                8 => {
                     assert_eq!(
                         turn["observations"].as_array().unwrap().last().unwrap()["status"],
                         "evidence_capability_available"
                     );
                     json!({"operation":"acquire","lead_id":2})
                 }
-                8 => {
+                9 => {
                     return Ok(json!({"type":"stop","reason":"need_evidence"})
                         .to_string()
                         .into_bytes())
@@ -1919,7 +1920,7 @@ fn failed_source_guides_distinct_returned_lead_without_replay_or_geometry() {
             reason: tomoai_core::agent_loop::StopReason::NeedEvidence
         }
     ));
-    assert_eq!(host.calls, 8);
+    assert_eq!(host.calls, 9);
     let events: Vec<_> = journal
         .events
         .iter()

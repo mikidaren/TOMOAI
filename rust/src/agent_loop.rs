@@ -913,6 +913,18 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 .map(|x| { let mut y=json!({"lead_id":x["lead_id"],"host":x["host"],"path_hint":x["path_hint"],"catalog_profile_hint":x["catalog_profile_hint"],"candidate_only":true}); for key in ["media","parent_lead_id","declared_role_hint","declared_view_hint"] { if let Some(field)=x.get(key){ y[key]=field.clone(); } } y })
                 .collect::<Vec<_>>();
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
+            let images = if matches!(
+                v["operation"].as_str(),
+                Some("openverse_images" | "openverse_images_for_candidate")
+            ) {
+                r["leads"].as_array().into_iter().flatten().take(5).map(|x|json!({
+                    "lead_id":x["lead_id"],"title":x["title"],"creator":x["creator"],"source_page":x["source_page"],"asset_url":x["asset_url"],
+                    "reported_license":x["reported_license"],"reported_license_version":x["reported_license_version"],"reported_attribution":x["reported_attribution"],
+                    "dimensions_px":x["dimensions_px"],"acquisition_eligible":x["acquisition_eligible"],"access_state":x["access_state"],"access_reason":x["access_reason"],"subject_identity":"unverified","license_independently_verified":false
+                })).collect::<Vec<_>>()
+            } else {
+                images
+            };
             let mut info = json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"identity_media_report":v["identity_media_report"],"identity_summary":v["identity_summary"],"catalog_report":v["catalog_report"],"registry_leads":v["registry_leads"],"official_registry_record":v["official_registry_record"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true});
             for key in [
                 "http_status",
@@ -934,6 +946,22 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     info["remaining_acquire_attempts"] = v["remaining_acquire_attempts"].clone();
                     if r["state"] != "source_bytes_acquired" && !ids.is_empty() {
                         info["next"] = json!("The attempted URL is consumed. If another listed lead is relevant, choose its lead_id; never replay the failed URL.");
+                    }
+                }
+            }
+            if matches!(
+                v["operation"].as_str(),
+                Some("openverse_images" | "openverse_images_for_candidate")
+            ) {
+                for key in [
+                    "returned_result_count",
+                    "admitted_candidate_count",
+                    "omitted_metadata_count",
+                    "eligible_acquisition_count",
+                    "reported_result_count",
+                ] {
+                    if let Some(field) = r.get(key) {
+                        info[key] = field.clone();
                     }
                 }
             }
@@ -1454,6 +1482,7 @@ pub fn run_loop(
     let mut registry_catalog_leads = false;
     let explicit_concept_request = explicit_concept_output(input);
     let mut image_candidates = false;
+    let mut openverse_candidates = false;
     let mut source_leads = false;
     let mut unconsumed_after_acquire_failure: Vec<u64> = Vec::new();
     let mut awaiting_correction = None;
@@ -1677,6 +1706,16 @@ pub fn run_loop(
                             "commons_search",
                             "The named physical building still needs a photograph. Try the unattempted Commons image search.",
                         ))
+                    } else if openverse_candidates
+                        && !research_operations.contains("acquire_openverse_image")
+                    {
+                        Some(("openverse_acquire","Choose one actual Openverse image lead_id with acquisition_eligible=true for bounded local retrieval. It is only a candidate; do not invent URLs or claim identity."))
+                    } else if photo_required
+                        && !research_operations.contains("openverse_images")
+                        && !research_operations.contains("openverse_images_for_candidate")
+                        && !image_candidates
+                    {
+                        Some(("openverse_search","Try the unattempted ordinary public image search: openverse_images uses the original subject; openverse_images_for_candidate selects an actual returned building-page ID, without claiming identity."))
                     } else if image_candidates
                         && !research_operations.contains("acquire_commons_image")
                     {
@@ -2000,6 +2039,11 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
                     }
+                    if matches!(op, "openverse_images" | "openverse_images_for_candidate") {
+                        openverse_candidates = observation["image_candidates"]
+                            .as_array()
+                            .is_some_and(|xs| xs.iter().any(|x| x["acquisition_eligible"] == true));
+                    }
                     if op == "acquire" {
                         unconsumed_after_acquire_failure = if r["state"] != "source_bytes_acquired"
                         {
@@ -2014,6 +2058,23 @@ pub fn run_loop(
                         };
                     }
                     let mut event = json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()});
+                    if matches!(
+                        op,
+                        "openverse_images"
+                            | "openverse_images_for_candidate"
+                            | "acquire_openverse_image"
+                    ) {
+                        for key in [
+                            "http_status",
+                            "transport_exit_code",
+                            "transport_diagnostic",
+                            "response_media_type",
+                        ] {
+                            if let Some(field) = observation.get(key) {
+                                event[key] = field.clone();
+                            }
+                        }
+                    }
                     if op == "acquire" {
                         for key in [
                             "http_status",
