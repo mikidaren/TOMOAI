@@ -153,3 +153,7 @@ pub(crate) mod commons_image;
 pub mod opencode_provider;
 
 mod architectural_dyadic;
+
+pub mod parametric_building;
+
+pub mod parametric_building_native;

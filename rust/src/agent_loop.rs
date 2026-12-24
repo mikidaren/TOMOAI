@@ -66,22 +66,25 @@ pub enum PrepareTool {
     ComponentLayout,
     AnalyticComponentLayout,
     ParametricWallBlueprint,
+    ParametricBuilding,
     PublicResearch,
 }
 impl PrepareTool {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
+        Self::ParametricBuilding,
     ];
-    pub const WITH_PUBLIC_RESEARCH: [Self; 6] = [
+    pub const WITH_PUBLIC_RESEARCH: [Self; 7] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
+        Self::ParametricBuilding,
         Self::PublicResearch,
     ];
     pub fn name(self) -> &'static str {
@@ -91,6 +94,7 @@ impl PrepareTool {
             Self::ComponentLayout => "tomoai_prepare_component_layout",
             Self::AnalyticComponentLayout => "tomoai_prepare_analytic_component_layout",
             Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
+            Self::ParametricBuilding => "tomoai_prepare_parametric_building",
             Self::PublicResearch => crate::public_research_mcp::TOOL,
         }
     }
@@ -122,6 +126,9 @@ impl PrepareTool {
                     && a["evidence"]["kind"] != "declared_photo" =>
             {
                 Err(invalid("unknown component evidence basis"))
+            }
+            Self::ParametricBuilding if a["basis"] != "explicit_concept_assumption" || a["schema"]!="tomoai.parametric-building/2" || a["joint_policy"]!="shared_party_wall" || a["slab_policy"]!="single_per_floor" => {
+                Err(invalid("new concept requires explicit shared party walls and single floor slabs; legacy detached recipe is local-only"))
             }
             Self::ParametricWallBlueprint if a.get("overrides_mm").is_some() => {
                 Err(invalid("only a fresh Blueprint, not approved overrides"))
@@ -243,6 +250,7 @@ fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
         }
         PrepareTool::ArchitecturalAssembly => crate::architectural_assembly::prepare_assembly(raw),
         PrepareTool::ParametricWallBlueprint => crate::parametric_wall_blueprint::prepare(raw),
+        PrepareTool::ParametricBuilding => crate::parametric_building::prepare(raw),
         PrepareTool::ReferencePlan | PrepareTool::PublicResearch => Err(fault(
             ErrorCode::Unsupported,
             "no isolated reference plan from this stage",
@@ -351,7 +359,23 @@ impl Journal {
             }
         }
         let binding = json!({"receipt_id":receipt_id,"tool":tool,"arguments_sha256":hash(&raw),"plan_sha256":hash(&bytes(&recomputed)),"original_prompt_sha256":self.original_prompt_sha256,"source_evidence":source_evidence});
-        crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
+        if *tool == PrepareTool::ParametricBuilding {
+            if context.is_some() || source_evidence.is_some() {
+                return Err(invalid(
+                    "parametric building is only an independent concept receipt",
+                ));
+            }
+            crate::parametric_building_native::run_accepted(
+                &raw,
+                &recomputed,
+                &binding,
+                native,
+                pin,
+                out,
+            )
+        } else {
+            crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
+        }
     }
 }
 /// Trusted host transport. An attempt count is not proof a remote model ran.
@@ -462,7 +486,8 @@ fn tool(
     )?;
     if r["isError"] == true {
         let s = &r["structuredContent"];
-        if name == "tomoai_prepare_component_layout"
+        if (name == "tomoai_prepare_component_layout"
+            || name == "tomoai_prepare_parametric_building")
             && s["schema"] == "tomoai.component-layout-error/1"
         {
             let message = s["message"]
@@ -600,6 +625,25 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     json!({"state":"layout_valid_but_native_unsupported","native_grid_mm":125,"code":e.code,"message":e.message,"no_rounding":true,"next":"If concept dimensions are free, revise the geometry using the supported exact grid. Never change user-fixed dimensions without clarification."}),
                 ),
             }
+        }
+        PrepareTool::ParametricBuilding
+            if v["schema"] == "tomoai.parametric-building-plan/1"
+                && source_evidence.is_none()
+                && v["actual_geometry_generated"] == false
+                && v["native_associative_document_update_implemented"] == false
+                && v["recipe"]["basis"] == "explicit_concept_assumption"
+                && v["component_layout_plan"]["schema"] == "tomoai.component-layout-plan/1"
+                && v["component_layout_plan"]["document_manifest_template"]
+                    ["checkpoint_sha256"]
+                    .is_null()
+                && v["component_layout_plan"]["actual_geometry_generated"] == false
+                && v["component_layout_plan"]["execution_authorized"] == false =>
+        {
+            let layout = &v["component_layout_plan"];
+            (
+                true,
+                json!({"state":"parametric_building_prepared","world_part_count":layout["world_components"].as_array().map(Vec::len),"definition_count":layout["document_manifest_template"]["prototypes"].as_array().map(Vec::len),"group_count":layout["document_manifest_template"]["groups"].as_array().map(Vec::len),"blueprint_scope":v["blueprint_scope"],"actual_geometry_generated":false,"execution_authorized":false,"native_associative_document_update_implemented":false,"native_agent_execution_available":true,"execution_requires_owning_host_isolated_permission":true}),
+            )
         }
         PrepareTool::ParametricWallBlueprint
             if v["schema"] == "tomoai.parametric-wall-blueprint-plan/1"
@@ -930,6 +974,14 @@ pub fn run_loop(
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
         .filter(|&&t| {
+            t != PrepareTool::ParametricBuilding
+                || (concept_draft
+                    && !assumption_preview
+                    && !observed_concept
+                    && !named_public_clarification
+                    && !needs_independent_binding)
+        })
+        .filter(|&&t| {
             !(assumption_preview || observed_concept)
                 || matches!(
                     t,
@@ -944,6 +996,7 @@ pub fn run_loop(
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ParametricWallBlueprint
+                        | PrepareTool::ParametricBuilding
                 )
         })
         .map(|&t| {
@@ -1204,7 +1257,22 @@ pub fn run_loop(
                         | PrepareTool::ComponentLayout
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
+                        | PrepareTool::ParametricBuilding
                 );
+                if t == PrepareTool::ParametricBuilding
+                    && (!concept_draft
+                        || assumption_preview
+                        || observed_concept
+                        || named_public_clarification
+                        || needs_independent_binding
+                        || public_required
+                        || photo_required
+                        || reported_envelope.is_some())
+                {
+                    return Err(invalid(
+                        "parametric building only accepts an independent assumption-only concept",
+                    ));
+                }
                 if finish_if_prepared.is_some() && !inline_finish_route {
                     return Err(invalid("inline finish is not offered for this route"));
                 }
@@ -1316,6 +1384,14 @@ pub fn run_loop(
                     Err(e) => return Err(e),
                 };
                 awaiting_correction = None;
+                if t == PrepareTool::ParametricBuilding {
+                    if source_binding.is_some() || compile_prepared(t, &bytes(&a))? != result {
+                        return Err(fault(ErrorCode::Unknown,"MCP parametric building differs from local compiler; receipt not selectable"));
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(End::BudgetExhausted);
+                    }
+                }
                 let (candidate, observation) = summarize(t, &result, source_binding.as_ref())?;
                 if t == PrepareTool::PublicResearch {
                     let r = &result["receipt"];

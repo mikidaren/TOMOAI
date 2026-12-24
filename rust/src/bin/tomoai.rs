@@ -70,6 +70,86 @@ fn main() {
         }));
     }
 
+    if args.first().and_then(|s| s.to_str()) == Some("prepare-parametric-building") {
+        let c = if args.len() == 1 {
+            raw_mode(
+                tomoai_core::parametric_building::MAX_INPUT,
+                tomoai_core::parametric_building::prepare,
+            )
+        } else {
+            emit(
+                &json!({"ok":false,"message":"prepare-parametric-building; recipe via stdin; planning only"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("edit-parametric-wall-thickness") {
+        let result = if args.len() == 18
+            && args[1] == "--draft"
+            && args[3] == "--plan-sha256"
+            && args[5] == "--checkpoint-sha256"
+            && args[7] == "--revision"
+            && args[9] == "--thickness-mm"
+            && args[11] == "--native-cli"
+            && args[13] == "--native-sha256"
+            && args[15] == "--out"
+            && args[17] == "--allow-isolated-draft"
+        {
+            match (
+                args[8].to_str().and_then(|s| s.parse::<u64>().ok()),
+                args[10].to_str().and_then(|s| s.parse::<i64>().ok()),
+            ) {
+                (Some(revision), Some(mm)) => {
+                    tomoai_core::parametric_building_native::edit_wall_thickness(
+                        std::path::Path::new(&args[2]),
+                        args[4].to_str().unwrap_or(""),
+                        args[6].to_str().unwrap_or(""),
+                        revision,
+                        mm,
+                        std::path::Path::new(&args[12]),
+                        args[14].to_str().unwrap_or(""),
+                        std::path::Path::new(&args[16]),
+                        true,
+                    )
+                }
+                _ => Err(tomoai_core::types::Fault::new(
+                    tomoai_core::types::ErrorCode::InvalidIntent,
+                    "exact revision and thickness required",
+                )),
+            }
+        } else {
+            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::WriteNotAuthorized,"edit-parametric-wall-thickness --draft ABS --plan-sha256 SHA --checkpoint-sha256 SHA --revision N --thickness-mm N --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft"))
+        };
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("run-parametric-building") {
+        let c = if args.len() == 8
+            && args[1] == "--native-cli"
+            && args[3] == "--native-sha256"
+            && args[5] == "--out"
+            && args[7] == "--allow-isolated-draft"
+        {
+            raw_mode(tomoai_core::parametric_building::MAX_INPUT, |b| {
+                tomoai_core::parametric_building_native::run(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    args[4].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[6]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"run-parametric-building --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; recipe via stdin; trusted local operator only"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+
     if args.first().and_then(|s| s.to_str()) == Some("construction-knowledge-import") {
         let code = match knowledge_import_cli::run(&args) {
             Ok(receipt) => emit(&receipt, 0),

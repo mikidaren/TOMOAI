@@ -984,7 +984,9 @@ impl LoopHost for OpenCodeCarrier {
             || self.mcp.has_numeric_envelope()
                 && matches!(
                     t,
-                    PrepareTool::ArchitecturalAssembly | PrepareTool::ParametricWallBlueprint
+                    PrepareTool::ArchitecturalAssembly
+                        | PrepareTool::ParametricWallBlueprint
+                        | PrepareTool::ParametricBuilding
                 )
         {
             Err(fault(

@@ -1629,3 +1629,5 @@ fn run_agent_wall(
     json_new(&dir.join("agent-draft-result.json"), &result)?;
     Ok(result)
 }
+
+pub(crate) mod parametric_delta;
