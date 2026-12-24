@@ -448,6 +448,28 @@ impl Session {
             Ok(memo)
         })
     }
+    fn unconsumed_acquire_lead_ids(&self) -> Vec<u16> {
+        if self.acquire_attempted.len() >= 4 {
+            return Vec::new();
+        }
+        let mut seen = self.attempted_source_urls.clone();
+        self.links
+            .iter()
+            .filter_map(|(&id, row)| {
+                if self.acquire_attempted.contains(&id) {
+                    return None;
+                }
+                let url = row["url"].as_str()?;
+                let req =
+                    CatalogPublicAuthority.bind_source(url, &format!("research-source-{id}"))?;
+                // Same production acquisition profile; this is only a candidate
+                // hint and never replaces the later host disclosure approval.
+                prepare_source_acquisition(&as_bytes(&req)).ok()?;
+                seen.insert(source_url_key(url)).then_some(id)
+            })
+            .take(50)
+            .collect()
+    }
     pub fn call(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
         if !self.armed {
             return Err(denied("public research not bound to user goal"));
@@ -474,9 +496,12 @@ impl Session {
             _ => return Err(bad("unknown public research operation")),
         };
         if row.len() != fields.len() || !fields.iter().all(|k| row.contains_key(*k)) {
-            return Err(bad("unknown or missing public research action field"));
+            return Err(bad(&format!(
+                "public research action requires exactly [{}]; no extra fields",
+                fields.join(", ")
+            )));
         }
-        match serde_json::from_value(v).map_err(|_| bad("unknown public research action"))? {
+        match serde_json::from_value(v).map_err(|_| bad("invalid public research action value; use the offered provider enum or a returned JSON integer page_id/lead_id"))? {
             Action::DiscoverAuthority { provider } => {
                 use crate::reference_authority_catalog as catalog;
                 use crate::reference_identity::IdentityTransportFailure as Fail;
@@ -1071,7 +1096,7 @@ impl Session {
                 };
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"unconsumed_acquire_lead_ids":self.unconsumed_acquire_lead_ids(),"remaining_acquire_attempts":4usize.saturating_sub(self.acquire_attempted.len()),"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
                 )
             }
         }
@@ -1120,6 +1145,34 @@ mod official_registry_tests {
     use crate::source_receipt::{
         AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
     };
+    #[test]
+    fn distinct_source_candidates_exclude_consumed_url_aliases_and_budget() {
+        let root = std::env::temp_dir();
+        let mut s = Session::bind(
+            "上网找资料，帮我做蓝河市立图书馆的可调概念模型。",
+            root.join("unused-carrier"),
+            "0".repeat(64),
+            root,
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        let first = "https://blogs.loc.gov/law/2019/01/A/";
+        let same = "https://blogs.loc.gov/law/2019/01/%41/";
+        let next = "https://blogs.loc.gov/law/2019/01/B/";
+        for (id, url) in [
+            (1, first),
+            (2, same),
+            (3, next),
+            (4, "https://unsupported.example/other"),
+        ] {
+            s.links.insert(id, json!({"url":url}));
+        }
+        s.acquire_attempted.insert(1);
+        s.attempted_source_urls.insert(source_url_key(first));
+        assert_eq!(s.unconsumed_acquire_lead_ids(), vec![3]);
+        s.acquire_attempted.extend([5, 6, 7]);
+        assert!(s.unconsumed_acquire_lead_ids().is_empty());
+    }
     #[test]
     fn same_run_catalog_ledger_only_admits_typed_unesco_leads() {
         use crate::reference_authority_catalog::{parse_catalog, CatalogRequest, Provider};

@@ -914,6 +914,29 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 .collect::<Vec<_>>();
             let images=r["leads"].as_array().into_iter().flatten().filter(|x|x.get("dimensions_px").is_some()).take(5).map(|x|json!({"page_id":x["page_id"],"title":x["title"],"dimensions_px":x["dimensions_px"],"rights_identifier":x["rights_metadata"]["identifier"],"acquisition_eligible":x["acquisition_eligible"],"subject_identity":"unverified"})).collect::<Vec<_>>();
             let mut info = json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"identity_media_report":v["identity_media_report"],"identity_summary":v["identity_summary"],"catalog_report":v["catalog_report"],"registry_leads":v["registry_leads"],"official_registry_record":v["official_registry_record"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true});
+            for key in [
+                "http_status",
+                "transport_exit_code",
+                "response_media_type",
+                "transport_diagnostic",
+            ] {
+                if let Some(field) = r.get(key) {
+                    info[key] = field.clone();
+                }
+            }
+            if v["operation"] == "acquire" {
+                if let Some(ids) = v["unconsumed_acquire_lead_ids"].as_array() {
+                    info["unconsumed_acquire_lead_ids"] = json!(ids
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .take(50)
+                        .collect::<Vec<_>>());
+                    info["remaining_acquire_attempts"] = v["remaining_acquire_attempts"].clone();
+                    if r["state"] != "source_bytes_acquired" && !ids.is_empty() {
+                        info["next"] = json!("The attempted URL is consumed. If another listed lead is relevant, choose its lead_id; never replay the failed URL.");
+                    }
+                }
+            }
             // Only bounded local receipt metadata; never raw images/text or ledger input.
             for key in [
                 "lead_id",
@@ -1432,6 +1455,7 @@ pub fn run_loop(
     let explicit_concept_request = explicit_concept_output(input);
     let mut image_candidates = false;
     let mut source_leads = false;
+    let mut unconsumed_after_acquire_failure: Vec<u64> = Vec::new();
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
     for turn_index in 0..MAX_TURNS {
@@ -1670,6 +1694,10 @@ pub fn run_loop(
                             "acquire_source",
                             "Consider the actual source lead IDs for local acquisition; do not invent a URL.",
                         ))
+                    } else if !unconsumed_after_acquire_failure.is_empty()
+                        && !research_nudges.contains("distinct_source")
+                    {
+                        Some(("distinct_source","The previous source URL was consumed without acquired bytes. Choose a relevant different lead_id from the actual unconsumed_acquire_lead_ids, if any; never replay the failed URL."))
                     } else if !research_operations.contains("commons_images") {
                         Some((
                             "commons_search",
@@ -1855,7 +1883,21 @@ pub fn run_loop(
                     }
                     if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
                 if let Err(ref e) = invoked {
-                    j.events.push(json!({"event":"tool_request_not_admitted","tool":t,"args_sha256":args_sha,"receipt_id":(rpc_id>before_rpc).then_some(rpc_id),"dispatch_boundary_entered":rpc_id>before_rpc,"code":e.code}));
+                    let mut rejection = json!({"event":"tool_request_not_admitted","tool":t,"args_sha256":args_sha,"receipt_id":(rpc_id>before_rpc).then_some(rpc_id),"dispatch_boundary_entered":rpc_id>before_rpc,"code":e.code});
+                    if t == PrepareTool::PublicResearch {
+                        rejection["operation"] = json!(a["operation"].as_str().map(|s| s
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(40)
+                            .collect::<String>()));
+                        rejection["message"] = json!(e
+                            .message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(180)
+                            .collect::<String>());
+                    }
+                    j.events.push(rejection);
                 }
                 let result = match invoked {
                     Ok(r) => r,
@@ -1958,7 +2000,35 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
                     }
-                    j.events.push(json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()}));
+                    if op == "acquire" {
+                        unconsumed_after_acquire_failure = if r["state"] != "source_bytes_acquired"
+                        {
+                            observation["unconsumed_acquire_lead_ids"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_u64)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                    }
+                    let mut event = json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()});
+                    if op == "acquire" {
+                        for key in [
+                            "http_status",
+                            "transport_exit_code",
+                            "response_media_type",
+                            "transport_diagnostic",
+                            "unconsumed_acquire_lead_ids",
+                            "remaining_acquire_attempts",
+                        ] {
+                            if let Some(field) = observation.get(key) {
+                                event[key] = field.clone();
+                            }
+                        }
+                    }
+                    j.events.push(event);
                     let acquired =
                         r["state"] == "source_bytes_acquired" && r["verified_http_successes"] == 1;
                     let derived = op == "derive_pdf"

@@ -77,6 +77,45 @@ impl LoopHost for Harness {
 
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if self.mode == 47 && v["params"]["name"] == "tomoai_public_research" {
+            let args = &v["params"]["arguments"];
+            let op = args["operation"].as_str().unwrap();
+            let mut fixture = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":op,"execution_authorized":false});
+            match op {
+                "search" => {
+                    fixture["receipt"] = json!({"state":"search_leads","verified_http_successes":1,"candidates":[{"page_id":7,"title":"Example Gallery"}]})
+                }
+                "discover_authority" => fixture["state"] = json!("no_results"),
+                "commons_images" => {
+                    fixture["receipt"] =
+                        json!({"state":"no_candidates","verified_http_successes":1,"leads":[]})
+                }
+                "source_links" => {
+                    fixture["receipt"] =
+                        json!({"state":"source_leads","verified_http_successes":1});
+                    fixture["leads"] = json!([{"lead_id":1,"catalog_profile_hint":true},{"lead_id":2,"catalog_profile_hint":true}]);
+                }
+                "acquire" => {
+                    let id = args["lead_id"].as_u64().unwrap();
+                    fixture["lead_id"] = json!(id);
+                    match id {
+                        1 => {
+                            fixture["receipt"] = json!({"state":"source_failed_or_unknown_no_replay","verified_http_successes":0,"http_status":302,"transport_exit_code":0,"transport_diagnostic":"http_non_success","response_media_type":"text/html"});
+                            fixture["unconsumed_acquire_lead_ids"] = json!([2]);
+                            fixture["remaining_acquire_attempts"] = json!(3);
+                        }
+                        2 => {
+                            fixture["receipt"] = json!({"state":"source_bytes_acquired","verified_http_successes":1});
+                            fixture["unconsumed_acquire_lead_ids"] = json!([]);
+                            fixture["remaining_acquire_attempts"] = json!(2);
+                        }
+                        _ => panic!("unexpected fixture lead"),
+                    }
+                }
+                _ => panic!("unexpected fixture operation {op}"),
+            }
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+        }
         if (28..=30).contains(&self.mode) {
             assert_ne!(v["params"]["name"], "tomoai_prepare_component_layout");
             if v["params"]["name"] == "tomoai_public_research" {
@@ -113,7 +152,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || self.mode == 38 {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -136,9 +175,9 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if matches!(self.mode, 47 | 48 | 49) {
+        if matches!(self.mode, 77 | 78 | 79) {
             let offers = turn["offers"].as_array().unwrap();
-            if self.mode == 48 {
+            if self.mode == 78 {
                 assert!(offers.iter().any(|x| x["tool"] == "component_layout"));
                 assert!(offers.iter().all(|x| x["tool"] != "family_layout"));
                 return Ok(
@@ -149,7 +188,7 @@ impl LoopHost for Harness {
             assert_eq!(offers.len(), 1);
             assert_eq!(offers[0]["tool"], "family_layout");
             let mut args = json!({"schema":"tomoai.family-layout/1","building_key":"pair","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
-            if self.mode == 49 {
+            if self.mode == 79 {
                 if self.calls == 1 {
                     args["families"][0]["wall_size_mm"] = json!([2500, 240, 2000]);
                 } else {
@@ -170,6 +209,42 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 47 {
+            let args = match self.calls {
+                1 => json!({"operation":"search"}),
+                2 => json!({"operation":"discover_authority","provider":"unesco"}),
+                3 => json!({"operation":"commons_images"}),
+                4 => json!({"operation":"source_links","page_id":7}),
+                5 => json!({"operation":"acquire","lead_id":1}),
+                6 => {
+                    let o =
+                        &turn["observations"].as_array().unwrap().last().unwrap()["observation"];
+                    assert_eq!(o["http_status"], 302);
+                    assert_eq!(o["unconsumed_acquire_lead_ids"], json!([2]));
+                    return Ok(json!({"type":"stop","reason":"need_evidence"})
+                        .to_string()
+                        .into_bytes());
+                }
+                7 => {
+                    assert_eq!(
+                        turn["observations"].as_array().unwrap().last().unwrap()["status"],
+                        "evidence_capability_available"
+                    );
+                    json!({"operation":"acquire","lead_id":2})
+                }
+                8 => {
+                    return Ok(json!({"type":"stop","reason":"need_evidence"})
+                        .to_string()
+                        .into_bytes())
+                }
+                _ => panic!("unexpected additional provider turn"),
+            };
+            return Ok(
+                json!({"type":"call","tool":"public_research","arguments":args})
+                    .to_string()
+                    .into_bytes(),
+            );
         }
         if matches!(self.mode, 43 | 44 | 45 | 46) {
             let d = if self.calls == 1 {
@@ -1773,7 +1848,7 @@ fn ordinary_concept_cannot_drop_explicit_field_measurement_or_no_assumption_requ
 
 #[test]
 fn compact_family_mcp_corrects_host_bounds_without_changing_window() {
-    let mut h = Harness::new(true, 49);
+    let mut h = Harness::new(true, 79);
     let mut j = Journal::default();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut h,
@@ -1795,7 +1870,7 @@ fn compact_family_mcp_corrects_host_bounds_without_changing_window() {
 }
 #[test]
 fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
-    let mut h = Harness::new(true, 47);
+    let mut h = Harness::new(true, 77);
     let mut j = Journal::default();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut h,
@@ -1815,7 +1890,7 @@ fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
         1
     );
     assert!(inline_selected(&j));
-    let mut mixed = Harness::new(true, 48);
+    let mut mixed = Harness::new(true, 78);
     let mut j = Journal::default();
     run_loop(
         &mut mixed,
@@ -1825,4 +1900,38 @@ fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
     )
     .unwrap();
     assert_eq!(mixed.calls, 1);
+}
+#[test]
+fn failed_source_guides_distinct_returned_lead_without_replay_or_geometry() {
+    let mut host = Harness::new(true, 47);
+    let mut journal = Journal::default();
+    let prompt = "请上网收集公开资料，帮我做海湾音乐厅的可编辑建筑模型。以公开照片和可用图纸为参考，允许有依据的可调概念假设，不要求一比一。";
+    let end = run_loop(
+        &mut host,
+        prompt,
+        &[PrepareTool::PublicResearch],
+        &mut journal,
+    )
+    .unwrap();
+    assert!(matches!(
+        end,
+        End::Stopped {
+            reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+        }
+    ));
+    assert_eq!(host.calls, 8);
+    let events: Vec<_> = journal
+        .events
+        .iter()
+        .filter(|e| e["event"] == "public_research_observation" && e["operation"] == "acquire")
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["http_status"], 302);
+    assert_eq!(events[0]["unconsumed_acquire_lead_ids"], json!([2]));
+    assert_eq!(events[1]["state"], "source_bytes_acquired");
+    assert!(journal
+        .events
+        .iter()
+        .any(|e| e["event"] == "evidence_capability_reminder"
+            && e["next_route"] == "distinct_source"));
 }
