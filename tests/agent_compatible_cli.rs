@@ -396,3 +396,135 @@ fn actual_cli_research_offer_selects_returned_source_with_no_external_model() {
     );
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "requires pinned local curl and native CLI, allowed loopback, fresh isolated output"]
+fn actual_cli_sse_selects_parametric_receipt_and_builds_native_once() {
+    use sha2::{Digest, Sha256};
+    const PROMPT:&str="请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_SSE_OUT").unwrap());
+    assert!(native.is_absolute() && out.is_absolute() && !out.exists());
+    assert_eq!(
+        out.parent().unwrap().canonicalize().unwrap(),
+        out.parent().unwrap()
+    );
+    let digest = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    assert_eq!(digest(&fs::read(&native).unwrap()), pin);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    a.extend([
+        "--native-cli".into(),
+        native.clone().into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+    ]);
+    let server = thread::spawn(move || {
+        let mut selected = None;
+        for turn in 0..2 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("expected local fixture turn {turn}: {e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
+            let f = request(&s);
+            assert_eq!(f["original"], PROMPT);
+            let decision = if turn == 0 {
+                let tool = f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["tool"] == "parametric_building")
+                    .expect("actual parametric building tool offered");
+                assert_eq!(
+                    tool["inputSchema"]["properties"]["schema"]["const"],
+                    "tomoai.parametric-building/2"
+                );
+                let recipe = json!({"schema":"tomoai.parametric-building/2","joint_policy":"shared_party_wall","slab_policy":"single_per_floor","building_key":"generic","basis":"explicit_concept_assumption","unit_centerline_mm":[4000,5000],"wall_thickness_mm":240,"max_wall_thickness_mm":400,"wall_height_mm":2750,"slab_mm":250,"roof_mm":250,"unit_stations_mm":[0,4000],"floors":[[0,1],[1,0]],"variants":[{"opening_x_mm":1250,"opening_width_mm":1250,"opening_sill_mm":0,"opening_height_mm":2000,"rgb":[160,50,70]},{"opening_x_mm":1000,"opening_width_mm":1750,"opening_sill_mm":500,"opening_height_mm":1750,"rgb":[60,90,180]}],"frame_stations_mm":[125,4000,7750],"frame_height_mm":3000,"post_mm":250,"beam_height_mm":250,"deck_mm":250});
+                json!({"type":"call","tool":"parametric_building","arguments":recipe})
+            } else {
+                let obs = f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .expect("actual MCP observation");
+                assert_eq!(obs["tool"], "parametric_building");
+                assert_eq!(obs["observation"]["state"], "parametric_building_prepared");
+                assert_eq!(obs["observation"]["world_part_count"], 37);
+                assert_eq!(obs["observation"]["actual_geometry_generated"], false);
+                assert_eq!(obs["observation"]["execution_authorized"], false);
+                let id = obs["receipt_id"]
+                    .as_u64()
+                    .expect("actual same-run selected receipt");
+                selected = Some(id);
+                json!({"type":"finish","receipt_id":id})
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+            let body = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        }
+        selected.unwrap()
+    });
+    let (rc, r) = invoke(child(&a), PROMPT);
+    let receipt_id = server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["outcome"]["state"], "prepared_draft");
+    assert_eq!(r["outcome"]["receipt_id"], receipt_id);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(r["provider_streams_complete"], true);
+    assert_eq!(r["total_reported_tokens"], 40);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["transport_scope"], "configured_loopback_service");
+    assert_eq!(r["actual_geometry_generated"], true);
+    assert_eq!(r["prepared_draft"]["execution_authorized"], false);
+    let n = &r["native_draft"];
+    assert_eq!(n["state"], "isolated_native_document_verified");
+    assert_eq!(n["planning_origin"], "selected_agent_receipt");
+    assert_eq!(n["journal_binding"]["receipt_id"], receipt_id);
+    assert_eq!(n["journal_binding"]["tool"], "parametric_building");
+    assert_eq!(
+        n["journal_binding"]["original_prompt_sha256"],
+        digest(PROMPT.as_bytes())
+    );
+    assert_eq!(n["model_calls"], Value::Null);
+    assert_eq!(n["native_executor_provider_calls"], 0);
+    assert_eq!(n["project_write_authorized"], false);
+    assert_eq!(n["native_result"]["actual_occurrence_bounds_checked"], 37);
+    assert_eq!(n["native_result"]["protected_voids_checked"], 8);
+    assert_eq!(
+        n["native_result"]["native_document"]["native_graph_verified"],
+        true
+    );
+    let report = fs::read(out.join("result.json")).unwrap();
+    assert_eq!(&serde_json::from_slice::<Value>(&report).unwrap(), n);
+    let cp = out.join("native/document/master.checkpoint.json");
+    let frozen = fs::read(&cp).unwrap();
+    assert!(!frozen.is_empty());
+    assert_eq!(invoke(child(&a), PROMPT).0, 2);
+    assert_eq!(fs::read(out.join("result.json")).unwrap(), report);
+    assert_eq!(fs::read(cp).unwrap(), frozen);
+}

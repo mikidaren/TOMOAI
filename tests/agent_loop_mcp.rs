@@ -121,7 +121,9 @@ impl LoopHost for Harness {
                 return Ok(Some(response.to_string().into_bytes()));
             }
         }
-        if self.mode == 39 && v["params"]["name"] == "tomoai_prepare_component_layout" {
+        if (self.mode == 39 && v["params"]["name"] == "tomoai_prepare_component_layout")
+            || (self.mode == 42 && v["params"]["name"] == "tomoai_prepare_parametric_building")
+        {
             let mut response: Value = serde_json::from_str(&line).unwrap();
             response["result"]["structuredContent"]["fixture_tamper"] = json!(true);
             return Ok(Some(response.to_string().into_bytes()));
@@ -134,6 +136,20 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 41 | 42) {
+            let decision = if self.calls == 1 {
+                assert!(turn["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["tool"] == "parametric_building"));
+                json!({"type":"call","tool":"parametric_building","arguments":building_recipe()})
+            } else {
+                let obs = turn["observations"].as_array().unwrap().last().unwrap();
+                json!({"type":"finish","receipt_id":obs["receipt_id"]})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
         if (31..=40).contains(&self.mode) {
             let advert = turn["reply_contract"]["exactly_one_json_object"][0]
                 .get("finish_if_prepared")
@@ -237,6 +253,7 @@ impl LoopHost for Harness {
                     "component_layout"
                         | "analytic_component_layout"
                         | "parametric_wall_blueprint"
+                        | "parametric_building"
                         | "architectural_assembly"
                 )
             )));
@@ -250,7 +267,7 @@ impl LoopHost for Harness {
                     turn["builtinSkill"]["sha256"],
                     full_skill["instruction_sha256"]
                 );
-                assert_eq!(offered.len(), 4);
+                assert_eq!(offered.len(), 5);
                 for offer in offered {
                     let t: PrepareTool = serde_json::from_value(offer["tool"].clone()).unwrap();
                     let actual = catalog.iter().find(|x| x["name"] == t.name()).unwrap();
@@ -1014,4 +1031,111 @@ fn real_mcp_local_cad_intake_is_local_only_and_requires_a_matching_host() {
         End::LocalOnly
     ));
     assert_eq!((h.calls, h.local_cad_calls, j.provider_attempts), (0, 0, 0));
+}
+
+fn building_recipe() -> Value {
+    json!({"schema":"tomoai.parametric-building/2","joint_policy":"shared_party_wall","slab_policy":"single_per_floor","building_key":"generic","basis":"explicit_concept_assumption","unit_centerline_mm":[4000,5000],"wall_thickness_mm":240,"max_wall_thickness_mm":400,"wall_height_mm":2750,"slab_mm":250,"roof_mm":250,"unit_stations_mm":[0,4000],"floors":[[0,1],[1,0]],"variants":[{"opening_x_mm":1250,"opening_width_mm":1250,"opening_sill_mm":0,"opening_height_mm":2000,"rgb":[160,50,70]},{"opening_x_mm":1000,"opening_width_mm":1750,"opening_sill_mm":500,"opening_height_mm":1750,"rgb":[60,90,180]}],"frame_stations_mm":[125,4000,7750],"frame_height_mm":3000,"post_mm":250,"beam_height_mm":250,"deck_mm":250})
+}
+const BUILDING_PROMPT: &str = "请做一个可编辑的概念模型。两层住宅，架空底层、重复单元、两种开洞，便于我继续调整，不用查网络资料。";
+#[test]
+fn selected_building_receipt_cannot_replay_failed_output() {
+    let mut h = Harness::new(true, 41);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, BUILDING_PROMPT, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("no selected building")
+    };
+    assert_eq!(
+        j.local_result(receipt_id),
+        Some(
+            &tomoai_core::parametric_building::prepare(
+                &serde_json::to_vec(&building_recipe()).unwrap()
+            )
+            .unwrap()
+        )
+    );
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-building-replay-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let existing = root.join("existing");
+    std::fs::create_dir(&existing).unwrap();
+    std::fs::write(existing.join("sentinel"), b"untouched").unwrap();
+    let dummy = root.join("unavailable-native");
+    let first = j
+        .execute_prepared_isolated(receipt_id, &dummy, &"0".repeat(64), &existing)
+        .unwrap_err();
+    assert_eq!(first.code, ErrorCode::InvalidIntent);
+    assert_eq!(
+        first.message,
+        "new absolute output and pinned native CLI required"
+    );
+    assert_eq!(
+        std::fs::read(existing.join("sentinel")).unwrap(),
+        b"untouched"
+    );
+    assert_eq!(std::fs::read_dir(&existing).unwrap().count(), 1);
+    let fresh = root.join("fresh");
+    let second = j
+        .execute_prepared_isolated(receipt_id, &dummy, &"0".repeat(64), &fresh)
+        .unwrap_err();
+    assert_eq!(second.code, ErrorCode::WriteNotAuthorized);
+    assert!(!fresh.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[test]
+#[ignore = "explicit local pinned native binary and new isolated output required"]
+fn selected_building_journal_receipt_executes_native_once() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_AGENT_OUT").unwrap());
+    assert!(native.is_absolute() && out.is_absolute() && !out.exists());
+    let mut h = Harness::new(true, 41);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, BUILDING_PROMPT, &PrepareTool::ALL, &mut j).unwrap()
+    else {
+        panic!("no selected receipt")
+    };
+    let result = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(result["state"], "isolated_native_document_verified");
+    assert_eq!(result["planning_origin"], "selected_agent_receipt");
+    assert_eq!(result["journal_binding"]["receipt_id"], receipt_id);
+    assert_eq!(result["journal_binding"]["tool"], "parametric_building");
+    assert_eq!(
+        result["journal_binding"]["original_prompt_sha256"],
+        fixture_sha(BUILDING_PROMPT)
+    );
+    assert_eq!(result["model_calls"], Value::Null);
+    assert_eq!(result["native_executor_provider_calls"], 0);
+    assert_eq!(result["project_write_authorized"], false);
+    assert_eq!(
+        result["native_result"]["actual_occurrence_bounds_checked"],
+        37
+    );
+    assert_eq!(result["native_result"]["protected_voids_checked"], 8);
+    let bytes = std::fs::read(out.join("result.json")).unwrap();
+    let cp = out.join("native/document/master.checkpoint.json");
+    let frozen = std::fs::read(&cp).unwrap();
+    assert!(j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+        .is_err());
+    assert_eq!(std::fs::read(out.join("result.json")).unwrap(), bytes);
+    assert_eq!(std::fs::read(&cp).unwrap(), frozen);
+}
+
+#[test]
+fn tampered_building_receipt_never_selects() {
+    let mut h = Harness::new(true, 42);
+    let mut j = Journal::default();
+    assert!(run_loop(&mut h, BUILDING_PROMPT, &PrepareTool::ALL, &mut j).is_err());
+    assert_eq!(h.calls, 1);
 }
