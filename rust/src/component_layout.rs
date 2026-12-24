@@ -81,6 +81,24 @@ struct Instance {
     group: String,
     origin_mm: V3,
 }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PatternGroup {
+    Fixed,
+    Indexed,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstancePattern {
+    key_prefix: String,
+    prototype: String,
+    group_key: String,
+    group_mode: PatternGroup,
+    origin_mm: V3,
+    axis: usize,
+    count: u8,
+    pitch_mm: i64,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Material {
@@ -98,6 +116,8 @@ struct Request {
     materials: Vec<Material>,
     prototypes: Vec<Prototype>,
     instances: Vec<Instance>,
+    #[serde(default)]
+    instance_patterns: Option<Vec<InstancePattern>>,
     #[serde(default)]
     support_graph: Option<SupportGraph>,
     #[serde(default)]
@@ -532,6 +552,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     {
         return Err(bad("named component layout records required"));
     }
+    if v.get("instance_patterns").is_some() && !named_rows(&v, "instance_patterns") {
+        return Err(bad("named instance patterns required"));
+    }
     if let Some(scope) = v.get("spatial_scope") {
         if !scope.is_object()
             || !scope["envelope_mm"].is_object()
@@ -599,6 +622,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             )
         }
     };
+    expand_instance_patterns(&mut r)?;
     if !(1..=16).contains(&r.prototypes.len())
         || !(1..=128).contains(&r.instances.len())
         || !(1..=32).contains(&r.materials.len())
@@ -943,6 +967,64 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     }
     Ok(plan)
 }
+fn expand_instance_patterns(r: &mut Request) -> Result<()> {
+    let Some(patterns) = r.instance_patterns.as_ref() else {
+        return Ok(());
+    };
+    if !(1..=32).contains(&patterns.len()) || r.instances.len() > 128 {
+        return Err(bad("instance pattern count budget"));
+    }
+    let mut total = r.instances.len();
+    for p in patterns {
+        if !key(&p.key_prefix)
+            || !key(&p.prototype)
+            || !key(&p.group_key)
+            || p.axis > 2
+            || !(2..=32).contains(&p.count)
+            || !positive(p.pitch_mm)
+        {
+            return Err(bad("invalid instance pattern"));
+        }
+        check_translation(p.origin_mm, "instance pattern origin")?;
+        total = total
+            .checked_add(usize::from(p.count))
+            .filter(|n| *n <= 128)
+            .ok_or_else(|| bad("expanded instance count exceeds 128"))?;
+    }
+    let mut seen = BTreeSet::<String>::new();
+    for i in &r.instances {
+        if !key(&i.key) || !seen.insert(i.key.clone()) {
+            return Err(bad("duplicate or invalid explicit instance key"));
+        }
+    }
+    let mut expanded = Vec::with_capacity(total - r.instances.len());
+    for p in patterns {
+        for ordinal in 0..p.count {
+            let id = format!("{}{}", p.key_prefix, ordinal);
+            let group = match p.group_mode {
+                PatternGroup::Fixed => p.group_key.clone(),
+                PatternGroup::Indexed => format!("{}{}", p.group_key, ordinal),
+            };
+            if !key(&id) || !key(&group) || !seen.insert(id.clone()) {
+                return Err(bad("invalid or colliding generated instance key or group"));
+            }
+            let mut pos = p.origin_mm;
+            let endpoint = i128::from(pos[p.axis]) + i128::from(p.pitch_mm) * i128::from(ordinal);
+            if endpoint < -i128::from(LIMIT) || endpoint > i128::from(LIMIT) {
+                return Err(bad("instance pattern translation outside bounded world"));
+            }
+            pos[p.axis] = endpoint as i64;
+            expanded.push(Instance {
+                key: id,
+                prototype: p.prototype.clone(),
+                group,
+                origin_mm: pos,
+            });
+        }
+    }
+    r.instances.extend(expanded);
+    Ok(())
+}
 fn physical_level_receipt(
     z: &[i64],
     lo: V3,
@@ -1083,6 +1165,16 @@ pub fn layout_schema() -> Value {
     let mut r = obj(
         json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,16),"instances":arr(placed,1,128)}),
     );
+    r["properties"]["instances"]["minItems"] = json!(0);
+    r["properties"]["instance_patterns"] = arr(
+        obj(
+            json!({"key_prefix":key.clone(),"prototype":key.clone(),"group_key":key.clone(),"group_mode":{"enum":["fixed","indexed"]},"origin_mm":arr(int(-LIMIT,LIMIT),3,3),"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)}),
+        ),
+        1,
+        32,
+    );
+    r["allOf"] = json!([{"if":{"not":{"required":["instance_patterns"]}},"then":{"properties":{"instances":{"minItems":1}}}}]);
+    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. Expanded total <=128; ordinary geometry checks apply.");
     let vertical = obj(json!({"kind":{"const":"vertical_bearing"},
         "support":leaf.clone(),"supported":leaf.clone()}));
     let v1 = obj(json!({"schema":{"const":SUPPORT_SCHEMA},
