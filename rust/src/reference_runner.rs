@@ -1431,6 +1431,14 @@ pub(crate) fn run_agent_draft(
         result["native_document"] = doc;
         result["actual_occurrence_bounds_checked"] = json!(placed.len());
         result["protected_voids_checked"] = json!(voids.len());
+        if let Some(scope) = candidate.get("spatial_scope_receipt") {
+            result["nominal_spatial_scope"] = scope.clone();
+            result["nominal_spatial_scope"]["actual_world_exact_private_occupancy_verified"] =
+                json!(false);
+            result["nominal_spatial_scope"]
+                ["actual_geometry_corresponds_to_plan_at_existing_tolerance"] = json!(true);
+        }
+
         if candidate.get("declared_support").is_some() {
             let graph = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
             let stage = read_bounded(&checkpoint, MAX_CP)?;

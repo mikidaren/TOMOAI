@@ -341,3 +341,75 @@ fn actual_mcp_checks_only_explicit_nominal_support_graphs() {
         );
     }
 }
+
+#[test]
+fn actual_mcp_spatial_scope_checks_group_envelope_and_private_void_ownership() {
+    let mut good = request();
+    good["spatial_scope"] = json!({"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":rect([0,0,0],[4000,1200,2000]),"exclusive_private_voids":[{"instance":"west","void_index":0},{"instance":"east","void_index":0}],"group_z_spans":[{"key":"reading-deck","z_mm":[0,2000]}]});
+    let mut outside = good.clone();
+    outside["spatial_scope"]["envelope_mm"]["size_mm"][0] = json!(3900);
+    let mut incomplete = good.clone();
+    incomplete["spatial_scope"]["envelope_mm"]["size_mm"][0] = json!(4200);
+    let mut partial = incomplete.clone();
+    partial["spatial_scope"]["coverage"] = json!("partial");
+    let mut wrong_group = good.clone();
+    wrong_group["spatial_scope"]["group_z_spans"][0]["z_mm"][1] = json!(1999);
+    let mut unknown = good.clone();
+    unknown["spatial_scope"]["exclusive_private_voids"][0]["void_index"] = json!(1);
+    let mut duplicate = good.clone();
+    duplicate["spatial_scope"]["exclusive_private_voids"][1] =
+        duplicate["spatial_scope"]["exclusive_private_voids"][0].clone();
+    let mut null = request();
+    null["spatial_scope"] = Value::Null;
+    let mut other = request();
+    let part = |key: &str, origin| json!({"key":key,"role":"wall","rect":rect(origin,[100,1200,1900]),"repeats":[],"material":"paint","basis":"explicit_concept_assumption","photo_region_note":"Concept enclosure segment"});
+    other["prototypes"] = json!([{"key":"left-unit","extent_mm":[2000,1200,2000],"parts":[part("wall",[0,0,100])],"protected_voids":[rect([100,0,100],[1800,1200,1900])]},{"key":"right-unit","extent_mm":[2000,1200,2000],"parts":[part("wall",[1900,0,100])],"protected_voids":[rect([100,0,100],[1800,1200,1900])]}]);
+    other["instances"] = json!([{"key":"west","prototype":"left-unit","group":"floor","origin_mm":[0,0,0]},{"key":"east","prototype":"right-unit","group":"floor","origin_mm":[0,0,0]}]);
+    other["materials"] = json!([{"key":"paint","rgb":[230,230,227]}]);
+    let mut private_conflict = other.clone();
+    private_conflict["spatial_scope"] = json!({"basis":"explicit_concept_assumption","coverage":"partial","envelope_mm":rect([0,0,0],[2000,1200,2000]),"exclusive_private_voids":[{"instance":"west","void_index":0},{"instance":"east","void_index":0}],"group_z_spans":[{"key":"floor","z_mm":[0,2000]}]});
+    let frames = init()
+        .into_iter()
+        .chain([
+            call(3, good),
+            call(4, outside),
+            call(5, incomplete),
+            call(6, partial),
+            call(7, wrong_group),
+            call(8, unknown),
+            call(9, duplicate),
+            call(10, null),
+            call(11, other),
+            call(12, private_conflict),
+        ])
+        .collect();
+    let raw = rpc(frames);
+    let rows = raw
+        .iter()
+        .map(|r| serde_json::from_str::<Value>(r).unwrap())
+        .collect::<Vec<_>>();
+    let get = |id: u64| rows.iter().find(|r| r["id"] == id).unwrap();
+    for id in [4, 5, 7, 8, 9, 10, 12] {
+        assert_eq!(get(id)["result"]["isError"], true, "{}", get(id));
+    }
+    for id in [3, 6, 11] {
+        assert_eq!(get(id)["result"]["isError"], false, "{}", get(id));
+    }
+    let s = &get(3)["result"]["structuredContent"]["spatial_scope_receipt"];
+    assert_eq!(s["all_group_spans_checked"], true);
+    assert_eq!(s["all_voids_declared_private"], true);
+    assert_eq!(s["private_cross_instance_pairs_checked"], 1);
+    assert_eq!(
+        s["exclusive_private_voids"],
+        json!([{"instance":"east","void_index":0},{"instance":"west","void_index":0}])
+    );
+    assert_eq!(
+        s["group_z_spans"],
+        json!([{"key":"reading-deck","z_mm":[0,2000]}])
+    );
+    assert_eq!(s["survey_verified"], false);
+    assert_eq!(s["execution_authorized"], false);
+    assert!(get(11)["result"]["structuredContent"]
+        .get("spatial_scope_receipt")
+        .is_none());
+}

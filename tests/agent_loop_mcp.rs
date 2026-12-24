@@ -136,6 +136,24 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if self.mode == 43 {
+            let d = if self.calls == 1 {
+                assert!(turn["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["tool"] == "component_layout"));
+                json!({"type":"call","tool":"component_layout","arguments":scoped_heterogeneous_recipe()})
+            } else {
+                let o = turn["observations"].as_array().unwrap().last().unwrap();
+                assert_eq!(
+                    o["observation"]["nominal_spatial_scope"]["all_group_spans_checked"],
+                    true
+                );
+                json!({"type":"finish","receipt_id":o["receipt_id"]})
+            };
+            return Ok(d.to_string().into_bytes());
+        }
         if matches!(self.mode, 41 | 42) {
             let decision = if self.calls == 1 {
                 assert!(turn["offers"]
@@ -1138,4 +1156,86 @@ fn tampered_building_receipt_never_selects() {
     let mut j = Journal::default();
     assert!(run_loop(&mut h, BUILDING_PROMPT, &PrepareTool::ALL, &mut j).is_err());
     assert_eq!(h.calls, 1);
+}
+
+fn scoped_heterogeneous_recipe() -> Value {
+    let part = |key: &str, role: &str, mat: &str, origin: [i64; 3], size: [i64; 3]| json!({"key":key,"role":role,"material":mat,"rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Unmeasured generic concept"});
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"mixed-unit","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]},{"key":"blue","rgb":[70,90,180]}],"prototypes":[{"key":"a","extent_mm":[2000,1600,3000],"parts":[part("slab","floor","stone",[0,0,0],[2000,1600,200]),part("back","wall","stone",[0,1500,200],[2000,100,2800])],"protected_voids":[{"origin_mm":[100,100,200],"size_mm":[1800,1400,2800]}]},{"key":"b","extent_mm":[3000,1600,3000],"parts":[part("slab","floor","stone",[0,0,0],[3000,1600,200]),part("back","wall","blue",[0,1500,200],[3000,100,2800])],"protected_voids":[{"origin_mm":[100,100,200],"size_mm":[2800,1400,2800]}]}],"instances":[{"key":"low-a","prototype":"a","group":"floor-0","origin_mm":[0,0,0]},{"key":"low-b","prototype":"b","group":"floor-0","origin_mm":[2000,0,0]},{"key":"up-a","prototype":"a","group":"floor-1","origin_mm":[0,0,3000]},{"key":"up-b","prototype":"b","group":"floor-1","origin_mm":[2000,0,3000]}],"spatial_scope":{"basis":"explicit_concept_assumption","coverage":"whole_nominal_envelope","envelope_mm":{"origin_mm":[0,0,0],"size_mm":[5000,1600,6000]},"exclusive_private_voids":[{"instance":"low-a","void_index":0},{"instance":"low-b","void_index":0},{"instance":"up-a","void_index":0},{"instance":"up-b","void_index":0}],"group_z_spans":[{"key":"floor-0","z_mm":[0,3000]},{"key":"floor-1","z_mm":[3000,6000]}]}})
+}
+fn select_scoped_heterogeneous_agent_plan() -> (Journal, u32) {
+    let mut h = Harness::new(true, 43);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        "请做一个可编辑的概念模型。两层具有两种宽度的单元，保持楼层和不同颜色。",
+        &[PrepareTool::ComponentLayout],
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("scope receipt absent")
+    };
+    assert_eq!(h.calls, 2);
+    (j, receipt_id)
+}
+#[test]
+fn simulated_agent_selects_heterogeneous_spatial_scope_through_mcp() {
+    let (_, receipt_id) = select_scoped_heterogeneous_agent_plan();
+    assert!(receipt_id > 0);
+}
+#[test]
+#[ignore = "requires pinned actual local native CLI; simulation decisions only"]
+fn actual_scoped_heterogeneous_agent_plan_keeps_two_reusable_blocks() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_SCOPED_LAYOUT_OUT").unwrap());
+    let (mut j, receipt_id) = select_scoped_heterogeneous_agent_plan();
+    let r = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["state"], "isolated_native_document_verified");
+    assert_eq!(r["actual_occurrence_bounds_checked"], 8);
+    assert_eq!(r["protected_voids_checked"], 4);
+    assert_eq!(r["native_document"]["native_definition_count"], 2);
+    assert_eq!(r["native_document"]["native_instance_count"], 4);
+    assert_eq!(r["native_document"]["native_group_count"], 2);
+    assert_eq!(
+        r["native_document"]["source_body_archives_byte_identical"],
+        4
+    );
+    assert_eq!(r["native_document"]["persisted_material_bindings"], 4);
+    assert_eq!(r["native_document"]["native_material_count"], 2);
+    assert_eq!(r["native_document"]["native_graph_verified"], true);
+    assert_eq!(r["project_write_authorized"], false);
+    assert_eq!(
+        r["nominal_spatial_scope"]["exclusive_private_voids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        r["nominal_spatial_scope"]["group_z_spans"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(r["nominal_spatial_scope"]["all_group_spans_checked"], true);
+    assert_eq!(
+        r["nominal_spatial_scope"]["private_cross_instance_pairs_checked"],
+        6
+    );
+    assert_eq!(
+        r["nominal_spatial_scope"]["actual_world_exact_private_occupancy_verified"],
+        false
+    );
+    let forbidden = out.with_extension("forbidden");
+    assert!(!forbidden.exists());
+    let cp = out.join("document/master.checkpoint.json");
+    let original = std::fs::read(&cp).unwrap();
+    assert!(j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &forbidden)
+        .is_err());
+    assert!(!forbidden.exists());
+    assert_eq!(std::fs::read(cp).unwrap(), original);
 }
