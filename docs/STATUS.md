@@ -12,7 +12,7 @@ TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责�
 
 本机视觉：`capture-native-preview-local` 使用明确选择的原生档、固定 renderer SHA、当前修订/构件数和 NEW 目录，真实四视图及完整回执。`review-visual-revision-local --manifest ABS --manifest-sha256 SHA` 仅核验当前 checkpoint、真实图像及宿主来源声明，输出局部建议或拒绝；不冒称视觉语义已匹配或授权模型外发。嵌套原生渲染由 TOMO3D #955 提供。
 
-本机知识：`tomoai construction-knowledge-catalog-help-local`；显式选择目录 manifest/pin、标签、卡片、参数/应用/关系；模型 locate 与 bind 分开，关联不等于几何导入。未知权利不外发、不虚构。普通模型 MCP 不注册这些 owner-local 工具。
+本机知识：`tomoai construction-knowledge-catalog-help-local`；`construction-knowledge-catalog-create-manifest-local` 显式选择 JSONL 册、可见范围及另选卡/模型清单和实际3DM，自动pin，输出NEW不覆盖；标签、卡片、参数/应用/关系；模型 locate 与 bind 分开，关联不等于几何导入。未知权利不外发、不虚构。普通模型 MCP 不注册这些 owner-local 工具。
 
 ## 当前证据
 
@@ -22,10 +22,10 @@ TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责�
 - [#102](https://github.com/mikidaren/TOMOAI/pull/102) 实际MCP 32实例16组96计划体；紧凑6996B/显式9154B，计划同字节（省23.57%字节，非token）。实际4实例两种表达原生档同字节。
 - [#103](https://github.com/mikidaren/TOMOAI/pull/103) 连续隔离墙240→200→220→240 rev49→59→69→79；每次10/16定义再生、6保留、37构件/8空区，回240当前graph同原始（历史文件不同）。10步原生Undo/Redo 200↔220；实际62.64s含两次编辑、负控及历史。独立FreeCAD 220/返240各16闭体37体/666材料对/296空区/68接触/12探针，体积82.85345/85.97055m³。无live桌面。
 - [#105](https://github.com/mikidaren/TOMOAI/pull/105) 双平台及Native/WASM已合入：通用共享嵌套从真实本机模拟Agent/MCP到12实际叶、2根2槽/3定义2组，6源BRep未改，2次原生cold query逐路径匹配；全525/527、0失败，21MCP通过；11.83s实际opt-in。独立host-only规模96叶/16根/2槽/6源体，16次真实cold query，84m³，4560材料对零，私空对零，普通浮点空区微残余2.18e-17m³；非模型自主96实例、非整栋建筑。TOMO3D [#955](https://github.com/mikidaren/OpenRhino-RS/pull/955) 通用原生renderer已获授权并合入，3421项全过、Native/WASM三档CP一致，Windows CI绿；小例嵌套PNG与平铺逐字节相同，96体真实PNG。
-- 本批冷控件/预览：已有真 rev69/220 与 rev79/240状态冷读及陈旧修订拒绝；真实rev79新四视图，rev49虽active graph同却精确pin拒、陈旧rev、旧PNG重新pin及遮挡修改均拒，正向advice-only。真实本机图像验证，不是真模型视觉理解或目标几何已渲染。重基全528/530、0失败；冷控件actual1/1 20.89s；fresh视觉1正4负均真实。本机 full-offer OpenAI-compatible CLI 2次实际SSE模拟决策，8原生叶、2根、2真冷查询，fixture reported60 token（非真实模型计量），12.875s；另真实新原生预览。
+- [#106](https://github.com/mikidaren/TOMOAI/pull/106) 冷控件/预览：已有真 rev69/220 与 rev79/240状态冷读及陈旧修订拒绝；真实rev79新四视图，rev49虽active graph同却精确pin拒、陈旧rev、旧PNG重新pin及遮挡修改均拒，正向advice-only。真实本机图像验证，不是真模型视觉理解或目标几何已渲染。重基全528/530、0失败；冷控件actual1/1 20.89s；fresh视觉1正4负均真实。本机 full-offer OpenAI-compatible CLI 2次实际SSE模拟决策，8原生叶、2根、2真冷查询，fixture reported60 token（非真实模型计量），12.875s；另真实新原生预览。
 
 ## 下一步
 
-完成本批重基后的全量与真实CLI确认，再合入单一 PR。下一步实际同轮 PDF/零数值公开来源、可信本机知识 manifest maker、当前预览绑定一次隔离批准→参数后继→新预览。只有在实际获准服务通道运行裸提示盲测，才声明真实模型自主规划；不得预填名作或称示意为测绘。与 DOT1 的桌面持久参数/事务接口仍待真实联调，不把CLI冒称完整桌面体验。
+本批实际本机选册、自动SHA及明确可见/卡/模型选择；20册568卡与四项中文标签实际查询，旧来源同字节，重复选册/坏资产/过期卡拒绝。仍非正式权利审查或几何导入。下一步实际同轮 PDF/零数值公开来源、当前预览绑定一次隔离批准→参数后继→新预览。只有在实际获准服务通道运行裸提示盲测，才声明真实模型自主规划；不得预填名作或称示意为测绘。与 DOT1 的桌面持久参数/事务接口仍待真实联调，不把CLI冒称完整桌面体验。
 
 [上一交接](https://github.com/mikidaren/TOMOAI/blob/c3d8ae32b6bce26a1c49b770e407eb6685a69f76/docs/STATUS.md) · [操作手册](DOT-PLAYBOOK.md) · [职责](../AGENTS.md)

@@ -528,9 +528,18 @@ fn actual_local_catalog_help_is_bounded_and_needs_no_host_or_source() {
     let cmd = "construction-knowledge-catalog-help-local";
     let r = good(&[cmd.into()]);
     assert_eq!(r["schema"], "tomoai.construction-local-cli-help/1");
-    assert_eq!(r["steps"].as_array().unwrap().len(), 6);
+    assert_eq!(r["steps"].as_array().unwrap().len(), 7);
+    assert!(r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["command"] == "construction-knowledge-catalog-create-manifest-local"));
     assert_eq!(
         r["steps"][0]["command"],
+        "construction-knowledge-catalog-create-manifest-local"
+    );
+    assert_eq!(
+        r["steps"][1]["command"],
         "construction-knowledge-catalog-tags-local"
     );
     for k in [
@@ -544,4 +553,210 @@ fn actual_local_catalog_help_is_bounded_and_needs_no_host_or_source() {
         refused(&[cmd.into(), "--unexpected".into()])["code"],
         "invalid_intent"
     );
+}
+
+#[test]
+fn actual_local_manifest_maker_uses_explicit_files_and_never_overwrites() {
+    const CREATE: &str = "construction-knowledge-catalog-create-manifest-local";
+    const TAGS: &str = "construction-knowledge-catalog-tags-local";
+    const LOCATE: &str = "construction-knowledge-catalog-model-locate-local";
+    const BIND: &str = "construction-knowledge-catalog-model-bind-local";
+    const ID: &str = "building-structures-double-angle-beam";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards");
+    let b = root.join("Building Structures");
+    let batch = b.join("cards-01.jsonl").canonicalize().unwrap();
+    let model = b.join("models/manifest.json").canonicalize().unwrap();
+    let asset = b
+        .join("models/building-structures-double-angle-beam.3dm")
+        .canonicalize()
+        .unwrap();
+    let wrong = root
+        .join("Fundamentals of Building Construction/models/fbc5-veneer-cavity.3dm")
+        .canonicalize()
+        .unwrap();
+    let before = [
+        std::fs::read(&batch).unwrap(),
+        std::fs::read(&model).unwrap(),
+        std::fs::read(&asset).unwrap(),
+    ];
+    let scratch = Scratch::new();
+    let args = |out: &Path| {
+        vec![
+            OsString::from(CREATE),
+            "--out".into(),
+            out.as_os_str().to_owned(),
+            "--batch".into(),
+            batch.as_os_str().to_owned(),
+        ]
+    };
+    let first = scratch.0.join("cli-discover.json");
+    let mut a = args(&first);
+    a.push("--visible-all-selected-volumes".into());
+    let r = good(&a);
+    let pin = r["manifest_sha256"].as_str().unwrap();
+    assert_eq!(r["counts"]["card_count"], 25);
+    assert_eq!(r["counts"]["detail_selected_card_count"], 0);
+    assert_eq!(r["rights_status"], "unknown_local_review_only");
+    let raw = std::fs::read(&first).unwrap();
+    assert_eq!(pin, digest(&raw));
+    let hit = good(&argv(TAGS, &first, pin, &["--limit", "8", "--tag", "角钢"]));
+    assert_eq!(hit["matches"][0]["card_id"], ID);
+    assert_eq!(hit["detail_selection_authorized"], false);
+    assert_eq!(
+        refused(&argv(LOCATE, &first, pin, &["--card-id", ID]))["code"],
+        "write_not_authorized"
+    );
+    refused(&a);
+    assert_eq!(std::fs::read(&first).unwrap(), raw);
+    let model_args = |out: &Path, selected: Option<&Path>| {
+        let mut a = args(out);
+        a.extend([
+            "--visible-card".into(),
+            ID.into(),
+            "--detail-card".into(),
+            ID.into(),
+            "--model-manifest".into(),
+            ID.into(),
+            model.as_os_str().to_owned(),
+        ]);
+        if let Some(p) = selected {
+            a.extend(["--model-asset".into(), ID.into(), p.as_os_str().to_owned()]);
+        }
+        a
+    };
+    let second = scratch.0.join("cli-locate.json");
+    let r = good(&model_args(&second, None));
+    let p = r["manifest_sha256"].as_str().unwrap();
+    let l = good(&argv(LOCATE, &second, p, &["--card-id", ID]));
+    assert_eq!(l["actual_model_bytes_verified"], false);
+    assert_eq!(
+        refused(&argv(BIND, &second, p, &["--card-id", ID]))["code"],
+        "write_not_authorized"
+    );
+    let bad = scratch.0.join("cli-wrong-asset.json");
+    refused(&model_args(&bad, Some(&wrong)));
+    assert!(!bad.exists());
+    let third = scratch.0.join("cli-bind.json");
+    let r = good(&model_args(&third, Some(&asset)));
+    let p = r["manifest_sha256"].as_str().unwrap();
+    let v = good(&argv(BIND, &third, p, &["--card-id", ID]));
+    assert_eq!(v["selected_model_sha256"], digest(&before[2]));
+    for k in [
+        "native_readback_verified",
+        "geometry_imported",
+        "role_geometry_verified",
+        "model_egress_authorized",
+        "execution_authorized",
+        "public_redistribution_authorized",
+    ] {
+        assert_eq!(v[k], false);
+    }
+    let unsupported = scratch.0.join("cli-unsupported.json");
+    let mut a = model_args(&unsupported, Some(&asset));
+    a.extend(["--allow-publication".into(), "true".into()]);
+    refused(&a);
+    assert!(!unsupported.exists());
+    let mismatch = scratch.0.join("cli-mismatched-card.json");
+    let mut a = model_args(&mismatch, Some(&asset));
+    let i = a.iter().position(|x| x == "--model-asset").unwrap();
+    a[i + 1] = "building-structures-coped-beam-end".into();
+    refused(&a);
+    assert!(!mismatch.exists());
+    for (p, before) in [&batch, &model, &asset].into_iter().zip(before) {
+        assert_eq!(std::fs::read(p).unwrap(), before);
+    }
+}
+
+#[test]
+fn local_manifest_maker_accepts_explicit_real_volumes_and_refuses_stale_copy() {
+    use tomoai_core::construction_knowledge::catalog::local_host::manifest_builder::{
+        prepare_manifest_from_local_selection, SelectedCatalogFiles, VisibleSelection,
+    };
+    fn collect(p: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(p).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                collect(&p, out)
+            } else if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
+                out.push(p.canonicalize().unwrap());
+            }
+        }
+    }
+    // Test-only explicit enumerated selection of the repository's frozen fixture.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards");
+    let mut paths = Vec::new();
+    collect(&root, &mut paths);
+    paths.sort();
+    assert_eq!(paths.len(), 20);
+    let s = SelectedCatalogFiles {
+        batch_paths: paths,
+        visible: VisibleSelection::AllSelectedVolumesExplicitly,
+        detail_ids: vec![],
+        model_choices: vec![],
+    };
+    let scratch = Scratch::new();
+    let p = scratch.0.join("all-explicit-volumes.json");
+    let r = prepare_manifest_from_local_selection(&s)
+        .unwrap()
+        .publish_new(&p)
+        .unwrap();
+    assert_eq!(r["counts"]["card_count"], 568);
+    assert_eq!(r["counts"]["visible_card_count"], 568);
+    assert_eq!(r["counts"]["detail_selected_card_count"], 0);
+    assert_eq!(r["model_egress_authorized"], false);
+    for (tag, total) in [
+        ("角钢", 1),
+        ("地坪分格", 1),
+        ("钢楼梯踏步", 1),
+        ("木屋面", 2),
+    ] {
+        let h = good(&argv(
+            "construction-knowledge-catalog-tags-local",
+            &p,
+            r["manifest_sha256"].as_str().unwrap(),
+            &["--limit", "8", "--tag", tag],
+        ));
+        assert_eq!(h["total_matches"], total);
+        assert_eq!(h["detail_selection_authorized"], false);
+    }
+    let orig = root
+        .join("Building Structures/cards-01.jsonl")
+        .canonicalize()
+        .unwrap();
+    let source = std::fs::read(&orig).unwrap();
+    let copy = scratch.0.join("copied-card.jsonl");
+    std::fs::write(&copy, &source).unwrap();
+    let mut one = SelectedCatalogFiles {
+        batch_paths: vec![copy.clone()],
+        visible: VisibleSelection::AllSelectedVolumesExplicitly,
+        detail_ids: vec![],
+        model_choices: vec![],
+    };
+    let p = scratch.0.join("copied-manifest.json");
+    let r = prepare_manifest_from_local_selection(&one)
+        .unwrap()
+        .publish_new(&p)
+        .unwrap();
+    let pin = r["manifest_sha256"].as_str().unwrap();
+    let out = good(&argv(
+        "construction-knowledge-catalog-tags-local",
+        &p,
+        pin,
+        &["--limit", "8", "--tag", "角钢"],
+    ));
+    assert_eq!(out["total_matches"], 1);
+    one.batch_paths.push(copy.clone());
+    assert!(prepare_manifest_from_local_selection(&one).is_err());
+    one.batch_paths.pop();
+    let mut changed = vec![b' '];
+    changed.extend_from_slice(&source);
+    std::fs::write(&copy, changed).unwrap();
+    let f = refused(&argv(
+        "construction-knowledge-catalog-tags-local",
+        &p,
+        pin,
+        &["--limit", "8", "--tag", "角钢"],
+    ));
+    assert_eq!(f["code"], "stale");
+    assert_eq!(std::fs::read(orig).unwrap(), source);
 }
