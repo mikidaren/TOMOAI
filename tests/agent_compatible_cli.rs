@@ -298,6 +298,83 @@ fn research_flags_are_host_only_and_missing_key_does_not_search() {
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
+// Ordinary absolute Windows paths are the inputs users actually paste into CMD/PowerShell.
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_research_root_keeps_offline_and_separation_guards() {
+    let t = Temp::new();
+    let root = t.0.join("research");
+    fs::create_dir(&root).unwrap();
+    let ordinary = PathBuf::from(root.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+    assert!(ordinary.is_absolute());
+    assert_ne!(ordinary, ordinary.canonicalize().unwrap());
+
+    let mut a = basic("deepseek", dummy(), &"0".repeat(64));
+    a.extend([
+        "--allow-public-text".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        ordinary.clone().into_os_string(),
+    ]);
+    let prompt = "Find public sources about an example municipal library and make a concept.";
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    // Research and cancellation are compared after both paths canonicalize.
+    let mut overlap = a.clone();
+    overlap.extend([
+        "--cancel-file".into(),
+        ordinary.join("cancel").into_os_string(),
+    ]);
+    assert_eq!(invoke(child(&overlap), prompt).0, 2);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    // The researched-build CLI also canonicalizes an ordinary pinned native
+    // file. No provider credential means this file must never be launched.
+    use sha2::{Digest, Sha256};
+    let native_bytes = b"local preflight only, never executed";
+    let native = ordinary.parent().unwrap().join("native.exe");
+    fs::write(&native, native_bytes).unwrap();
+    let native_pin: String = Sha256::digest(native_bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let output = ordinary.parent().unwrap().join("draft");
+    let mut build = a.clone();
+    build[0] = "agent-compatible-build".into();
+    build.extend([
+        "--allow-isolated-draft".into(),
+        "--allow-researched-assumption-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        native_pin.into(),
+        "--out".into(),
+        output.clone().into_os_string(),
+    ]);
+    let (rc, r) = invoke(child(&build), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert!(!output.exists());
+    let mut wrong_pin = build.clone();
+    let i = wrong_pin
+        .iter()
+        .position(|x| x == "--native-sha256")
+        .unwrap();
+    wrong_pin[i + 1] = "0".repeat(64).into();
+    assert_eq!(invoke(child(&wrong_pin), prompt).0, 2);
+    assert!(!output.exists());
+
+    fs::write(root.join("existing"), b"keep").unwrap();
+    assert_eq!(invoke(child(&a), prompt).0, 2);
+    assert_eq!(fs::read(root.join("existing")).unwrap(), b"keep");
+}
+
 /// Actual process/localhost SSE -> product Agent -> real MCP -> pinned local
 /// source carrier fixture. The public HTTP marker is synthetic; no Internet.
 #[cfg(unix)]

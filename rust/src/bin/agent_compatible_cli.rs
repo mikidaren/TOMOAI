@@ -69,6 +69,20 @@ fn integer(s: &str) -> Result<u64> {
     s.parse()
         .map_err(|_| invalid("provider numeric argument outside range"))
 }
+fn same_canonical_path(supplied: &Path, actual: &Path) -> bool {
+    // Windows canonicalize adds the verbatim drive prefix to the same directory.
+    // Accept that representation of an ordinary absolute path, not a different
+    // resolved directory, and use the canonical value for all subsequent work.
+    #[cfg(windows)]
+    let same_path = actual == supplied
+        || actual
+            .to_str()
+            .and_then(|x| x.strip_prefix("\\\\?\\"))
+            .is_some_and(|x| supplied.to_str() == Some(x));
+    #[cfg(not(windows))]
+    let same_path = actual == supplied;
+    same_path
+}
 fn fresh_path(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(invalid("absolute new local path required"));
@@ -82,17 +96,7 @@ fn fresh_path(path: &Path) -> Result<PathBuf> {
         .ok_or_else(|| invalid("local path parent required"))?;
     let parent_actual =
         fs::canonicalize(parent).map_err(|_| invalid("local path parent unavailable"))?;
-    // Windows canonicalize adds the verbatim drive prefix to the same directory.
-    // Accept that representation of an ordinary absolute path, not a different
-    // resolved directory, and use the canonical value for all subsequent work.
-    #[cfg(windows)]
-    let same_parent = parent_actual == parent
-        || parent_actual
-            .to_str()
-            .and_then(|x| x.strip_prefix("\\\\?\\"))
-            .is_some_and(|x| parent.to_str() == Some(x));
-    #[cfg(not(windows))]
-    let same_parent = parent_actual == parent;
+    let same_parent = same_canonical_path(parent, &parent_actual);
     if !same_parent || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
         return Err(invalid("canonical existing local directory required"));
     }
@@ -266,6 +270,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         .get("--cancel-file")
         .map(|p| fresh_path(Path::new(p)))
         .transpose()?;
+    let researched_grant = switches.contains("--allow-researched-assumption-draft");
     let build_args = if build {
         if !switches.contains("--allow-isolated-draft") {
             return Err(Fault::new(
@@ -283,6 +288,18 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             return Err(invalid("cancellation path must be separate from new draft"));
         }
         verify_native(&native, &native_pin)?;
+        // The researched host rechecks this path against its canonical identity.
+        // Keep ordinary Windows drive paths usable without accepting aliases.
+        let native = if researched_grant {
+            let actual =
+                fs::canonicalize(&native).map_err(|_| invalid("native program unavailable"))?;
+            if !same_canonical_path(&native, &actual) {
+                return Err(invalid("canonical researched native program required"));
+            }
+            actual
+        } else {
+            native
+        };
         Some(BuildArgs {
             native,
             native_pin,
@@ -301,7 +318,6 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         None
     };
     let research_enabled = switches.contains("--allow-public-research");
-    let researched_grant = switches.contains("--allow-researched-assumption-draft");
     if researched_grant
         && (!build
             || !research_enabled
@@ -322,10 +338,14 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         ));
     }
     let research = if research_enabled {
-        let root = PathBuf::from(required(&values, "--research-root")?);
-        if !root.is_absolute()
-            || fs::canonicalize(&root).ok().as_ref() != Some(&root)
-            || !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir())
+        let supplied = PathBuf::from(required(&values, "--research-root")?);
+        if !supplied.is_absolute() {
+            return Err(invalid("dedicated empty canonical research root required"));
+        }
+        let root = fs::canonicalize(&supplied)
+            .map_err(|_| invalid("dedicated empty canonical research root required"))?;
+        if !same_canonical_path(&supplied, &root)
+            || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_dir())
             || !fs::read_dir(&root).is_ok_and(|mut it| it.next().is_none())
         {
             return Err(invalid("dedicated empty canonical research root required"));
