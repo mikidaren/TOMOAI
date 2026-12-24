@@ -26,7 +26,7 @@ fn digest(b: &[u8]) -> String {
         .map(|v| format!("{v:02x}"))
         .collect()
 }
-fn digest_file(p: &Path, max: u64) -> Result<String> {
+pub(crate) fn digest_file(p: &Path, max: u64) -> Result<String> {
     let mut f = File::open(p).map_err(|_| bad("cannot open pinned binary"))?;
     let size = f
         .metadata()
