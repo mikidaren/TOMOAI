@@ -1169,7 +1169,7 @@ pub fn run_loop(
     let deadline = Instant::now()
         + Duration::from_secs(
             h.deadline_seconds(allowed.contains(&PrepareTool::PublicResearch))
-                .clamp(15, 600),
+                .clamp(15, 3600),
         );
     let d = rpc(
         h,
@@ -1689,6 +1689,8 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        frame_value["remaining_task_seconds"] =
+            json!(deadline.saturating_duration_since(Instant::now()).as_secs());
         let frame = bytes(&frame_value);
         provider_bytes += frame.len();
         if frame.len() > FRAME || provider_bytes > TOTAL_PROVIDER_BYTES {

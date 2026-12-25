@@ -105,9 +105,14 @@ impl CompatibleConfig {
         credential: Option<String>,
         timeout_seconds: u64,
     ) -> Result<Self> {
+        let large = matches!(
+            provider,
+            CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
+        ) && model == "deepseek-v4.1-flash";
+        let max_request_seconds = if large { 1800 } else { 480 };
         if !model_id(model)
             || matches!(provider, CompatibleProvider::Local { port: 0 })
-            || !(1..=480).contains(&timeout_seconds)
+            || !(1..=max_request_seconds).contains(&timeout_seconds)
             || credential.as_ref().is_some_and(|s| {
                 s.is_empty()
                     || s.len() > 1024
@@ -1013,6 +1018,15 @@ impl LoopHost for CompatibleHost {
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         // A declared per-request budget must not be cut short by the older
         // 90-second concept loop. Allow a bounded second corrective turn.
+        if self.config.large_deepseek() {
+            return self
+                .config
+                .timeout
+                .as_secs()
+                .saturating_mul(6)
+                .saturating_add(120)
+                .clamp(if public_research { 300 } else { 180 }, 3600);
+        }
         let requested = self
             .config
             .timeout

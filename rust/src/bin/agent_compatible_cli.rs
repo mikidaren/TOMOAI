@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -245,6 +245,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "local port is only valid for explicit local provider",
         ));
     }
+    let large_deepseek = matches!(
+        provider,
+        CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
+    ) && text(&values, "--model")? == "deepseek-v4.1-flash";
     let timeout = values
         .get("--timeout-seconds")
         .map(|s| {
@@ -254,9 +258,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             )
         })
         .transpose()?
-        .unwrap_or(35);
-    if !(1..=480).contains(&timeout) {
-        return Err(invalid("provider timeout must be 1..480 seconds"));
+        .unwrap_or(if large_deepseek { 1200 } else { 35 });
+    if !(1..=if large_deepseek { 1800 } else { 480 }).contains(&timeout) {
+        return Err(invalid(
+            "provider timeout must be 1..480 seconds (OpenCode DeepSeek: 1..1800)",
+        ));
     }
     let expected_model = values
         .get("--expected-model")
