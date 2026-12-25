@@ -4267,3 +4267,122 @@ fn run_rounded_corner_composition(moving: bool) {
     assert!(preview.join("preview.png").is_file());
     assert!(out.join("document/master.checkpoint.json").is_file());
 }
+
+#[test]
+#[ignore = "actual retained public reference run, local fresh analytic planning offer; no remote or native edit"]
+fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let prior = path("TOMOAI_REUSE_PRIOR_RUN");
+    let root = path("TOMOAI_REUSE_TEST_OUT");
+    fs::create_dir(&root).unwrap();
+    let research = root.join("research");
+    fs::create_dir(&research).unwrap();
+    let out = root.join("fresh-draft");
+    let old_prompt = fs::read_to_string(prior.join("prompt.txt")).unwrap();
+    let prompt=format!("{}\nPrepare a separate fresh independently editable alternative; use genuine native analytic curved exterior geometry when useful.",old_prompt);
+    let prior_raw = fs::read(prior.join("receipt.json")).unwrap();
+    let prior_receipt: Value = serde_json::from_slice(&prior_raw).unwrap();
+    let original_observation =
+        prior_receipt["public_image_vision_receipts"][0]["qualitative_candidate"].clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(listener.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    let t = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[t + 1] = "180".into();
+    a.extend([
+        "--native-cli".into(),
+        path("TOMOAI_ANALYTIC_NATIVE").into_os_string(),
+        "--native-sha256".into(),
+        std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256")
+            .unwrap()
+            .into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        research.clone().into_os_string(),
+        "--allow-researched-assumption-draft".into(),
+        "--reuse-public-reference-run".into(),
+        prior.clone().into_os_string(),
+    ]);
+    let frame_path = root.join("fresh-analytic-frame.json");
+    let expected_prompt = prompt.clone();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut s = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing reused reference fresh plan: {e}"),
+            }
+        };
+        let f = request(&s);
+        assert_eq!(f["original"], expected_prompt);
+        let offers = f["offers"].as_array().unwrap();
+        assert!(!offers.iter().any(|o| o["tool"] == "public_research"));
+        let tool = offers
+            .iter()
+            .find(|o| o["tool"] == "analytic_component_layout")
+            .expect("actual fresh analytic offer");
+        assert!(
+            tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
+                ["items"]["properties"]["shape"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+        );
+        let v = &f["admitted_visual_context"];
+        assert_eq!(v["binding"], original_observation["binding"]);
+        assert_eq!(v["observation"], original_observation["observation"]);
+        assert_eq!(
+            v["retained_reference_scope"]["state"],
+            "reused_prior_public_observation"
+        );
+        assert_eq!(
+            v["retained_reference_scope"]["new_visual_observation"],
+            false
+        );
+        assert_ne!(
+            v["retained_reference_scope"]["current_goal_sha256"],
+            v["binding"]["goal_sha256"]
+        );
+        assert!(!f.to_string().contains("agent-candidate.json"));
+        fs::write(frame_path, serde_json::to_vec(&f).unwrap()).unwrap();
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
+        let decision = json!({"type":"stop","reason":"need_user_choice"});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), &prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response", "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["visual_provider_boundary_attempts"], 0);
+    assert_eq!(
+        r["retained_public_reference"]["reused_visual_observation_count"],
+        1
+    );
+    assert_eq!(
+        r["retained_public_reference"]["old_model_geometry_reused"],
+        false
+    );
+    assert_eq!(r["actual_geometry_generated"], false);
+    assert!(!out.exists());
+    assert_eq!(fs::read_dir(&research).unwrap().count(), 0);
+    assert_eq!(fs::read(prior.join("receipt.json")).unwrap(), prior_raw);
+}

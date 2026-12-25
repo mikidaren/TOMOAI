@@ -1681,8 +1681,18 @@ pub fn run_loop(
             });
         }
         let visual_context = h.current_researched_visual_candidate(&requested_sha);
+        // A current host-verified prior public observation is a separate
+        // explicit concept route: the old goal binding is retained, the same
+        // named subject and fresh goal are independently verified by the host.
+        let reused_visual = public_required
+            && provisional_concept_grant
+            && visual_context.as_ref().is_some_and(|v| {
+                v["retained_reference_scope"]["state"] == "reused_prior_public_observation"
+                    && v["retained_reference_scope"]["current_goal_sha256"] == requested_sha
+                    && v["retained_reference_scope"]["new_visual_observation"] == false
+            });
         let visual_concept_ready = visual_context.is_some()
-            && observed_reference_concept_requested
+            && (observed_reference_concept_requested || reused_visual)
             && h.allows_researched_assumption_draft(&requested_sha);
         let photo_required = photo_required && !visual_concept_ready;
         let visual_followup_allowed = visual_concept_ready
@@ -1958,7 +1968,12 @@ pub fn run_loop(
                 Some("facade" | "oblique" | "end")
             );
             frame_value["visual_reference_scope"] = json!({"accepted_view_count":context["view_count"].as_u64().unwrap_or(1),"remaining_distinct_view_attempts":h.remaining_public_visual_views(),"overall_view_available":overall,"optional_research_available":visual_followup_allowed});
-            frame_value["workflow_rule"] = if visual_followup_allowed {
+            if reused_visual {
+                frame_value["visual_reference_scope"]["reused_prior_observation"] = json!(true);
+            }
+            frame_value["workflow_rule"] = if reused_visual {
+                json!("Use the previously observed public photograph cues for this same explicit subject to develop a fresh independent editable concept. No new image observation or source retrieval is needed or offered; no old geometry is reused. All dimensions and unseen features remain explicit adjustable assumptions.")
+            } else if visual_followup_allowed {
                 if overall {
                     json!("An actual overall public image is already observed. Build now using its visible proportions, bay rhythm and depth, or optionally select a genuinely different complementary side/roof/detail image from available public candidates if it improves the concept. Do not repeat consumed research. Additional photos are not required.")
                 } else {

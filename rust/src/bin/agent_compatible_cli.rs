@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -175,6 +175,7 @@ struct Parsed {
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
     researched_grant: bool,
+    reuse_public_reference: Option<PathBuf>,
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
     split: bool,
@@ -274,7 +275,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--profile-attempt"
             | "--seed-manifest-sha256"
             | "--visual-feedback-review"
-            | "--visual-feedback-prepared" => {
+            | "--visual-feedback-prepared"
+            | "--reuse-public-reference-run" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -450,6 +452,36 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     } else {
         None
     };
+    let reuse_public_reference = if let Some(value) = values.get("--reuse-public-reference-run") {
+        if !researched_grant || refinement || !research_enabled {
+            return Err(invalid(
+                "retained public reference only for a fresh authorized researched concept",
+            ));
+        }
+        let supplied = PathBuf::from(value);
+        if !supplied.is_absolute() {
+            return Err(invalid("absolute prior public reference run required"));
+        }
+        let actual = fs::canonicalize(&supplied)
+            .map_err(|_| invalid("prior public reference unavailable"))?;
+        if !same_canonical_path(&supplied, &actual)
+            || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_dir())
+        {
+            return Err(invalid("canonical prior public reference run required"));
+        }
+        let overlaps = |other: &Path| actual.starts_with(other) || other.starts_with(&actual);
+        if research.as_ref().is_some_and(|r| overlaps(&r.root))
+            || build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+            || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+        {
+            return Err(invalid(
+                "retained source run must be separate from new outputs",
+            ));
+        }
+        Some(actual)
+    } else {
+        None
+    };
     let allow_public_image_vision = switches.contains("--allow-public-image-vision");
     let browser = match (
         values.contains_key("--public-browser-cli"),
@@ -488,6 +520,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         let overlaps = |other: &Path| p.starts_with(other) || other.starts_with(p);
         if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
             || research.as_ref().is_some_and(|r| overlaps(&r.root))
+            || reuse_public_reference.as_ref().is_some_and(|r| overlaps(r))
             || cancel_file.as_ref().is_some_and(|c| overlaps(c))
         {
             return Err(invalid(
@@ -676,6 +709,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         build: build_args,
         research,
         researched_grant,
+        reuse_public_reference,
         preview_out,
         refinement_draft,
         split,
@@ -763,6 +797,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     if p.allow_public_draft_review {
         host.enable_public_draft_review()?;
+    }
+    if let Some(prior) = p.reuse_public_reference.as_ref() {
+        host.enable_retained_public_reference(text, prior)?;
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.

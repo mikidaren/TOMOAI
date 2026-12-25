@@ -727,6 +727,7 @@ pub struct CompatibleHost {
     research_goal_sha: Option<String>,
     research_root: Option<PathBuf>,
     research_isolated: bool,
+    retained_public_reference: Option<vision::reference_reuse::RetainedPublicReference>,
     public_image_vision: Option<DocumentedVisionCapability>,
     public_image_vision_enabled: bool,
     public_browser_capture: Option<browser_capture::BrowserCaptureConfig>,
@@ -772,6 +773,7 @@ impl CompatibleHost {
             research_goal_sha: None,
             research_root: None,
             research_isolated: false,
+            retained_public_reference: None,
             public_image_vision: None,
             public_image_vision_enabled: false,
             public_browser_capture: None,
@@ -1241,6 +1243,13 @@ impl CompatibleHost {
             }
             self.research_isolated = true;
         }
+        if self
+            .retained_public_reference
+            .as_ref()
+            .is_some_and(|r| r.candidate(&hash(prompt.as_bytes())).is_none())
+        {
+            return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"retained_public_reference_stale","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"execution_authorized":false,"automatic_replay_authorized":false});
+        }
         let mut j = Journal::default();
         let allowed = if self.research_goal_sha.is_some() {
             &PrepareTool::WITH_PUBLIC_RESEARCH[..]
@@ -1322,7 +1331,7 @@ impl CompatibleHost {
         } else {
             "provider_attempt_unverified"
         };
-        json!({
+        let mut result = json!({
             "schema":"tomoai.compatible-agent-plan-run/1","mode":mode,
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
             "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
@@ -1334,7 +1343,11 @@ impl CompatibleHost {
             "token_usage_complete":complete_streams && self.receipts.iter().all(|r| r["usage_complete"] == true),
             "native_draft":native_draft,"mcp_journal":j,"actual_geometry_generated":actual_geometry_generated,"execution_authorized":false,
             "automatic_replay_authorized":false
-        })
+        });
+        if let Some(retained) = &self.retained_public_reference {
+            result["retained_public_reference"] = retained.receipt().clone();
+        }
+        result
     }
 }
 
@@ -1374,6 +1387,9 @@ impl LoopHost for CompatibleHost {
         if !self.allows_researched_assumption_draft(prompt_sha) {
             return None;
         }
+        if let Some(retained) = &self.retained_public_reference {
+            return retained.candidate(prompt_sha);
+        }
         let mut candidates = self
             .public_image_vision_receipts
             .iter()
@@ -1408,7 +1424,8 @@ impl LoopHost for CompatibleHost {
         Some(primary)
     }
     fn remaining_public_visual_views(&self) -> usize {
-        if !self.public_image_vision_enabled
+        if self.retained_public_reference.is_some()
+            || !self.public_image_vision_enabled
             || self.public_image_vision.is_none()
             || self.cancel.is_cancelled()
         {
@@ -1460,6 +1477,16 @@ impl LoopHost for CompatibleHost {
                 "compatible operation cancelled before MCP dispatch",
             ));
         }
+        if self.retained_public_reference.is_some() {
+            if let Ok(v) = strict_json_bounded(frame, MAX_FRAME) {
+                if v["method"] == "tools/call" && v["params"]["name"] == "tomoai_public_research" {
+                    return Err(err(
+                        ErrorCode::WriteNotAuthorized,
+                        "retained source run is read-only; new public research was not requested",
+                    ));
+                }
+            }
+        }
         let reply = self.mcp.exchange(frame, deadline)?;
         self.after_research_image(frame, reply, deadline)
     }
@@ -1470,6 +1497,11 @@ impl LoopHost for CompatibleHost {
             && self.receipts.len() < MAX_PROVIDER_BOUNDARY_ATTEMPTS
             && !self.cancel.is_cancelled()
             && exact.len() <= MAX_FRAME
+            && self.retained_public_reference.as_ref().is_none_or(|r| {
+                self.research_goal_sha
+                    .as_ref()
+                    .is_some_and(|sha| r.candidate(sha).is_some())
+            })
             && self.receipts.iter().all(resolved_provider_stream)
     }
     fn infer(&mut self, exact: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>> {
