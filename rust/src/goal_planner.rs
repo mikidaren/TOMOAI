@@ -245,7 +245,9 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     // Reuse the stricter shared concept conflict/negation check on the original
     // text; this accepts intake only, never source authority or execution.
     let natural_concept = s
-        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        // Natural model headings often introduce functional requirements with
+        // a colon (full-width punctuation is normalized above).
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.', ':'])
         .map(str::trim)
         .any(|clause| re!(r"^(?:(?:请帮我|请你|请|帮我|给我)\s*)?(?:做|制作|创建|设计|生成|搭建|构建|建模)[^，。！？；,;!?]{0,120}概念(?:建筑)?(?:模型|草案)$|(?-u:^)(?:please\s+)?(?:make|create|build|design|draft|generate)\s+[^.!?;]{0,160}\b(?:concept|conceptual)\s+(?:building\s+)?(?:model|draft)(?:\s+(?:of|for|with|including)\s+[^.!?;]{1,100})?$").is_match(clause));
     let explicit_concept = crate::agent_loop::explicit_concept_output(original)
@@ -607,6 +609,7 @@ mod tests {
             "做一个可编辑的社区花园管理用房建筑概念模型，包含工具储藏间、公共活动空间、能打开的出入口与采光窗、带遮阳顶的室外工作区。尺寸和材料由你自主决定。",
             "Create an editable community workshop concept model with a sheltered outdoor workspace.",
             "设计一个带采光庭院的社区活动用房概念模型，尺寸和材质自行决定。",
+            "帮我设计一个可编辑的两层社区图书馆建筑概念模型：首层有入口、阅览区和卫生间，二层有独立阅览区、真实可通行的楼梯和平台、楼板楼梯洞口、街道一侧的大窗，屋顶遮雨。希望是精确实体而不是效果图，平面组织、材料和具体尺度由你决定。",
         ] {
             assert_eq!(
                 plan_goal(prompt),
@@ -637,6 +640,8 @@ mod tests {
             "不要做一个社区用房概念模型。",
             "做一个社区用房建筑概念模型，必须依据现场丈量。",
             "根据我上传的照片做一个社区用房建筑概念模型。",
+            "帮我设计一个可编辑的建筑概念模型：根据我上传的参考图片和真实照片精确复原现状。",
+            "帮我设计一个可编辑的建筑概念模型：禁止任何假设，必须现场丈量。",
         ] {
             assert!(
                 !matches!(plan_goal(prompt), GoalPlan::ConceptDraftIntake { .. }),
