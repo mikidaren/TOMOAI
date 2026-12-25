@@ -1011,6 +1011,9 @@ pub fn run_chain_local(
     {
         return resize::run(value, draft, previous, native, pin, out);
     }
+    if value["schema"] == "tomoai.component-tier-world-profile/1" {
+        return nominal_taper::run_profile(value, draft, previous, native, pin, out);
+    }
     if value["schema"] == "tomoai.component-tier-nominal-reconstruct/1" {
         return nominal_taper::run(value, draft, previous, native, pin, out);
     }

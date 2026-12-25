@@ -7,6 +7,10 @@ use crate::{
     tier_nominal::Sections,
 };
 const SCHEMA: &str = "tomoai.component-tier-nominal-reconstruct/1";
+const PROFILE_SCHEMA: &str = "tomoai.component-tier-world-profile/1";
+#[path = "nominal_profile.rs"]
+mod nominal_profile;
+pub(super) use nominal_profile::run_profile;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -398,42 +402,70 @@ fn prove(
     p: &Prepared,
     raw: &BTreeMap<String, String>,
 ) -> Result<(Value, Value, Value)> {
+    prove_many(h, &[(r, p, raw)], false)
+}
+fn prove_many(
+    h: &Head,
+    selected: &[(&Request, &Prepared, &BTreeMap<String, String>)],
+    multi: bool,
+) -> Result<(Value, Value, Value)> {
     let mut new_shapes = BTreeMap::<String, RawLoft>::new();
     let mut voids = Vec::new();
     let mut error = 0f64;
     let mut g = graph(&h.cp)?.clone();
-    let mut edits = Vec::new();
-    for s in &p.seeds {
-        let archive = raw.get(&s.id).ok_or_else(|| bad("nominal seed absent"))?;
-        let b: Value = serde_json::from_str(archive).map_err(|_| bad("nominal seed archive"))?;
-        if b["id"] != s.id {
-            return Err(bad("nominal seed identity"));
+    let mut definitions = Vec::new();
+    let mut selected_roots = BTreeSet::new();
+    let mut selected_names = BTreeSet::new();
+    let mut selected_defs = BTreeSet::new();
+    let mut old_error = 0f64;
+    let mut root_error = 0f64;
+    for (r, p, raw) in selected {
+        if !selected_roots.insert(p.root.as_str())
+            || !selected_defs.insert(p.definition.as_str())
+            || !selected_names.insert(r.instance.as_str())
+        {
+            return Err(bad("duplicate selected profile root or definition"));
         }
-        error = error.max(endpoint_error(p, s, &b)?);
-        let shape = from_native_archive(&b, p.root_translation)?;
-        if let Some(id) = &s.object {
-            let o = g["objects"]
-                .as_array_mut()
-                .and_then(|a| a.iter_mut().find(|o| o["id"] == *id))
-                .ok_or_else(|| bad("nominal object absent"))?;
-            let old = body(o)?;
-            if super::super::incidence(&old)? != super::super::incidence(&b)? {
-                return Err(bad("nominal seed changes native body/topology identity"));
+        old_error = old_error.max(p.old_error_upper);
+        root_error = root_error.max(p.root_nominal_error_upper);
+        let mut edits = Vec::new();
+        for s in &p.seeds {
+            let archive = raw.get(&s.id).ok_or_else(|| bad("nominal seed absent"))?;
+            let b: Value =
+                serde_json::from_str(archive).map_err(|_| bad("nominal seed archive"))?;
+            if b["id"] != s.id {
+                return Err(bad("nominal seed identity"));
             }
-            let replacement = json!({"kind":"body","archive":archive});
-            edits.push(json!({"object":id,"expected_entity":s.id,"replacement":replacement}));
-            o["geometry"]["entity"] = replacement;
-            new_shapes.insert(id.clone(), shape);
-        } else {
-            voids.push(shape);
+            error = error.max(endpoint_error(p, s, &b)?);
+            let shape = from_native_archive(&b, p.root_translation)?;
+            if let Some(id) = &s.object {
+                let o = g["objects"]
+                    .as_array_mut()
+                    .and_then(|a| a.iter_mut().find(|o| o["id"] == *id))
+                    .ok_or_else(|| bad("nominal object absent"))?;
+                let old = body(o)?;
+                if super::super::incidence(&old)? != super::super::incidence(&b)? {
+                    return Err(bad("nominal seed changes native body/topology identity"));
+                }
+                let replacement = json!({"kind":"body","archive":archive});
+                edits.push(json!({"object":id,"expected_entity":s.id,"replacement":replacement}));
+                o["geometry"]["entity"] = replacement;
+                if new_shapes.insert(id.clone(), shape).is_some() {
+                    return Err(bad("duplicate selected native member"));
+                }
+            } else {
+                voids.push(shape);
+            }
         }
+        definitions
+            .push(json!({"definition":p.definition,"expected_instances":[p.root],"members":edits}));
     }
     let source = graph(&h.cp)?;
     let mut others = Vec::new();
     let mut void_count = 0usize;
     for i in rows(&source["instances"])? {
         let id = str_key(i, "id")?;
-        if id == p.root {
+        if selected_roots.contains(id) {
             continue;
         }
         let t = tx(i)?;
@@ -457,7 +489,7 @@ fn prove(
     }
     for v in rows(&h.candidate["world_protected_voids"])? {
         void_count += 1;
-        if v["instance"] == r.instance {
+        if selected_names.contains(str_key(v, "instance")?) {
             continue;
         }
         let lo = mm(&v["bounds_mm"]["origin_mm"])?;
@@ -504,8 +536,17 @@ fn prove(
             }
         }
     }
-    let command = json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"edit_definition_geometries","definition":p.definition,"expected_instances":[p.root],"members":edits}}});
-    let proof = json!({"scope":"all actual selected materials and affected voids against actual current unselected rectangular leaves","method":"exact_binary64_expansion_open_z_interval","selected_member_count":new.len(),"untouched_occurrences":others.len(),"world_occurrences_checked":new.len()+others.len(),"protected_void_count":void_count,"positive_intersection_involving_selected":0,"unchanged_unselected_pairs_not_recertified":true,"source_definition_nominal_endpoint_deviation_mm_upper_bound":p.old_error_upper,"original_root_translation_nominal_deviation_mm_upper_bound":p.root_nominal_error_upper,"new_world_nominal_endpoint_deviation_mm_upper_bound":error,"world_factorization":"native_local_world_station_vertices_plus_negative_root_placement_plus_original_root","nominal_reencoding_exact_claimed":false,"untouched_root_placement_unchanged":true});
+    let operation = if multi {
+        json!({"operation":"edit_definitions_geometries","definitions":definitions})
+    } else {
+        let mut row = definitions
+            .pop()
+            .ok_or_else(|| bad("selected definition absent"))?;
+        row["operation"] = json!("edit_definition_geometries");
+        row
+    };
+    let command = json!({"type":"document_edit","edit":{"kind":"block","edit":operation}});
+    let proof = json!({"scope":"all actual selected materials and affected voids against actual current unselected rectangular leaves","method":"exact_binary64_expansion_open_z_interval","selected_member_count":new.len(),"untouched_occurrences":others.len(),"world_occurrences_checked":new.len()+others.len(),"selected_root_count":selected.len(),"protected_void_count":void_count,"positive_intersection_involving_selected":0,"unchanged_unselected_pairs_not_recertified":true,"source_definition_nominal_endpoint_deviation_mm_upper_bound":old_error,"original_root_translation_nominal_deviation_mm_upper_bound":root_error,"new_world_nominal_endpoint_deviation_mm_upper_bound":error,"world_factorization":"native_local_world_station_vertices_plus_negative_root_placement_plus_original_root","nominal_reencoding_exact_claimed":false,"untouched_root_placement_unchanged":true});
     Ok((g, command, proof))
 }
 
@@ -628,14 +669,14 @@ pub(super) fn run(
     }
     super::super::component_refinement::verify_atomic_transition(&h.cp, &cp, &expected)?;
     verify_all_pins(&h.pins)?;
-    let receipt = json!({"schema":"tomoai.component-tier-nominal-reconstruct-result/1","state":"isolated_same_history_nominal_tier_verified","request":r,"source_binding":h.binding,"source_receipt_sha256":h.receipt_sha,"source_checkpoint_sha256":h.cp_sha,"successor_checkpoint_sha256":digest(&bytes),"source_revision":r.revision,"successor_revision":cp["revision"],"native_cli_sha256":pin,"seed":seeds,"raw_material_proof":proof,"selected_root_id":p.root,"selected_definition_id":p.definition,"selected_identity_preserved":true,"all_other_native_rows_preserved":true,"native_undo_steps":1,"single_undo":true,"old_rectangle_chain_continuation_supported":false,"new_full_document_generated":false,"project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,"support_contacts_verified":false});
+    let receipt = json!({"schema":"tomoai.component-tier-nominal-reconstruct-result/1","state":"isolated_same_history_nominal_tier_verified","request":r,"source_binding":h.binding,"source_receipt_sha256":h.receipt_sha,"source_checkpoint_sha256":h.cp_sha,"successor_checkpoint_sha256":digest(&bytes),"source_revision":r.revision,"successor_revision":cp["revision"],"native_cli_sha256":pin,"seed":seeds,"raw_material_proof":proof,"world_occurrences_checked":proof["world_occurrences_checked"],"selected_root_id":p.root,"selected_definition_id":p.definition,"selected_identity_preserved":true,"all_other_native_rows_preserved":true,"native_undo_steps":1,"single_undo":true,"old_rectangle_chain_continuation_supported":false,"new_full_document_generated":false,"project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,"support_contacts_verified":false});
     json_new(&dir.join("result.json"), &receipt)?;
     Ok(receipt)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> Value {
+    pub(super) fn fixture() -> Value {
         let p = |key: &str, role: &str, o: Mm, s: Mm| json!({"key":key,"role":role,"rect":{"origin_mm":o,"size_mm":s},"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Generic concept, not measured.","repeats":[]});
         json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"decimal-tier","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[180,180,170]}],
             "prototypes":[{"key":"tier","extent_mm":[4000,3000,4000],"parts":[p("deck","floor",[0,0,0],[4000,3000,240]),p("col","pilotis",[0,0,240],[240,240,3760]),p("glass","glazing",[240,0,240],[3520,240,3760])],"protected_voids":[{"origin_mm":[240,240,240],"size_mm":[3520,2520,3760]}]},
@@ -760,7 +801,21 @@ mod tests {
         let source = PathBuf::from(std::env::var_os("TOMOAI_NOMINAL_EXISTING_DRAFT").unwrap());
         let cp = source.join("document/master.checkpoint.json");
         let before = digest(&read_bounded(&cp, MAX_CP).unwrap());
-        let report = super::super::inspect_nominal_taper_tiers(&source, &[]).unwrap();
+        let previous = std::env::var_os("TOMOAI_NOMINAL_EXISTING_PREVIOUS")
+            .map(PathBuf::from)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let previous_before = previous
+            .iter()
+            .map(|p| digest(&read_bounded(&p.join("successor.checkpoint.json"), MAX_CP).unwrap()))
+            .collect::<Vec<_>>();
+        let report = super::super::inspect_nominal_taper_tiers(&source, &previous).unwrap();
+        for (p, pin) in previous.iter().zip(previous_before) {
+            assert_eq!(
+                digest(&read_bounded(&p.join("successor.checkpoint.json"), MAX_CP).unwrap()),
+                pin
+            );
+        }
         assert_eq!(report["schema"], "tomoai.component-tier-nominal-controls/1");
         assert_eq!(digest(&read_bounded(&cp, MAX_CP).unwrap()), before);
         println!("{}", serde_json::to_string(&report).unwrap());
