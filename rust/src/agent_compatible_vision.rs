@@ -523,8 +523,13 @@ impl CompatibleHost {
             vision_boundary_entered = true;
             self.public_image_vision_receipt = None;
             let observed = self.observe_approved_public_image(&mut a, epoch, &cap)?;
-            self.public_image_vision_receipt = Some(json!(observed.receipt()));
-            observed.qualitative_observation_for_goal(&goal, epoch)
+            let mut host_receipt = json!(observed.receipt());
+            let candidate = observed.qualitative_observation_for_goal(&goal, epoch);
+            if let Ok(valid) = &candidate {
+                host_receipt["qualitative_candidate"] = valid.clone();
+            }
+            self.public_image_vision_receipt = Some(host_receipt);
+            candidate
         })();
         v["qualitative_visual_candidate"] = match result {
             Ok(x) => x,
