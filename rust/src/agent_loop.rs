@@ -653,6 +653,11 @@ pub trait LoopHost {
     fn execute_local_cad_draft(&mut self, _exact_goal_sha: &str) -> Result<Option<Value>> {
         Ok(None)
     }
+    /// Optional host-enforced remaining token allowance, including conservative
+    /// reservations for replies whose provider usage was unavailable.
+    fn remaining_provider_token_budget(&self) -> Option<u64> {
+        None
+    }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         if public_research {
             180
@@ -1640,6 +1645,8 @@ pub fn run_loop(
     let mut provider_bytes = 0usize;
     let mut building_corrections_started = false;
     let mut concept_geometry_started = false;
+    let mut collection_finished_after_repeat = false;
+    let mut research_repeat_reminded = false;
     // Long architect tasks reserve three quarters of their wall-clock time
     // for the reference-informed model and its corrections. Short local
     // workflows retain their previous deadlines.
@@ -1719,9 +1726,20 @@ pub fn run_loop(
             3u8
         };
         let reserved_build_turn = public_required
-            && (turn_index >= MAX_RESEARCH_TURNS || Instant::now() >= source_deadline);
+            && (collection_finished_after_repeat
+                || turn_index >= MAX_RESEARCH_TURNS
+                || Instant::now() >= source_deadline);
         if reserved_build_turn && (!source_ready || photo_required) {
-            return Ok(End::BudgetExhausted);
+            j.events.push(json!({"event":"reference_collection_incomplete","reason":if Instant::now()>=source_deadline {"source_time_limit"} else {"source_decision_turn_limit"},"source_ready":source_ready,"photo_required":photo_required,"modeling_turns_remaining":turn_budget.saturating_sub(turn_index),"native_geometry_generated":false}));
+            j.source_clarification = public_source_clarification(
+                StopReason::NeedEvidence,
+                &observations,
+                source_ready,
+                photo_required,
+            );
+            return Ok(End::Stopped {
+                reason: StopReason::NeedEvidence,
+            });
         }
         let offered = if public_required && (!source_ready || photo_required) {
             offers
@@ -1967,10 +1985,21 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        if let Some(tokens) = h.remaining_provider_token_budget() {
+            frame_value["remaining_provider_token_budget_including_reservations"] = json!(tokens);
+        }
         frame_value["remaining_corrections"] =
             json!(correction_limit.saturating_sub(corrections_used));
         frame_value["task_time_limit_seconds"] = json!(task_time_limit_seconds);
         if public_required {
+            frame_value["reference_collection_remaining_decision_turns"] =
+                json!(if reserved_build_turn {
+                    0
+                } else {
+                    MAX_RESEARCH_TURNS.saturating_sub(turn_index)
+                });
+            frame_value["modeling_decision_turns_reserved"] =
+                json!((turn_budget - turn_index).min(RESEARCH_BUILD_RESERVE));
             frame_value["reference_collection_time_limit_seconds"] =
                 json!(source_time_limit_seconds);
             frame_value["minimum_modeling_time_reserved_seconds"] =
@@ -2313,12 +2342,87 @@ pub fn run_loop(
                 {
                     return Err(invalid("unoffered tool or wrong correction target"));
                 }
-                let args_sha = hash(&bytes(&a));
-                let request_sha = hash(&bytes(
+                let mut args_sha = hash(&bytes(&a));
+                let mut request_sha = hash(&bytes(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
                 ));
+                let mut host_source_recovery = None;
+                if t == PrepareTool::PublicResearch
+                    && tried.contains(&(t, request_sha.clone()))
+                    && photo_requested
+                    && !visual_concept_ready
+                {
+                    // A repeated refused request cannot usefully consume another provider turn.
+                    // Only a concrete same-session unconsumed original-subject search is
+                    // substituted; the MCP still checks the owning host's exact grant.
+                    let next = image_search_options
+                        .as_ref()
+                        .and_then(|options| options["original_subject_calls"].as_array())
+                        .and_then(|calls| {
+                            calls.iter().find(|call| {
+                                call.as_object().is_some_and(|o| o.len() == 1)
+                                    && call["operation"].as_str().is_some_and(|op| {
+                                        matches!(
+                                            op,
+                                            "browser_images"
+                                                | "commons_images"
+                                                | "openverse_images"
+                                        ) && !research_operations.contains(op)
+                                    })
+                                    && offered
+                                        .iter()
+                                        .filter(|o| o["tool"] == json!(PrepareTool::PublicResearch))
+                                        .any(|o| {
+                                            o["inputSchema"]["oneOf"].as_array().is_some_and(
+                                                |schemas| {
+                                                    schemas.iter().any(|schema| {
+                                                        schema["properties"]["operation"]["const"]
+                                                            == call["operation"]
+                                                    })
+                                                },
+                                            )
+                                        })
+                                    && !tried.contains(&(
+                                        t,
+                                        hash(&bytes(
+                                            &json!({"args":call,"reported_envelope":null}),
+                                        )),
+                                    ))
+                            })
+                        })
+                        .cloned();
+                    if let Some(next) = next {
+                        let old_sha = args_sha;
+                        a = next;
+                        reported_envelope = None;
+                        args_sha = hash(&bytes(&a));
+                        request_sha = hash(&bytes(&json!({"args":a,"reported_envelope":null})));
+                        let recovery = json!({"reason":"repeated_research_request","original_arguments_sha256":old_sha,"effective_operation":a["operation"],"effective_arguments_sha256":args_sha,"original_public_subject_only":true});
+                        j.events.push(json!({"event":"research_duplicate_recovered_with_original_subject","recovery":recovery}));
+                        host_source_recovery = Some(recovery);
+                    }
+                }
                 if !tried.insert((t, request_sha)) {
                     if t == PrepareTool::PublicResearch {
+                        if research_repeat_reminded {
+                            j.events.push(json!({"event":"research_repetition_stalled","source_ready":source_ready,"photo_required":photo_required,"native_geometry_generated":false}));
+                            if source_ready && !photo_required {
+                                collection_finished_after_repeat = true;
+                                awaiting_correction = None;
+                                observations.push(json!({"status":"reference_collection_complete","message":"The repeated source request cannot advance. Prepare the authorized editable concept using actual retained context, disclose missing photos and unresolved details."}));
+                                continue;
+                            }
+                            j.source_clarification = public_source_clarification(
+                                StopReason::NeedEvidence,
+                                &observations,
+                                source_ready,
+                                photo_required,
+                            );
+                            return Ok(End::Stopped {
+                                reason: StopReason::NeedEvidence,
+                            });
+                        }
+                        research_repeat_reminded = true;
                         awaiting_correction = None;
                         observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This exact request is already consumed. Do not repeat it. For missing photos, use a distinct available original_subject_calls object without IDs from public_image_search_next, or an actual returned image ID."}));
                         j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
@@ -2456,8 +2560,12 @@ pub fn run_loop(
                         return Ok(End::BudgetExhausted);
                     }
                 }
-                let (candidate, observation) = summarize(t, &result, source_binding.as_ref())?;
+                let (candidate, mut observation) = summarize(t, &result, source_binding.as_ref())?;
                 if t == PrepareTool::PublicResearch {
+                    research_repeat_reminded = false;
+                    if let Some(recovery) = host_source_recovery {
+                        observation["host_research_recovery"] = recovery;
+                    }
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
                     research_operations.insert(op.to_owned());

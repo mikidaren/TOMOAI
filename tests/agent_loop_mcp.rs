@@ -110,6 +110,31 @@ impl LoopHost for Harness {
         self.research_sha.as_deref() == Some(goal_sha)
     }
 
+    fn remaining_provider_token_budget(&self) -> Option<u64> {
+        matches!(self.mode, 84 | 85 | 86)
+            .then_some(1_000_000u64.saturating_sub(self.calls as u64 * 1000))
+    }
+    fn deadline_seconds(&self, public_research: bool) -> u64 {
+        if matches!(self.mode, 84 | 85 | 86) {
+            3600
+        } else if public_research {
+            180
+        } else {
+            90
+        }
+    }
+    fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
+        if self.mode == 85 {
+            assert_eq!(pins.len(), 1);
+            assert_eq!(pins[0]["source_sha256"], "a".repeat(64));
+            assert_eq!(pins[0]["derived_text_sha256"], "b".repeat(64));
+            return Ok(());
+        }
+        Err(Fault::new(
+            ErrorCode::WriteNotAuthorized,
+            "no fixture source verifier",
+        ))
+    }
     fn remaining_public_visual_views(&self) -> usize {
         if self.mode == 51 {
             3usize.saturating_sub(self.calls as usize)
@@ -141,6 +166,33 @@ impl LoopHost for Harness {
     }
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if matches!(self.mode, 84 | 85 | 86) && v["params"]["name"] == "tomoai_public_research" {
+            let op = v["params"]["arguments"]["operation"].as_str().unwrap();
+            let empty =
+                json!({"original_subject_calls":[],"alias_operations":[],"actual_page_aliases":[]});
+            let fixture = match (self.mode, op) {
+                (84, "search") => {
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"search","receipt":{"state":"search_leads","verified_http_successes":1,"candidates":[{"page_id":7,"title":"Example Museum"}]},"image_search_options":{"original_subject_calls":[{"operation":"commons_images"}],"actual_page_aliases":[],"alias_operations":[]},"identity_operation_options":[],"execution_authorized":false})
+                }
+                (84, "commons_images") => {
+                    assert_eq!(self.calls, 3);
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"commons_images","receipt":{"state":"no_candidates","verified_http_successes":1,"leads":[]},"image_search_options":empty,"execution_authorized":false})
+                }
+                (85, "acquire") => {
+                    assert_eq!(self.calls, 1);
+                    let url = "https://example.org/reference";
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","lead_id":1,"execution_authorized":false,"raw_bytes_exposed":false,"image_search_options":empty,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1,"source_receipt":{"source":{"url":url},"acquisition":{"sha256":"a".repeat(64)}},"derived":{"sha256":"b".repeat(64)}},"numeric_observations":[],"numeric_projection":{"numeric_observations":[],"source_sha256":"a".repeat(64),"derived_text_sha256":"b".repeat(64),"source_url":url,"source_authority_verified":false,"automatic_assumption_generated":false,"receipt_pins":{"parent_receipt_json":"c".repeat(64),"receipt_json":"d".repeat(64),"derivation_receipt_json":"e".repeat(64)}}})
+                }
+                (84, "identity_media") | (86, "commons_images_for_alias") => {
+                    return Err(Fault::new(
+                        ErrorCode::InvalidIntent,
+                        "fixture unavailable source operation",
+                    ))
+                }
+                _ => panic!("unexpected research {op} on mode {}", self.mode),
+            };
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+        }
         if self.mode == 51 && v["params"]["name"] == "tomoai_public_research" {
             let lead = v["params"]["arguments"]["lead_id"].as_u64().unwrap();
             assert_eq!(lead, self.calls as u64);
@@ -245,11 +297,11 @@ impl LoopHost for Harness {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
             if (28..=30).contains(&self.mode)
-                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52 | 53)
+                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 84 | 85 | 86)
             {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
-                    "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
+                    "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":if matches!(self.mode,84|85|86) {tomoai_core::public_research_mcp::schema()} else {json!({"type":"object"})}
                 }));
                 return Ok(Some(response.to_string().into_bytes()));
             }
@@ -269,6 +321,44 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 84 | 85 | 86) {
+            assert_eq!(
+                turn["remaining_provider_token_budget_including_reservations"],
+                1_000_000u64 - (self.calls as u64 - 1) * 1000
+            );
+            if self.calls == 1 {
+                assert_eq!(turn["reference_collection_remaining_decision_turns"], 16);
+                assert_eq!(turn["modeling_decision_turns_reserved"], 11);
+            }
+            let d = match self.mode {
+                84 => {
+                    if self.calls == 1 {
+                        json!({"type":"call","tool":"public_research","arguments":{"operation":"search"}})
+                    } else {
+                        json!({"type":"call","tool":"public_research","arguments":{"operation":"identity_media","page_id":7}})
+                    }
+                }
+                85 => {
+                    if self.calls <= 3 {
+                        json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
+                    } else {
+                        assert_eq!(self.calls, 4);
+                        assert_eq!(turn["reference_collection_remaining_decision_turns"], 0);
+                        assert!(turn["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|x| x["tool"] != "public_research"));
+                        json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                    }
+                }
+                86 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"commons_images_for_alias","page_id":self.calls,"language":"en"}})
+                }
+                _ => unreachable!(),
+            };
+            return Ok(d.to_string().into_bytes());
+        }
         if matches!(self.mode, 82 | 83) {
             if self.calls == 1 {
                 let rules = turn["builtinSkill"]["instructions"].as_str().unwrap();
@@ -2607,4 +2697,72 @@ fn simulated_visual_context_actual_profile_native_execution() {
         false
     );
     assert_eq!(r["project_write_authorized"], false);
+}
+
+#[test]
+fn source_budget_recovers_available_query_then_builds_only_with_retained_context() {
+    use sha2::{Digest, Sha256};
+    let pin = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    for mode in [84, 85, 86] {
+        let mut h = Harness::new(true, mode);
+        h.research_sha = Some(pin.clone());
+        let mut j = Journal::default();
+        let end = run_loop(
+            &mut h,
+            PHOTO_FALLBACK_WISH,
+            &PrepareTool::WITH_PUBLIC_RESEARCH,
+            &mut j,
+        )
+        .unwrap();
+        match mode {
+            84 => {
+                assert_eq!(
+                    serde_json::to_value(end).unwrap(),
+                    json!({"state":"stopped","reason":"need_evidence"})
+                );
+                assert_eq!(j.provider_attempts, 5);
+                assert!(j
+                    .events
+                    .iter()
+                    .any(|e| e["event"] == "research_duplicate_recovered_with_original_subject"));
+                assert!(j
+                    .events
+                    .iter()
+                    .any(|e| e["event"] == "research_repetition_stalled"));
+                assert!(j.source_clarification.is_some());
+            }
+            85 => {
+                let End::PreparedDraft { receipt_id } = end else {
+                    panic!("authorized retained context never entered modeling");
+                };
+                assert_eq!(j.provider_attempts, 4);
+                assert!(j.is_researched_prepared(receipt_id));
+                assert_eq!(
+                    j.local_result(receipt_id).unwrap()["actual_geometry_generated"],
+                    false
+                );
+                assert!(j
+                    .events
+                    .iter()
+                    .any(|e| e["event"] == "research_repetition_stalled"));
+            }
+            86 => {
+                assert_eq!(
+                    serde_json::to_value(end).unwrap(),
+                    json!({"state":"stopped","reason":"need_evidence"})
+                );
+                assert_eq!(j.provider_attempts, 16);
+                assert!(j
+                    .events
+                    .iter()
+                    .any(|e| e["event"] == "reference_collection_incomplete"
+                        && e["reason"] == "source_decision_turn_limit"
+                        && e["modeling_turns_remaining"] == 11));
+            }
+            _ => unreachable!(),
+        }
+    }
 }

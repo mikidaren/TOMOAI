@@ -1162,6 +1162,10 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn remaining_provider_token_budget(&self) -> Option<u64> {
+        Some(self.config.total_limit().saturating_sub(self.budget_used()))
+    }
+
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         // A declared per-request budget must not be cut short by the older
         // 90-second concept loop. Allow a bounded second corrective turn.
