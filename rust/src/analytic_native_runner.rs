@@ -138,7 +138,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     need(ok, "invalid analytic prism dimensions")?;
     Ok((o, d, r))
 }
-fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
+pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     need(id_ok(&b.id), "invalid analytic body ID")?;
     if let AnalyticShape::RectangularLoft {
         origin_mm,
