@@ -178,6 +178,32 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("revise-storey-core-local") {
+        let code = if args.len() == 10
+            && args[1] == "--draft"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+            && args[9] == "--allow-isolated-draft"
+        {
+            raw_mode(32768, |raw| {
+                tomoai_core::reference_runner::component_split::storey_core_revision::run_local(
+                    raw,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                    true,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"revise-storey-core-local --draft ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; explicit typed storey-core request via stdin; vertical exact box scope only"}),
+                2,
+            )
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("inspect-component-split-local") {
         let r = if args.len() >= 3
             && args[1] == "--draft"

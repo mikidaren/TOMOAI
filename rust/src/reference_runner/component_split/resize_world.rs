@@ -4,9 +4,9 @@ use super::*;
 use crate::architectural_dyadic::{MAX_MM, Q};
 
 #[derive(Clone, Copy)]
-struct Span {
-    lo: [Q; 3],
-    hi: [Q; 3],
+pub(super) struct Span {
+    pub(super) lo: [Q; 3],
+    pub(super) hi: [Q; 3],
 }
 fn plus(a: Q, b: Q) -> Result<Q> {
     a.checked_add(b)
@@ -26,38 +26,38 @@ fn raw_q(f: f64) -> Result<Q> {
     Q::from_native_mm(m as i64, f)
         .ok_or_else(|| bad("native world factor is not canonical integer-mm"))
 }
-fn q3(a: Mm) -> Result<[Q; 3]> {
+pub(super) fn q3(a: Mm) -> Result<[Q; 3]> {
     Ok([mm_q(a[0])?, mm_q(a[1])?, mm_q(a[2])?])
 }
 fn raw3(a: [f64; 3]) -> Result<[Q; 3]> {
     Ok([raw_q(a[0])?, raw_q(a[1])?, raw_q(a[2])?])
 }
-fn add3(a: [Q; 3], b: [Q; 3]) -> Result<[Q; 3]> {
+pub(super) fn add3(a: [Q; 3], b: [Q; 3]) -> Result<[Q; 3]> {
     Ok([plus(a[0], b[0])?, plus(a[1], b[1])?, plus(a[2], b[2])?])
 }
 impl Span {
-    fn checked(lo: [Q; 3], hi: [Q; 3]) -> Result<Self> {
+    pub(super) fn checked(lo: [Q; 3], hi: [Q; 3]) -> Result<Self> {
         if (0..3).any(|k| lo[k] >= hi[k]) {
             return Err(bad("nonpositive exact world interval"));
         }
         Ok(Self { lo, hi })
     }
-    fn translate(self, t: [Q; 3]) -> Result<Self> {
+    pub(super) fn translate(self, t: [Q; 3]) -> Result<Self> {
         Self::checked(add3(self.lo, t)?, add3(self.hi, t)?)
     }
-    fn positive_intersection(self, other: Self) -> Option<Self> {
+    pub(super) fn positive_intersection(self, other: Self) -> Option<Self> {
         let lo = std::array::from_fn(|k| self.lo[k].max(other.lo[k]));
         let hi = std::array::from_fn(|k| self.hi[k].min(other.hi[k]));
         (0..3).all(|k| lo[k] < hi[k]).then_some(Self { lo, hi })
     }
-    fn contains(self, other: Self) -> bool {
+    pub(super) fn contains(self, other: Self) -> bool {
         (0..3).all(|k| self.lo[k] <= other.lo[k] && self.hi[k] >= other.hi[k])
     }
 }
 fn not_added(old: Option<Span>, new: Option<Span>) -> bool {
     new.is_none_or(|n| old.is_some_and(|o| o.contains(n)))
 }
-fn local(body: &Value) -> Result<Span> {
+pub(super) fn local(body: &Value) -> Result<Span> {
     // Reuse the current selected rectangle certificate on every actual leaf.
     // Preserve factors: body placement + local vertex bound, never flattened.
     old_bounds(body)?;
@@ -74,7 +74,7 @@ fn local(body: &Value) -> Result<Span> {
         add3(o, hi.ok_or_else(|| bad("native box vertices absent"))?)?,
     )
 }
-fn translate(i: &Value) -> Result<[Q; 3]> {
+pub(super) fn translate(i: &Value) -> Result<[Q; 3]> {
     if i["native_transform"] != i["metre_transform"]
         || i["owner"]["kind"] != "model"
         || i["mode"] != "normal"

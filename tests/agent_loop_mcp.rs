@@ -324,6 +324,10 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if self.mode == 251 {
+            assert_eq!(self.calls, 1);
+            return Ok(json!({"type":"call","tool":"component_layout","arguments":pre_revision_storey_fixture(),"finish_if_prepared":true}).to_string().into_bytes());
+        }
         if matches!(self.mode, 84 | 85 | 86) {
             assert_eq!(
                 turn["remaining_provider_token_budget_including_reservations"],
@@ -2772,4 +2776,143 @@ fn source_budget_recovers_available_query_then_builds_only_with_retained_context
             _ => unreachable!(),
         }
     }
+}
+
+// Representative proof of the existing actual MCP/native source followed by
+// one separately authorized local storey edit. No live model or named building.
+fn pre_revision_storey_fixture() -> Value {
+    let p = |key: &str, role: &str, origin: [i64; 3], size: [i64; 3]| json!({"key":key,"role":role,"material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic concept before explicit shaft revision"});
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"storey-revise","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[180,180,180]}],"prototypes":[{"key":"storey","extent_mm":[8000,8000,3000],"parts":[p("west","floor",[0,0,0],[2750,8000,250]),p("east","floor",[5250,0,0],[2750,8000,250]),p("core","core",[2750,2750,250],[2500,2500,2750]),p("column","pilotis",[0,0,250],[250,250,2750])],"protected_voids":[]}],"instances":[],"instance_patterns":[{"key_prefix":"unit-","prototype":"storey","group_key":"floor-","group_mode":"indexed","origin_mm":[0,0,0],"axis":2,"count":2,"pitch_mm":3000}]})
+}
+#[test]
+#[ignore = "real local native CLI, synthetic source decision only"]
+fn actual_storey_core_revision_atomic_new_deck_and_air() {
+    use sha2::{Digest, Sha256};
+    let sha = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("TOMOAI_STOREY_REVISION_OUT").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let source = root.join("source");
+    let edited = root.join("edited");
+    let mut h = Harness::new(true, 251);
+    let mut j = Journal::default();
+    let End::PreparedDraft{receipt_id}=run_loop(&mut h,"生成一个可编辑的概念建筑模型，先做初步建筑设计，不需要参考资料。两层楼板和实体核心筒作为明确概念。",&[PrepareTool::ComponentLayout],&mut j).unwrap() else{panic!("{:?}",j.events)};
+    let old = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &source)
+        .unwrap();
+    assert_eq!(old["actual_occurrence_bounds_checked"], 8);
+    let cpath = source.join("document/master.checkpoint.json");
+    let original = std::fs::read(&cpath).unwrap();
+    let original_receipt = std::fs::read(source.join("agent-draft-result.json")).unwrap();
+    let part = |key: &str, origin: [i64; 3], size: [i64; 3]| json!({"key":key,"origin_mm":origin,"size_mm":size});
+    let request = json!({"schema":"tomoai.storey-core-revision/1","receipt_sha256":sha(&original_receipt),"checkpoint_sha256":sha(&original),"revision":old["native_document"]["native_revision"],"prototype":"storey","basis":"explicit_adjustable_concept","scope":"selected_definition_all_instances","allow_additive_material":true,"targets":[
+        {"part":"west","parts":[part("west-main",[0,0,0],[3000,8000,250]),part("west-south",[3000,0,0],[1000,3000,250]),part("west-north",[3000,5000,0],[1000,3000,250])]},
+        {"part":"east","parts":[part("east-main",[-250,0,0],[3000,8000,250]),part("east-south",[-1250,0,0],[1000,3000,250]),part("east-north",[-1250,5000,0],[1000,3000,250])]},
+        {"part":"core","parts":[part("wall-west",[0,0,0],[250,2500,2750]),part("wall-east",[2250,0,0],[250,2500,2750]),part("wall-north",[250,2250,0],[2000,250,2750]),part("door-left",[250,0,0],[375,250,2250]),part("door-right",[1875,0,0],[375,250,2250]),part("door-head",[250,0,2250],[2000,250,500])]}
+    ],"shaft":{"origin_mm":[250,250,-250],"size_mm":[2000,2000,3000]},"portal":{"origin_mm":[625,0,0],"size_mm":[1250,250,2250]}});
+    let invoke = |request: &Value, out: &std::path::Path| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+            .arg("revise-storey-core-local")
+            .arg("--draft")
+            .arg(&source)
+            .arg("--native-cli")
+            .arg(&native)
+            .arg("--native-sha256")
+            .arg(&pin)
+            .arg("--out")
+            .arg(out)
+            .arg("--allow-isolated-draft")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(request).unwrap())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let mut invalid = request.clone();
+    invalid["allow_additive_material"] = json!(false);
+    let rejected = root.join("rejected");
+    assert!(!invoke(&invalid, &rejected).status.success());
+    assert!(!rejected.exists());
+    let result = invoke(&request, &edited);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let r: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(r["state"], "isolated_same_history_storey_core_verified");
+    assert_eq!(r["world_occurrences_checked"], 26);
+    assert_eq!(r["raw_world_proof"]["new_protected_void_count"], 4);
+    assert_eq!(r["raw_world_proof"]["strict_protected_air"], true);
+    assert_eq!(r["raw_world_proof"]["connected_deck_verified"], true);
+    assert_eq!(r["native_undo_steps"], 1);
+    assert_eq!(r["project_write_authorized"], false);
+    let after_path = edited.join("successor.checkpoint.json");
+    let after_raw = std::fs::read(&after_path).unwrap();
+    let before: Value = serde_json::from_slice(&original).unwrap();
+    let after: Value = serde_json::from_slice(&after_raw).unwrap();
+    fn graph(c: &Value) -> Value {
+        c["edits"].as_array().unwrap()[..c["cursor"].as_u64().unwrap() as usize]
+            .iter()
+            .rev()
+            .find_map(|e| (!e["document"].is_null()).then_some(e["document"].clone()))
+            .unwrap()
+    }
+    let g0 = graph(&before);
+    let g1 = graph(&after);
+    assert_eq!(g0["groups"], g1["groups"]);
+    assert_eq!(g0["instances"], g1["instances"]);
+    assert_eq!(g1["objects"].as_array().unwrap().len(), 13);
+    let untouched = g0["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"].as_str().unwrap_or("").contains("-column-"))
+        .unwrap();
+    assert!(g1["objects"].as_array().unwrap().contains(untouched));
+    assert_eq!(std::fs::read(&cpath).unwrap(), original);
+    let native_edit = |kind: &str,
+                       revision: u64,
+                       input: &std::path::Path,
+                       out: &std::path::Path| {
+        let batch = root.join(format!("{kind}.batch.json"));
+        std::fs::write(&batch,serde_json::to_vec(&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":[{"type":kind}]})).unwrap()).unwrap();
+        let result = Command::new(&native)
+            .args(["kernel", "apply", "--commands"])
+            .arg(&batch)
+            .arg("--checkpoint-in")
+            .arg(input)
+            .arg("--checkpoint-out")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&std::fs::read(out).unwrap()).unwrap()
+    };
+    let rev = r["successor_revision"].as_u64().unwrap();
+    let undo_path = root.join("undo.checkpoint.json");
+    let undo = native_edit("undo", rev, &after_path, &undo_path);
+    assert_eq!(graph(&undo), g0);
+    let redo_path = root.join("redo.checkpoint.json");
+    let redo = native_edit("redo", rev + 1, &undo_path, &redo_path);
+    assert_eq!(graph(&redo), g1);
+    assert_eq!(std::fs::read(&after_path).unwrap(), after_raw);
+    assert_eq!(std::fs::read(&cpath).unwrap(), original);
+    eprintln!("actual 8→26 closed placed leaves, 4 new clear air regions, 2 original floor groups, single native Undo/Redo; no remote model");
 }
