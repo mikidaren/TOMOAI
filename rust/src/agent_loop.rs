@@ -1075,6 +1075,8 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "numeric_cross_source_review",
                 "unconsumed_acquire_candidates",
                 "image_search_options",
+                "identity_operation_options",
+                "image_query_fallback",
             ] {
                 if let Some(field) = v.get(key) {
                     info[key] = field.clone();
@@ -1783,7 +1785,7 @@ pub fn run_loop(
             offered
         };
         let mut offered = offered;
-        if research_eligible && !building_candidate_available {
+        if !building_candidate_available {
             if let Some(research) = offered
                 .iter_mut()
                 .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
@@ -1794,6 +1796,41 @@ pub fn run_loop(
                             s["properties"]["operation"]["const"].as_str(),
                             Some("describe_building" | "identity_media" | "verify_registry")
                         )
+                    });
+                }
+            }
+        }
+        if let Some(choices) = observations
+            .iter()
+            .rev()
+            .find_map(|o| o["observation"].get("identity_operation_options"))
+            .and_then(Value::as_array)
+        {
+            if let Some(research) = offered
+                .iter_mut()
+                .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+            {
+                if let Some(operations) = research["inputSchema"]["oneOf"].as_array_mut() {
+                    operations.retain_mut(|schema| {
+                        let op = schema["properties"]["operation"]["const"]
+                            .as_str()
+                            .unwrap_or("");
+                        if !matches!(
+                            op,
+                            "describe_building" | "identity_media" | "verify_registry"
+                        ) {
+                            return true;
+                        }
+                        let ids = choices
+                            .iter()
+                            .filter(|c| c["operation"] == op)
+                            .filter_map(|c| c["page_id"].as_u64())
+                            .collect::<Vec<_>>();
+                        if ids.is_empty() {
+                            return false;
+                        }
+                        schema["properties"]["page_id"] = json!({"type":"integer","enum":ids});
+                        true
                     });
                 }
             }
@@ -2383,6 +2420,7 @@ pub fn run_loop(
                 if t == PrepareTool::PublicResearch {
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
+                    research_operations.insert(op.to_owned());
                     if research_eligible {
                         if let Some((lead, pin)) = researched_text_pin(&result, rpc_id) {
                             if research_pins.insert(lead, pin).is_some() {
@@ -2467,6 +2505,9 @@ pub fn run_loop(
                         };
                     }
                     let mut event = json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()});
+                    if let Some(fallback) = observation.get("image_query_fallback") {
+                        event["image_query_fallback"] = fallback.clone();
+                    }
                     if matches!(
                         op,
                         "openverse_images"

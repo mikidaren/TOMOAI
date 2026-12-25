@@ -51,7 +51,7 @@ fn file_title(name: &str) -> bool {
             .strip_prefix("File:")
             .is_some_and(|s| !s.trim().is_empty())
 }
-fn selected_category(candidate: &IdentityCandidate) -> Result<(&str, &str)> {
+pub(crate) fn selected_category(candidate: &IdentityCandidate) -> Result<(&str, &str)> {
     if candidate.kind != IdentityKind::Building
         || candidate.reason != IdentityReason::WikidataBuildingClass
         || candidate
