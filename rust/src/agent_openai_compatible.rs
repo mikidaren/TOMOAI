@@ -683,6 +683,7 @@ pub struct CompatibleHost {
     research_isolated: bool,
     public_image_vision: Option<DocumentedVisionCapability>,
     public_image_vision_enabled: bool,
+    public_browser_capture: Option<browser_capture::BrowserCaptureConfig>,
     public_image_vision_receipt: Option<Value>,
 }
 impl CompatibleHost {
@@ -723,6 +724,7 @@ impl CompatibleHost {
             research_isolated: false,
             public_image_vision: None,
             public_image_vision_enabled: false,
+            public_browser_capture: None,
             public_image_vision_receipt: None,
         })
     }
@@ -1387,6 +1389,8 @@ impl CompatibleHost {
     }
 }
 
+#[path = "agent_public_browser_capture.rs"]
+mod browser_capture;
 #[path = "agent_compatible_vision.rs"]
 mod vision;
 pub use vision::DocumentedVisionCapability;

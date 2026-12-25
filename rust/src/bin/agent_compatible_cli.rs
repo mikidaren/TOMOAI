@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -164,6 +164,7 @@ struct Parsed {
     timeout: u64,
     allow_text: bool,
     allow_public_image_vision: bool,
+    browser: Option<(PathBuf, String)>,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
@@ -207,6 +208,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--research-root"
             | "--pdf-text-tool"
             | "--pdf-text-tool-sha256"
+            | "--public-browser-cli"
+            | "--public-browser-sha256"
             | "--preview-out" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
@@ -378,6 +381,21 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         None
     };
     let allow_public_image_vision = switches.contains("--allow-public-image-vision");
+    let browser = match (
+        values.contains_key("--public-browser-cli"),
+        values.contains_key("--public-browser-sha256"),
+    ) {
+        (false, false) => None,
+        (true, true) if allow_public_image_vision => Some((
+            PathBuf::from(required(&values, "--public-browser-cli")?),
+            pin(&values, "--public-browser-sha256")?.to_owned(),
+        )),
+        _ => {
+            return Err(invalid(
+                "public browser requires explicit vision grant and pinned executable",
+            ))
+        }
+    };
     if allow_public_image_vision
         && (!research_enabled
             || !switches.contains("--allow-public-text")
@@ -416,6 +434,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         timeout,
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
+        browser,
         cancel_file,
         build: build_args,
         research,
@@ -492,6 +511,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     if let Some(cap) = vision {
         host.enable_public_image_vision(cap)?;
+        if let Some((exe, pin)) = p.browser {
+            host.enable_public_browser_capture(exe, pin)?;
+        }
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.

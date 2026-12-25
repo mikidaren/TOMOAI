@@ -251,6 +251,21 @@ impl CompatibleHost {
         Ok(())
     }
 
+    pub fn enable_public_browser_capture(
+        &mut self,
+        executable: PathBuf,
+        pin: String,
+    ) -> Result<()> {
+        if !self.public_image_vision_enabled || self.run_started {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "public image vision must be explicitly enabled before browser capture",
+            ));
+        }
+        self.public_browser_capture =
+            Some(browser_capture::BrowserCaptureConfig::new(executable, pin)?);
+        Ok(())
+    }
     pub(super) fn after_research_image(
         &mut self,
         frame: &[u8],
@@ -265,8 +280,10 @@ impl CompatibleHost {
         };
         let q = strict_json_bounded(frame, MAX_FRAME)
             .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool request"))?;
+        let operation = q["params"]["arguments"]["operation"].as_str().unwrap_or("");
+        let screenshot = operation == "acquire" && self.public_browser_capture.is_some();
         if q["params"]["name"] != crate::public_research_mcp::TOOL
-            || q["params"]["arguments"]["operation"] != "acquire_openverse_image"
+            || (operation != "acquire_openverse_image" && !screenshot)
         {
             return Ok(Some(raw));
         }
@@ -274,26 +291,37 @@ impl CompatibleHost {
             .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool reply"))?;
         let v = &mut r["result"]["structuredContent"];
         if r#"tomoai.public-research-tool-receipt/1"# != v["schema"].as_str().unwrap_or("")
-            || v["operation"] != "acquire_openverse_image"
+            || v["operation"] != operation
             || v["lead_id"] != q["params"]["arguments"]["lead_id"]
         {
             return Ok(Some(raw));
         }
-        let Some(asset) = self.mcp.take_local_candidate_image() else {
+        if screenshot
+            && (v["secondary_concept_source"] != true
+                || v["receipt"]["state"] != "source_bytes_acquired"
+                || v["receipt"]["verified_http_successes"] != 1)
+        {
             return Ok(Some(raw));
+        }
+        let asset = if screenshot {
+            None
+        } else {
+            self.mcp.take_local_candidate_image()
         };
+        if !screenshot && asset.is_none() {
+            return Ok(Some(raw));
+        }
         let cap = self.public_image_vision.take().expect("checked");
-        let goal = asset.goal_sha256;
+        let goal = self
+            .research_goal_sha
+            .clone()
+            .ok_or_else(|| err(ErrorCode::Stale, "public research goal unavailable"))?;
         let result = (|| -> Result<Value> {
             use crate::reference_perception_host::{
                 approve_host_perception, prepare_qualitative_public_image, DisclosureClass,
                 HostAsset, InferenceBudget, QualitativePublicImage,
             };
-            if self.research_goal_sha.as_deref() != Some(goal.as_str())
-                || v["local_image"]["encoded_sha256"] != hash(&asset.encoded_bytes)
-                || v["local_image"]["decoded_rgb_sha256"] != asset.rgb_sha256
-                || self.cancel.is_cancelled()
-            {
+            if self.cancel.is_cancelled() {
                 return Err(err(ErrorCode::Stale, "public image scope changed"));
             }
             let remaining = deadline
@@ -301,25 +329,84 @@ impl CompatibleHost {
                 .as_millis()
                 .min(60_000) as u64;
             let epoch = cap.backend().configuration_epoch;
-            let p = prepare_qualitative_public_image(
-                QualitativePublicImage {
-                    goal_sha256: &goal,
-                    source: &asset.source,
-                    rgb_sha256: &asset.rgb_sha256,
-                    asset: HostAsset {
-                        image_id: asset.source.source_id.clone(),
-                        encoded_bytes: asset.encoded_bytes,
-                        disclosure_class: DisclosureClass::PublicApprovedByHost,
+            let budget = InferenceBudget {
+                timeout_ms: remaining,
+                max_reply_bytes: 8192,
+                max_output_tokens: 1024,
+            };
+            let p = if let Some(asset) = asset {
+                if asset.goal_sha256 != goal
+                    || v["local_image"]["encoded_sha256"] != hash(&asset.encoded_bytes)
+                    || v["local_image"]["decoded_rgb_sha256"] != asset.rgb_sha256
+                {
+                    return Err(err(ErrorCode::Stale, "public image scope changed"));
+                }
+                prepare_qualitative_public_image(
+                    QualitativePublicImage {
+                        goal_sha256: &goal,
+                        source: &asset.source,
+                        rgb_sha256: &asset.rgb_sha256,
+                        asset: HostAsset {
+                            image_id: asset.source.source_id.clone(),
+                            encoded_bytes: asset.encoded_bytes,
+                            disclosure_class: DisclosureClass::PublicApprovedByHost,
+                        },
                     },
-                },
-                cap.backend().clone(),
-                epoch,
-                InferenceBudget {
-                    timeout_ms: remaining,
-                    max_reply_bytes: 8192,
-                    max_output_tokens: 1024,
-                },
-            )?;
+                    cap.backend().clone(),
+                    epoch,
+                    budget,
+                )?
+            } else {
+                use crate::reference_perception_host::{
+                    prepare_qualitative_public_browser_screenshot, ReviewedPublicBrowserScreenshot,
+                };
+                use crate::source_receipt::SourceLocation;
+                let lead = u16::try_from(v["lead_id"].as_u64().unwrap_or(0))
+                    .map_err(|_| err(ErrorCode::InvalidIntent, "public page lead"))?;
+                let source = self.mcp.local_secondary_page_receipt(lead)?;
+                let SourceLocation::PublicHttps { url } = &source.source else {
+                    return Err(err(ErrorCode::WriteNotAuthorized, "public page required"));
+                };
+                let bytes = self
+                    .public_browser_capture
+                    .as_ref()
+                    .expect("checked")
+                    .capture(
+                        self.research_root
+                            .as_deref()
+                            .ok_or_else(|| err(ErrorCode::Stale, "public source root"))?,
+                        &source,
+                        deadline,
+                        &self.cancel,
+                    )?;
+                let remaining = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .min(60_000) as u64;
+                prepare_qualitative_public_browser_screenshot(
+                    ReviewedPublicBrowserScreenshot {
+                        goal_sha256: &goal,
+                        page_source: &source,
+                        observed_page_url: url,
+                        navigation_http_status: 200,
+                        ordinary_public_page_visible: true,
+                        fresh_unauthenticated_browser: true,
+                        blocked_or_challenge: false,
+                        screenshot: HostAsset {
+                            image_id: source.source_id.clone(),
+                            encoded_bytes: bytes,
+                            disclosure_class: DisclosureClass::PublicApprovedByHost,
+                        },
+                    },
+                    cap.backend().clone(),
+                    epoch,
+                    InferenceBudget {
+                        timeout_ms: remaining,
+                        ..budget
+                    },
+                    |_| self.public_image_vision_enabled && !self.cancel.is_cancelled(),
+                )?
+            };
             let mut a = approve_host_perception(p, |_| {
                 self.public_image_vision_enabled && !self.cancel.is_cancelled()
             })?;
