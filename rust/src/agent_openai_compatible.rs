@@ -881,6 +881,7 @@ impl CompatibleHost {
             out,
             allow_public_controls,
             false,
+            false,
             &[],
         )
     }
@@ -901,6 +902,7 @@ impl CompatibleHost {
             out,
             allow_public_controls,
             true,
+            false,
             &[],
         )
     }
@@ -922,8 +924,83 @@ impl CompatibleHost {
             out,
             allow_public_controls,
             true,
+            false,
             previous,
         )
+    }
+    /// Explicit host declaration of a compatible pinned atomic facade carrier.
+    pub fn run_component_facade_pattern_chain(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        previous: &[PathBuf],
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+    ) -> Value {
+        self.run_component_edit(
+            prompt,
+            draft,
+            native,
+            pin,
+            out,
+            allow_public_controls,
+            true,
+            true,
+            previous,
+        )
+    }
+    /// Actual recovered-profile editing. The original draft and retained
+    /// profile evidence are loaded locally once; only grouped logical parameter
+    /// controls are sent to the configured provider. No flat fallback.
+    pub fn run_tapered_facade_pattern_chain(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        previous: &[PathBuf],
+        attempt: &Path,
+        recovered: &Path,
+        manifest_sha: &str,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+    ) -> Value {
+        use crate::reference_runner::component_split::{self, facade_pattern::tapered};
+        let state =
+            |name: &str, fault: Option<crate::types::Fault>| json!({"state":name,"fault":fault});
+        if self.run_started || !self.receipts.is_empty() {
+            return json!({"state":"already_used","automatic_replay_authorized":false});
+        }
+        self.run_started = true;
+        let mut profile_preparation_ms = None;
+        let mut frame_bytes = None;
+        let mut proposal_reviews = Vec::new();
+        let local=(||->Result<Value>{
+            if !allow_public_controls||!self.allow_text||!self.config.credential_ready()||self.cancel.is_cancelled(){return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
+            if self.research_requested||self.public_image_vision_enabled||!native.is_absolute()||!out.is_absolute()||out.exists()||crate::reference_runner::digest_file(native,256*1024*1024)?!=pin{return Err(err(ErrorCode::InvalidIntent,"pinned native, fresh isolated tapered facade output and text only required"));}
+            let started=Instant::now();
+            let mut manifest=Vec::new();
+            File::open(recovered.join("seed-manifest.json")).map_err(|_|err(ErrorCode::InvalidIntent,"retained profile manifest unavailable"))?.take(1024*1024+1).read_to_end(&mut manifest).map_err(|_|err(ErrorCode::InvalidIntent,"retained profile manifest read failed"))?;
+            if manifest.len()>1024*1024||hash(&manifest)!=manifest_sha{return Err(err(ErrorCode::Stale,"retained profile manifest pin differs"));}
+            let h=component_split::load_world_profile_successor(draft,previous,attempt,recovered,&manifest,manifest_sha)?;
+            let packet=tapered::model_frame(prompt,&h.controls)?;
+            profile_preparation_ms=Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64);
+            frame_bytes=Some(packet.len());
+            if packet.len()>MAX_FRAME{return Err(err(ErrorCode::LimitExceeded,"current tapered logical frame exceeds provider frame limit"));}
+            let deadline=Instant::now()+self.config.timeout;
+            let decision=self.infer(&packet,deadline,32768)?;
+            if self.cancel.is_cancelled()||self.receipts.len()!=1||self.receipts[0]["state"]!="valid_reply"{return Err(err(ErrorCode::WriteNotAuthorized,"tapered facade provider decision unavailable or cancelled"));}
+            let choice=strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict tapered facade JSON decision required"))?;
+            if choice==json!({"type":"stop","reason":"ambiguous_or_unsupported"}){return Ok(state("need_user_choice",None));}
+            if choice["type"]!="refine_facade_pattern"{return Err(err(ErrorCode::InvalidIntent,"tapered facade requires the offered pattern or stop"));}
+            proposal_reviews.push(json!({"state":"tapered_facade_pattern_proposed","decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"native_started":false}));
+            let result=tapered::run_verified(&decision,h,native,pin,out,true)?;
+            Ok(json!({"state":"verified_native_refinement","selected_control":choice,"native_successor":result}))
+        })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
+        let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
+        json!({"schema":"tomoai.compatible-component-split-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":proposal_reviews,"profile_preparation_elapsed_ms":profile_preparation_ms,"model_frame_bytes":frame_bytes,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
     }
     fn run_component_edit(
         &mut self,
@@ -934,6 +1011,7 @@ impl CompatibleHost {
         out: &Path,
         allow_public_controls: bool,
         split: bool,
+        allow_facade_pattern: bool,
         previous: &[PathBuf],
     ) -> Value {
         use crate::reference_runner::component_refinement::{
@@ -950,19 +1028,25 @@ impl CompatibleHost {
         let local=(||->Result<Value>{
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
-            let controls=if split {component_split::inspect_agent_controls(draft,previous)?}else{inspect_current(draft)?};
+            let controls=if split {component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?}else{inspect_current(draft)?};
             let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
             let deadline=Instant::now()+self.config.timeout;
             let mut decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
             if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
-            if split {
+            let proposed_type=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict refinement decision required"))?;
+            let facade_decision=split && proposed_type["type"]=="refine_facade_pattern";
+            if facade_decision {
+                if !allow_facade_pattern || controls.get("facade_pattern_controls").is_none(){return Err(err(ErrorCode::InvalidIntent,"facade pattern capability not offered"));}
+                proposal_reviews.push(json!({"state":"facade_pattern_proposed","decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"native_started":false}));
+            }
+            if split && !facade_decision {
                 if let Some(first)=component_split::prewrite::review(&decision,&controls)? {
                     proposal_reviews.push(json!({"decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":if first.fault.is_some(){"prewrite_geometry_rejected"}else{"prewrite_geometry_admitted"},"review":first.public}));
                     if let Some(fault)=first.fault {
                         // Only this known pure geometry rejection can trigger
                         // a new provider decision. No retry after native launch,
                         // unknown outcome, malformed reply, stale source or denied grant.
-                        if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_agent_controls(draft,previous)?!=controls {
+                        if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?!=controls {
                             return Err(err(ErrorCode::Stale,"split controls, native pin, output or deadline changed; no correction"));
                         }
                         let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"split frame encoding"))?;
@@ -1003,7 +1087,7 @@ impl CompatibleHost {
                     proposal_reviews.push(json!({"state":"profile_prewrite_all_noop","reason":"nominal world profile is a no-op","native_started":false}));
                     if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists()
                         || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin
-                        || component_split::inspect_agent_controls(draft,previous)?!=controls {
+                        || component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?!=controls {
                         return Err(err(ErrorCode::Stale,"profile controls, native pin, output or deadline changed; no correction"))
                     }
                     let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"profile frame encoding"))?;
@@ -1039,7 +1123,9 @@ impl CompatibleHost {
             }
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            let selected = if request["schema"]=="tomoai.component-tier-world-profile/1" {
+            let selected = if request["schema"]=="tomoai.component-facade-pattern/1" {
+                request["decision"].clone()
+            } else if request["schema"]=="tomoai.component-tier-world-profile/1" {
                 json!({"type":"taper_world_profile","instances":request["instances"],"stations":request["stations"],"deform_owned_voids":request["deform_owned_voids"],"selected_nominal_concept_reconstruction":true})
             } else if request["schema"]=="tomoai.component-tier-taper/1" {
                 json!({"type":"taper_tier","prototype":request["prototype"],"instance":request["instance"],"source_extent_mm":request["source_extent_mm"],"bottom_offset_mm":request["bottom_offset_mm"],"bottom_size_mm":request["bottom_size_mm"],"top_offset_mm":request["top_offset_mm"],"top_size_mm":request["top_size_mm"],"deform_owned_voids":request["deform_owned_voids"]})

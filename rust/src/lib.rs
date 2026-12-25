@@ -69,6 +69,7 @@ pub mod architectural_assembly;
 pub mod roof_evidence;
 
 pub mod facade_observation;
+pub mod facade_pattern;
 
 pub mod reference_session;
 

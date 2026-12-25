@@ -3133,3 +3133,296 @@ fn actual_cli_world_profile_offers_current_verified_split_chain_controls() {
     assert!(!out.exists());
     assert_eq!(fs::read(p).unwrap(), original);
 }
+#[test]
+#[ignore = "requires pinned local curl, native batch carrier and existing synthetic generic facade source"]
+fn actual_cli_facade_pattern_atomic_with_capability_and_cold_continuation() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_FACADE_PATTERN_SOURCE").unwrap());
+    let root = PathBuf::from(std::env::var_os("TOMOAI_FACADE_PATTERN_CLI_OUTPUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let original = fs::read(draft.join("document/master.checkpoint.json")).unwrap();
+    let edited = root.join("edited");
+    for mode in 0..3 {
+        let out = match mode {
+            0 => root.join("unoffered"),
+            1 => edited.clone(),
+            _ => root.join("continued"),
+        };
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let mut a = loopback_args(l.local_addr().unwrap().port());
+        a[0] = "agent-compatible-split".into();
+        let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+        a[timeout + 1] = "180".into();
+        a.extend([
+            "--draft".into(),
+            draft.clone().into_os_string(),
+            "--native-cli".into(),
+            native.clone().into_os_string(),
+            "--native-sha256".into(),
+            pin.clone().into(),
+            "--out".into(),
+            out.clone().into_os_string(),
+            "--allow-isolated-draft".into(),
+            "--allow-public-component-controls".into(),
+        ]);
+        if mode != 0 {
+            a.push("--allow-facade-pattern".into());
+        }
+        if mode == 1 {
+            a.extend([
+                "--allow-local-render".into(),
+                "--preview-out".into(),
+                root.join("preview").into_os_string(),
+            ]);
+        }
+        if mode == 2 {
+            a.extend(["--previous-split".into(), edited.clone().into_os_string()]);
+        }
+        let prompt = if mode == 2 {
+            "Refine one current lower facade rib once more, leaving a middle gap."
+        } else {
+            "Refine the existing facade members together as paired ribs with a central gap, preserving their materials and shared instances."
+        };
+        let server = thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(180);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("missing actual facade fixture transport: {e}"),
+                }
+            };
+            let f = request_with_schema(&s, "tomoai.component-split-turn/1");
+            assert_eq!(f["original"], prompt);
+            for key in [
+                "receipt_sha256",
+                "checkpoint_sha256",
+                "body_id",
+                "object_id",
+                "definition_id",
+                "staged_origin_mm",
+            ] {
+                assert!(!f.to_string().contains(key));
+            }
+            assert_eq!(
+                f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("refine_facade_pattern")),
+                mode != 0
+            );
+            let all = f["current_controls"].as_array().unwrap();
+            let targets = if mode == 0 {
+                all.iter()
+                    .filter(|v| v["role"] == "facade_frame")
+                    .map(|v| json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"]}))
+                    .collect::<Vec<_>>()
+            } else {
+                f["facade_pattern_targets"].as_array().unwrap().clone()
+            };
+            let decision = if mode == 2 {
+                assert_eq!(targets.len(), 6);
+                assert!(!targets
+                    .iter()
+                    .any(|t| t["prototype"] == "lower" && t["part"] == "east"));
+                let t = targets
+                    .iter()
+                    .find(|t| t["prototype"] == "lower" && t["part"] == "east/rib-00")
+                    .unwrap();
+                let size = all
+                    .iter()
+                    .find(|v| v["prototype"] == t["prototype"] && v["part"] == t["part"])
+                    .unwrap()["size_mm"]
+                    .clone();
+                assert_eq!(size, json!([1000, 200, 3000]));
+                json!({"type":"refine_facade_pattern","patterns":[{"targets":[t],"series":[{"key_prefix":"sub","origin_mm":[0,0,0],"size_mm":[400,size[1],size[2]],"repeat":[{"axis":"x","count":2,"step_mm":600}]}]}]})
+            } else {
+                assert_eq!(targets.len(), 3);
+                let t = &targets[0];
+                let size = all
+                    .iter()
+                    .find(|v| v["prototype"] == t["prototype"] && v["part"] == t["part"])
+                    .unwrap()["size_mm"]
+                    .clone();
+                assert_eq!(size, json!([3000, 200, 3000]));
+                json!({"type":"refine_facade_pattern","patterns":[{"targets":targets,"series":[{"key_prefix":"rib","origin_mm":[0,0,0],"size_mm":[1000,size[1],size[2]],"repeat":[{"axis":"x","count":2,"step_mm":2000}]}]}]})
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        });
+        let (rc, r) = invoke(child(&a), prompt);
+        server.join().unwrap();
+        fs::write(root.join(format!("agent-{mode}.json")), r.to_string()).unwrap();
+        assert_eq!(r["actual_remote_model_calls"], 0);
+        assert_eq!(r["provider_boundary_attempts"], 1);
+        assert_eq!(r["total_reported_tokens"], 160);
+        if mode == 0 {
+            assert_eq!(r["outcome"]["state"], "refinement_refused_or_failed");
+            assert!(!out.exists());
+            continue;
+        }
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+        assert_eq!(
+            r["outcome"]["selected_control"]["type"],
+            "refine_facade_pattern"
+        );
+        let n = &r["outcome"]["native_successor"];
+        assert_eq!(n["single_undo"], true);
+        assert_eq!(
+            n["world_occurrences_checked"],
+            if mode == 1 { 10 } else { 12 }
+        );
+        assert_eq!(n["successor_revision"], if mode == 1 { 15 } else { 16 });
+        assert!(out.join("successor.checkpoint.json").is_file());
+        if mode == 1 {
+            assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+            assert!(root.join("preview/preview.png").is_file());
+        }
+    }
+    assert_eq!(
+        fs::read(draft.join("document/master.checkpoint.json")).unwrap(),
+        original
+    );
+}
+#[test]
+#[ignore = "requires pinned local curl/native and genuine retained generic tapered profile recovery"]
+fn actual_cli_tapered_facade_pattern_preserves_current_profile() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let draft = path("TOMOAI_TAPERED_FACADE_DRAFT");
+    let attempt = path("TOMOAI_TAPERED_FACADE_ATTEMPT");
+    let recovered = path("TOMOAI_TAPERED_FACADE_RECOVERED");
+    let native = path("TOMOAI_ANALYTIC_NATIVE");
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let manifest = std::env::var("TOMOAI_TAPERED_FACADE_MANIFEST_SHA").unwrap();
+    let root = path("TOMOAI_TAPERED_FACADE_CLI_OUTPUT");
+    fs::create_dir(&root).unwrap();
+    let out = root.join("edited");
+    let preview = root.join("preview");
+    let original = fs::read(recovered.join("successor.checkpoint.json")).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "180".into();
+    a.extend([
+        "--draft".into(),
+        draft.clone().into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-facade-pattern".into(),
+        "--world-profile".into(),
+        recovered.clone().into_os_string(),
+        "--profile-attempt".into(),
+        attempt.into_os_string(),
+        "--seed-manifest-sha256".into(),
+        manifest.into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let prompt="Refine the existing tapered glazing into two editable panels with a distinct gap, preserving the tapered profile and protected openings.";
+    // Wrong manifest pin must stop before a provider connection or native output.
+    let mut bad = a.clone();
+    let index = bad
+        .iter()
+        .position(|v| v == "--seed-manifest-sha256")
+        .unwrap();
+    bad[index + 1] = "0".repeat(64).into();
+    let (_, refused) = invoke(child(&bad), prompt);
+    assert_eq!(refused["provider_boundary_attempts"], 0);
+    assert_eq!(refused["outcome"]["state"], "refinement_refused_or_failed");
+    assert!(!out.exists());
+    assert!(matches!(l.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing actual tapered fixture transport: {e}"),
+            }
+        };
+        let f = request_with_schema(&s, "tomoai.component-tapered-facade-turn/1");
+        assert_eq!(f["original"], prompt);
+        assert_eq!(f["listed_member_count"], 1);
+        assert_eq!(f["current_world_occurrences"], 7);
+        assert_eq!(
+            f["coordinate_basis"],
+            "original_member_nominal_parameter_mm_not_current_world_aabb"
+        );
+        for key in [
+            "object_id",
+            "body_id",
+            "definition_id",
+            "checkpoint_sha256",
+            "source_receipt_sha256",
+            "native_archive_sha256",
+            "raw_world_stations",
+        ] {
+            assert!(!f.to_string().contains(key));
+        }
+        let groups = f["current_member_groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        let g = &groups[0];
+        assert_eq!(g["role"], "glazing");
+        let sz = &g["source_parameter_size_mm"];
+        assert_eq!(*sz, json!([3520, 240, 3760]));
+        let member = &g["members"][0];
+        let decision = json!({"type":"refine_facade_pattern","patterns":[{"targets":[{"prototype":g["prototype"],"part":member[0],"role":g["role"]}],"series":[{"key_prefix":"panel","origin_mm":[100,10,0],"size_mm":[1000,sz[1].as_i64().unwrap()-20,sz[2]],"repeat":[{"axis":"x","count":2,"step_mm":2200}]}]}]});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":37,"total_tokens":157}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["total_reported_tokens"], 157);
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    let n = &r["outcome"]["native_successor"];
+    assert_eq!(n["schema"], "tomoai.tapered-facade-grid-result/1");
+    assert_eq!(n["source_revision"], 20);
+    assert_eq!(n["successor_revision"], 21);
+    assert_eq!(n["world_occurrences_checked"], 8);
+    assert_eq!(n["strict_material_subset"], true);
+    assert_eq!(n["raw_material_proof"]["strict_protected_void_checks"], 4);
+    assert_eq!(n["single_undo"], true);
+    assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+    assert!(preview.join("preview.png").is_file());
+    assert_eq!(
+        fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+        original
+    );
+}

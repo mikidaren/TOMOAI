@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -155,6 +155,11 @@ struct ResearchArgs {
     root: PathBuf,
     pdf: Option<(PathBuf, String)>,
 }
+struct TaperedProfileArgs {
+    attempt: PathBuf,
+    recovered: PathBuf,
+    manifest_sha: String,
+}
 struct Parsed {
     provider: CompatibleProvider,
     model: String,
@@ -173,6 +178,8 @@ struct Parsed {
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
     split: bool,
+    allow_facade_pattern: bool,
+    tapered_profile: Option<TaperedProfileArgs>,
     previous_splits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
@@ -213,7 +220,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
             | "--allow-local-render"
-            | "--allow-public-component-controls" => {
+            | "--allow-public-component-controls"
+            | "--allow-facade-pattern" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -235,7 +243,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--public-browser-cli"
             | "--public-browser-sha256"
             | "--preview-out"
-            | "--draft" => {
+            | "--draft"
+            | "--world-profile"
+            | "--profile-attempt"
+            | "--seed-manifest-sha256" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -508,6 +519,65 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let allow_facade_pattern = switches.contains("--allow-facade-pattern");
+    if allow_facade_pattern && !split {
+        return Err(invalid(
+            "facade-pattern compatibility declaration only for split",
+        ));
+    }
+    let profile_flags = [
+        "--world-profile",
+        "--profile-attempt",
+        "--seed-manifest-sha256",
+    ];
+    let profile_n = profile_flags
+        .iter()
+        .filter(|k| values.contains_key(**k))
+        .count();
+    let tapered_profile = if profile_n == 0 {
+        None
+    } else {
+        if profile_n != 3 || !split || !allow_facade_pattern {
+            return Err(invalid("recovered profile edit needs all three provenance arguments and facade-pattern compatibility declaration"));
+        }
+        let canonical = |key: &str| -> Result<PathBuf> {
+            let supplied = PathBuf::from(required(&values, key)?);
+            if !supplied.is_absolute() {
+                return Err(invalid("absolute retained profile directory required"));
+            }
+            let actual = fs::canonicalize(&supplied)
+                .map_err(|_| invalid("retained profile directory unavailable"))?;
+            if !same_canonical_path(&supplied, &actual)
+                || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_dir())
+            {
+                return Err(invalid("canonical retained profile directory required"));
+            }
+            Ok(actual)
+        };
+        let attempt = canonical("--profile-attempt")?;
+        let recovered = canonical("--world-profile")?;
+        for path in [&attempt, &recovered] {
+            let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(path);
+            if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+                || preview_out.as_ref().is_some_and(|p| overlaps(p))
+                || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+            {
+                return Err(invalid(
+                    "profile edit outputs must be outside retained profile directories",
+                ));
+            }
+        }
+        if attempt.starts_with(&recovered) || recovered.starts_with(&attempt) {
+            return Err(invalid(
+                "retained attempt and recovered profile must be separate directories",
+            ));
+        }
+        Some(TaperedProfileArgs {
+            attempt,
+            recovered,
+            manifest_sha: pin(&values, "--seed-manifest-sha256")?.to_owned(),
+        })
+    };
     Ok(Parsed {
         provider,
         model,
@@ -526,6 +596,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         preview_out,
         refinement_draft,
         split,
+        allow_facade_pattern,
+        tapered_profile,
         previous_splits,
     })
 }
@@ -615,6 +687,30 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.tapered_profile.is_some() => {
+            let profile = p.tapered_profile.as_ref().unwrap();
+            host.run_tapered_facade_pattern_chain(
+                text,
+                p.refinement_draft.as_ref().unwrap(),
+                &p.previous_splits,
+                &profile.attempt,
+                &profile.recovered,
+                &profile.manifest_sha,
+                &b.native,
+                &b.native_pin,
+                &b.output,
+                true,
+            )
+        }
+        Some(b) if p.split && p.allow_facade_pattern => host.run_component_facade_pattern_chain(
+            text,
+            p.refinement_draft.as_ref().unwrap(),
+            &p.previous_splits,
+            &b.native,
+            &b.native_pin,
+            &b.output,
+            true,
+        ),
         Some(b) if p.split => host.run_component_split_chain(
             text,
             p.refinement_draft.as_ref().unwrap(),
@@ -674,11 +770,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
                 previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
             }
             "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
-            "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"=>{
+            "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"|"--world-profile"|"--profile-attempt"|"--seed-manifest-sha256"=>{
                 let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
                 if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
             }
-            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA] [--prepare-only|--allow-public-draft-review]"))
         }
     }
     if modes.len() != 1 {
@@ -727,6 +823,31 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
         execute,
         CancelToken::default(),
     )?;
+    let profile_fields = [
+        "--world-profile",
+        "--profile-attempt",
+        "--seed-manifest-sha256",
+    ]
+    .iter()
+    .filter(|k| values.contains_key(**k))
+    .count();
+    if profile_fields == 3 {
+        return host.review_retained_public_world_profile(
+            &run,
+            &capture,
+            &previous,
+            recovered.as_deref(),
+            &directory("--profile-attempt")?,
+            &directory("--world-profile")?,
+            pin(&values, "--seed-manifest-sha256")?,
+            execute,
+        );
+    }
+    if profile_fields != 0 {
+        return Err(invalid(
+            "world-profile review requires successor, original seed attempt and manifest SHA",
+        ));
+    }
     host.review_retained_public_draft_with_recovery(
         &run,
         &capture,

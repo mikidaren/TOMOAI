@@ -1,8 +1,13 @@
 //! Multi-definition world station reconstruction; each source tier must be a
 //! current directly owned rectangular definition. One native history edit.
 use super::*;
+#[path = "nominal_cold.rs"]
+mod nominal_cold;
 #[path = "nominal_recovery.rs"]
 mod nominal_recovery;
+pub(crate) use nominal_cold::{
+    inspect_world_profile_successor, load_world_profile_successor, VerifiedWorldProfile,
+};
 pub(crate) use nominal_recovery::recover_world_profile;
 use nominal_recovery::{verify_seed_pins, SeedPin};
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -230,24 +235,7 @@ fn finish_profile(
     recovery_pins: &[SeedPin],
     recovery: Value,
 ) -> Result<Value> {
-    let selected = prepared
-        .changed
-        .iter()
-        .zip(archives.iter())
-        .map(|((r, p), a)| (r, p, a))
-        .collect::<Vec<_>>();
-    let (expected, command, mut proof) = prove_many(h, &selected, selected.len() > 1, true)?;
-    proof["selected_profile_root_count"] = json!(r.instances.len());
-    proof["stationary_anchor_root_count"] = json!(prepared.anchors.len());
-    proof["stationary_anchors"] = json!(prepared.anchors);
-    proof["positive_intersection_involving_changed"] =
-        proof["positive_intersection_involving_selected"].clone();
-    // Existing stationary-anchor/untouched pairs are deliberately not recertified.
-    proof["positive_intersection_involving_selected"] = if prepared.anchors.is_empty() {
-        proof["raw_positive_overlap_pair_count"].clone()
-    } else {
-        Value::Null
-    };
+    let (expected, command, proof) = profile_proof(h, r, prepared, archives)?;
     json_new(&dir.join("raw-proof.json"), &proof)?;
     let source = dir.join("source.checkpoint.json");
     write_new(&source, &h.cp_raw)?;
@@ -279,6 +267,50 @@ fn finish_profile(
     }
     verify_all_pins(&h.pins)?;
     verify_seed_pins(recovery_pins)?;
+    let receipt = profile_receipt(
+        h, r, prepared, receipts, &proof, &cp, &bytes, pin, &recovery,
+    );
+    json_new(&dir.join("result.json"), &receipt)?;
+    Ok(receipt)
+}
+
+fn profile_proof(
+    h: &Head,
+    r: &Profile,
+    prepared: &PreparedProfile,
+    archives: &[BTreeMap<String, String>],
+) -> Result<(Value, Value, Value)> {
+    let selected = prepared
+        .changed
+        .iter()
+        .zip(archives.iter())
+        .map(|((r, p), a)| (r, p, a))
+        .collect::<Vec<_>>();
+    let (expected, command, mut proof) = prove_many(h, &selected, selected.len() > 1, true)?;
+    proof["selected_profile_root_count"] = json!(r.instances.len());
+    proof["stationary_anchor_root_count"] = json!(prepared.anchors.len());
+    proof["stationary_anchors"] = json!(prepared.anchors);
+    proof["positive_intersection_involving_changed"] =
+        proof["positive_intersection_involving_selected"].clone();
+    // Existing stationary-anchor/untouched pairs are deliberately not recertified.
+    proof["positive_intersection_involving_selected"] = if prepared.anchors.is_empty() {
+        proof["raw_positive_overlap_pair_count"].clone()
+    } else {
+        Value::Null
+    };
+    Ok((expected, command, proof))
+}
+fn profile_receipt(
+    h: &Head,
+    r: &Profile,
+    prepared: &PreparedProfile,
+    receipts: &[Value],
+    proof: &Value,
+    cp: &Value,
+    bytes: &[u8],
+    pin: &str,
+    recovery: &Value,
+) -> Value {
     let raw_z_equal = prepared.anchors.iter().all(|a| {
         (a["lower_shared_z"] != true || a["lower_shared_z_verified"] == true)
             && (a["upper_shared_z"] != true || a["upper_shared_z_verified"] == true)
@@ -294,8 +326,7 @@ fn finish_profile(
         "old_rectangle_chain_continuation_supported":false,"new_full_document_generated":false,
         "project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,
         "support_contacts_verified":false});
-    json_new(&dir.join("result.json"), &receipt)?;
-    Ok(receipt)
+    receipt
 }
 
 #[cfg(test)]
