@@ -339,6 +339,27 @@ impl Session {
     pub(crate) fn take_local_candidate_image(&mut self) -> Option<AcquiredReferenceAsset> {
         self.local_candidate_image.take()
     }
+    /// A successful acquired ordinary public article, not a screenshot or an
+    /// egress grant. The browser owner must independently observe the same URI.
+    pub(crate) fn local_secondary_page_receipt(
+        &self,
+        lead_id: u16,
+    ) -> Result<crate::source_receipt::SourceReceipt> {
+        let lead = self
+            .links
+            .get(&lead_id)
+            .ok_or_else(|| bad("unknown selected page lead"))?;
+        if !self.armed || lead["secondary_concept_source"] != true {
+            return Err(bad("selected secondary article required"));
+        }
+        let (source, _) = self.retained_source(lead_id)?;
+        if source.media != "text/html"
+            || !matches!(&source.receipt.source,crate::source_receipt::SourceLocation::PublicHttps{url} if Some(url.as_str())==lead["url"].as_str())
+        {
+            return Err(bad("retained secondary HTML source differs"));
+        }
+        Ok(source.receipt)
+    }
     pub(crate) fn has_numeric_envelope(&self) -> bool {
         self.envelope_facts.is_some()
     }
@@ -1010,6 +1031,9 @@ impl Session {
                 }) {
                     return Err(bad("page not in this session actual search"));
                 }
+                // The selected ordinary article itself is a secondary source candidate,
+                // even when no primary link is admitted. No identity promotion.
+                let article = selected_secondary_article(r, page_id);
                 let b = as_bytes(
                     &json!({"schema":"tomoai.public-source-link-request/1","search_report_json":r.to_string(),"selected_page_id":page_id}),
                 );
@@ -1050,6 +1074,14 @@ impl Session {
                             .bind_source(url, &format!("research-source-{id}"))
                             .is_some();
                         leads.push(json!({"lead_id":id,"host":item["host"],"path_hint":path_hint,"catalog_profile_hint":supported,"candidate_only":true}));
+                    }
+                }
+                if let Some(article)=article {
+                    if let Some(id)=(51u16..=64).rev().find(|id| !self.links.contains_key(id)) {
+                        self.links.insert(id,article.clone());
+                        leads.push(json!({"lead_id":id,"host":article["host"],"path_hint":"selected public article",
+                            "catalog_profile_hint":true,"candidate_only":true,"secondary_concept_source":true,
+                            "subject_identity_verified":false,"measurement_verified":false}));
                     }
                 }
                 Ok(
@@ -1176,13 +1208,16 @@ impl Session {
                     }
                 }
                 let source_id = format!("research-source-{lead_id}");
-                let Some(req) = self.authority.bind_source(&url, &source_id) else {
+                let Some(mut req) = self.authority.bind_source(&url, &source_id) else {
                     return Ok(
                         json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","state":"citation_only_not_admitted_for_local_retrieval","lead_id":lead_id,"actual_network_calls":0,"execution_authorized":false}),
                     );
                 };
                 if req["url"] != url || req["source_id"] != source_id {
                     return Err(bad("host source binding differs from discovered source"));
+                }
+                if self.links[&lead_id]["secondary_concept_source"]==true {
+                    req["title"]=self.links[&lead_id]["title"].clone();
                 }
                 let b = as_bytes(&req);
                 let prep = prepare_source_acquisition(&b)?;
@@ -1219,7 +1254,8 @@ impl Session {
                 if textual_count > 1 {
                     self.envelope_facts = None;
                 }
-                let envelope_candidate = textual_count == 1
+                let secondary=self.links[&lead_id]["secondary_concept_source"]==true || req["origin"].as_str().is_some_and(|v| v.starts_with("wikipedia_"));
+                let envelope_candidate = !secondary && textual_count == 1
                     && r["state"] == "source_bytes_acquired"
                     && r["verified_http_successes"] == 1
                     && r["disclosure_sha256"] == approved
@@ -1266,13 +1302,41 @@ impl Session {
                     }
                 };
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
-                Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"unconsumed_acquire_lead_ids":self.unconsumed_acquire_lead_ids(),"remaining_acquire_attempts":4usize.saturating_sub(self.acquire_attempted.len()),"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
-                )
+                let mut result =
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"unconsumed_acquire_lead_ids":self.unconsumed_acquire_lead_ids(),"remaining_acquire_attempts":4usize.saturating_sub(self.acquire_attempted.len()),"execution_authorized":false,"raw_bytes_exposed":false, "rights_or_authority_verified":false});
+                if secondary {result["secondary_concept_source"]=json!(true);}
+                Ok(result)
             }
         }
     }
 }
+/// Construct only from one actually returned search page; caller has already
+/// checked the selection against the current Session and known identity result.
+fn selected_secondary_article(report: &Value, page_id: u64) -> Option<Value> {
+    let rows = report["candidates"].as_array()?;
+    let mut matches = rows
+        .iter()
+        .filter(|x| x["page_id"].as_u64() == Some(page_id));
+    let row = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let url = row["page_url"].as_str()?;
+    let language = row["language"].as_str()?;
+    let title = row["title"].as_str()?;
+    let expected = format!("https://{language}.wikipedia.org/wiki/");
+    let host = format!("{language}.wikipedia.org");
+    if !url.starts_with(&expected) || !matches!(language, "zh" | "en" | "fr" | "nl" | "de" | "es") {
+        return None;
+    }
+    let mut req = CatalogPublicAuthority.bind_source(url, "research-source-64")?;
+    req["title"] = json!(title);
+    prepare_source_acquisition(&as_bytes(&req)).ok()?;
+    Some(
+        json!({"url":url,"host":host,"title":title,"secondary_concept_source":true,"page_id":page_id}),
+    )
+}
+
 /// Explicit standing permission for this original goal only. The pre-existing
 /// acquisition origin parser still validates exact HTTPS host/path/media.
 pub struct CatalogPublicAuthority;
@@ -1292,6 +1356,12 @@ impl ResearchAuthority for CatalogPublicAuthority {
             "whc.unesco.org" => "unesco_world_heritage",
             "www.archdaily.com" => "arch_daily",
             "images.adsttc.com" => "arch_daily_images",
+            "zh.wikipedia.org" => "wikipedia_zh",
+            "en.wikipedia.org" => "wikipedia_en",
+            "fr.wikipedia.org" => "wikipedia_fr",
+            "nl.wikipedia.org" => "wikipedia_nl",
+            "de.wikipedia.org" => "wikipedia_de",
+            "es.wikipedia.org" => "wikipedia_es",
             _ => return None,
         };
         let path = url.split('?').next()?.to_ascii_lowercase();
@@ -1316,6 +1386,26 @@ mod official_registry_tests {
     use crate::source_receipt::{
         AcquisitionReceipt, Retention, RightsStatement, SourceLocation, SourceReceipt,
     };
+    #[test]
+    fn actual_selected_search_row_is_only_secondary_article_lead() {
+        let report = json!({"candidates":[{"page_id":19,"language":"fr","title":"Un ouvrage public",
+            "page_url":"https://fr.wikipedia.org/wiki/Un_ouvrage_public"}]});
+        let row = selected_secondary_article(&report, 19).unwrap();
+        assert_eq!(row["title"], "Un ouvrage public");
+        assert_eq!(row["secondary_concept_source"], true);
+        assert!(selected_secondary_article(&report, 20).is_none());
+        let mut forged = report.clone();
+        forged["candidates"][0]["page_url"] =
+            json!("https://en.wikipedia.org/wiki/Un_ouvrage_public");
+        assert!(selected_secondary_article(&forged, 19).is_none());
+        let mut duplicate = report.clone();
+        duplicate["candidates"]
+            .as_array_mut()
+            .unwrap()
+            .push(report["candidates"][0].clone());
+        assert!(selected_secondary_article(&duplicate, 19).is_none());
+    }
+
     #[test]
     fn openverse_selection_requires_same_run_page_and_host_disclosure() {
         use std::sync::{Arc, Mutex};
@@ -2298,6 +2388,33 @@ mod research_chain_tests {
         assert_eq!(asset.rgb_sha256, crate::agent_loop::hash(&rgb));
         assert!(s.take_local_candidate_image().is_none());
     }
+    #[test]
+    fn selected_secondary_page_receipt_requires_current_retained_html() {
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("unused-curl"),
+            "0".repeat(64),
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        let url = "https://en.wikipedia.org/wiki/Public_Building";
+        let raw = b"<html><p>Authored local reference fixture.</p></html>";
+        fixture(&mut s, 64, url, "text/html", raw);
+        assert!(s.local_secondary_page_receipt(64).is_err());
+        s.links
+            .insert(64, json!({"url":url,"secondary_concept_source":true}));
+        let receipt = s.local_secondary_page_receipt(64).unwrap();
+        assert_eq!(receipt.source_id, "research-source-64");
+        assert!(s.local_secondary_page_receipt(63).is_err());
+        fs::write(s.root.join("fixture-64/source.bin"), b"changed").unwrap();
+        assert!(s.local_secondary_page_receipt(64).is_err());
+    }
+
     fn fixture(s: &mut Session, id: u16, url: &str, media: &str, raw: &[u8]) {
         let directory = format!("fixture-{id}");
         let path = s.root.join(&directory);

@@ -573,6 +573,21 @@ impl LocalAgentMcp {
             .as_mut()
             .and_then(|s| s.take_local_candidate_image())
     }
+    pub(crate) fn local_secondary_page_receipt(
+        &self,
+        lead_id: u16,
+    ) -> crate::types::Result<crate::source_receipt::SourceReceipt> {
+        self.0
+            .research
+            .as_ref()
+            .ok_or_else(|| {
+                crate::types::Fault::new(
+                    crate::types::ErrorCode::InvalidIntent,
+                    "no active public research scope",
+                )
+            })?
+            .local_secondary_page_receipt(lead_id)
+    }
     pub fn exchange(
         &mut self,
         frame: &[u8],

@@ -47,8 +47,25 @@ enum Origin {
     ArchDailyImages,
     WikimediaCommonsImages,
     FlickrOpenverseImages,
+    WikipediaZh,
+    WikipediaEn,
+    WikipediaFr,
+    WikipediaNl,
+    WikipediaDe,
+    WikipediaEs,
 }
 impl Origin {
+    fn wikipedia(self) -> bool {
+        matches!(
+            self,
+            Self::WikipediaZh
+                | Self::WikipediaEn
+                | Self::WikipediaFr
+                | Self::WikipediaNl
+                | Self::WikipediaDe
+                | Self::WikipediaEs
+        )
+    }
     fn host(self) -> &'static str {
         match self {
             Self::DocomomoFrance => "www.docomomo.fr",
@@ -62,6 +79,12 @@ impl Origin {
             Self::ArchDailyImages => "images.adsttc.com",
             Self::WikimediaCommonsImages => "upload.wikimedia.org",
             Self::FlickrOpenverseImages => "live.staticflickr.com",
+            Self::WikipediaZh => "zh.wikipedia.org",
+            Self::WikipediaEn => "en.wikipedia.org",
+            Self::WikipediaFr => "fr.wikipedia.org",
+            Self::WikipediaNl => "nl.wikipedia.org",
+            Self::WikipediaDe => "de.wikipedia.org",
+            Self::WikipediaEs => "es.wikipedia.org",
         }
     }
 }
@@ -181,6 +204,16 @@ fn strict_url(s: &str, o: Origin) -> bool {
     {
         return false;
     }
+    if o.wikipedia()
+        && (query.is_some()
+            || !plain.strip_prefix("/wiki/").is_some_and(|key| {
+                !key.is_empty()
+                    && !key.contains(['/', ':'])
+                    && !key.to_ascii_lowercase().contains("%3a")
+            }))
+    {
+        return false;
+    }
     if plain.split('/').any(|p| p == "." || p == "..") {
         return false;
     }
@@ -219,6 +252,7 @@ fn prepare_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<(Input, M
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
         || r.media != Media::Html && r.extraction != Extract::None
+        || (r.origin.wikipedia() && r.media != Media::Html)
         || (r.origin == Origin::ArchDaily && r.media != Media::Html)
         || (r.origin == Origin::ArchDailyImages && !matches!(r.media, Media::Jpeg | Media::Png))
     {
@@ -738,6 +772,35 @@ pub(crate) fn run_openverse_source_acquisition(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ordinary_wiki_html_uses_fixed_language_and_article_shape_only() {
+        let mut req = json!({"schema":"tomoai.public-source-acquisition/1","origin":"wikipedia_fr",
+            "url":"https://fr.wikipedia.org/wiki/Un_ouvrage_public","source_id":"research-source-64",
+            "publisher":"fr.wikipedia.org","title":"Public secondary reference", "media":"html",
+            "extraction":"paragraphs_and_headings","rights":{"kind":"unknown"}});
+        let prepare = |v: &Value| prepare_source_acquisition(&serde_json::to_vec(v).unwrap());
+        let good = prepare(&req).unwrap();
+        assert_eq!(good["actual_network_calls"], 0);
+        assert_eq!(good["execution_authorized"], false);
+        for url in [
+            "https://fr.wikipedia.org.evil.example/wiki/Fixture",
+            "https://en.wikipedia.org/wiki/Fixture",
+            "https://fr.wikipedia.org/w/index.php?title=Fixture",
+            "https://fr.wikipedia.org/wiki/File:Fixture",
+            "https://fr.wikipedia.org/wiki/Fichier%3AFixture",
+            "https://fr.wikipedia.org/wiki/Fixture/extra",
+            "https://fr.wikipedia.org/wiki/Fixture?x=1",
+            "https://fr.wikipedia.org/wiki/%2f",
+        ] {
+            req["url"] = json!(url);
+            assert!(prepare(&req).is_err(), "{url}");
+        }
+        req["url"] = json!("https://fr.wikipedia.org/wiki/Un_ouvrage_public");
+        req["media"] = json!("pdf");
+        req["extraction"] = json!("none");
+        assert!(prepare(&req).is_err());
+    }
+
     use super::*;
     fn request() -> Value {
         json!({"schema":"tomoai.public-source-acquisition/1","origin":"library_of_congress","url":"https://blogs.loc.gov/law/2019/01/test/","source_id":"test-source","publisher":"Fixture","title":"Fixture","media":"html","extraction":"paragraphs","rights":{"kind":"unknown"}})
