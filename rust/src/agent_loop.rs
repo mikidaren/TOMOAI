@@ -49,6 +49,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // Each provider decision may use a fresh process, so repeat the scoped policy.
 const RESEARCH_CONCEPT_RULES: &str = "Find public context, not a survey. Search and acquire returned source IDs; follow returned PDF/image attachments, then derive PDF text or inspect images. Keep sources separate: reported numbers are not measurements and pixels are not dimensions. Never invent evidence or permissions. Use missing dimensions as adjustable assumptions only within the explicit concept scope. No project writes or original file disclosure.";
 const CONCEPT_RULES: &str = "Design one complete editable native CAD concept, not survey or structural certification. Use the actual offered schema. For component_layout: schema/destination/units are their exact constants; evidence={kind:explicit_concept}; materials use key/rgb; prototypes use key/extent_mm/parts/protected_voids; instances use key/prototype/group/origin_mm (places local zero). Each part requires key, role, rect={origin_mm,size_mm}, repeats (empty array if none), material (material key), basis=explicit_concept_assumption and a short nonempty photo_region_note explaining the assumption. No invented fields. Use short lowercase ASCII keys; integer mm, positive sizes, no overlapping solids. Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline. For fixed rectangular windows use hosted_window_families and family_id=fixed_rectangular_window/1 with explicit dimensions, material keys and host positions; the compiler creates reusable frame/glass and wall opening members. Otherwise split wall pieces around actual door/window gaps; protected_voids contains the intentional air rectangles, not solids. Include floors, roof, relevant supports and requested spaces; groups by floor/zone, reusable Blocks. Omit optional support/spatial/module fields unless needed; never send null or additional keys; no inferred load certification. For the complete proposal set finish_if_prepared=true so the host validates and executes the isolated draft. End only with one exact call/finish/stop object, not extra prose. If analytic_component_layout is offered, only use supported exact circular vertical geometry. No fake evidence or mesh/STEP fallback.";
+const FAMILY_CONCEPT_RULES: &str = "Choose only the offered versioned family; preserve user-specified dimensions and occurrence count. wall_size_mm=[wall X length,Y thickness,Z height], not window dimensions. Positive left and bottom margins; wall length > opening_x_mm+width_mm and wall height > sill_mm+height_mm. Frame rim twice < both opening dimensions; glass depth <= frame depth <= wall thickness, with even differences for centering. Use declared material keys and nonoverlapping wall-local-zero placements. Return one exact family_layout call object, finish_if_prepared=true, no geometry or extra fields.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -65,24 +66,27 @@ pub enum PrepareTool {
     ReferencePlan,
     ArchitecturalAssembly,
     ComponentLayout,
+    FamilyLayout,
     AnalyticComponentLayout,
     ParametricWallBlueprint,
     ParametricBuilding,
     PublicResearch,
 }
 impl PrepareTool {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::FamilyLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
         Self::ParametricBuilding,
     ];
-    pub const WITH_PUBLIC_RESEARCH: [Self; 7] = [
+    pub const WITH_PUBLIC_RESEARCH: [Self; 8] = [
         Self::ReferencePlan,
         Self::ArchitecturalAssembly,
         Self::ComponentLayout,
+        Self::FamilyLayout,
         Self::AnalyticComponentLayout,
         Self::ParametricWallBlueprint,
         Self::ParametricBuilding,
@@ -93,6 +97,7 @@ impl PrepareTool {
             Self::ReferencePlan => "tomoai_plan_reference_session",
             Self::ArchitecturalAssembly => "tomoai_prepare_architectural_assembly",
             Self::ComponentLayout => "tomoai_prepare_component_layout",
+            Self::FamilyLayout => "tomoai_prepare_family_layout",
             Self::AnalyticComponentLayout => "tomoai_prepare_analytic_component_layout",
             Self::ParametricWallBlueprint => "tomoai_prepare_parametric_wall_blueprint",
             Self::ParametricBuilding => "tomoai_prepare_parametric_building",
@@ -333,6 +338,7 @@ fn researched_layout_scope(v: &Value) -> bool {
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
         PrepareTool::ComponentLayout => crate::component_layout::prepare_component_layout(raw),
+        PrepareTool::FamilyLayout => crate::window_family::prepare_family_layout(raw),
         PrepareTool::AnalyticComponentLayout => {
             crate::component_layout_analytic::prepare_analytic_component_layout(raw)
         }
@@ -666,6 +672,7 @@ fn tool(
     if r["isError"] == true {
         let s = &r["structuredContent"];
         if (name == "tomoai_prepare_component_layout"
+            || name == "tomoai_prepare_family_layout"
             || name == "tomoai_prepare_parametric_building")
             && s["schema"] == "tomoai.component-layout-error/1"
         {
@@ -742,7 +749,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 json!({"state":"draft_prepared","component_count":v["component_count"],"components":v["components"].as_array().into_iter().flatten().take(12).map(|x|json!({"id":x["id"],"role":x["role"],"origin_mm":x["origin_mm"]})).collect::<Vec<_>>()}),
             )
         }
-        PrepareTool::ComponentLayout
+        PrepareTool::ComponentLayout | PrepareTool::FamilyLayout
             if v["schema"] == "tomoai.component-layout-plan/1"
                 && (v["evidence"]["state"] == "explicit_concept"
                     || v["evidence"]["state"] == "declared_only"
@@ -1323,6 +1330,13 @@ pub fn run_loop(
     }
     let concept_draft =
         route == "concept_draft_intake" && !named_concept_research && !natural_public_intent;
+    let family_only = concept_draft
+        && !assumption_preview
+        && !observed_concept
+        && !named_public_clarification
+        && !needs_independent_binding
+        && crate::window_family::explicit_family_only(input)
+        && allowed.contains(&PrepareTool::FamilyLayout);
     let research_eligible = (reference_goal || named_concept_research)
         && !named_public_clarification
         && !assumption_preview
@@ -1334,6 +1348,7 @@ pub fn run_loop(
     let offers: Vec<_> = allowed
         .iter()
         .filter(|&&t| !explicitly_offline || t != PrepareTool::PublicResearch)
+        .filter(|&&t| t != PrepareTool::FamilyLayout || family_only)
         .filter(|&&t| {
             t != PrepareTool::ParametricBuilding
                 || (concept_draft
@@ -1355,6 +1370,7 @@ pub fn run_loop(
                 || matches!(
                     t,
                     PrepareTool::ComponentLayout
+                        | PrepareTool::FamilyLayout
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ParametricWallBlueprint
@@ -1439,12 +1455,12 @@ pub fn run_loop(
             && h.allows_researched_assumption_draft(&requested_sha);
         let skill_for_turn = if research_eligible {
             if research_ready {
-                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
             } else {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"research-concept/1","instructions":RESEARCH_CONCEPT_RULES})
             }
         } else if concept_draft || assumption_preview || observed_concept {
-            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":CONCEPT_RULES})
+            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
         } else if turn_index == 0 {
             skill.clone()
         } else {
@@ -1493,7 +1509,9 @@ pub fn run_loop(
             offered
                 .into_iter()
                 .filter(|v| {
-                    if explicit_template {
+                    if family_only && !curved && !explicit_template {
+                        v["tool"] == json!(PrepareTool::FamilyLayout)
+                    } else if explicit_template {
                         v["tool"] == json!(PrepareTool::ParametricBuilding)
                     } else {
                         v["tool"] == json!(PrepareTool::ComponentLayout)
@@ -1516,14 +1534,16 @@ pub fn run_loop(
         } else {
             offered
         };
-        let workflow_rule = if assumption_preview {
+        let workflow_rule = if family_only {
+            "Select the indexed family; supply its parameters only. Choose unspecified host dimensions to fit the requested opening."
+        } else if assumption_preview {
             "Prepare only the isolated editable concept. Use explicit reversible assumptions; no public research, photo, reported dimensions or claim of reconstruction."
         } else if concept_draft && !public_required {
             "Prepare a reversible editable concept with explicit assumptions; never claim unavailable evidence."
         } else {
             "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts."
         };
-        let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
+        let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if family_only {"Assumption-based isolated family placement. Use only the four named fields of family-layout/1; the host supplies concept evidence and expands the family. No project writes or measured claims."} else if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
         if public_required
             && offered
                 .iter()
@@ -1696,7 +1716,8 @@ pub fn run_loop(
             } => {
                 let draft_tool = matches!(
                     t,
-                    PrepareTool::ArchitecturalAssembly
+                    PrepareTool::FamilyLayout
+                        | PrepareTool::ArchitecturalAssembly
                         | PrepareTool::ComponentLayout
                         | PrepareTool::AnalyticComponentLayout
                         | PrepareTool::ParametricWallBlueprint
@@ -1713,6 +1734,14 @@ pub fn run_loop(
                         || finish_if_prepared.is_some())
                 {
                     return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope, photo or inline finish"));
+                }
+                if t == PrepareTool::FamilyLayout
+                    && (reported_envelope.is_some()
+                        || !family_only
+                        || public_required
+                        || photo_required)
+                {
+                    return Err(invalid("family-only placement accepts no independent evidence binding or reported envelope"));
                 }
                 if t == PrepareTool::ParametricBuilding
                     && (reported_envelope.is_some()
@@ -1846,8 +1875,10 @@ pub fn run_loop(
                     Err(e) => return Err(e),
                 };
                 awaiting_correction = None;
-                if t == PrepareTool::ParametricBuilding
-                    || (research_ready && t == PrepareTool::ComponentLayout)
+                if matches!(
+                    t,
+                    PrepareTool::ParametricBuilding | PrepareTool::FamilyLayout
+                ) || (research_ready && t == PrepareTool::ComponentLayout)
                 {
                     if source_binding
                         .as_ref()

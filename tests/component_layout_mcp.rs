@@ -506,3 +506,46 @@ fn actual_mcp_derives_physical_levels_without_rebinding_blocks() {
         json!([[0, 1]])
     );
 }
+
+#[test]
+fn actual_compact_family_layout_matches_generic_and_rejects_authority() {
+    let compact = json!({"schema":"tomoai.family-layout/1","building_key":"family-test","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
+    let generic = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":compact["building_key"],"evidence":{"kind":"explicit_concept"},"materials":compact["materials"],"prototypes":[],"instances":[],"hosted_window_families":compact["families"]});
+    let family_call = |id, a| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"tomoai_prepare_family_layout","arguments":a}});
+    let mut forbidden = compact.clone();
+    forbidden["execution_authorized"] = json!(true);
+    let mut malformed = compact.clone();
+    malformed["families"][0]["frame_depth_mm"] = json!("120");
+    let rows = rpc(init()
+        .into_iter()
+        .chain([
+            call(3, generic),
+            family_call(4, compact),
+            family_call(5, forbidden),
+            family_call(6, malformed),
+        ])
+        .collect())
+    .iter()
+    .map(|s| serde_json::from_str::<Value>(s).unwrap())
+    .collect::<Vec<_>>();
+    let result = |id| rows.iter().find(|r| r["id"] == id).unwrap()["result"].clone();
+    assert_eq!(result(3)["isError"], false);
+    assert_eq!(result(4)["isError"], false);
+    assert_eq!(
+        result(3)["structuredContent"],
+        result(4)["structuredContent"]
+    );
+    assert_eq!(
+        result(4)["structuredContent"]["actual_geometry_generated"],
+        false
+    );
+    assert_eq!(
+        result(4)["structuredContent"]["fixed_window_families"]["families"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(result(5)["isError"], true);
+    assert_eq!(result(6)["isError"], true);
+}

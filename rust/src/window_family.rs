@@ -85,23 +85,68 @@ fn compile(f: &HostedWindow) -> Result<(Vec<Value>, Vec<Value>, Value)> {
         f.frame_depth_mm,
         f.glass_depth_mm,
     );
-    if f.family_id != FAMILY_ID
-        || !key(&f.key, 10)
-        || ![l, d, h, x, z, w, v, t, fd, gd].into_iter().all(positive)
-        || ![&f.wall_material, &f.frame_material, &f.glass_material]
-            .into_iter()
-            .all(|s| key(s, 16))
-        || x + w >= l
-        || z + v >= h
-        || 2 * t >= w
-        || 2 * t >= v
-        || fd > d
-        || gd > fd
-        || (d - fd) % 2 != 0
-        || (fd - gd) % 2 != 0
-        || !(1..=32).contains(&f.occurrences.len())
-    {
-        return Err(bad("fixed window requires positive bounded integer-mm dimensions, strictly interior opening, positive glazing, centered integral depths and explicit material keys"));
+    if f.family_id != FAMILY_ID {
+        return Err(bad("family_id: choose a supported versioned family ID"));
+    }
+    if !key(&f.key, 10) {
+        return Err(bad("key: 1..10 lowercase ASCII letters, digits or hyphens"));
+    }
+    for (field, n) in [
+        ("wall_size_mm[0]", l),
+        ("wall_size_mm[1]", d),
+        ("wall_size_mm[2]", h),
+        ("opening_x_mm", x),
+        ("sill_mm", z),
+        ("width_mm", w),
+        ("height_mm", v),
+        ("frame_width_mm", t),
+        ("frame_depth_mm", fd),
+        ("glass_depth_mm", gd),
+    ] {
+        if !positive(n) {
+            return Err(bad(&format!("{field}: integer mm in 1..=100000")));
+        }
+    }
+    for (field, value) in [
+        ("wall_material", &f.wall_material),
+        ("frame_material", &f.frame_material),
+        ("glass_material", &f.glass_material),
+    ] {
+        if !key(value, 16) {
+            return Err(bad(&format!(
+                "{field}: material key of 1..16 lowercase ASCII letters, digits or hyphens"
+            )));
+        }
+    }
+    // Report violated relationships, not the caller's values. All arithmetic is
+    // safe after the bounded positive checks; keep the exact geometry unchanged.
+    let mut issues = Vec::new();
+    if x + w >= l {
+        issues.push("wall_size_mm[0] > opening_x_mm+width_mm");
+    }
+    if z + v >= h {
+        issues.push("wall_size_mm[2] > sill_mm+height_mm");
+    }
+    if 2 * t >= w || 2 * t >= v {
+        issues.push("2*frame_width_mm < min(width_mm,height_mm)");
+    }
+    if fd > d {
+        issues.push("frame_depth_mm <= wall_size_mm[1]");
+    }
+    if gd > fd {
+        issues.push("glass_depth_mm <= frame_depth_mm");
+    }
+    if (d - fd) % 2 != 0 {
+        issues.push("(wall_size_mm[1]-frame_depth_mm) must be even");
+    }
+    if (fd - gd) % 2 != 0 {
+        issues.push("(frame_depth_mm-glass_depth_mm) must be even");
+    }
+    if !issues.is_empty() {
+        return Err(bad(&issues.join("; ")));
+    }
+    if !(1..=32).contains(&f.occurrences.len()) {
+        return Err(bad("occurrences: provide 1..32 placements"));
     }
     let host = format!("{}-host", f.key);
     let window = format!("{}-win", f.key);
@@ -160,18 +205,25 @@ fn compile(f: &HostedWindow) -> Result<(Vec<Value>, Vec<Value>, Value)> {
     let mut instances = Vec::new();
     let mut bindings = Vec::new();
     let mut keys = BTreeSet::new();
-    for occurrence in &f.occurrences {
-        if !key(&occurrence.key, 10)
-            || !key(&occurrence.group, 16)
-            || !keys.insert(&occurrence.key)
-            || occurrence
-                .origin_mm
-                .iter()
-                .any(|x| x.unsigned_abs() > 1_000_000_000)
+    for (index, occurrence) in f.occurrences.iter().enumerate() {
+        if !key(&occurrence.key, 10) || !keys.insert(&occurrence.key) {
+            return Err(bad(&format!(
+                "occurrences[{index}].key: unique 1..10 lowercase ASCII letters, digits or hyphens"
+            )));
+        }
+        if !key(&occurrence.group, 16) {
+            return Err(bad(&format!(
+                "occurrences[{index}].group: 1..16 lowercase ASCII letters, digits or hyphens"
+            )));
+        }
+        if occurrence
+            .origin_mm
+            .iter()
+            .any(|x| x.unsigned_abs() > 1_000_000_000)
         {
-            return Err(bad(
-                "invalid or duplicate window family occurrence key/group",
-            ));
+            return Err(bad(&format!(
+                "occurrences[{index}].origin_mm: each axis within +/-1000000000 mm"
+            )));
         }
         let hi = format!("{}-host", occurrence.key);
         let wi = format!("{}-win", occurrence.key);
@@ -225,8 +277,25 @@ pub(crate) fn expand(value: &mut Value) -> Result<Option<Value>> {
     let mut protos = Vec::new();
     let mut instances = Vec::new();
     let mut receipts = Vec::new();
-    for f in &families {
-        let (p, i, r) = compile(f)?;
+    let declared_materials = value["materials"].as_array();
+    for (index, f) in families.iter().enumerate() {
+        if let Some(materials) = declared_materials {
+            for (field, value) in [
+                ("wall_material", &f.wall_material),
+                ("frame_material", &f.frame_material),
+                ("glass_material", &f.glass_material),
+            ] {
+                if !materials
+                    .iter()
+                    .any(|m| m["key"].as_str() == Some(value.as_str()))
+                {
+                    return Err(bad(&format!(
+                        "family[{index}].{field}: use a key declared in materials"
+                    )));
+                }
+            }
+        }
+        let (p, i, r) = compile(f).map_err(|e| bad(&format!("family[{index}]: {}", e.message)))?;
         protos.extend(p);
         instances.extend(i);
         receipts.push(r);
@@ -266,10 +335,77 @@ pub(crate) fn schema() -> Value {
     let key = json!({"type":"string","pattern":"^[a-z0-9-]{1,10}$"});
     let material = json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$"});
     let dim = json!({"type":"integer","minimum":1,"maximum":MAX_DIM});
+    let dimension = |description: &str| json!({"type":"integer","minimum":1,"maximum":MAX_DIM,"description":description});
+    let material_key = |description: &str| json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$","description":description});
     let origin = json!({"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-1000000000,"maximum":1000000000}});
-    let occurrence = object(json!({"key":key,"group":material,"origin_mm":origin}));
+    let occurrence = object(
+        json!({"key":key,"group":material,"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":origin["items"],"description":"World XYZ wall-local-zero placement in mm, not opening center."}}),
+    );
     json!({"type":"array","minItems":1,"maxItems":8,"description":"Reusable hosted fixed rectangular windows: select type and dimensions, not generated frame rectangles. One wall and one window Block prototype per type; repeated occurrences place the wall local zero. Use explicit concept, uncut interior opening in a four-member wall assembly. Supply ordinary prototypes/instances as [] if none; materials must exist. No live resize or single-wall Boolean claim.",
-        "items":object(json!({"family_id":{"const":FAMILY_ID},"key":key,"wall_size_mm":{"type":"array","minItems":3,"maxItems":3,"items":dim},"opening_x_mm":dim,"sill_mm":dim,"width_mm":dim,"height_mm":dim,"frame_width_mm":dim,"frame_depth_mm":dim,"glass_depth_mm":dim,"wall_material":material,"frame_material":material,"glass_material":material,"occurrences":{"type":"array","minItems":1,"maxItems":32,"items":occurrence}}))})
+        "items":object(json!({"family_id":{"const":FAMILY_ID},"key":key,"wall_size_mm":{"type":"array","minItems":3,"maxItems":3,"items":dim,"description":"Entire host wall [X length, Y thickness, Z height]; not window size. X length > opening_x_mm+width_mm; Z height > sill_mm+height_mm."},"opening_x_mm":dimension("Positive left margin from wall X=0 to opening left edge; not center."),"sill_mm":dimension("Positive height from wall base to opening bottom."),"width_mm":dimension("Rough opening width along X, not entire wall length."),"height_mm":dimension("Rough opening height along Z, not entire wall height."),"frame_width_mm":dimension("Frame rim thickness in the X/Z plane; 2*frame_width_mm < min(width_mm,height_mm)."),"frame_depth_mm":dimension("Frame Y depth <= wall thickness; their difference must be even mm for exact centered recess."),"glass_depth_mm":dimension("Pane Y depth <= frame_depth_mm; their difference must be even mm for exact centering."),"wall_material":material_key("Wall material key from materials."),"frame_material":material_key("Frame material key from materials."),"glass_material":material_key("Glass material key from materials."),"occurrences":{"type":"array","minItems":1,"maxItems":32,"items":occurrence}}))})
+}
+
+pub fn family_layout_schema() -> Value {
+    let full = crate::component_layout::layout_schema();
+    let mut families = schema();
+    families["description"] = json!("Choose indexed self-authored native family ID and explicit dimensions, material roles, and wall-local-zero placements. No arbitrary geometry.");
+    json!({"type":"object","additionalProperties":false,"required":["schema","building_key","materials","families"],"properties":{"schema":{"const":"tomoai.family-layout/1"},"building_key":full["properties"]["building_key"],"materials":full["properties"]["materials"],"families":families}})
+}
+pub fn prepare_family_layout(raw: &[u8]) -> Result<Value> {
+    let mut v = crate::request::strict_json_bounded(raw, crate::component_layout::MAX_INPUT)
+        .map_err(|_| bad("strict family-layout JSON required"))?;
+    let mut fuel = 8000;
+    if let Some(issue) =
+        crate::component_layout::layout_schema_issue(&v, &family_layout_schema(), "$", 0, &mut fuel)
+    {
+        return Err(bad(&issue));
+    }
+    let o = v
+        .as_object_mut()
+        .ok_or_else(|| bad("family-layout named object required"))?;
+    if o.len() != 4
+        || o.get("schema") != Some(&json!("tomoai.family-layout/1"))
+        || !["building_key", "materials", "families"]
+            .iter()
+            .all(|k| o.contains_key(*k))
+    {
+        return Err(bad(
+            "family-layout/1 requires exactly schema, building_key, materials, families",
+        ));
+    }
+    let expanded = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":o.remove("building_key"),"evidence":{"kind":"explicit_concept"},"materials":o.remove("materials"),"prototypes":[],"instances":[],"hosted_window_families":o.remove("families")});
+    crate::component_layout::prepare_component_layout(
+        &serde_json::to_vec(&expanded).map_err(|_| bad("family transport encoding"))?,
+    )
+}
+pub(crate) fn explicit_family_only(input: &str) -> bool {
+    let t = input.to_lowercase();
+    [
+        "family-layout/1",
+        "family-only placement",
+        "仅放置固定窗族",
+        "只做固定窗族",
+        "仅生成固定窗族",
+        "只生成固定窗族",
+    ]
+    .iter()
+    .any(|m| t.contains(m))
+        && ![
+            "整栋",
+            "整座",
+            "整层",
+            "楼板",
+            "屋顶",
+            "楼梯",
+            "门族",
+            "whole building",
+            "roof",
+            "stair",
+            "mixed architecture",
+            "slab",
+        ]
+        .iter()
+        .any(|m| t.contains(m))
 }
 
 fn bounds(v: &Value) -> Result<Bounds> {
@@ -468,7 +604,13 @@ pub(crate) fn verify_native(
 /// Explicit local operator path: no fabricated agent receipt. Take only a
 /// raw typed family-bearing component-layout request, not a native plan.
 pub fn run_local(raw: &[u8], native: &Path, pin: &str, out: &Path) -> Result<Value> {
-    let plan = crate::component_layout::prepare_component_layout(raw)?;
+    let v = crate::request::strict_json_bounded(raw, crate::component_layout::MAX_INPUT)
+        .map_err(|_| bad("strict family request JSON required"))?;
+    let plan = if v["schema"] == "tomoai.family-layout/1" {
+        prepare_family_layout(raw)?
+    } else {
+        crate::component_layout::prepare_component_layout(raw)?
+    };
     if plan.get("fixed_window_families").is_none() {
         return Err(bad("hosted_window_families required"));
     }
@@ -522,6 +664,61 @@ mod tests {
         assert_eq!(family["single_wall_boolean_cut"], false);
         assert_eq!(p["execution_authorized"], false);
         assert_eq!(prepare(&r).unwrap(), p);
+    }
+    #[test]
+    fn compact_window_errors_identify_geometry_constraints_without_values() {
+        let r = request();
+        let compact = json!({"schema":"tomoai.family-layout/1","building_key":r["building_key"],
+            "materials":r["materials"],"families":r["hosted_window_families"]});
+        let prepare_compact = |v: &Value| prepare_family_layout(&serde_json::to_vec(v).unwrap());
+        assert_eq!(prepare_compact(&compact).unwrap(), prepare(&r).unwrap());
+        let mut wrong = compact.clone();
+        wrong["families"][0]["wall_size_mm"] = json!([2100, 240, 2100]);
+        let fault = prepare_compact(&wrong).unwrap_err();
+        assert!(fault
+            .message
+            .contains("wall_size_mm[0] > opening_x_mm+width_mm"));
+        assert!(fault
+            .message
+            .contains("wall_size_mm[2] > sill_mm+height_mm"));
+        assert!(!fault.message.contains("2100"));
+        for (key, value, expected) in [
+            (
+                "frame_width_mm",
+                json!(600),
+                "2*frame_width_mm < min(width_mm,height_mm)",
+            ),
+            (
+                "frame_depth_mm",
+                json!(241),
+                "frame_depth_mm <= wall_size_mm[1]",
+            ),
+            (
+                "frame_depth_mm",
+                json!(101),
+                "(wall_size_mm[1]-frame_depth_mm) must be even",
+            ),
+            (
+                "glass_depth_mm",
+                json!(21),
+                "(frame_depth_mm-glass_depth_mm) must be even",
+            ),
+            (
+                "glass_depth_mm",
+                json!(110),
+                "glass_depth_mm <= frame_depth_mm",
+            ),
+            (
+                "glass_material",
+                json!("missing"),
+                "glass_material: use a key declared in materials",
+            ),
+        ] {
+            let mut bad_request = compact.clone();
+            bad_request["families"][0][key] = value;
+            let fault = prepare_compact(&bad_request).unwrap_err();
+            assert!(fault.message.contains(expected), "{key}: {}", fault.message);
+        }
     }
     #[test]
     fn rejects_bad_opening_or_type_without_silent_rounding() {
