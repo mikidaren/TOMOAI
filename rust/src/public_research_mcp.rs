@@ -991,7 +991,23 @@ impl Session {
         let approved = self.grant(Phase::BrowserImages, &prep)?;
         ensure_time(deadline, 20)?;
         self.browser_searched = true;
-        let outcome = self.browser.as_mut().unwrap().search(&query, deadline)?;
+        let outcome = match self.browser.as_mut().unwrap().search(&query, deadline) {
+            Ok(outcome) => outcome,
+            Err(fault) => {
+                self.browser_provider_blocked = self.browser.as_ref().unwrap().provider_blocked();
+                let diagnostic: String = fault
+                    .message
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(180)
+                    .collect();
+                let r = json!({"schema":"tomoai.browser-image-search/1","state":"browser_search_unavailable_no_replay","http_status":null,"verified_http_successes":0,"returned_result_count":0,"admitted_candidate_count":0,"leads":[],"provider_blocked":self.browser_provider_blocked,"diagnostic":diagnostic,"code":fault.code,"disclosure_sha256":approved,"retry_allowed":false,"identity_verified":false,"raw_media_egress_authorized":false});
+                self.save_research_artifact("browser-image-search-receipt.json",&as_bytes(&json!({"disclosure":prep,"receipt":r,"host_only_selected_url_ledger":[],"raw_metadata_provider_egress_authorized":false})))?;
+                return Ok(
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if alias.is_some(){"browser_images_for_alias"}else{"browser_images"},"receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
+                );
+            }
+        };
         let returned = outcome.leads.len();
         if returned > 8 {
             return Err(bad("browser search result exceeds declared candidate cap"));
@@ -4087,12 +4103,19 @@ mod research_chain_tests {
             png: Vec<u8>,
             png_two: Vec<u8>,
             blocked: bool,
+            timeout: bool,
             block_preview: bool,
             provider_blocked: bool,
         }
         impl BrowserResearchCarrier for Carrier {
             fn search(&mut self, query: &str, _: Instant) -> Result<BrowserSearchResult> {
                 self.calls.lock().unwrap().push(query.to_owned());
+                if self.timeout {
+                    return Err(Fault::new(
+                        ErrorCode::LimitExceeded,
+                        "public browser output timed out",
+                    ));
+                }
                 Ok(BrowserSearchResult {
                     observed_http_status: Some(if self.blocked { 429 } else { 200 }),
                     fresh_unauthenticated_browser: true,
@@ -4192,18 +4215,21 @@ mod research_chain_tests {
                 .write_image_data(&rgb_two)
                 .unwrap();
         }
-        for (blocked, block_preview, recover_alias) in [
-            (false, false, false),
-            (false, false, true),
-            (true, false, true),
-            (false, true, true),
+        for (blocked, block_preview, recover_alias, timeout) in [
+            (false, false, false, false),
+            (false, false, true, false),
+            (true, false, true, false),
+            (false, true, true, false),
+            (false, false, true, true),
         ] {
             let prompt = if recover_alias {
                 "请收集公开建筑照片和资料，做一座1992年海湾音乐厅的可编辑建筑概念模型。以真实建筑图片为主要参考。若图纸不足时可采用明确可调假设，无需精确还原。"
             } else {
                 prompt
             };
-            let dir = p.join(if blocked {
+            let dir = p.join(if timeout {
+                "timeout"
+            } else if blocked {
                 "blocked"
             } else if block_preview {
                 "preview-blocked"
@@ -4228,6 +4254,7 @@ mod research_chain_tests {
                 png: png.clone(),
                 png_two: png_two.clone(),
                 blocked,
+                timeout,
                 block_preview,
                 provider_blocked: false,
             }))
@@ -4324,6 +4351,16 @@ mod research_chain_tests {
                 json!([{"operation":"openverse_images"},{"operation":"commons_images"}])
             );
             let r = &search["structuredContent"]["receipt"];
+            if timeout {
+                assert_eq!(r["state"], "browser_search_unavailable_no_replay");
+                assert_eq!(r["verified_http_successes"], 0);
+                assert_eq!(r["http_status"], Value::Null);
+                assert_eq!(r["diagnostic"], "public browser output timed out");
+                assert!(dir.join("browser-image-search-receipt.json").is_file());
+                assert!(mcp.take_browser_candidate_image().is_none());
+                assert_eq!(calls.lock().unwrap().len(), 1);
+                continue;
+            }
             assert_eq!(r["returned_result_count"], 4);
             assert_eq!(r["admitted_candidate_count"], if blocked { 0 } else { 3 });
             assert!(!search.to_string().contains("detailV2"));
