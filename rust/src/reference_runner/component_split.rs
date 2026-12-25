@@ -1,0 +1,682 @@
+//! One actual generated rectangular definition member -> bounded rectangular
+//! subparts. Works with frozen initial legacy compiled drafts; no invented
+//! historical recipe and no full-document regeneration.
+use super::*;
+use serde::{Deserialize, Serialize};
+type Mm = [i64; 3];
+struct Head {
+    pins: Vec<InputPin>,
+    candidate: Value,
+    cp: Value,
+    cp_raw: Vec<u8>,
+    binding: Value,
+    receipt_sha: String,
+    cp_sha: String,
+    controls: Vec<Value>,
+}
+fn rows(v: &Value) -> Result<&Vec<Value>> {
+    v.as_array().ok_or_else(|| bad("split table missing"))
+}
+fn mm(v: &Value) -> Result<Mm> {
+    serde_json::from_value(v.clone()).map_err(|_| bad("integer mm triple required"))
+}
+fn add(a: Mm, b: Mm) -> Result<Mm> {
+    let mut r = [0; 3];
+    for k in 0..3 {
+        r[k] = a[k]
+            .checked_add(b[k])
+            .ok_or_else(|| bad("millimetre overflow"))?;
+    }
+    Ok(r)
+}
+fn names(s: &str) -> bool {
+    (1..=16).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
+    if !draft.is_absolute() {
+        return Err(bad("absolute generated draft required"));
+    }
+    let draft = fs::canonicalize(draft).map_err(|_| bad("generated draft path"))?;
+    let mut pins = Vec::new();
+    let candidate_raw = pin_read(
+        &mut pins,
+        draft.join("agent-candidate.json"),
+        8 * 1024 * 1024,
+        None,
+    )?;
+    let receipt_raw = pin_read(
+        &mut pins,
+        draft.join("agent-draft-result.json"),
+        4 * 1024 * 1024,
+        expected.map(|p| p.0),
+    )?;
+    let binding_raw = pin_read(
+        &mut pins,
+        draft.join("agent-binding.json"),
+        1024 * 1024,
+        None,
+    )?;
+    let candidate: Value =
+        serde_json::from_slice(&candidate_raw).map_err(|_| bad("candidate JSON"))?;
+    let receipt: Value = serde_json::from_slice(&receipt_raw).map_err(|_| bad("receipt JSON"))?;
+    let binding: Value = serde_json::from_slice(&binding_raw).map_err(|_| bad("binding JSON"))?;
+    let cp_sha = str_key(&receipt["native_document"], "native_checkpoint_sha256")?.to_owned();
+    if expected.is_some_and(|p| p.1 != cp_sha)
+        || receipt["state"] != "isolated_native_document_verified"
+        || receipt["binding"] != binding
+        || receipt["candidate_sha256"] != digest(&candidate_raw)
+        || binding["plan_sha256"] != digest(&candidate_raw)
+        || receipt["project_write_authorized"] != false
+        || candidate["schema"] != "tomoai.component-layout-plan/1"
+        || candidate["evidence"]["state"] != "explicit_concept"
+        || candidate["execution_authorized"] != false
+        || candidate.get("declared_support").is_some()
+        || candidate.get("fixed_window_families").is_some()
+        || candidate["document_manifest_template"]["schema"]
+            != "tomoai.reference-document-assembly/1"
+        || binding["source_evidence"]
+            .get("reported_envelope")
+            .is_some()
+    {
+        return Err(bad("verified flat rectangular generated concept without dependent family/support or bound envelope required"));
+    }
+    let seed_path = draft.join("geometry/master.checkpoint.json");
+    let seed = pin_read(
+        &mut pins,
+        seed_path.clone(),
+        MAX_CP,
+        Some(str_key(&receipt["geometry"], "checkpoint_sha256")?),
+    )?;
+    let cp_raw = pin_read(
+        &mut pins,
+        draft.join("document/master.checkpoint.json"),
+        MAX_CP,
+        Some(&cp_sha),
+    )?;
+    let cp: Value = serde_json::from_slice(&cp_raw).map_err(|_| bad("source checkpoint"))?;
+    if cp["revision"] != receipt["native_document"]["native_revision"]
+        || cp["cursor"] != rows(&cp["edits"])?.len()
+    {
+        return Err(bad("source revision not at verified history head"));
+    }
+    let rev = receipt["geometry"]["native_revision"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("seed revision"))?;
+    let (seed_sha, bodies, bounds) = archive(&seed_path, rev)?;
+    let cmds = crate::parametric_building::delta_commands(&candidate["assembly_plan"])?;
+    if seed_sha != digest(&seed) || bodies.keys().ne(cmds.keys()) {
+        return Err(bad("source seed mismatch"));
+    }
+    let mut manifest = candidate["document_manifest_template"].clone();
+    manifest["checkpoint_sha256"] = json!(seed_sha);
+    let proof = crate::reference_document_assembly::verify(
+        &crate::reference_document_assembly::prepare(&encode(&manifest)?, &seed)?,
+        &seed,
+        &cp_raw,
+    )?;
+    if proof["native_graph_verified"] != true
+        || proof["native_checkpoint_sha256"] != cp_sha
+        || proof["source_body_archives_byte_identical"] != bodies.len()
+    {
+        return Err(bad("source graph differs from actual seed"));
+    }
+    verify_world(&candidate, &bounds)?;
+    let g = graph(&cp)?;
+    let mut native = BTreeMap::new();
+    for o in rows(&g["objects"])? {
+        let body: Value = serde_json::from_str(str_key(&o["geometry"]["entity"], "archive")?)
+            .map_err(|_| bad("native body archive"))?;
+        if native.insert(str_key(&body, "id")?.to_owned(), o).is_some() {
+            return Err(bad("duplicate native body"));
+        }
+    }
+    let mut components = BTreeMap::new();
+    for c in rows(&candidate["assembly_plan"]["components"])? {
+        if components.insert(str_key(c, "id")?, c).is_some() {
+            return Err(bad("duplicate component"));
+        }
+    }
+    let mut controls = Vec::new();
+    for p in rows(&manifest["prototypes"])? {
+        let key = str_key(p, "key")?;
+        let prefix = format!("p{}-{key}-", key.len());
+        let members = rows(&p["members"])?;
+        let instances = rows(&p["instances"])?;
+        let mut by_part = BTreeMap::<String, Vec<&str>>::new();
+        for id in members {
+            let id = id.as_str().ok_or_else(|| bad("member identity"))?;
+            let c = components.get(id).ok_or_else(|| bad("member component"))?;
+            let claims = rows(&c["claims"])?;
+            if claims.len() != 1 {
+                continue;
+            }
+            let Some(part) = claims[0].as_str().and_then(|s| s.strip_prefix(&prefix)) else {
+                continue;
+            };
+            if names(part) {
+                by_part.entry(part.into()).or_default().push(id);
+            }
+        }
+        for (part, ids) in by_part {
+            if ids.len() != 1 {
+                continue;
+            }
+            let id = ids[0];
+            let c = components[id];
+            let o = native.get(id).ok_or_else(|| bad("member not native"))?;
+            let origin = mm(&c["origin_mm"])?;
+            let Some(w) = rows(&candidate["world_components"])?
+                .iter()
+                .find(|w| w["definition_body"] == id)
+            else {
+                continue;
+            };
+            let size = mm(&w["bounds_mm"]["size_mm"])?;
+            if size.iter().any(|v| *v <= 0) {
+                continue;
+            }
+            let end = add(origin, size)?;
+            let actual = bounds[id];
+            let cmd = command_bbox(&cmds[id])?;
+            if (0..3).any(|k| {
+                (origin[k] as f64 / 1000. - actual.0[k]).abs() > 1e-9
+                    || (end[k] as f64 / 1000. - actual.1[k]).abs() > 1e-9
+                    || (cmd.0[k] - actual.0[k]).abs() > 1e-9
+                    || (cmd.1[k] - actual.1[k]).abs() > 1e-9
+            }) {
+                return Err(bad("accepted old box does not match actual source"));
+            }
+            let mat = rows(&manifest["bindings"])?
+                .iter()
+                .find(|b| b["body"] == id)
+                .and_then(|b| {
+                    rows(&manifest["materials"])
+                        .ok()?
+                        .iter()
+                        .find(|m| m["key"] == b["material"])
+                })
+                .ok_or_else(|| bad("source material"))?;
+            controls.push(json!({"prototype":key,"part":part,"role":c["role"],"size_mm":size,"first_world_origin_mm":w["bounds_mm"]["origin_mm"],"occurrence_count":instances.len(),"rgb":mat["rgb"],"body_id":id,"object_id":o["id"],"definition_id":o["owner"]["id"],"staged_origin_mm":origin}));
+        }
+    }
+    if controls.is_empty() {
+        return Err(bad("no single rectangular logical part in generated draft"));
+    }
+    verify_all_pins(&pins)?;
+    Ok(Head {
+        pins,
+        candidate,
+        cp,
+        cp_raw,
+        binding,
+        receipt_sha: digest(&receipt_raw),
+        cp_sha,
+        controls,
+    })
+}
+pub fn inspect_current(draft: &Path) -> Result<Value> {
+    let h = load(draft, None)?;
+    Ok(
+        json!({"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"controls":h.controls}),
+    )
+}
+pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
+    let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"]})).collect::<Vec<_>>();
+    encode(
+        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","stop"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. All Block instances share this edit, inherit material. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
+    )
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    key: String,
+    origin_mm: Mm,
+    size_mm: Mm,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Decision {
+    SplitRectMember {
+        prototype: String,
+        part: String,
+        parts: Vec<Part>,
+    },
+    Stop {
+        reason: StopReason,
+    },
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StopReason {
+    AmbiguousOrUnsupported,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    receipt_sha256: String,
+    checkpoint_sha256: String,
+    revision: u64,
+    prototype: String,
+    part: String,
+    parts: Vec<Part>,
+}
+fn boxes(parts: &[Part], size: Mm) -> Result<Vec<(Mm, Mm)>> {
+    if !(2..=64).contains(&parts.len()) {
+        return Err(bad("2..64 subparts required"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for p in parts {
+        let end = add(p.origin_mm, p.size_mm)?;
+        if !names(&p.key)
+            || !seen.insert(&p.key)
+            || (0..3).any(|k| p.origin_mm[k] < 0 || p.size_mm[k] <= 0 || end[k] > size[k])
+        {
+            return Err(bad("subpart key, positive size or containment"));
+        }
+        if out
+            .iter()
+            .any(|(a, b): &(Mm, Mm)| (0..3).all(|k| p.origin_mm[k].max(a[k]) < end[k].min(b[k])))
+        {
+            return Err(bad("subparts have positive overlap"));
+        }
+        out.push((p.origin_mm, end));
+    }
+    Ok(out)
+}
+pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
+    let d: Decision = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 32768)
+            .map_err(|_| bad("strict split decision JSON"))?,
+    )
+    .map_err(|_| bad("one split decision or stop required"))?;
+    match d {
+        Decision::Stop {
+            reason: StopReason::AmbiguousOrUnsupported,
+        } => Ok(None),
+        Decision::SplitRectMember {
+            prototype,
+            part,
+            parts,
+        } => {
+            let c = rows(&controls["controls"])?
+                .iter()
+                .find(|c| c["prototype"] == prototype && c["part"] == part)
+                .ok_or_else(|| bad("selected logical part absent"))?;
+            boxes(&parts, mm(&c["size_mm"])?)?;
+            Ok(Some(encode(
+                &json!({"schema":"tomoai.component-split/1","receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"prototype":prototype,"part":part,"parts":parts}),
+            )?))
+        }
+    }
+}
+fn fresh(checkpoint: &str, source: &str, p: &Part) -> Result<String> {
+    let h = digest(&encode(&json!([
+        "tomoai.component-split/1",
+        checkpoint,
+        source,
+        p
+    ]))?);
+    Ok(format!(
+        "{}-{}-8{}-a{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[13..16],
+        &h[17..20],
+        &h[20..32]
+    ))
+}
+// Compare a new identity-placed endpoint against the old exact binary64 sum;
+// no tolerance expansion permits additional material beyond the old box.
+fn sum_pair(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let v = s - a;
+    (s, (a - (s - v)) + (b - v))
+}
+fn old_bounds(body: &Value) -> Result<([(f64, f64); 3], [(f64, f64); 3])> {
+    let p = &body["placement"];
+    if xyz(&p["x_axis"])? != [1., 0., 0.]
+        || xyz(&p["y_axis"])? != [0., 1., 0.]
+        || xyz(&p["normal"])? != [0., 0., 1.]
+    {
+        return Err(bad("old selected part not cardinal identity-oriented box"));
+    }
+    let o = xyz(&p["origin"])?;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut vertices = Vec::new();
+    for v in rows(&body["vertices"])? {
+        let q = xyz(&v["position"])?;
+        for k in 0..3 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+        vertices.push(q);
+    }
+    if vertices.len() != 8
+        || rows(&body["faces"])?.len() != 6
+        || rows(&body["faces"])?.iter().any(|f| {
+            f["surface"]["kind"] != "plane" || !rows(&f["inner_loops"]).is_ok_and(Vec::is_empty)
+        })
+        || rows(&body["edges"])?.len() != 12
+        || rows(&body["edges"])?
+            .iter()
+            .any(|e| e["curve"]["kind"] != "line")
+        || vertices
+            .iter()
+            .any(|q| (0..3).any(|k| q[k] != lo[k] && q[k] != hi[k]))
+        || vertices
+            .iter()
+            .enumerate()
+            .any(|(i, q)| vertices[..i].contains(q))
+    {
+        return Err(bad("old selected body not six-sided generated box"));
+    }
+    Ok((
+        std::array::from_fn(|k| sum_pair(o[k], lo[k])),
+        std::array::from_fn(|k| sum_pair(o[k], hi[k])),
+    ))
+}
+fn contains_exact(old: &([(f64, f64); 3], [(f64, f64); 3]), new: ([f64; 3], [f64; 3])) -> bool {
+    (0..3).all(|k| {
+        (new.0[k] > old.0[k].0 || new.0[k] == old.0[k].0 && old.0[k].1 <= 0.)
+            && (new.1[k] < old.1[k].0 || new.1[k] == old.1[k].0 && old.1[k].1 >= 0.)
+    })
+}
+
+pub fn run_local(
+    raw: &[u8],
+    draft: &Path,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    if !allowed
+        || !out.is_absolute()
+        || out.exists()
+        || !native.is_absolute()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("explicit isolated split and pinned native required"));
+    }
+    let r: Request = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 32768).map_err(|_| bad("strict split request"))?,
+    )
+    .map_err(|_| bad("split request"))?;
+    if r.schema != "tomoai.component-split/1" {
+        return Err(bad("split schema"));
+    }
+    let h = load(draft, Some((&r.receipt_sha256, &r.checkpoint_sha256)))?;
+    if h.cp["revision"] != r.revision {
+        return Err(bad("split source revision changed"));
+    }
+    let c = h
+        .controls
+        .iter()
+        .find(|c| c["prototype"] == r.prototype && c["part"] == r.part)
+        .ok_or_else(|| bad("selected single member absent"))?;
+    let relative = boxes(&r.parts, mm(&c["size_mm"])?)?;
+    let origin = mm(&c["staged_origin_mm"])?;
+    let occurrence_count = c["occurrence_count"]
+        .as_u64()
+        .ok_or_else(|| bad("occurrence count"))?;
+    let placed = rows(&h.candidate["world_components"])?.len();
+    let next_count = placed
+        .checked_add((r.parts.len() - 1) * occurrence_count as usize)
+        .filter(|n| *n <= 1024)
+        .ok_or_else(|| bad("split occurrence budget"))?;
+    let g = graph(&h.cp)?;
+    let source = str_key(c, "object_id")?;
+    let def = str_key(c, "definition_id")?;
+    let body_id = str_key(c, "body_id")?;
+    let old = rows(&g["objects"])?
+        .iter()
+        .find(|o| o["id"] == source)
+        .ok_or_else(|| bad("source object missing"))?;
+    if old["owner"]["id"] != def || old["mode"] != "definition_member" {
+        return Err(bad("source owner changed"));
+    }
+    let old_body: Value = serde_json::from_str(str_key(&old["geometry"]["entity"], "archive")?)
+        .map_err(|_| bad("source body JSON"))?;
+    if old_body["id"] != body_id {
+        return Err(bad("source body identity differs"));
+    }
+    let limits = old_bounds(&old_body)?;
+    let mut commands = Vec::new();
+    let mut ids = Vec::new();
+    let mut absolute = Vec::new();
+    let mut newids = BTreeSet::new();
+    let old_allocated = rows(&h.cp["allocated_document"])?;
+    for (p, (lo, hi)) in r.parts.iter().zip(relative) {
+        let id = fresh(&h.cp_sha, source, p)?;
+        if old_allocated.iter().any(|v| v == &id)
+            || !newids.insert(id.clone())
+            || [
+                "objects",
+                "definitions",
+                "instances",
+                "groups",
+                "materials",
+                "layers",
+            ]
+            .iter()
+            .any(|t| rows(&g[*t]).is_ok_and(|a| a.iter().any(|v| v["id"] == id)))
+        {
+            return Err(bad("fresh replacement identity collision"));
+        }
+        let a = add(origin, lo)?;
+        let b = add(origin, hi)?;
+        commands.push(
+            json!({"type":"box_bounds_mm","id":format!("replace-{id}"),"min_mm":a,"max_mm":b}),
+        );
+        ids.push(id);
+        absolute.push((a, b));
+    }
+    verify_all_pins(&h.pins)?;
+    fs::create_dir(out).map_err(|_| bad("new isolated split directory"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("split output directory"))?;
+    let seed_batch = dir.join("subparts.batch.json");
+    json_new(
+        &seed_batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands}),
+    )?;
+    let seed = dir.join("subparts.checkpoint.json");
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed before seeds"));
+    }
+    let result = execute_stage(native, &dir, &seed_batch, None, &seed, 0)?;
+    if result["ok"] != true || result["revision"] != ids.len() {
+        return Err(bad("native subpart generation failed"));
+    }
+    let (sha, _, bounds) = archive(&seed, ids.len())?;
+    let seed_raw = read_bounded(&seed, MAX_CP)?;
+    if digest(&seed_raw) != sha {
+        return Err(bad("subpart checkpoint changed"));
+    }
+    let scp: Value = serde_json::from_slice(&seed_raw).map_err(|_| bad("subpart archive"))?;
+    let raw_parts = raw_archives(&scp)?;
+    let expected_ids = ids
+        .iter()
+        .map(|id| format!("replace-{id}"))
+        .collect::<BTreeSet<_>>();
+    if raw_parts.keys().cloned().collect::<BTreeSet<_>>() != expected_ids
+        || bounds.keys().cloned().collect::<BTreeSet<_>>() != expected_ids
+    {
+        return Err(bad("native replacement identity inventory differs"));
+    }
+    let mut replacements = Vec::new();
+    let mut new_rows = Vec::new();
+    let mut observed = Vec::<([f64; 3], [f64; 3])>::new();
+    for ((id, p), (a, b)) in ids.iter().zip(&r.parts).zip(absolute) {
+        let bid = format!("replace-{id}");
+        let actual = *bounds
+            .get(&bid)
+            .ok_or_else(|| bad("native subpart missing"))?;
+        if (0..3).any(|k| actual.0[k] != a[k] as f64 / 1000. || actual.1[k] != b[k] as f64 / 1000.)
+            || !contains_exact(&limits, actual)
+            || observed
+                .iter()
+                .any(|x| (0..3).all(|k| actual.0[k].max(x.0[k]) < actual.1[k].min(x.1[k])))
+        {
+            return Err(bad("native subpart endpoint containment or overlap"));
+        }
+        observed.push(actual);
+        let text = raw_parts
+            .get(&bid)
+            .ok_or_else(|| bad("native subpart archive missing"))?;
+        let entity = json!({"kind":"body","archive":text});
+        replacements.push(json!({"new_object":id,"name":p.key,"replacement":entity}));
+        let mut row = old.clone();
+        row["id"] = json!(id);
+        row["name"] = json!(p.key);
+        row["geometry"]["entity"] = entity;
+        new_rows.push(row);
+    }
+    let mut expected = g.clone();
+    let os = expected["objects"]
+        .as_array_mut()
+        .ok_or_else(|| bad("objects"))?;
+    let i = os
+        .iter()
+        .position(|o| o["id"] == source)
+        .ok_or_else(|| bad("source object"))?;
+    os.splice(i..=i, new_rows);
+    let d = expected["definitions"]
+        .as_array_mut()
+        .and_then(|a| a.iter_mut().find(|v| v["id"] == def))
+        .ok_or_else(|| bad("source definition"))?;
+    let members = d["members"]
+        .as_array_mut()
+        .ok_or_else(|| bad("definition members"))?;
+    let i = members
+        .iter()
+        .position(|v| v == source)
+        .ok_or_else(|| bad("source membership"))?;
+    members.splice(i..=i, ids.iter().map(|id| json!(id)));
+    for group in expected["groups"]
+        .as_array_mut()
+        .ok_or_else(|| bad("groups"))?
+    {
+        let m = group["members"]
+            .as_array_mut()
+            .ok_or_else(|| bad("group members"))?;
+        if let Some(i) = m.iter().position(|v| v == source) {
+            m.splice(i..=i, ids.iter().map(|id| json!(id)));
+        }
+    }
+    let command = json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"replace_definition_members","definition":def,"source_object":source,"expected_entity":body_id,"replacements":replacements}}});
+    verify_all_pins(&h.pins)?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed"));
+    }
+    let frozen = dir.join("source.checkpoint.json");
+    write_new(&frozen, &h.cp_raw)?;
+    let batch = dir.join("split.batch.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":r.revision,"commands":[command]}),
+    )?;
+    let successor = dir.join("successor.checkpoint.json");
+    let report = execute_stage(native, &dir, &batch, Some(&frozen), &successor, 1)?;
+    let after_raw = read_bounded(&successor, MAX_CP)?;
+    let after: Value = serde_json::from_slice(&after_raw).map_err(|_| bad("successor archive"))?;
+    let rev = r
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| bad("revision overflow"))?;
+    if report["ok"] != true
+        || report["base_revision"] != r.revision
+        || report["revision"] != rev
+        || report["command_count"] != 1
+        || after["revision"] != rev
+        || graph(&after)? != &expected
+    {
+        return Err(bad("native split graph differs"));
+    }
+    let mut expected_history = h.cp.clone();
+    let mut allocated = old_allocated
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad("allocated identity"))
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    if allocated.len() != old_allocated.len() {
+        return Err(bad("allocated identity duplicate"));
+    }
+    allocated.extend(ids.iter().cloned());
+    expected_history["allocated_document"] = json!(allocated);
+    super::component_refinement::verify_atomic_transition(&expected_history, &after, &expected)?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed after split"));
+    }
+    verify_all_pins(&h.pins)?;
+    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false});
+    json_new(&dir.join("result.json"), &result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_subparts_and_binary64_containment() {
+        let p = |key: &str, o: Mm, s: Mm| Part {
+            key: key.into(),
+            origin_mm: o,
+            size_mm: s,
+        };
+        let parts = vec![
+            p("low", [0, 0, 0], [1000, 500, 250]),
+            p("high", [0, 0, 750], [1000, 500, 250]),
+        ];
+        assert_eq!(boxes(&parts, [1000, 500, 1000]).unwrap().len(), 2);
+        let overlap = vec![parts[0].clone(), p("bad", [0, 0, 100], [1000, 500, 250])];
+        assert!(boxes(&overlap, [1000, 500, 1000]).is_err());
+        let over = vec![parts[0].clone(), p("bad", [0, 0, 900], [1000, 500, 250])];
+        assert!(boxes(&over, [1000, 500, 1000]).is_err());
+        let old = ([(0., 0.); 3], [sum_pair(0.2, 3.), (1., 0.), (1., 0.)]);
+        let f = old.1[0];
+        assert!(
+            !contains_exact(&old, ([0.; 3], [f.0, 1., 1.])),
+            "rounded upward max may not grow original solid"
+        );
+    }
+    #[test]
+    #[ignore = "requires actual previously generated public flat draft; read-only"]
+    fn actual_legacy_draft_controls_and_model_projection() {
+        let path = PathBuf::from(std::env::var_os("TOMOAI_SPLIT_DRAFT").unwrap());
+        let v = inspect_current(&path).unwrap();
+        assert!(rows(&v["controls"]).unwrap().len() > 1);
+        let f = frame(
+            "Refine one existing rectangular screen into open parts.",
+            &v,
+        )
+        .unwrap();
+        let packet = String::from_utf8(f).unwrap();
+        for key in [
+            "checkpoint_sha256",
+            "receipt_sha256",
+            "object_id",
+            "definition_id",
+            "staged_origin_mm",
+        ] {
+            assert!(!packet.contains(key));
+        }
+        let c = rows(&v["controls"])
+            .unwrap()
+            .iter()
+            .find(|c| mm(&c["size_mm"]).unwrap().iter().all(|n| *n >= 4))
+            .unwrap();
+        let size = mm(&c["size_mm"]).unwrap();
+        let half = size[0] / 4;
+        let selected = json!({"type":"split_rect_member","prototype":c["prototype"],"part":c["part"],"parts":[{"key":"left-piece","origin_mm":[0,0,0],"size_mm":[half,size[1],size[2]]},{"key":"right-piece","origin_mm":[size[0]-half,0,0],"size_mm":[half,size[1],size[2]]}]});
+        assert!(bind(&encode(&selected).unwrap(), &v).unwrap().is_some());
+    }
+}

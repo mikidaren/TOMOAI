@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -171,12 +171,17 @@ struct Parsed {
     researched_grant: bool,
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
+    split: bool,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
-    let refinement = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-refine");
+    let split = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-split");
+    let refinement =
+        split || args.first().and_then(|s| s.to_str()) == Some("agent-compatible-refine");
     let build = match args.first().and_then(|s| s.to_str()) {
         Some("agent-compatible-plan") => false,
-        Some("agent-compatible-build" | "agent-compatible-refine") => true,
+        Some("agent-compatible-build" | "agent-compatible-refine" | "agent-compatible-split") => {
+            true
+        }
         _ => return Err(invalid(USAGE)),
     };
     // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
@@ -482,6 +487,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         researched_grant,
         preview_out,
         refinement_draft,
+        split,
     })
 }
 
@@ -567,6 +573,14 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.split => host.run_component_split(
+            text,
+            p.refinement_draft.as_ref().unwrap(),
+            &b.native,
+            &b.native_pin,
+            &b.output,
+            true,
+        ),
         Some(b) if p.refinement_draft.is_some() => host.run_component_refinement(
             text,
             p.refinement_draft.as_ref().unwrap(),
