@@ -872,3 +872,50 @@ fn rounded_corner_analytic_plan_admits_adjacent_facades_and_separate_floors() {
             .contains("separating coordinate plane")
     );
 }
+
+#[test]
+fn moving_datum_corner_band_uses_exact_affine_separation_not_static_aabb() {
+    let input: Value = serde_json::from_str(include_str!(
+        "fixtures/rounded-corner-moving-component.json"
+    ))
+    .unwrap();
+    let plan = prepare_analytic_component_layout(&serde_json::to_vec(&input).unwrap()).unwrap();
+    assert_eq!(
+        plan["footprint_method"],
+        "exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"
+    );
+    assert_eq!(plan["native_bodies"].as_array().unwrap().len(), 5);
+    assert_eq!(plan["world_components"].as_array().unwrap().len(), 5);
+    assert_eq!(plan["world_protected_voids"].as_array().unwrap().len(), 1);
+    tomoai_core::analytic_native_runner::preflight_analytic_plan(&plan).unwrap();
+    let rows = plan["world_components"].as_array().unwrap();
+    let a = &rows
+        .iter()
+        .find(|v| v["shape"]["kind"] == "rounded_corner_band_loft")
+        .unwrap()["bounds_mm"];
+    let b = &rows
+        .iter()
+        .find(|v| v["definition_body"].as_str().unwrap().contains("west-flat"))
+        .unwrap()["bounds_mm"];
+    assert!(a["min_mm"][0].as_i64().unwrap() < b["max_mm"][0].as_i64().unwrap());
+    assert!(a["min_mm"][1].as_i64().unwrap() < b["max_mm"][1].as_i64().unwrap());
+    let mut bad = input.clone();
+    bad["prototypes"][0]["parts"][1]["shape"]["top_size_mm"][0] = json!(1125); // crosses moving center plane at top
+    assert!(
+        prepare_analytic_component_layout(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err()
+            .message
+            .contains("separating coordinate plane")
+    );
+    let mut bad = input.clone();
+    bad["prototypes"][0]["parts"][0]["shape"]["scale_datum_mm"] = json!([1, 0]); // top center fractional mm
+    assert!(
+        prepare_analytic_component_layout(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err()
+            .message
+            .contains("fractional mm")
+    );
+    let mut bad = input.clone();
+    bad["prototypes"][0]["protected_voids"][0]["top_size_mm"] = json!([1625, 1625]); // intersects moving band's envelope; no false void claim
+    assert!(prepare_analytic_component_layout(&serde_json::to_vec(&bad).unwrap()).is_err());
+}

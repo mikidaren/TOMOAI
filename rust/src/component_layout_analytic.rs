@@ -21,6 +21,8 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 pub enum AnalyticShape {
     RoundedCornerBandLoft {
         center_mm: [i64; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale_datum_mm: Option<[i64; 2]>,
         base_mm: i64,
         height_mm: i64,
         inner_radius_mm: i64,
@@ -251,11 +253,62 @@ pub(crate) fn rounded_band_scale(
 pub(crate) fn rounded_band(shape: AnalyticShape) -> bool {
     matches!(shape, AnalyticShape::RoundedCornerBandLoft { .. })
 }
+
+pub(crate) fn moving_rounded_band(shape: AnalyticShape) -> bool {
+    matches!(
+        shape,
+        AnalyticShape::RoundedCornerBandLoft {
+            scale_datum_mm: Some(_),
+            ..
+        }
+    )
+}
+/// The optional datum is shared by all stations of a native homothety. Derived
+/// top center is exact integer mm, not a rounded floating-point estimate.
+pub(crate) fn rounded_band_top_center(
+    center: [i64; 2],
+    datum: Option<[i64; 2]>,
+    outer: i64,
+    top_outer: i64,
+) -> Result<[i64; 2]> {
+    let d = datum.unwrap_or(center);
+    if outer <= 0 || top_outer <= 0 || !center.into_iter().chain(d).all(bounded) {
+        return Err(bad("corner band center/datum outside bounded coordinates"));
+    }
+    let mut top = [0; 2];
+    for k in 0..2 {
+        let delta = (center[k] as i128 - d[k] as i128) * top_outer as i128;
+        if delta % outer as i128 != 0 {
+            return Err(Fault::new(
+                ErrorCode::Unsupported,
+                "derived corner band top center is fractional mm; no rounding",
+            ));
+        }
+        top[k] = i64::try_from(d[k] as i128 + delta / outer as i128)
+            .map_err(|_| bad("corner band top center overflow"))?;
+    }
+    if !top.into_iter().all(bounded) {
+        return Err(bad("corner band top center outside bounded coordinates"));
+    }
+    Ok(top)
+}
+fn quadrant_xy(center: [i64; 2], r: i64, q: u8) -> ([i128; 2], [i128; 2]) {
+    let [x, y] = center.map(i128::from);
+    let r = r as i128;
+    let (xl, xh) = if q == 0 || q == 3 {
+        (x, x + r)
+    } else {
+        (x - r, x)
+    };
+    let (yl, yh) = if q <= 1 { (y, y + r) } else { (y - r, y) };
+    ([xl, yl], [xh, yh])
+}
 impl AnalyticShape {
     fn bounds(self, label: &str) -> Result<Bounds> {
         match self {
             Self::RoundedCornerBandLoft {
-                center_mm: [x, y],
+                center_mm,
+                scale_datum_mm,
                 base_mm,
                 height_mm,
                 inner_radius_mm,
@@ -271,27 +324,27 @@ impl AnalyticShape {
                     top_outer_radius_mm,
                     quadrant,
                 )?;
+                let top = rounded_band_top_center(
+                    center_mm,
+                    scale_datum_mm,
+                    outer_radius_mm,
+                    top_outer_radius_mm,
+                )?;
                 if !valid_length(height_mm) {
                     return Err(bad("corner band height must be positive and bounded"));
                 }
-                let (x, y, z, r, h) = (
-                    x as i128,
-                    y as i128,
-                    base_mm as i128,
-                    outer_radius_mm.max(top_outer_radius_mm) as i128,
-                    height_mm as i128,
-                );
-                let (xl, xh) = if quadrant == 0 || quadrant == 3 {
-                    (x, x + r)
-                } else {
-                    (x - r, x)
-                };
-                let (yl, yh) = if quadrant <= 1 {
-                    (y, y + r)
-                } else {
-                    (y - r, y)
-                };
-                Bounds::check([xl, yl, z], [xh, yh, z + h], Bounds::WORLD, label)
+                let (lo0, hi0) = quadrant_xy(center_mm, outer_radius_mm, quadrant);
+                let (lo1, hi1) = quadrant_xy(top, top_outer_radius_mm, quadrant);
+                Bounds::check(
+                    [lo0[0].min(lo1[0]), lo0[1].min(lo1[1]), base_mm as i128],
+                    [
+                        hi0[0].max(hi1[0]),
+                        hi0[1].max(hi1[1]),
+                        base_mm as i128 + height_mm as i128,
+                    ],
+                    Bounds::WORLD,
+                    label,
+                )
             }
             Self::RectangularLoft {
                 origin_mm,
@@ -389,6 +442,7 @@ impl AnalyticShape {
         let next = match self {
             Self::RoundedCornerBandLoft {
                 center_mm,
+                scale_datum_mm,
                 base_mm,
                 height_mm,
                 inner_radius_mm,
@@ -398,6 +452,10 @@ impl AnalyticShape {
                 quadrant,
             } => Self::RoundedCornerBandLoft {
                 center_mm: [add(center_mm[0], 0)?, add(center_mm[1], 1)?],
+                scale_datum_mm: match scale_datum_mm {
+                    Some([x, y]) => Some([add(x, 0)?, add(y, 1)?]),
+                    None => None,
+                },
                 base_mm: add(base_mm, 2)?,
                 height_mm,
                 inner_radius_mm,
@@ -499,6 +557,14 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     // quadrant/station envelope above. A separating coordinate plane proves
     // no positive-volume intersection. Overlapping envelopes prove nothing.
     if rounded_band(a) || rounded_band(b) {
+        // A moving corner and a tangent planar member can overlap static world
+        // envelopes while separated by a single plane sloping in Z. Compare
+        // exact affine station boundaries at both overlap endpoints.
+        if (moving_rounded_band(a) || moving_rounded_band(b))
+            && linear_station_separated(a, x, b, y)?
+        {
+            return Ok(false);
+        }
         return Err(Fault::new(ErrorCode::Unsupported,"rounded corner band pair lacks a certified separating coordinate plane; no curved boolean inferred"));
     }
     let profile = |s| {
@@ -537,6 +603,86 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         return Ok(profile_prism::overlap(&verts(a, x)?, &verts(b, y)?));
     }
     Ok(footprint_overlap(a.footprint(x), b.footprint(y)))
+}
+
+// Return [lo,hi] XY envelope at lower and upper stations. Non-loft
+// shapes use their already conservative full constant enclosure.
+fn endpoint_xy(s: AnalyticShape, b: Bounds) -> Result<[[[i128; 2]; 2]; 2]> {
+    let r = match s {
+        AnalyticShape::RoundedCornerBandLoft {
+            center_mm,
+            scale_datum_mm,
+            outer_radius_mm,
+            top_outer_radius_mm,
+            quadrant,
+            ..
+        } => {
+            let top = rounded_band_top_center(
+                center_mm,
+                scale_datum_mm,
+                outer_radius_mm,
+                top_outer_radius_mm,
+            )?;
+            let (a, c) = quadrant_xy(center_mm, outer_radius_mm, quadrant);
+            let (d, e) = quadrant_xy(top, top_outer_radius_mm, quadrant);
+            [[a, c], [d, e]]
+        }
+        AnalyticShape::RectangularLoft {
+            origin_mm,
+            bottom_size_mm,
+            top_offset_mm,
+            top_size_mm,
+            ..
+        } => {
+            let l = [origin_mm[0] as i128, origin_mm[1] as i128];
+            let u = std::array::from_fn(|k| l[k] + top_offset_mm[k] as i128);
+            [
+                [l, std::array::from_fn(|k| l[k] + bottom_size_mm[k] as i128)],
+                [u, std::array::from_fn(|k| u[k] + top_size_mm[k] as i128)],
+            ]
+        }
+        _ => {
+            let e = [
+                [b.low[0] as i128, b.low[1] as i128],
+                [b.high[0] as i128, b.high[1] as i128],
+            ];
+            [e, e]
+        }
+    };
+    Ok(r)
+}
+fn linear_station_separated(
+    a: AnalyticShape,
+    x: Bounds,
+    b: AnalyticShape,
+    y: Bounds,
+) -> Result<bool> {
+    let lo = x.low[2].max(y.low[2]) as i128;
+    let hi = x.high[2].min(y.high[2]) as i128;
+    if lo >= hi {
+        return Ok(true);
+    }
+    let (aa, bb) = (endpoint_xy(a, x)?, endpoint_xy(b, y)?);
+    let (hx, hy) = (
+        (x.high[2] - x.low[2]) as i128,
+        (y.high[2] - y.low[2]) as i128,
+    );
+    let at = |v: [[[i128; 2]; 2]; 2], base: i64, h: i128, z: i128, side: usize, axis: usize| {
+        let t = z - base as i128;
+        v[0][side][axis] * (h - t) + v[1][side][axis] * t
+    };
+    // All positions within ±1e9 mm and heights within 2e9 mm, so exact
+    // numerator cross-products are safely within i128.
+    for axis in 0..2 {
+        if [lo, hi].iter().all(|&z| {
+            at(aa, x.low[2], hx, z, 1, axis) * hy <= at(bb, y.low[2], hy, z, 0, axis) * hx
+        }) || [lo, hi].iter().all(|&z| {
+            at(bb, y.low[2], hy, z, 1, axis) * hx <= at(aa, x.low[2], hx, z, 0, axis) * hy
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn circle_bounds(
@@ -895,6 +1041,10 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .iter()
         .chain(protected.iter())
         .any(|p| rounded_band(p.shape));
+    let has_moving_band = world
+        .iter()
+        .chain(protected.iter())
+        .any(|p| moving_rounded_band(p.shape));
     let group_rows = groups
         .into_iter()
         .map(|(key, members)| json!({"key":key,"members":members}))
@@ -911,7 +1061,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .collect::<Vec<_>>();
     Ok(
         json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_rounded_band {"rounded_corner_band_component_concept"} else if has_loft {"two_station_rectangular_loft_component_concept"} else if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
-        "footprint_method":if has_rounded_band {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
+        "footprint_method":if has_moving_band {"exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"} else if has_rounded_band {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
         "document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},
         "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false}),
     )
@@ -942,6 +1092,18 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed; both radii share exact positive binary top scale. Curved-solid pairs require separated coordinate envelopes."}})),
         obj(json!({"kind":{"const":"ring_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s}))
     ]});
+    let shape = {
+        let mut shape = shape;
+        let bands = shape["oneOf"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+            .unwrap();
+        bands["properties"]["scale_datum_mm"] = json!({"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Optional common XY homothety datum. Top center = datum + (bottom center - datum) * top_outer_radius/outer_radius exactly; omitted fixes center. Both radii scale identically."});
+        bands["properties"]["quadrant"]["description"]=json!("0:+X to +Y; counterclockwise quarter turns. Same exact binary top scale for radii and optional common datum. Curved pairs require exact separating planes.");
+        shape
+    };
     let repeat = obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":s}));
     let part = obj(
         json!({"key":k,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},

@@ -229,6 +229,7 @@ fn actual_native_rounded_corner_all_signed_quadrants() {
             id: format!("arc-{q}"),
             shape: AnalyticShape::RoundedCornerBandLoft {
                 center_mm: [(q as i64) * 6000, -2500],
+                scale_datum_mm: None,
                 base_mm: 125,
                 height_mm: 4000,
                 inner_radius_mm: 1000,

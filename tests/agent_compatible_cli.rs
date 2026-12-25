@@ -4081,6 +4081,14 @@ fn actual_cli_profile_material_feedback_frame_stops_without_native_write() {
 #[test]
 #[ignore = "actual pinned rounded-corner carrier, local SSE then MCP and native preview"]
 fn actual_cli_rounded_corner_analytic_composition() {
+    run_rounded_corner_composition(false);
+}
+#[test]
+#[ignore = "actual pinned moving-datum rounded-corner composition, native preview"]
+fn actual_cli_moving_datum_rounded_corner_composition() {
+    run_rounded_corner_composition(true);
+}
+fn run_rounded_corner_composition(moving: bool) {
     let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
     let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
     let root = PathBuf::from(std::env::var_os("TOMOAI_ROUNDED_CLI_OUTPUT").unwrap());
@@ -4105,7 +4113,11 @@ fn actual_cli_rounded_corner_analytic_composition() {
         "--preview-out".into(),
         preview.clone().into_os_string(),
     ]);
-    let prompt="Create an editable architectural concept model of a rounded corner enclosure with two adjacent tapered flat facades, separate floor slabs and protected open interior.";
+    let prompt = if moving {
+        "Create an editable architectural concept model of a uniformly tapered rounded corner enclosure about a common footprint datum, with two adjacent tapered flat facades, independent floor slabs and protected open interior."
+    } else {
+        "Create an editable architectural concept model of a rounded corner enclosure with two adjacent tapered flat facades, separate floor slabs and protected open interior."
+    };
     let server = thread::spawn(move || {
         let deadline = std::time::Instant::now() + Duration::from_secs(180);
         let mut s = loop {
@@ -4136,8 +4148,12 @@ fn actual_cli_rounded_corner_analytic_composition() {
                 .iter()
                 .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
         );
-        let arguments: Value =
-            serde_json::from_str(include_str!("fixtures/rounded-corner-component.json")).unwrap();
+        let arguments: Value = serde_json::from_str(if moving {
+            include_str!("fixtures/rounded-corner-moving-component.json")
+        } else {
+            include_str!("fixtures/rounded-corner-component.json")
+        })
+        .unwrap();
         let decision = json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true});
         let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":80,"total_tokens":200}});
         let data = format!(
@@ -4166,9 +4182,16 @@ fn actual_cli_rounded_corner_analytic_composition() {
     let proof = &n["analytic_occurrence_proof"];
     assert_eq!(
         proof["footprint_method"],
-        "exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"
+        if moving {
+            "exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"
+        } else {
+            "exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"
+        }
     );
-    assert_eq!(proof["native_graph"]["native_definition_count"], 2);
+    assert_eq!(
+        proof["native_graph"]["native_definition_count"],
+        if moving { 3 } else { 2 }
+    );
     assert_eq!(proof["native_graph"]["native_instance_count"], 3);
     let world = proof["actual_world_components"].as_array().unwrap();
     let corner = &world
@@ -4183,9 +4206,20 @@ fn actual_cli_rounded_corner_analytic_composition() {
         "top_inner_radius_mm",
     ]
     .map(|k| corner[k].as_i64().unwrap());
+    let [tx, ty] = if moving {
+        let [dx, dy]: [i64; 2] = serde_json::from_value(corner["scale_datum_mm"].clone()).unwrap();
+        let tc = [
+            dx + (cx - dx) * top_outer / outer,
+            dy + (cy - dy) * top_outer / outer,
+        ];
+        assert_ne!(tc, [cx, cy]);
+        tc
+    } else {
+        [cx, cy]
+    };
     let z = corner["base_mm"].as_i64().unwrap();
     let h = corner["height_mm"].as_i64().unwrap();
-    for (axis, center, along) in [(0, cx, cy), (1, cy, cx)] {
+    for (axis, center, along, top_center, top_along) in [(0, cx, cy, tx, ty), (1, cy, cx, ty, tx)] {
         let other = 1 - axis;
         let flat = world
             .iter()
@@ -4203,14 +4237,14 @@ fn actual_cli_rounded_corner_analytic_composition() {
         // Both endpoint intervals agree on the actual same coordinate plane.
         // Because both seams vary linearly in Z, this proves continuous
         // conceptual seam alignment, not structural bearing.
-        assert_eq!(o[axis] + off[axis] + size[axis], center);
+        assert_eq!(o[axis] + off[axis] + size[axis], top_center);
         assert_eq!(
             [o[other], o[other] + b[other]],
             [along + inner, along + outer]
         );
         assert_eq!(
             [o[other] + off[other], o[other] + off[other] + size[other]],
-            [along + top_inner, along + top_outer]
+            [top_along + top_inner, top_along + top_outer]
         );
         assert_eq!(o[2], z);
         assert_eq!(flat["height_mm"], h);
@@ -4223,7 +4257,11 @@ fn actual_cli_rounded_corner_analytic_composition() {
     assert_eq!(band["faces"], 6);
     assert_eq!(
         band["material_proof"],
-        "exact_fixed_center_homothetic_quarter_annulus_rational_control_and_trim_boundary"
+        if moving {
+            "exact_common_datum_homothetic_quarter_annulus_rational_control_and_trim_boundary"
+        } else {
+            "exact_fixed_center_homothetic_quarter_annulus_rational_control_and_trim_boundary"
+        }
     );
     assert_eq!(r["native_preview"]["state"], "captured", "{r}");
     assert!(preview.join("preview.png").is_file());

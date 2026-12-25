@@ -1188,7 +1188,7 @@ pub fn verify_analytic_occurrences(
         "native_graph":structural,"actual_world_components":rows,
         "verified_world_component_count":world.len(),"verified_clear_declared_void_count":voids.len(),
         "positive_material_overlap_count":0,"protected_void_intrusion_count":0,
-        "footprint_method":if world.iter().copied().any(crate::component_layout_analytic::rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft") {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},
+        "footprint_method":if world.iter().copied().any(crate::component_layout_analytic::moving_rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft"&&!v["shape"]["scale_datum_mm"].is_null()) {"exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"} else if world.iter().copied().any(crate::component_layout_analytic::rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft") {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},
         "native_occurrence_takeoff_supported":false,
         "project_write_authorized":false,"survey_verified":false
     }))

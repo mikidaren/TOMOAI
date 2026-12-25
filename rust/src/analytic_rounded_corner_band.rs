@@ -5,6 +5,8 @@ use super::*;
 
 struct Params {
     origin: V3,
+    center: [f64; 2],
+    top_center: [f64; 2],
     r: [f64; 2],
     top: [f64; 2],
     h: f64,
@@ -15,7 +17,8 @@ struct Params {
 }
 fn params(b: &AnalyticBody) -> Result<Params> {
     let AnalyticShape::RoundedCornerBandLoft {
-        center_mm: [x, y],
+        center_mm,
+        scale_datum_mm,
         base_mm,
         height_mm,
         inner_radius_mm,
@@ -41,8 +44,29 @@ fn params(b: &AnalyticBody) -> Result<Params> {
         h > 0. && r[0] * scale == top[0] && r[1] * scale == top[1],
         "corner band native radii not exactly representable",
     )?;
+    let datum = scale_datum_mm.unwrap_or(center_mm);
+    let top_world = crate::component_layout_analytic::rounded_band_top_center(
+        center_mm,
+        scale_datum_mm,
+        outer_radius_mm,
+        top_outer_radius_mm,
+    )?;
+    let center = [
+        scalar(center_mm[0] - datum[0])?,
+        scalar(center_mm[1] - datum[1])?,
+    ];
+    let top_center = [
+        scalar(top_world[0] - datum[0])?,
+        scalar(top_world[1] - datum[1])?,
+    ];
+    need(
+        center[0] * scale == top_center[0] && center[1] * scale == top_center[1],
+        "corner band native top center not exactly representable",
+    )?;
     Ok(Params {
-        origin: m3([x, y, base_mm])?,
+        origin: m3([datum[0], datum[1], base_mm])?,
+        center,
+        top_center,
         r,
         top,
         h,
@@ -60,7 +84,7 @@ fn params(b: &AnalyticBody) -> Result<Params> {
 pub(super) fn command(b: &AnalyticBody) -> Result<Value> {
     let p = params(b)?;
     Ok(
-        json!({"type":"rounded_corner_band_loft","id":b.id,"placement":frame(p.origin),"center":[0.,0.],"inner_radius":p.r[0],"outer_radius":p.r[1],"height":p.h,"top_scale":p.scale,"quadrant":p.q}),
+        json!({"type":"rounded_corner_band_loft","id":b.id,"placement":frame(p.origin),"center":p.center,"inner_radius":p.r[0],"outer_radius":p.r[1],"height":p.h,"top_scale":p.scale,"quadrant":p.q}),
     )
 }
 type Control = (V3, f64);
@@ -75,7 +99,7 @@ fn patch() -> Value {
 fn ctrl(c: Control) -> Value {
     json!({"pos":vec(c.0),"weight":c.1})
 }
-fn section(r: [f64; 2], z: f64, q: u8) -> [Vec<Control>; 4] {
+fn section(center: [f64; 2], r: [f64; 2], z: f64, q: u8) -> [Vec<Control>; 4] {
     let [i, o] = r;
     let c = |[x, y]: [f64; 2], w| {
         let [x, y] = match q {
@@ -84,7 +108,7 @@ fn section(r: [f64; 2], z: f64, q: u8) -> [Vec<Control>; 4] {
             2 => [-x, -y],
             _ => [y, -x],
         };
-        ([x, y, z], w)
+        ([center[0] + x, center[1] + y, z], w)
     };
     [
         vec![c([o, 0.], 1.), c([o, o], 1.), c([0., o], 2.)],
@@ -135,7 +159,10 @@ pub(super) fn certify(bytes: &[u8], b: &Value, expected: &AnalyticBody) -> Resul
         b["shells"] == json!([{"id":"s0","kind":"outer","faces":["f0","f1","f2","f3","f4","f5"]}]),
         "corner band outer shell differs",
     )?;
-    let rings = [section(p.r, 0., p.q), section(p.top, p.h, p.q)];
+    let rings = [
+        section(p.center, p.r, 0., p.q),
+        section(p.top_center, p.top, p.h, p.q),
+    ];
     for layer in 0..2 {
         for i in 0..4 {
             let num = layer * 4 + i;
@@ -243,6 +270,6 @@ pub(super) fn certify(bytes: &[u8], b: &Value, expected: &AnalyticBody) -> Resul
     let [i, o, ti, to] = p.radii_mm.map(i128::from);
     let numerator = p.height_mm as i128 * (o * o + o * to + to * to - i * i - i * ti - ti * ti);
     Ok(
-        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":8,"edges":12,"faces":6,"volume_m3":{"numerator":numerator.to_string(),"denominator":"12000000000","times_pi":true},"material_proof":"exact_fixed_center_homothetic_quarter_annulus_rational_control_and_trim_boundary"}),
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":8,"edges":12,"faces":6,"volume_m3":{"numerator":numerator.to_string(),"denominator":"12000000000","times_pi":true},"material_proof":if crate::component_layout_analytic::moving_rounded_band(expected.shape) {"exact_common_datum_homothetic_quarter_annulus_rational_control_and_trim_boundary"}else{"exact_fixed_center_homothetic_quarter_annulus_rational_control_and_trim_boundary"}}),
     )
 }
