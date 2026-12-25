@@ -3549,7 +3549,7 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
     let original = fs::read(draft.join("document/master.checkpoint.json")).unwrap();
     let request: Value =
         serde_json::from_slice(&fs::read(source.join("edited/request.json")).unwrap()).unwrap();
-    let choice = json!({"type":"storey_core_revision","prototype":request["prototype"],"instance":request["instance"],"floor_parts":[request["targets"][0]["part"],request["targets"][1]["part"]],"core_part":request["targets"][2]["part"],"shaft":request["shaft"],"portal":{"side":"negative_y","width_mm":request["portal"]["size_mm"][0],"height_mm":request["portal"]["size_mm"][2]},"allow_additive_material":true});
+    let choice = json!({"type":"storey_core_revision","prototype":request["prototype"],"instance":request["instance"],"floor_parts":[request["targets"][0]["part"],request["targets"][1]["part"]],"core_part":request["targets"][2]["part"],"shaft":{"width_mm":request["shaft"]["size_mm"][0],"depth_mm":request["shaft"]["size_mm"][1]},"portal":{"side":"negative_y","width_mm":request["portal"]["size_mm"][0],"height_mm":request["portal"]["size_mm"][2]}});
     let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
     use sha2::{Digest, Sha256};
     let manifest_pin: String = Sha256::digest(&manifest)
@@ -3621,6 +3621,18 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
                 .contains(choice["instance"].as_str().unwrap()));
             assert_eq!(f["reply_contract"]["portal"]["side"], "negative_y");
             assert!(f["reply_contract"]["portal"].get("origin_mm").is_none());
+            assert!(f["reply_contract"]["shaft"].get("origin_mm").is_none());
+            assert!(f["reply_contract"].get("allow_additive_material").is_none());
+            assert!(!f["current_selection_options"]
+                .to_string()
+                .contains("origin_mm"));
+            assert!(
+                f["current_selection_options"]["groups"][0]["floor_pairs"][0]
+                    ["portal_height_exclusive_max_mm"]
+                    .as_i64()
+                    .unwrap()
+                    > 0
+            );
             assert!(
                 !before_native.exists(),
                 "pure local correction must precede any native write"
@@ -3628,17 +3640,24 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
             let mut selected = choice.clone();
             if round == 0 {
                 selected["portal"]["width_mm"] =
-                    json!(choice["shaft"]["size_mm"][0].as_i64().unwrap() + 2);
+                    json!(choice["shaft"]["width_mm"].as_i64().unwrap() + 2);
                 assert!(f.get("correction_feedback").is_none());
             } else {
                 let feedback = &f["correction_feedback"];
                 assert_eq!(feedback["state"], "previous_choice_not_applied");
                 assert_eq!(
                     feedback["selected_control"]["portal"]["width_mm"],
-                    choice["shaft"]["size_mm"][0].as_i64().unwrap() + 2
+                    choice["shaft"]["width_mm"].as_i64().unwrap() + 2
                 );
                 assert_eq!(feedback["selected_control"]["portal"]["side"], "negative_y");
                 assert_eq!(feedback["fault"]["code"], "invalid_intent");
+                assert_eq!(feedback["selected_control"]["shaft"], choice["shaft"]);
+                assert!(feedback["selected_control"]
+                    .get("allow_additive_material")
+                    .is_none());
+                assert!(feedback["selected_control"]["portal"]
+                    .get("origin_mm")
+                    .is_none());
             }
             let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
             let data = format!(

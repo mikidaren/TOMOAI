@@ -62,9 +62,74 @@ fn safe_profile_choice(choice: &Value, controls: &Value) -> Value {
         })
         .map(|s| json!(s))
         .unwrap_or(Value::Null);
-    json!({"type":if choice["type"]=="storey_core_revision"{json!("storey_core_revision")}else{Value::Null},"prototype":offered_name("prototype"),"instance":offered_name("instance"),"floor_parts":floors,"core_part":core,"allow_additive_material":choice["allow_additive_material"].as_bool(),
-    "shaft":{"origin_mm":triple(&choice["shaft"]["origin_mm"]),"size_mm":triple(&choice["shaft"]["size_mm"])},
-    "portal":{"side":side,"width_mm":integer(&choice["portal"]["width_mm"]),"height_mm":integer(&choice["portal"]["height_mm"]),"center_mm":integer(&choice["portal"]["center_mm"]),"origin_mm":triple(&choice["portal"]["origin_mm"]),"size_mm":triple(&choice["portal"]["size_mm"])}})
+    let mut shaft = json!({});
+    let mut portal = json!({});
+    // Preserve explicit numeric input only; don't invent absent optional fields or
+    // imply legacy endpoint fields are needed by the semantic correction.
+    for k in ["width_mm", "depth_mm", "center_x_mm", "center_y_mm"] {
+        if choice["shaft"].get(k).is_some() {
+            shaft[k] = integer(&choice["shaft"][k]);
+        }
+    }
+    for k in ["width_mm", "height_mm", "center_mm"] {
+        if choice["portal"].get(k).is_some() {
+            portal[k] = integer(&choice["portal"][k]);
+        }
+    }
+    if choice["portal"].get("side").is_some() {
+        portal["side"] = side;
+    }
+    for k in ["origin_mm", "size_mm"] {
+        if choice["shaft"].get(k).is_some() {
+            shaft[k] = triple(&choice["shaft"][k]);
+        }
+        if choice["portal"].get(k).is_some() {
+            portal[k] = triple(&choice["portal"][k]);
+        }
+    }
+    let mut safe = json!({"type":if choice["type"]=="storey_core_revision"{json!("storey_core_revision")}else{Value::Null},"prototype":offered_name("prototype"),"instance":offered_name("instance"),"floor_parts":floors,"core_part":core,"shaft":shaft,"portal":portal});
+    if let Some(b) = choice["allow_additive_material"].as_bool() {
+        safe["allow_additive_material"] = json!(b);
+    }
+    safe
+}
+
+/// Logical selection and actual sizes/elevations only. World XY origins are
+/// internal to the verified station mapping, not model-owned shaft inputs.
+fn profile_storey_public_controls(controls: &Value) -> Result<Value> {
+    let bad = || {
+        err(
+            ErrorCode::InvalidIntent,
+            "current profile selection controls malformed",
+        )
+    };
+    let groups = controls["groups"].as_array().ok_or_else(bad)?;
+    let iz = |v: &Value| v[2].as_i64().ok_or_else(bad);
+    let mut public = Vec::new();
+    for g in groups {
+        let core = &g["core"];
+        let core_base = iz(&core["origin_mm"])?;
+        let core_top = core_base
+            .checked_add(iz(&core["size_mm"])?)
+            .ok_or_else(bad)?;
+        let mut pairs = Vec::new();
+        for p in g["floor_pairs"].as_array().ok_or_else(bad)? {
+            let deck_top = iz(&p["deck_origin_mm"])?
+                .checked_add(iz(&p["deck_size_mm"])?)
+                .ok_or_else(bad)?;
+            let parts = p["parts"]
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .map(|part| json!({"part":part["part"],"size_mm":part["size_mm"]}))
+                .collect::<Vec<_>>();
+            pairs.push(json!({"parts":parts,"deck_size_mm":p["deck_size_mm"],"floor_top_preimage_elevation_mm":deck_top,"portal_height_exclusive_max_mm":core_top.checked_sub(deck_top).ok_or_else(bad)?}));
+        }
+        public.push(json!({"prototype":g["prototype"],"instance":g["instance"],"core":{"part":core["part"],"size_mm":core["size_mm"],"base_preimage_elevation_mm":core_base},"floor_pairs":pairs}));
+    }
+    Ok(
+        json!({"schema":"tomoai.profile-storey-semantic-controls/1","admitted":controls["admitted"],"floor_pair_count":controls["floor_pair_count"],"groups":public,"coordinate_basis":"Integer-mm parameters before existing profile deformation. Elevations identify levels; they are not inputs for shaft or portal placement."}),
+    )
 }
 impl CompatibleHost {
     pub fn run_storey_core_revision(
@@ -137,9 +202,9 @@ impl CompatibleHost {
             if controls["admitted"]!=true{return Ok(json!({"state":"need_user_choice","reason":"no eligible existing floor pair and continuous solid core in the selected profiled definition"}));}
             let mut frame=json!({
                 "schema":"tomoai.profile-storey-core-revision-turn/1",
-                "goal":prompt,"current_selection_options":controls,
-                "guidance":"Select one offered representative floor pair and its continuous solid core. Use the supplied original integer-mm preimage before slope/station mapping, not tapered physical XY. Choose shaft origin and size relative to old core minimum; it spans the full original core Z and stays strictly within its XY. Choose a portal side (negative_x, positive_x, negative_y or positive_y), width and height only. Optional center_mm is measured along the perpendicular horizontal axis from old core minimum; omit for shaft midpoint. Host computes the doorway depth from the actual shaft to the chosen exterior side, exact bottom from the selected deck top and a positive header; do NOT supply portal endpoints or depth. Host generates an editable connected full deck minus shaft and partitions core walls around shaft/portal and deck; no model redraw of individual boxes. Preserve actual profile, facade, all nonselected parts and Groups. Explicit adjustable concept only, not measured original interior, fire egress or structural adequacy.",
-                "reply_contract":{"type":"storey_core_revision","prototype":"offered prototype","instance":"offered instance","floor_parts":["offered floor part A","offered floor part B"],"core_part":"offered core part","allow_additive_material":true,"shaft":{"origin_mm":[0,0,0],"size_mm":[125,125,125]},"portal":{"side":"negative_y","width_mm":125,"height_mm":125}},
+                "goal":prompt,"current_selection_options":profile_storey_public_controls(&controls)?,
+                "guidance":"Select one offered representative floor pair and its continuous solid core. Choose only positive integer-mm clear shaft width (X) and depth (Y), strictly smaller than that core size. The host centers the shaft and spans its exact full original Z; do not supply origin, coordinates or height. Optional signed center_x_mm/center_y_mm offsets are measured from the core midpoint; omit for centered. Choose portal side (negative_x, positive_x, negative_y or positive_y), clear width and height. For +/-Y side, width fits shaft X width; for +/-X side, width fits shaft Y depth. Height must be strictly below the offered portal_height_exclusive_max_mm. Portal is centered on shaft face by default; optional center_mm is measured along the perpendicular axis from core minimum. Omit if no deliberate offset. Host computes actual portal position, depth, floor top and positive header, applies native profile mapping, and constructs connected deck and core walls. No origin, endpoints, height of shaft, individual boxes or authorization flag in the decision. Preserve all other parts/facades/Groups. This authorized isolated operation is an adjustable concept, not measured interior, circulation or structural certification.",
+                "reply_contract":{"type":"storey_core_revision","prototype":"offered prototype","instance":"offered instance","floor_parts":["offered floor part A","offered floor part B"],"core_part":"offered core part","shaft":{"width_mm":125,"depth_mm":125},"portal":{"side":"negative_y","width_mm":125,"height_mm":125}},
                 "alternative":{"type":"stop","reason":"ambiguous_or_unsupported"}
             });
             let deadline=Instant::now()+self.config.timeout;
@@ -163,7 +228,7 @@ impl CompatibleHost {
                         let correction=round==1&&fault.code==ErrorCode::InvalidIntent&&safe["type"]=="storey_core_revision"&&!out.exists()&&!self.cancel.is_cancelled()&&Instant::now()<deadline;
                         proposal_reviews.push(json!({"round":round,"state":"local_validation_refused","selected_control":safe,"decision_sha256":hash(&decision),"fault":fault,"native_started":false,"correction_offered":correction}));
                         if !correction{return Err(fault);}
-                        frame["correction_feedback"]=json!({"state":"previous_choice_not_applied","selected_control":safe,"fault":fault,"instruction":"Correct this preflight geometry choice once using the actual offered controls; no geometry has been created. If uncertain, stop. Do not resend the same invalid choice."});
+                        frame["correction_feedback"]=json!({"state":"previous_choice_not_applied","selected_control":safe,"fault":fault,"instruction":"Correct this preflight choice once using only semantic shaft width/depth and portal side/width/height (optional offsets). Do not send any origin, endpoint, shaft height or authorization field. No geometry has been created; if uncertain, stop."});
                     }
                 }
             };
