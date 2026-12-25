@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     analytic_native_runner::{
-        run_analytic_native, verify_analytic_checkpoint, AnalyticBody, AnalyticShape,
+        authored_commands, verify_analytic_checkpoint, AnalyticBody, AnalyticShape,
     },
     component_layout_analytic::{shapes_overlap, translate_shape},
 };
@@ -470,6 +470,167 @@ fn verify_successor(h: &Head, p: &Prepared, expected: &Value, b: &Value) -> Resu
     old["allocated_document"] = json!(ids);
     super::super::component_refinement::verify_atomic_transition(&old, b, expected)
 }
+
+fn run_seed(bodies: &[AnalyticBody], native: &Path, pin: &str, out: &Path) -> Result<Value> {
+    if bodies.is_empty() || bodies.len() > 256 || out.exists() {
+        return Err(bad("bounded fresh tier seed required"));
+    }
+    // Native CLI's 256 command bound remains; keep one body creation and its
+    // edits in the same private batch, never expose an unfinished geometry.
+    let mut batches = Vec::<(Vec<Value>, usize)>::new();
+    let mut cmds = Vec::new();
+    let mut count = 0;
+    for b in bodies {
+        let c = authored_commands(b)?;
+        if cmds.len() + c.len() > 256 {
+            batches.push((std::mem::take(&mut cmds), count));
+        }
+        cmds.extend(c);
+        count += 1;
+    }
+    if !cmds.is_empty() {
+        batches.push((cmds, count));
+    }
+    fs::create_dir(out).map_err(|_| bad("fresh tier seed directory"))?;
+    let mut prev = None::<PathBuf>;
+    let mut revision = 0usize;
+    let mut last_bytes = Vec::new();
+    let mut actual = Vec::new();
+    let mut prior_archives = BTreeMap::<String, String>::new();
+    for (i, (cmd, count)) in batches.iter().enumerate() {
+        let batch = out.join(format!("tier-seed-{i:03}.batch.json"));
+        json_new(
+            &batch,
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":cmd}),
+        )?;
+        if digest_file(native, 256 * 1024 * 1024)? != pin {
+            return Err(bad("native seed carrier changed"));
+        }
+        let next = out.join(format!("tier-seed-{i:03}.checkpoint.json"));
+        let r = execute_stage(native, out, &batch, prev.as_deref(), &next, i)?;
+        if r["ok"] != true
+            || r["base_revision"] != revision
+            || r["revision"] != revision + cmd.len()
+            || r["body_count"] != *count
+            || r["changed_count"] != cmd.len()
+        {
+            return Err(bad("native tier seed batch receipt differs"));
+        }
+        revision += cmd.len();
+        last_bytes = read_bounded(&next, MAX_CP)?;
+        actual = verify_analytic_checkpoint(&last_bytes, &bodies[..*count])?;
+        let cp: Value =
+            serde_json::from_slice(&last_bytes).map_err(|_| bad("tier seed checkpoint"))?;
+        let now = raw_archives(&cp)?;
+        if prior_archives.iter().any(|(k, v)| now.get(k) != Some(v)) {
+            return Err(bad("previous tier seed archive changed"));
+        }
+        prior_archives = now;
+        prev = Some(next);
+    }
+    write_new(&out.join("master.checkpoint.json"), &last_bytes)?;
+    Ok(
+        json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":digest(&last_bytes),"native_revision":revision,"native_invocations":batches.len(),"actual_solids":actual,"actual_geometry_generated":true,"project_write_authorized":false,"verification_scope":"isolated_native_body_archives","model_calls":0}),
+    )
+}
+
+pub(super) fn inspect(h: &Head) -> Result<Value> {
+    let g = graph(&h.cp)?;
+    let inventory = (|| -> Result<Vec<Value>> {
+        if h.candidate.get("spatial_scope_receipt").is_some()
+            || g["unit_system"] != 4
+            || g["metres_per_unit"] != 1.
+            || !rows(&g["source_omissions"])?.is_empty()
+        {
+            return Err(bad("requires complete metric rectangular tier scope"));
+        }
+        let mut members = BTreeMap::new();
+        for o in rows(&g["objects"])? {
+            if o["owner"]["kind"] != "definition"
+                || o["mode"] != "definition_member"
+                || o["geometry"]["kind"] != "definition_entity"
+                || o["geometry"]["entity"]["kind"] != "body"
+            {
+                return Err(bad("tier inspection needs direct rectangular leaves"));
+            }
+            let body: Value = serde_json::from_str(str_key(&o["geometry"]["entity"], "archive")?)
+                .map_err(|_| bad("tier body archive"))?;
+            let id = str_key(o, "id")?;
+            if members
+                .insert(id, (str_key(&o["owner"], "id")?, bounds(&body)?, o))
+                .is_some()
+            {
+                return Err(bad("duplicate tier member"));
+            }
+        }
+        let roots = rows(&g["instances"])?;
+        for root in roots {
+            translation(root)?;
+        }
+        for v in rows(&h.candidate["world_protected_voids"])? {
+            let lo = mm(&v["bounds_mm"]["origin_mm"])?;
+            let hi = add(lo, mm(&v["bounds_mm"]["size_mm"])?)?;
+            for x in lo.into_iter().chain(hi) {
+                checked_grid(x)?;
+            }
+        }
+        let mut result = Vec::new();
+        for root in roots {
+            let id = str_key(root, "id")?;
+            let name = str_key(root, "name")?;
+            let d = unique(&g["definitions"], "id", str_key(root, "definition")?)?;
+            if !roots
+                .iter()
+                .any(|i| i["id"] != id && i["definition"] == d["id"])
+            {
+                continue;
+            }
+            if super::super::visible_layer(g, &root["layer"]).is_err() {
+                continue;
+            }
+            let m = rows(&d["members"])?;
+            if m.is_empty() || m.len() > 256 {
+                continue;
+            }
+            let mut lo = [i64::MAX; 3];
+            let mut hi = [i64::MIN; 3];
+            let mut allowed = true;
+            for v in m {
+                let obj = v.as_str().ok_or_else(|| bad("tier member ID"))?;
+                let (owner, (a, b), o) =
+                    members.get(obj).ok_or_else(|| bad("tier member absent"))?;
+                if *owner != str_key(d, "id")?
+                    || super::super::visible_layer(g, &o["layer"]).is_err()
+                {
+                    allowed = false;
+                    break;
+                }
+                for k in 0..3 {
+                    lo[k] = lo[k].min(a[k]);
+                    hi[k] = hi[k].max(b[k]);
+                }
+            }
+            if !allowed {
+                continue;
+            }
+            let origin = add(lo, translation(root)?)?;
+            let end = add(hi, translation(root)?)?;
+            let voids = rows(&h.candidate["world_protected_voids"])?
+                .iter()
+                .filter(|v| v["instance"] == name)
+                .count();
+            result.push(json!({"prototype":str_key(d,"name")?,"instance":name,"source_extent_mm":diff(hi,lo),"member_count":m.len(),"owned_void_count":voids,"world_origin_mm":origin,"world_bounds_mm":{"min_mm":origin,"max_mm":end}}));
+        }
+        Ok(result)
+    })();
+    let (admitted, reason, tiers) = match inventory {
+        Ok(a) => (!a.is_empty(), None, a),
+        Err(e) => (false, Some(e.message), Vec::new()),
+    };
+    Ok(
+        json!({"schema":"tomoai.component-tier-controls/1","receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"admitted":admitted,"reason":reason,"tier_taper_controls":tiers,"native_grid_mm":125,"execution_authorized":false}),
+    )
+}
 pub(super) fn run(
     value: Value,
     draft: &Path,
@@ -485,7 +646,7 @@ pub(super) fn run(
     fs::create_dir(out).map_err(|_| bad("fresh tier successor directory"))?;
     let dir = fs::canonicalize(out).map_err(|_| bad("tier destination"))?;
     json_new(&dir.join("request.json"), &json!(r))?;
-    let seed_report = run_analytic_native(&p.seed, native, pin, &dir.join("seed"))?;
+    let seed_report = run_seed(&p.seed, native, pin, &dir.join("seed"))?;
     let seed_raw = read_bounded(&dir.join("seed/master.checkpoint.json"), MAX_CP)?;
     let (expected, command) = expected_graph(&h, &p, &seed_raw)?;
     let source = dir.join("source.checkpoint.json");
@@ -609,7 +770,16 @@ mod tests {
         stale.revision += 1;
         assert!(prepare(&h, &stale).is_err());
         let out = dir.join("successor");
-        let receipt = run(json!(r), &source, &[], &native, &pin, &out).unwrap();
+        let receipt = super::super::run_chain_local(
+            &encode(&json!(r)).unwrap(),
+            &source,
+            &[],
+            &native,
+            &pin,
+            &out,
+            true,
+        )
+        .unwrap();
         assert_eq!(receipt["native_undo_steps"], 1);
         assert_eq!(receipt["world_occurrences_checked"], 12);
         let cp: Value = serde_json::from_slice(
@@ -640,5 +810,115 @@ mod tests {
             read_bounded(&source.join("document/master.checkpoint.json"), MAX_CP).unwrap(),
             h.cp_raw
         );
+    }
+    fn many_fixture() -> Value {
+        let mut v = fixture();
+        let p = |key: &str, role: &str, origin: Mm, size: Mm, material: &str, repeats: Value| json!({"key":key,"role":role,"rect":{"origin_mm":origin,"size_mm":size},"repeats":repeats,"material":material,"basis":"explicit_concept_assumption","photo_region_note":"Generic conceptual repeated tier member; not measured."});
+        v["prototypes"][0]["extent_mm"] = json!([24000, 24000, 4000]);
+        v["prototypes"][0]["parts"] = json!([
+            p(
+                "deck",
+                "floor",
+                [0, 0, 0],
+                [24000, 24000, 1000],
+                "stone",
+                json!([])
+            ),
+            p(
+                "columns",
+                "pilotis",
+                [2000, 2000, 1000],
+                [1000, 1000, 3000],
+                "stone",
+                json!([{"axis":0,"count":11,"pitch_mm":2000},{"axis":1,"count":11,"pitch_mm":2000}])
+            ),
+            p(
+                "glass-a",
+                "glazing",
+                [2000, 0, 1000],
+                [8000, 1000, 2000],
+                "glass",
+                json!([])
+            ),
+            p(
+                "glass-b",
+                "glazing",
+                [14000, 0, 1000],
+                [8000, 1000, 2000],
+                "glass",
+                json!([])
+            ),
+            p(
+                "rear-beam",
+                "other",
+                [0, 23000, 3000],
+                [24000, 1000, 1000],
+                "stone",
+                json!([])
+            )
+        ]);
+        v["prototypes"][0]["protected_voids"] =
+            json!([{"origin_mm":[0,1000,1000],"size_mm":[1000,1000,3000]}]);
+        v["instances"][1]["origin_mm"] = json!([30000, 0, 0]);
+        v
+    }
+    #[test]
+    #[ignore = "125 member actual native selected fork, requires pinned CLI"]
+    fn actual_125_member_tier_fork_batches_seeds_one_history() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_TIER_MANY_OUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let raw = encode(&many_fixture()).unwrap();
+        let plan = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&plan).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::super::run_agent_draft(&plan, &binding, &native, &pin, &draft).unwrap();
+        let controls = super::super::inspect_taper_tiers(&draft, &[]).unwrap();
+        assert_eq!(controls["admitted"], true);
+        assert_eq!(controls["tier_taper_controls"].as_array().unwrap().len(), 2);
+        assert_eq!(controls["tier_taper_controls"][0]["member_count"], 125);
+        let r = json!({"schema":SCHEMA,"receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"prototype":"tier","instance":"tier-a","source_extent_mm":[24000,24000,4000],"bottom_offset_mm":[0,0],"bottom_size_mm":[24000,24000],"top_offset_mm":[6000,6000],"top_size_mm":[12000,12000],"deform_owned_voids":true});
+        let out = root.join("successor");
+        let receipt = super::super::run_chain_local(
+            &encode(&r).unwrap(),
+            &draft,
+            &[],
+            &native,
+            &pin,
+            &out,
+            true,
+        )
+        .unwrap();
+        assert_eq!(receipt["source_member_ids"].as_array().unwrap().len(), 125);
+        assert_eq!(receipt["world_occurrences_checked"], 250);
+        assert_eq!(receipt["protected_voids_checked"], 2);
+        assert!(receipt["seed"]["native_invocations"].as_u64().unwrap() > 1);
+        assert_eq!(receipt["native_undo_steps"], 1);
+        let h = load_chain(&draft, &[]).unwrap();
+        let cp: Value = serde_json::from_slice(
+            &read_bounded(&out.join("successor.checkpoint.json"), MAX_CP).unwrap(),
+        )
+        .unwrap();
+        let undo = root.join("undo.batch.json");
+        json_new(&undo,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":cp["revision"],"commands":[{"type":"undo"}]})).unwrap();
+        let undone = root.join("undo.checkpoint.json");
+        execute_stage(
+            &native,
+            &root,
+            &undo,
+            Some(&out.join("successor.checkpoint.json")),
+            &undone,
+            10,
+        )
+        .unwrap();
+        let u: Value = serde_json::from_slice(&read_bounded(&undone, MAX_CP).unwrap()).unwrap();
+        assert_eq!(graph(&u).unwrap(), graph(&h.cp).unwrap());
+        let redo = root.join("redo.batch.json");
+        json_new(&redo,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":u["revision"],"commands":[{"type":"redo"}]})).unwrap();
+        let redone = root.join("redo.checkpoint.json");
+        execute_stage(&native, &root, &redo, Some(&undone), &redone, 11).unwrap();
+        let v: Value = serde_json::from_slice(&read_bounded(&redone, MAX_CP).unwrap()).unwrap();
+        assert_eq!(graph(&v).unwrap(), graph(&cp).unwrap());
     }
 }

@@ -791,6 +791,11 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
     verify_all_pins(&h.pins)?;
     Ok(h)
 }
+pub fn inspect_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    let h = load_chain(draft, previous)?;
+    taper::inspect(&h)
+}
+
 pub fn inspect_chain(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
     let h = load_chain(draft, previous)?;
     material::inspect(h, previous.len())
