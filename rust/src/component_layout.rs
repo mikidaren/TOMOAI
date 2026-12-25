@@ -1474,7 +1474,7 @@ pub fn layout_schema() -> Value {
     r["properties"]["hosted_window_families"] = crate::window_family::schema();
     r["properties"]["prototypes"]["minItems"] = json!(0);
     r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"required":["hosted_window_families"]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
-    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. Expanded total <=128; ordinary geometry checks apply.");
+    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=128 expanded instances, <=1024 placed parts and voids each.");
     r["properties"]["module_repeat"] = obj(
         json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),
     );

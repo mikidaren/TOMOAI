@@ -289,6 +289,16 @@ impl LoopHost for Harness {
                     .into_bytes(),
             );
         }
+        if self.mode == 49 {
+            let decision = if self.calls == 1 {
+                let (_, compact) = tall_repeat_recipes();
+                json!({"type":"call","tool":"component_layout","arguments":compact})
+            } else {
+                let o = turn["observations"].as_array().unwrap().last().unwrap();
+                json!({"type":"finish","receipt_id":o["receipt_id"]})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
         if matches!(self.mode, 43 | 44 | 45 | 46) {
             let d = if self.calls == 1 {
                 assert!(turn["offers"]
@@ -1676,6 +1686,28 @@ fn actual_mcp_32_occurrence_pattern_is_byte_equal_with_bounded_rejections() {
         assert_eq!(r["isError"], true, "case {i}: {r}");
         assert!(r["structuredContent"].get("assembly_plan").is_none());
     }
+}
+#[test]
+#[ignore = "requires pinned native local CLI and fresh output; synthetic Agent, actual closed BRep and graph"]
+fn actual_tall_compact_patterns_preserve_floor_groups_and_unit_blocks() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_TALL_PATTERN_OUT").unwrap());
+    let (mut j, id) = select_split_level_agent_plan_for_mode(49);
+    let r = j
+        .execute_prepared_isolated(id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["actual_occurrence_bounds_checked"], 96);
+    assert_eq!(r["protected_voids_checked"], 96);
+    assert_eq!(r["native_document"]["native_definition_count"], 2);
+    assert_eq!(r["native_document"]["native_instance_count"], 32);
+    assert_eq!(r["native_document"]["native_group_count"], 16);
+    assert_eq!(r["native_document"]["native_graph_verified"], true);
+    assert_eq!(
+        r["native_document"]["source_body_archives_byte_identical"],
+        6
+    );
+    assert_eq!(r["native_document"]["persisted_material_bindings"], 6);
 }
 #[test]
 #[ignore = "requires pinned native local CLI and fresh parent directory; synthetic Agent"]
