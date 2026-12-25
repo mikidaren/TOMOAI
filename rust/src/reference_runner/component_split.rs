@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 mod material;
 #[path = "component_split/prewrite.rs"]
 pub(crate) mod prewrite;
+#[path = "component_split/nominal_taper.rs"]
+mod nominal_taper;
 #[path = "component_split/resize.rs"]
 mod resize;
 #[path = "component_split/resize_world.rs"]
@@ -961,6 +963,11 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
     verify_all_pins(&h.pins)?;
     Ok(h)
 }
+pub fn inspect_nominal_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    let h = load_chain(draft, previous)?;
+    nominal_taper::inspect(&h)
+}
+
 pub fn inspect_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
     let h = load_chain(draft, previous)?;
     taper::inspect(&h)
@@ -1003,6 +1010,9 @@ pub fn run_chain_local(
         || value["schema"] == "tomoai.component-resize-world/1"
     {
         return resize::run(value, draft, previous, native, pin, out);
+    }
+    if value["schema"] == "tomoai.component-tier-nominal-reconstruct/1" {
+        return nominal_taper::run(value, draft, previous, native, pin, out);
     }
     if value["schema"] == "tomoai.component-tier-taper/1" {
         return taper::run(value, draft, previous, native, pin, out);

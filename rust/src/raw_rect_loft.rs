@@ -139,6 +139,26 @@ impl RawLoft {
     /// four strict linear inequalities (two opposed sides per XY axis).
     /// Equality/contact at any limiting endpoint is not material overlap.
     pub(crate) fn overlaps(&self, b: &Self) -> bool {
+        for axis in 0..2 {
+            let ext = |s: &Self| -> (E, E) {
+                let lo = if s.rect[0][axis][0].cmp(&s.rect[1][axis][0]) == Ordering::Less {
+                    s.rect[0][axis][0].clone()
+                } else {
+                    s.rect[1][axis][0].clone()
+                };
+                let hi = if s.rect[0][axis][1].cmp(&s.rect[1][axis][1]) == Ordering::Greater {
+                    s.rect[0][axis][1].clone()
+                } else {
+                    s.rect[1][axis][1].clone()
+                };
+                (lo, hi)
+            };
+            let (al, ah) = ext(self);
+            let (bl, bh) = ext(b);
+            if ah.cmp(&bl) != Ordering::Greater || bh.cmp(&al) != Ordering::Greater {
+                return false;
+            }
+        }
         let zlo = if self.z[0].cmp(&b.z[0]) == Ordering::Greater {
             &self.z[0]
         } else {
