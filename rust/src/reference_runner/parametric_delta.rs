@@ -1090,3 +1090,6 @@ pub(crate) use review::{confirm_wall_advance_review, prepare_wall_advance_review
 
 #[path = "component_refinement.rs"]
 pub mod component_refinement;
+
+#[path = "component_split.rs"]
+pub mod component_split;

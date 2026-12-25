@@ -517,6 +517,15 @@ impl CompatibleHost {
                     |_| self.public_image_vision_enabled && !self.cancel.is_cancelled(),
                 )?
             };
+            let image_sha = p.manifest().assets[0].sha256.clone();
+            if self.public_image_vision_attempted_images.len() >= MAX_PUBLIC_VISUAL_VIEWS
+                || !self.public_image_vision_attempted_images.insert(image_sha)
+            {
+                return Err(err(
+                    ErrorCode::WriteNotAuthorized,
+                    "public image already observed or visual view budget exhausted",
+                ));
+            }
             let mut a = approve_host_perception(p, |_| {
                 self.public_image_vision_enabled && !self.cancel.is_cancelled()
             })?;
@@ -528,9 +537,14 @@ impl CompatibleHost {
             if let Ok(valid) = &candidate {
                 host_receipt["qualitative_candidate"] = valid.clone();
             }
+            self.public_image_vision_receipts.push(host_receipt.clone());
             self.public_image_vision_receipt = Some(host_receipt);
             candidate
         })();
+        let allow_another = self.public_image_vision_attempted_images.len()
+            < MAX_PUBLIC_VISUAL_VIEWS
+            && !self.cancel.is_cancelled()
+            && self.receipts.iter().all(resolved_provider_stream);
         v["qualitative_visual_candidate"] = match result {
             Ok(x) => x,
             Err(failure) => {
@@ -556,9 +570,8 @@ impl CompatibleHost {
                     "observation_unavailable_no_replay"
                 };
                 if !vision_boundary_entered {
-                    self.public_image_vision = Some(cap);
                     self.public_image_vision_receipt = Some(
-                        json!({"state":"preflight_refused_no_provider_attempt","reason":reason,"different_candidate_allowed":true,"automatic_replay_authorized":false}),
+                        json!({"state":"preflight_refused_no_provider_attempt","reason":reason,"different_candidate_allowed":allow_another,"automatic_replay_authorized":false}),
                     );
                 }
                 if vision_boundary_entered && self.public_image_vision_receipt.is_none() {
@@ -566,9 +579,12 @@ impl CompatibleHost {
                         json!({"state":"observation_outcome_unknown_no_replay","automatic_replay_authorized":false}),
                     );
                 }
-                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":reason,"different_candidate_allowed":!vision_boundary_entered,"automatic_replay_authorized":false,"execution_authorized":false,"raw_image_included":false})
+                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":reason,"different_candidate_allowed":allow_another,"automatic_replay_authorized":false,"execution_authorized":false,"raw_image_included":false})
             }
         };
+        if allow_another {
+            self.public_image_vision = Some(cap);
+        }
         let bytes = serde_json::to_vec(&r)
             .map_err(|_| err(ErrorCode::Unknown, "local vision reply encoding"))?;
         if bytes.len() > 256 * 1024 {

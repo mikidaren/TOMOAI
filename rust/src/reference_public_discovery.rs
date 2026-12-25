@@ -344,6 +344,84 @@ pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
     FALLBACK.get_or_init(||Regex::new(r"^(?:若|如果)?(?:(?:公开|实景)?(?:照片|图片)(?:不足|不齐|不全|缺失|不完整|难以获得|没有找到)|(?:没有|缺少|找不到)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片))(?:时)?(?:也|仍)?(?:可以|允许|可)(?:先)?(?:按|依据|根据)(?:实际(?:取得|获得|找到)的?|已(?:取得|获得|找到)的?)公开(?:资料|文献|来源|证据)(?:先)?(?:完成|制作|生成|做|建立)(?:一个|一份|一套)?(?:可调|可编辑|可调整)(?:的)?(?:概念)?(?:建筑)?(?:草案|模型)$").unwrap()).is_match(clause.trim())
 }
 
+/// Flexible subject hypothesis only for host-authorized public concept research.
+/// Separate the literal named search subject from free-form architectural wishes;
+/// no photo, registry, survey, identity or execution authority is inferred.
+pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
+    use std::sync::OnceLock;
+    static PUBLIC: OnceLock<Regex> = OnceLock::new();
+    static CREATE: OnceLock<Regex> = OnceLock::new();
+    static CONCEPT: OnceLock<Regex> = OnceLock::new();
+    static PRIVATE: OnceLock<Regex> = OnceLock::new();
+    static NEGATIVE: OnceLock<Regex> = OnceLock::new();
+    static RELAXED: OnceLock<Regex> = OnceLock::new();
+    static STRICT: OnceLock<Regex> = OnceLock::new();
+    static TARGET: OnceLock<Regex> = OnceLock::new();
+    let norm: String = prompt
+        .chars()
+        .map(|c| match c as u32 {
+            0xff01..=0xff5e => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .collect();
+    if norm.len() > 8192
+        || crate::goal_planner::explicitly_offline(&norm)
+        || crate::agent_loop::hard_field_measurement(&norm)
+        || crate::agent_loop::forbids_concept_assumptions(&norm)
+    {
+        return None;
+    }
+    // An explicitly public research request and a positively requested editable
+    // architectural concept may contain optional drawings, multi-view directions,
+    // appearance priorities and arbitrary descriptive clauses.
+    if !PUBLIC.get_or_init(||Regex::new(r"(?i)(?:搜索|搜集|搜寻|收集|查找|检索|查询|查阅|上网|网上|联网|搜图)[^。！？；;!?]{0,64}(?:公开|网上|网络)|(?:公开|网上|网络)[^。！？；;!?]{0,32}(?:搜索|检索|查找|搜集|资料|照片|图片)|\b(?:search|research|browse|find)\b[^.!?;]{0,80}\b(?:public|online|web)\b").unwrap()).is_match(&norm)
+        || !CREATE.get_or_init(||Regex::new(r"(?i)做|创建|制作|建立|设计|建模|生成|搭建|还原|重建|\b(?:make|create|build|model|design|generate|reconstruct)\b").unwrap()).is_match(&norm)
+        || !CONCEPT.get_or_init(||Regex::new(r"(?i)概念(?:建筑)?(?:模型|草案|设计)|概念假设|\bconcept(?:ual)?\s+(?:building\s+)?(?:model|draft|design)\b").unwrap()).is_match(&norm)
+        || !Regex::new(r"(?i)可编辑|可调|可调整|原生(?:精确|几何|模型)|\b(?:editable|adjustable|native)\b").unwrap().is_match(&norm)
+    {return None;}
+    // The host's text disclosure is not permission for private attachments,
+    // local projects, addresses, credentials or conflicting exact reconstruction.
+    if PRIVATE.get_or_init(||Regex::new(r"(?i)[/\\@#%]|私人|私有|私密|非公开|未公开|内部资料|保密|涉密|自己家|我家|朋友|客户|甲方|我司|附件|随附|上传|我发的|我给的|我的|我们的|本地文件|本地图|现有(?:工程|项目|模型|设计|方案)|当前(?:工程|项目|模型|设计|方案)|覆盖|提交项目|门牌|住址|电话|密码|密钥|令牌|\d+\s*(?:号|室|单元)|\b(?:private|confidential|attachment|attached|upload|local file|offline|my|our|client|internal|existing project|current project|overwrite|commit)\b").unwrap()).is_match(&norm)
+        || NEGATIVE.get_or_init(||Regex::new(r"(?i)(?:不要|不做|不接受|拒绝|不允许|禁止|不需要)[^，。；,;]{0,8}(?:概念|假设)|虚构|假想|未公开|拟建|\b(?:no concept|without assumptions|fictional|imaginary|proposed building)\b").unwrap()).is_match(&norm)
+    {return None;}
+    let remaining=RELAXED.get_or_init(||Regex::new(r"(?i)(?:不要求|不需要|无需)(?:测绘级)?(?:一比一|1\s*:\s*1|精确复原|精确还原|测绘级精度)|\b(?:no need for|not required)\s+(?:a\s+)?(?:survey[- ]grade|1:1|as-built)\b").unwrap()).replace_all(&norm," ");
+    if STRICT.get_or_init(||Regex::new(r"(?i)测绘级|一比一|1\s*:\s*1|精确(?:复原|还原|重建|尺寸)|严格(?:按|依据|还原|复原)|实测尺寸|真实尺寸|实际尺寸|必须[^，。；,;]{0,20}(?:原貌|现状)|完全一致|(?:没有|找不到|缺少)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片|图纸)[^，。；,;]{0,12}(?:先别|不要|不建|不得|不能)|(?:必须|须)[^，。；,;]{0,16}(?:照片|图片|图纸)[^，。；,;]{0,8}才|施工级|结构安全|保证合规|\b(?:as[- ]built|survey[- ]grade|exact reconstruction|actual dimensions|structural safety certified|code compliant)\b").unwrap()).is_match(&remaining){return None;}
+    // Extract a literal public name independently of the wording of the requested
+    // output. Search clause or named concept target may furnish the unique query.
+    let clauses = norm
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .collect::<Vec<_>>();
+    let mut names = clauses
+        .iter()
+        .filter_map(|c| named_research_capture(c))
+        .collect::<Vec<_>>();
+    let target=TARGET.get_or_init(||Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|创建|建立|重建|复原|还原|生成|设计)\s*(?:一个|一份|一套|一栋|一座)?(?P<name>[^，。；！？,;]{2,48}?)的[^，。；！？,;]{0,40}(?:概念(?:建筑)?模型|概念草案|(?:可编辑|可调|可调整)(?:的)?(?:建筑)?模型)$").unwrap());
+    for clause in &clauses {
+        let additional = Regex::new(r"^(?:请|请你)?(?:再|还|也|并|同时)(?:帮我)?").unwrap();
+        let target_clause = additional.replace(clause, "");
+        if let Some(c) = target.captures(&target_clause) {
+            let n = c.name("name")?.as_str().trim();
+            if valid_named_subject(n) {
+                names.push(n.to_owned());
+            }
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    if names.iter().any(|n| !valid_named_subject(n)) {
+        return None;
+    }
+    names.sort();
+    names.dedup();
+    if names.len() != 1 {
+        return None;
+    }
+    names.pop()
+}
 /// Public photos/drawings are requested reference material, not local CAD inputs.
 /// This route only admits the named search subject; visual evidence is still
 /// unbound and this helper cannot grant researched-assumption execution.
@@ -492,12 +570,35 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
                 && goal.budget_profile != BudgetProfile::LocalOnly
     );
     let media_reference = public_media_reference_subject(&r.prompt);
+    let host_candidate = r
+        .allow_named_public_fallback
+        .then(|| host_public_concept_subject(&r.prompt))
+        .flatten();
     let natural = if media_reference.is_none() {
-        natural_adjustable_subject(&r.prompt)?
+        match natural_adjustable_subject(&r.prompt) {
+            Ok(v) => v,
+            Err(_) if host_candidate.is_some() => None,
+            Err(e) => return Err(e),
+        }
     } else {
         None
     };
-    let (name, basis) = if let Some(name) = media_reference {
+    let host_concept = (r.allow_named_public_fallback
+        && media_reference.is_none()
+        && natural.is_none()
+        && (!fully_classified || extract_subject(&r.prompt).is_none())
+        && named_public_subject_fallback(&r.prompt).is_none())
+    .then_some(host_candidate)
+    .flatten();
+    let (name, basis) = if let Some(name) = host_concept {
+        if r.public_subject
+            .as_deref()
+            .is_some_and(|s| s.trim() != name)
+        {
+            return Err(bad("public subject must match the original named wish"));
+        }
+        (name, "host_public_concept_subject_hypothesis")
+    } else if let Some(name) = media_reference {
         if !fully_classified
             || r.public_subject
                 .as_deref()
@@ -1129,7 +1230,7 @@ fn commons_prepare_bound(
     alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
 ) -> Result<(Value, String)> {
     let (bound, _, _) = prepare(bytes)?;
-    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","requested_thumbnail_px":[1280,1280],"public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
     if let Some((id, title, lang)) = alias {
         if id == 0 || !public_label(title) || title == bound.public_query {
             return Err(bad("distinct actual returned Commons alias required"));
@@ -1180,9 +1281,9 @@ pub(crate) fn run_commons_images_bound(
     let query = m["public_query"]
         .as_str()
         .ok_or_else(|| bad("bound query absent"))?;
-    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata|thumbmime".into(),"iiurlwidth=1280".into(),"iiurlheight=1280".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
     // Distinct real alias query uses Commons' ordinary full-text file search;
-    // the legacy original-subject title-prefix request remains byte-identical.
+    // the original-subject search remains title-prefix; both request bounded renditions.
     if alias.is_some() {
         args[3] = "generator=search".into();
         args[4] = "gsrnamespace=6".into();
@@ -1357,6 +1458,35 @@ mod named_concept_route_tests {
 #[cfg(test)]
 mod natural_scope_tests {
     use super::*;
+    #[test]
+    fn flexible_public_concept_search_separates_named_subject_from_freeform_output() {
+        let prompt="请帮我搜集柯布西耶设计的马赛公寓的公开可信建筑照片和资料，做一个完整可编辑的建筑概念模型。请以真实建筑照片为主要参考，优先寻找能够看清整体比例和完整立面的照片，并尽量对照不同视角（例如整体正立面和侧立面、局部细节）来理解构件节奏，不要只凭屋顶或局部特写推测整栋比例。能取得平立剖资料也可用作参考。缺少尺寸时可作明确合理可调整的概念假设，不要求测绘级一比一。请自主资料检索、观察、建模，尽可能还原实体建筑外观，包括楼层、立面凹凸和重复构件、栏杆、色彩、屋顶及底层架空；使用Block和Group组织原生精确几何，输出实际可编辑模型和四视图。";
+        let other="搜集海湾音乐厅的公开建筑资料和照片，制作一份完整可编辑建筑概念模型。参考正侧两面及可取得的平立剖，尺度由你决定；不要求精确复原。";
+        let target="搜索公开建筑照片和资料，制作一座海湾音乐厅的完整可编辑建筑概念模型。对照外观与屋顶、开放空间，合理假设缺失的尺寸，无需测绘级精度。";
+        for (p, name) in [
+            (prompt, "柯布西耶设计的马赛公寓"),
+            (other, "海湾音乐厅"),
+            (target, "海湾音乐厅"),
+        ] {
+            assert_eq!(host_public_concept_subject(p).as_deref(), Some(name), "{p}");
+            let raw=serde_json::to_vec(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":p,"allow_named_public_fallback":true})).unwrap();
+            let plan = prepare_public_discovery(&raw).unwrap();
+            assert_eq!(plan["disclosure_manifest"]["public_query"], name);
+        }
+        for tail in [
+            "必须测绘级一比一。",
+            "请上传私有项目图纸。",
+            "禁止联网。",
+            "不允许假设。",
+            "修改当前工程。",
+        ] {
+            assert!(
+                host_public_concept_subject(&format!("{prompt}{tail}")).is_none(),
+                "{tail}"
+            );
+        }
+        assert!(host_public_concept_subject(&prompt.replace("公开可信", "私人")).is_none());
+    }
     #[test]
     fn explicit_photo_fallback_only_admits_affirmative_source_bounded_clauses() {
         assert_eq!(

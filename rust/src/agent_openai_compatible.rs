@@ -26,7 +26,8 @@ const MAX_EVENT: usize = 64 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
 const MAX_TOKENS: u64 = 200_000;
 const MAX_TOTAL: u64 = 1_000_000;
-const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
+const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 30;
+const MAX_PUBLIC_VISUAL_VIEWS: usize = 3;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
 fn resolved_provider_stream(r: &Value) -> bool {
@@ -695,6 +696,19 @@ fn completed_invalid_public_vision_does_not_poison_text_transport() {
     r["request_kind"] = json!("text");
     assert!(!completed_provider_stream(&r));
 }
+fn accepted_visual_candidate(receipt: &Value, prompt_sha: &str) -> Option<Value> {
+    let candidate = receipt.get("qualitative_candidate")?;
+    if receipt["state"] != "reply_received"
+        || candidate["state"] != "model_suggested_qualitative_cues"
+        || candidate["observation"]["status"] != "observations"
+        || candidate["binding"]["goal_sha256"] != prompt_sha
+        || candidate["reply_sha256"] != receipt["reply_sha256"]
+        || candidate["disclosure_sha256"] != receipt["disclosure_sha256"]
+    {
+        return None;
+    }
+    Some(candidate.clone())
+}
 pub struct CompatibleHost {
     config: CompatibleConfig,
     provider_session: String,
@@ -714,6 +728,8 @@ pub struct CompatibleHost {
     public_image_vision_enabled: bool,
     public_browser_capture: Option<browser_capture::BrowserCaptureConfig>,
     public_image_vision_receipt: Option<Value>,
+    public_image_vision_receipts: Vec<Value>,
+    public_image_vision_attempted_images: std::collections::BTreeSet<String>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -755,6 +771,8 @@ impl CompatibleHost {
             public_image_vision_enabled: false,
             public_browser_capture: None,
             public_image_vision_receipt: None,
+            public_image_vision_receipts: Vec::new(),
+            public_image_vision_attempted_images: Default::default(),
         })
     }
 
@@ -851,9 +869,41 @@ impl CompatibleHost {
         out: &Path,
         allow_public_controls: bool,
     ) -> Value {
+        self.run_component_edit(
+            prompt,
+            draft,
+            native,
+            pin,
+            out,
+            allow_public_controls,
+            false,
+        )
+    }
+    pub fn run_component_split(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+    ) -> Value {
+        self.run_component_edit(prompt, draft, native, pin, out, allow_public_controls, true)
+    }
+    fn run_component_edit(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+        split: bool,
+    ) -> Value {
         use crate::reference_runner::component_refinement::{
             bind_refinement_decision, inspect_current, refinement_frame, run_local,
         };
+        use crate::reference_runner::component_split;
         let state =
             |name: &str, fault: Option<crate::types::Fault>| json!({"state":name,"fault":fault});
         if self.run_started || !self.receipts.is_empty() {
@@ -863,19 +913,19 @@ impl CompatibleHost {
         let local=(||->Result<Value>{
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
-            let controls=inspect_current(draft)?;
-            let packet=refinement_frame(prompt,&controls)?;
+            let controls=if split {component_split::inspect_current(draft)?}else{inspect_current(draft)?};
+            let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
             let deadline=Instant::now()+self.config.timeout;
-            let decision=self.infer(&packet,deadline,8192)?;
-            let bound=bind_refinement_decision(&decision,&controls)?;
+            let decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
+            let bound=if split {component_split::bind(&decision,&controls)?}else{bind_refinement_decision(&decision,&controls)?};
             let Some(request)=bound else {return Ok(state("need_user_choice",None));};
             if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
-            let result=run_local(&request,draft,native,pin,out,true)?;
+            let result=if split {component_split::run_local(&request,draft,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"]},"native_successor":result}))
+            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"]},"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        json!({"schema":"tomoai.compatible-component-refinement-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
     }
     fn verify_researched_target(
         &self,
@@ -1063,7 +1113,7 @@ impl CompatibleHost {
             "schema":"tomoai.compatible-agent-plan-run/1","mode":mode,
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
             "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
-            "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,
+            "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,"public_image_vision_receipts":self.public_image_vision_receipts,
             "provider_streams_complete":complete_streams,"all_provider_responses_admitted":self.receipts.iter().all(|r| r["state"]=="valid_reply"),
             "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
             "actual_remote_model_calls":if self.config.provider.is_local() {json!(0)} else {Value::Null},
@@ -1107,18 +1157,47 @@ impl LoopHost for CompatibleHost {
         if !self.allows_researched_assumption_draft(prompt_sha) {
             return None;
         }
-        let receipt = self.public_image_vision_receipt.as_ref()?;
-        let candidate = receipt.get("qualitative_candidate")?;
-        if receipt["state"] != "reply_received"
-            || candidate["state"] != "model_suggested_qualitative_cues"
-            || candidate["observation"]["status"] != "observations"
-            || candidate["binding"]["goal_sha256"] != prompt_sha
-            || candidate["reply_sha256"] != receipt["reply_sha256"]
-            || candidate["disclosure_sha256"] != receipt["disclosure_sha256"]
-        {
+        let mut candidates = self
+            .public_image_vision_receipts
+            .iter()
+            .filter_map(|r| accepted_visual_candidate(r, prompt_sha))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            if let Some(c) = self
+                .public_image_vision_receipt
+                .as_ref()
+                .and_then(|r| accepted_visual_candidate(r, prompt_sha))
+            {
+                candidates.push(c);
+            }
+        }
+        let best = candidates
+            .iter()
+            .position(|c| {
+                matches!(
+                    c["observation"]["view"].as_str(),
+                    Some("facade" | "oblique" | "end")
+                )
+            })
+            .unwrap_or(0);
+        if candidates.is_empty() {
             return None;
         }
-        Some(candidate.clone())
+        let mut primary = candidates.remove(best);
+        if !candidates.is_empty() {
+            primary["view_count"] = json!(1 + candidates.len());
+            primary["additional_views"] = json!(candidates);
+        }
+        Some(primary)
+    }
+    fn remaining_public_visual_views(&self) -> usize {
+        if !self.public_image_vision_enabled
+            || self.public_image_vision.is_none()
+            || self.cancel.is_cancelled()
+        {
+            return 0;
+        }
+        MAX_PUBLIC_VISUAL_VIEWS.saturating_sub(self.public_image_vision_attempted_images.len())
     }
     fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
         if !self.research_isolated || self.cancel.is_cancelled() {

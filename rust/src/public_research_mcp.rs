@@ -305,21 +305,27 @@ pub struct Session {
     commons_attempted: bool,
     commons_alias_attempted: bool,
     commons_success_without_eligible: bool,
-    commons_acquire_attempted: bool,
+    commons_acquire_attempted: BTreeSet<u64>,
+    commons_asset_provider_blocked: bool,
     commons_rows: BTreeMap<u64, Value>,
     commons_sha: Option<String>,
     openverse_attempted: bool,
-    openverse_acquire_attempted: bool,
+    openverse_acquire_attempted: BTreeSet<u16>,
+    openverse_asset_provider_blocked: bool,
     openverse_rows: BTreeMap<u16, Value>,
     openverse_report_sha: Option<String>,
     local_candidate_image: Option<AcquiredReferenceAsset>,
+    image_attempted_urls: BTreeSet<String>,
+    image_blocked_hosts: BTreeSet<String>,
+    image_encoded_sha256: BTreeSet<String>,
+    image_rgb_sha256: BTreeSet<String>,
     secondary_text_projection: bool,
     browser: Option<Box<dyn BrowserResearchCarrier>>,
     browser_searched: bool,
     browser_open_attempted: BTreeSet<u16>,
     browser_attempted_urls: BTreeSet<String>,
     browser_provider_blocked: bool,
-    browser_photo_captured: bool,
+    browser_captured_count: usize,
     browser_leads: BTreeMap<u16, BrowserImageLead>,
     browser_candidate: Option<AcquiredBrowserReferenceAsset>,
     envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
@@ -394,21 +400,27 @@ impl Session {
             commons_attempted: false,
             commons_alias_attempted: false,
             commons_success_without_eligible: false,
-            commons_acquire_attempted: false,
+            commons_acquire_attempted: BTreeSet::new(),
+            commons_asset_provider_blocked: false,
             commons_rows: BTreeMap::new(),
             commons_sha: None,
             openverse_attempted: false,
-            openverse_acquire_attempted: false,
+            openverse_acquire_attempted: BTreeSet::new(),
+            openverse_asset_provider_blocked: false,
             openverse_rows: BTreeMap::new(),
             openverse_report_sha: None,
             local_candidate_image: None,
+            image_attempted_urls: BTreeSet::new(),
+            image_blocked_hosts: BTreeSet::new(),
+            image_encoded_sha256: BTreeSet::new(),
+            image_rgb_sha256: BTreeSet::new(),
             secondary_text_projection: false,
             browser: None,
             browser_searched: false,
             browser_open_attempted: BTreeSet::new(),
             browser_attempted_urls: BTreeSet::new(),
             browser_provider_blocked: false,
-            browser_photo_captured: false,
+            browser_captured_count: 0,
             browser_leads: BTreeMap::new(),
             browser_candidate: None,
             envelope_facts: None,
@@ -730,7 +742,8 @@ impl Session {
         alias: Option<(u64, crate::reference_identity::WikiLanguage)>,
         deadline: Instant,
     ) -> Result<Value> {
-        if self.commons_acquire_attempted
+        if self.commons_asset_provider_blocked
+            || !self.commons_acquire_attempted.is_empty()
             || (alias.is_none() && self.commons_attempted)
             || (alias.is_some()
                 && (self.commons_alias_attempted
@@ -762,6 +775,7 @@ impl Session {
             &approved,
             selected,
         )?;
+        self.commons_asset_provider_blocked = matches!(r["http_status"].as_u64(), Some(403 | 429));
         if let Some(raw) = raw {
             use std::io::Write;
             let name = if alias.is_some() {
@@ -814,9 +828,78 @@ impl Session {
             .and_then(|_| f.sync_all())
             .map_err(|_| bad("research review artifact save failed"))
     }
+    fn remaining_unique_image_slots(&self) -> usize {
+        3usize.saturating_sub(self.image_rgb_sha256.len())
+    }
+    fn remember_distinct_image(&mut self, encoded: &str, rgb: &str) -> bool {
+        if self.remaining_unique_image_slots() == 0
+            || self.image_encoded_sha256.contains(encoded)
+            || self.image_rgb_sha256.contains(rgb)
+        {
+            return false;
+        }
+        self.image_encoded_sha256.insert(encoded.to_owned());
+        self.image_rgb_sha256.insert(rgb.to_owned());
+        true
+    }
+    fn public_image_source_host(url: &str) -> &str {
+        let host = url
+            .strip_prefix("https://")
+            .and_then(|r| r.split('/').next())
+            .unwrap_or("");
+        if host == "thumb.wikimedia.org" {
+            "upload.wikimedia.org"
+        } else {
+            host
+        }
+    }
+    fn remaining_commons_image_ids(&self) -> Vec<u64> {
+        if self.commons_asset_provider_blocked
+            || self.commons_acquire_attempted.len() >= 3
+            || self.remaining_unique_image_slots() == 0
+        {
+            return vec![];
+        }
+        self.commons_rows
+            .iter()
+            .filter_map(|(&id, row)| {
+                let url = row["asset_url"].as_str()?;
+                (!self.commons_acquire_attempted.contains(&id)
+                    && row["acquisition_eligible"] == true
+                    && !self
+                        .image_blocked_hosts
+                        .contains(Self::public_image_source_host(url))
+                    && !self.image_attempted_urls.contains(&source_url_key(url))
+                    && !self.attempted_source_urls.contains(&source_url_key(url)))
+                .then_some(id)
+            })
+            .collect()
+    }
+    fn remaining_openverse_image_ids(&self) -> Vec<u16> {
+        if self.openverse_asset_provider_blocked
+            || self.openverse_acquire_attempted.len() >= 3
+            || self.remaining_unique_image_slots() == 0
+        {
+            return vec![];
+        }
+        self.openverse_rows
+            .iter()
+            .filter_map(|(&id, row)| {
+                let url = row["asset_url"].as_str()?;
+                (!self.openverse_acquire_attempted.contains(&id)
+                    && row["acquisition_eligible"] == true
+                    && !self
+                        .image_blocked_hosts
+                        .contains(Self::public_image_source_host(url))
+                    && !self.image_attempted_urls.contains(&source_url_key(url))
+                    && !self.attempted_source_urls.contains(&source_url_key(url)))
+                .then_some(id)
+            })
+            .collect()
+    }
     fn remaining_browser_ids(&self) -> Vec<u16> {
         if self.browser_provider_blocked
-            || self.browser_photo_captured
+            || self.remaining_unique_image_slots() == 0
             || self.browser_open_attempted.len() >= 3
         {
             return vec![];
@@ -825,6 +908,12 @@ impl Session {
             .iter()
             .filter(|(id, l)| {
                 !self.browser_open_attempted.contains(id)
+                    && !self
+                        .image_attempted_urls
+                        .contains(&source_url_key(&l.preview_url))
+                    && !self
+                        .image_attempted_urls
+                        .contains(&source_url_key(&l.page_url))
                     && !self
                         .browser_attempted_urls
                         .contains(&source_url_key(&l.preview_url))
@@ -939,7 +1028,10 @@ impl Session {
         )
     }
     fn browser_open(&mut self, id: u16, deadline: Instant) -> Result<Value> {
-        if self.browser.is_none() || !self.remaining_browser_ids().contains(&id) {
+        if self.browser.is_none()
+            || self.browser_candidate.is_some()
+            || !self.remaining_browser_ids().contains(&id)
+        {
             return Err(denied(
                 "browser result unavailable, consumed, or provider blocked; no replay",
             ));
@@ -956,6 +1048,10 @@ impl Session {
         let approved = self.grant(Phase::OpenBrowserImage, &prep)?;
         ensure_time(deadline, 20)?;
         self.browser_open_attempted.insert(id);
+        self.image_attempted_urls
+            .insert(source_url_key(&lead.page_url));
+        self.image_attempted_urls
+            .insert(source_url_key(&lead.preview_url));
         self.browser_attempted_urls
             .insert(source_url_key(&lead.page_url));
         self.browser_attempted_urls
@@ -1030,6 +1126,16 @@ impl Session {
         };
         let encoded_sha256 = crate::agent_loop::hash(&opened.screenshot_bytes);
         let rgb_sha256 = crate::agent_loop::hash(&rgb);
+        if self.image_encoded_sha256.contains(&encoded_sha256)
+            || self.image_rgb_sha256.contains(&rgb_sha256)
+        {
+            return self.browser_open_failure(
+                id,
+                &prep,
+                "duplicate_selected_public_image_content",
+                Some(opened.navigation_http_status),
+            );
+        }
         let source_receipt = serde_json::to_vec(&opened.page_source)
             .map_err(|_| bad("browser source citation encoding"))?;
         let review = json!({"state":"ordinary_public_browser_screenshot_checked","lead_id":id,
@@ -1038,9 +1144,22 @@ impl Session {
             "decoded_rgb_sha256":rgb_sha256,"dimensions_px":[w,h],"source_kind":"ordinary_public_browser_screenshot",
             "original_image_bytes_acquired":false,"source_identity_verified":false,"measurement_verified":false,
             "provider_egress_authorized":false,"execution_authorized":false});
-        self.save_research_artifact("browser-selected-screenshot.png", &opened.screenshot_bytes)?;
-        self.save_research_artifact("browser-image-open-receipt.json",&as_bytes(&json!({"disclosure":prep,"page_source_citation":opened.page_source,"local_image":review,"screenshot_file":"browser-selected-screenshot.png","original_image_bytes_acquired":false,"provider_egress_authorized":false})))?;
-        self.browser_photo_captured = true;
+        let screenshot_name = if self.browser_captured_count == 0 {
+            "browser-selected-screenshot.png".into()
+        } else {
+            format!("browser-selected-screenshot-{id}.png")
+        };
+        let receipt_name = if self.browser_captured_count == 0 {
+            "browser-image-open-receipt.json".into()
+        } else {
+            format!("browser-image-open-receipt-{id}.json")
+        };
+        self.save_research_artifact(&screenshot_name, &opened.screenshot_bytes)?;
+        self.save_research_artifact(&receipt_name,&as_bytes(&json!({"disclosure":prep,"page_source_citation":opened.page_source,"local_image":review,"screenshot_file":screenshot_name,"original_image_bytes_acquired":false,"provider_egress_authorized":false})))?;
+        if !self.remember_distinct_image(&encoded_sha256, &rgb_sha256) {
+            return Err(bad("distinct public image budget exhausted"));
+        }
+        self.browser_captured_count += 1;
         self.browser_candidate = Some(AcquiredBrowserReferenceAsset {
             goal_sha256: self.original_sha.clone(),
             page_source: opened.page_source,
@@ -1058,7 +1177,7 @@ impl Session {
             json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"browser_open_image","lead_id":id,"receipt":{
             "schema":"tomoai.browser-image-open/1","state":"public_browser_screenshot_acquired","disclosure_sha256":approved,
             "http_status":200,"verified_http_successes":1,"retry_allowed":false},
-            "local_image":review,"raw_bytes_exposed":false,"execution_authorized":false,"provider_egress_authorized":false}),
+            "local_image":review,"unconsumed_browser_lead_ids":self.remaining_browser_ids(),"remaining_unique_image_slots":self.remaining_unique_image_slots(),"raw_bytes_exposed":false,"execution_authorized":false,"provider_egress_authorized":false}),
         )
     }
     fn unconsumed_acquire_lead_ids(&self) -> Vec<u16> {
@@ -1331,7 +1450,7 @@ impl Session {
             }
             Action::IdentityMedia { page_id } => {
                 use crate::reference_identity::IdentityKind;
-                if self.category_attempted || self.commons_acquire_attempted {
+                if self.commons_asset_provider_blocked || self.category_attempted || !self.commons_acquire_attempted.is_empty() {
                     return Err(bad(
                         "identity media already consumed or image already acquired",
                     ));
@@ -1362,6 +1481,7 @@ impl Session {
                     .map_err(|_| bad("identity media carrier unavailable"))?;
                 let media =
                     crate::reference_identity_media::resolve_identity_media(&c, &mut carrier)?;
+                self.commons_asset_provider_blocked=media.calls.iter().any(|c|matches!(c.http_status,Some(403|429)));
                 self.commons_rows.clear();
                 for row in &media.candidates {
                     if let Some(lead) = media.eligible_lead(row.page_id) {
@@ -1557,8 +1677,8 @@ impl Session {
             Action::CommonsImages => self.commons_search(None,deadline),
             Action::CommonsImagesForAlias {page_id,language} => self.commons_search(Some((page_id,language)),deadline),
             Action::AcquireCommonsImage { page_id } => {
-                if self.commons_acquire_attempted {
-                    return Err(bad("Commons image acquisition already consumed"));
+                if self.local_candidate_image.is_some() || !self.remaining_commons_image_ids().contains(&page_id) {
+                    return Err(bad("Commons image selection consumed, unavailable, or provider blocked; choose another eligible actual image"));
                 }
                 let lead = self
                     .commons_rows
@@ -1581,23 +1701,26 @@ impl Session {
                 ensure_time(deadline, 60)?;
                 let approved = self.grant(Phase::AcquireCommonsImage, &prep)?;
                 ensure_time(deadline, 60)?;
-                self.commons_acquire_attempted = true;
+                self.commons_acquire_attempted.insert(page_id);
+                self.image_attempted_urls.insert(url_key.clone());
                 self.attempted_source_urls.insert(url_key);
                 let dest = self.root.join(format!("commons-{page_id}"));
                 let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
+                self.commons_asset_provider_blocked=matches!(r["http_status"].as_u64(),Some(403|429));
+                if self.commons_asset_provider_blocked{self.image_blocked_hosts.insert(Self::public_image_source_host(req["url"].as_str().unwrap_or("")).to_owned());}
                 let mut checked = if r["state"]=="source_bytes_acquired" {
                     self.remember_commons_candidate(&lead,&r,&dest).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
                 } else {Value::Null};
                 if checked.is_object(){checked["source_id"] = r["source_receipt"]["sourceId"].clone();}
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","page_id":page_id,"receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","page_id":page_id,"receipt":r,"local_image":checked,"unconsumed_commons_page_ids":self.remaining_commons_image_ids(),"remaining_unique_image_slots":self.remaining_unique_image_slots(),"image_provider_blocked":self.commons_asset_provider_blocked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
                 )
             }
             Action::OpenverseImages => self.openverse_search(None,None, deadline),
             Action::OpenverseImagesForCandidate {page_id} => self.openverse_search(Some(page_id),None,deadline),
             Action::OpenverseImagesForAlias {page_id,language} => self.openverse_search(Some(page_id),Some(language),deadline),
             Action::AcquireOpenverseImage {lead_id} => {
-                if self.openverse_acquire_attempted { return Err(bad("Openverse image acquisition already consumed")); }
+                if self.local_candidate_image.is_some() || !self.remaining_openverse_image_ids().contains(&lead_id) {return Err(bad("Openverse image selection consumed, unavailable, or provider blocked; choose another eligible actual image"));}
                 let lead = self.openverse_rows.get(&lead_id).ok_or_else(||bad("choose actual same-run Openverse image lead_id"))?.clone();
                 if lead["acquisition_eligible"] != true { return Err(bad("Openverse image is reference-only; choose a supported returned lead")); }
                 let stored=crate::public_source_acquisition::bounded_file(&self.root.join("openverse-search-receipt.json"), 256*1024)?;
@@ -1614,14 +1737,18 @@ impl Session {
                 ensure_time(deadline,60)?;
                 let approved=self.grant(Phase::AcquireOpenverseImage,&prep)?;
                 ensure_time(deadline,60)?;
-                self.openverse_acquire_attempted=true;
+                self.openverse_acquire_attempted.insert(lead_id);
+                self.image_attempted_urls.insert(url_key.clone());
                 self.attempted_source_urls.insert(url_key);
                 let dest=self.root.join(format!("openverse-image-{lead_id}"));
                 let r=crate::public_source_acquisition::run_openverse_source_acquisition(&bytes,&self.curl,&self.curl_sha,&approved,&dest)?;
+                self.openverse_asset_provider_blocked=matches!(r["http_status"].as_u64(),Some(403|429));
+                if self.openverse_asset_provider_blocked{self.image_blocked_hosts.insert(Self::public_image_source_host(req["url"].as_str().unwrap_or("")).to_owned());}
                 let local = if r["state"]=="source_bytes_acquired"{
                     self.remember_openverse_candidate(&r,&dest,&lead).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
                 }else{Value::Null};
                 Ok(json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":lead_id,"receipt":r,"local_image":local,
+                    "unconsumed_openverse_lead_ids":self.remaining_openverse_image_ids(),"remaining_unique_image_slots":self.remaining_unique_image_slots(),"image_provider_blocked":self.openverse_asset_provider_blocked,
                     "reference_candidate":lead,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false,"rights_or_authority_verified":false}))
             }
             Action::BrowserImages=>self.browser_search(None,deadline),
@@ -2620,7 +2747,7 @@ impl Session {
         report: &Value,
         directory: &std::path::Path,
     ) -> Result<Value> {
-        let checked = crate::commons_image::recheck_image(lead, report, directory)?;
+        let mut checked = crate::commons_image::recheck_image(lead, report, directory)?;
         use crate::source_receipt::{
             parse_source_receipt, verify_supplied_bytes, ByteCheck, SourceLocation,
         };
@@ -2645,15 +2772,35 @@ impl Session {
         {
             return Err(bad("same-run Commons source differs"));
         }
-        if self.armed && self.commons_acquire_attempted && self.local_candidate_image.is_none() {
+        let page = lead["page_id"]
+            .as_u64()
+            .ok_or_else(|| bad("Commons source page ID missing"))?;
+        if !self.armed
+            || !self.commons_acquire_attempted.contains(&page)
+            || self.local_candidate_image.is_some()
+        {
+            return Err(bad("selected Commons source not pending"));
+        }
+        let encoded = checked["encoded_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("Commons encoded pin absent"))?
+            .to_owned();
+        let rgb_sha256 = checked["decoded_rgb_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("Commons RGB pin absent"))?
+            .to_owned();
+        if !self.remember_distinct_image(&encoded, &rgb_sha256) {
+            checked["state"] = json!("duplicate_or_budgeted_public_image_retained");
+            checked["distinct_visual_asset"] = json!(false);
+            return Ok(checked);
+        }
+        checked["distinct_visual_asset"] = json!(true);
+        {
             self.local_candidate_image = Some(AcquiredReferenceAsset {
                 goal_sha256: self.original_sha.clone(),
                 source: receipt,
                 encoded_bytes: raw,
-                rgb_sha256: checked["decoded_rgb_sha256"]
-                    .as_str()
-                    .ok_or_else(|| bad("Commons RGB pin absent"))?
-                    .to_owned(),
+                rgb_sha256,
             });
         }
         Ok(checked)
@@ -2665,7 +2812,10 @@ impl Session {
         lead: &Value,
     ) -> Result<Value> {
         if !self.armed
-            || !self.openverse_acquire_attempted
+            || lead["lead_id"]
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .is_none_or(|id| !self.openverse_acquire_attempted.contains(&id))
             || self.local_candidate_image.is_some()
             || report["state"] != "source_bytes_acquired"
             || report["verified_http_successes"] != 1
@@ -2676,7 +2826,7 @@ impl Session {
             ));
         }
         let request = openverse_image::request_for_lead(lead)?;
-        let (review, source, encoded_bytes) =
+        let (mut review, source, encoded_bytes) =
             openverse_image::decode_candidate_asset(report, directory, lead)?;
         let stored = crate::public_source_acquisition::bounded_file(
             &directory.join("source-receipt.json"),
@@ -2695,6 +2845,16 @@ impl Session {
             .as_str()
             .ok_or_else(|| bad("decoded image digest absent"))?
             .to_owned();
+        let encoded = review["encoded_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("encoded image digest absent"))?
+            .to_owned();
+        if !self.remember_distinct_image(&encoded, &rgb_sha256) {
+            review["state"] = json!("duplicate_or_budgeted_public_image_retained");
+            review["distinct_visual_asset"] = json!(false);
+            return Ok(review);
+        }
+        review["distinct_visual_asset"] = json!(true);
         self.local_candidate_image = Some(AcquiredReferenceAsset {
             goal_sha256: self.original_sha.clone(),
             source,
@@ -3239,7 +3399,7 @@ mod research_chain_tests {
         assert!(s
             .remember_openverse_candidate(&report, &dir, &lead)
             .is_err());
-        s.openverse_acquire_attempted = true;
+        s.openverse_acquire_attempted.insert(1);
         fs::write(dir.join("source.bin"), b"mutated").unwrap();
         assert!(s
             .remember_openverse_candidate(&report, &dir, &lead)
@@ -3261,6 +3421,343 @@ mod research_chain_tests {
         assert_eq!(asset.encoded_bytes, encoded);
         assert_eq!(asset.rgb_sha256, crate::agent_loop::hash(&rgb));
         assert!(s.take_local_candidate_image().is_none());
+    }
+    #[test]
+    fn multiple_distinct_downloaded_views_share_three_image_budget_and_reject_duplicates() {
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("never-curl"),
+            "0".repeat(64),
+            p.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        let png = |c: u8| {
+            let mut bytes = vec![];
+            let rgb = vec![c; 80 * 80 * 3];
+            {
+                let mut e = png::Encoder::new(&mut bytes, 80, 80);
+                e.set_color(png::ColorType::Rgb);
+                e.set_depth(png::BitDepth::Eight);
+                e.write_header().unwrap().write_image_data(&rgb).unwrap();
+            }
+            bytes
+        };
+        let write_receipt = |req: &Value, raw: &[u8], dir: &std::path::Path| {
+            fs::create_dir(dir).unwrap();
+            let receipt = SourceReceipt {
+                schema: "tomoai.source-receipt/1".into(),
+                source_id: req["source_id"].as_str().unwrap().into(),
+                publisher: "Authored local visual fixture".into(),
+                title: "Actual local PNG".into(),
+                source: SourceLocation::PublicHttps {
+                    url: req["url"].as_str().unwrap().into(),
+                },
+                acquisition: AcquisitionReceipt::Bytes {
+                    acquired_utc: "2026-12-24".into(),
+                    media_type: "image/png".into(),
+                    bytes: raw.len() as u64,
+                    sha256: crate::agent_loop::hash(raw),
+                    retention: Retention::AvailableForLocalRecheck,
+                },
+                rights: serde_json::from_value(req["rights"].clone()).unwrap(),
+                claims: vec![],
+            };
+            fs::write(dir.join("source.bin"), raw).unwrap();
+            fs::write(
+                dir.join("source-receipt.json"),
+                as_bytes(&serde_json::to_value(&receipt).unwrap()),
+            )
+            .unwrap();
+            json!({"state":"source_bytes_acquired","verified_http_successes":1,"source_receipt":receipt})
+        };
+        let mut leads = vec![];
+        for id in 1u16..=4 {
+            let lead = json!({"lead_id":id,"provider_asset_id":format!("fixture-{id}"),"title":format!("Synthetic local view {id}"),
+                "source":"wikimedia","creator":"Test author","source_page":format!("https://commons.wikimedia.org/wiki/File:Fixture{id}.png"),
+                "asset_url":format!("https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture{id}.png"),
+                "reported_license":"by-sa","reported_license_version":"4.0","reported_license_url":"https://creativecommons.org/licenses/by-sa/4.0/",
+                "dimensions_px":[80,80],"acquisition_eligible":true});
+            s.openverse_rows.insert(id, lead.clone());
+            leads.push(lead);
+        }
+        // Actual decode and digest on two different local selected files. The
+        // transport receipt is authored fixture evidence, not a remote HTTP claim.
+        for (id, c) in [(1u16, 85), (2, 100), (3, 85)] {
+            assert!(s.remaining_openverse_image_ids().contains(&id));
+            let lead = &leads[(id - 1) as usize];
+            let req = openverse_image::request_for_lead(lead).unwrap();
+            let raw = png(c);
+            let dir = p.join(format!("openverse-{id}"));
+            let report = write_receipt(&req, &raw, &dir);
+            s.openverse_acquire_attempted.insert(id);
+            s.image_attempted_urls
+                .insert(source_url_key(req["url"].as_str().unwrap()));
+            let review = s.remember_openverse_candidate(&report, &dir, lead).unwrap();
+            if id == 3 {
+                assert_eq!(review["distinct_visual_asset"], false);
+                assert!(s.take_local_candidate_image().is_none());
+            } else {
+                assert_eq!(review["distinct_visual_asset"], true);
+                let asset = s.take_local_candidate_image().unwrap();
+                assert_eq!(asset.encoded_bytes, raw);
+                assert_eq!(asset.source.source_id, format!("openverse-image-{id}"));
+            }
+        }
+        assert!(
+            s.remaining_openverse_image_ids().is_empty(),
+            "three selected attempts, no repeated or fourth source"
+        );
+        assert_eq!(s.remaining_unique_image_slots(), 1);
+        // Commons independent returned file uses the remaining slot; no forced
+        // provider change in product, this fixture deliberately tests shared cap.
+        let raw = png(145);
+        let lead = json!({"page_id":55,"title":"File:Fixture55.png","citation":"https://commons.wikimedia.org/?curid=55",
+            "asset_url":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture55.png","bytes":raw.len(),"dimensions_px":[80,80],"mime":"image/png",
+            "upstream_sha1_metadata":"a".repeat(40),"rights_metadata":{"identifier":"CC-BY-SA-4.0","basis_url":"https://creativecommons.org/licenses/by-sa/4.0","author":"Test",
+                "license_metadata_reconciled":true},"acquisition_eligible":true});
+        s.commons_rows.insert(55, lead.clone());
+        // Blocked provider has no remaining selectable ID.
+        s.commons_asset_provider_blocked = true;
+        assert!(s.remaining_commons_image_ids().is_empty());
+        s.commons_asset_provider_blocked = false;
+        s.image_blocked_hosts.insert("upload.wikimedia.org".into());
+        assert!(s.remaining_commons_image_ids().is_empty());
+        s.image_blocked_hosts.clear(); // exercise a new isolated fixture path, not a real retry
+        assert_eq!(s.remaining_commons_image_ids(), vec![55]);
+        s.commons_acquire_attempted.insert(55);
+        let req = crate::commons_image::request_for_verified_metadata(&lead).unwrap();
+        let dir = p.join("commons-55");
+        let report = write_receipt(&req, &raw, &dir);
+        let review = s.remember_commons_candidate(&lead, &report, &dir).unwrap();
+        assert_eq!(review["distinct_visual_asset"], true);
+        assert_eq!(s.take_local_candidate_image().unwrap().encoded_bytes, raw);
+        assert_eq!(s.remaining_unique_image_slots(), 0);
+        assert!(!s.remember_distinct_image(&"e".repeat(64), &"f".repeat(64)));
+        assert!(s.admitted_image().unwrap().is_none());
+    }
+    #[test]
+    #[ignore = "one explicitly authorized unrelated public Commons metadata GET and at most two selected media GETs; no model"]
+    fn actual_unrelated_commons_multiple_selected_images() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_ROOT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_MULTI_IMAGE_CURL_SHA").unwrap();
+        let original = "请根据公开资料把Sydney Opera House建成可编辑建筑，保留可见形态。";
+        let mut s = Session::bind(
+            original,
+            curl,
+            pin,
+            root.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(original).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let search = s
+            .call(&as_bytes(&json!({"operation":"commons_images"})), deadline)
+            .unwrap();
+        let r = &search["receipt"];
+        println!(
+            "actual unrelated search status={} state={} returned={} eligible={}",
+            r["http_status"],
+            r["state"],
+            r["leads"].as_array().map(Vec::len).unwrap_or(0),
+            s.remaining_commons_image_ids().len()
+        );
+        let ids = s
+            .remaining_commons_image_ids()
+            .into_iter()
+            .take(2)
+            .collect::<Vec<_>>();
+        let mut captured = 0;
+        let mut seen = BTreeSet::new();
+        for id in ids {
+            if !s.remaining_commons_image_ids().contains(&id) {
+                break;
+            }
+            let r = s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline,
+                )
+                .unwrap();
+            println!(
+                "actual selected Commons id={id} status={} state={} local={}",
+                r["receipt"]["http_status"], r["receipt"]["state"], r["local_image"]["state"]
+            );
+            if let Some(asset) = s.take_local_candidate_image() {
+                assert_eq!(asset.source.source_id, format!("commons-file-{id}"));
+                assert!(seen.insert(asset.rgb_sha256.clone()));
+                assert!(!asset.encoded_bytes.is_empty());
+                captured += 1;
+            }
+            // Never replay this exact selected URL and do not retry the service if blocked.
+            assert!(s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline
+                )
+                .is_err());
+            if s.commons_asset_provider_blocked || r["receipt"]["state"] != "source_bytes_acquired"
+            {
+                break;
+            }
+        }
+        println!("actual distinct decoded local images={captured}; no model or automatic egress");
+        assert!(captured <= 2);
+        assert!(s.admitted_image().unwrap().is_none());
+    }
+    #[test]
+    #[ignore = "one explicitly authorized unrelated public Commons metadata GET and at most two selected media GETs; no model"]
+    fn actual_unrelated_commons_server_thumbnail() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_ROOT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_MULTI_IMAGE_CURL_SHA").unwrap();
+        let original = "请根据公开资料把Guggenheim Museum Bilbao建成可编辑建筑，保留可见形态。";
+        let mut s = Session::bind(
+            original,
+            curl,
+            pin,
+            root.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(original).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let search = s
+            .call(&as_bytes(&json!({"operation":"commons_images"})), deadline)
+            .unwrap();
+        let r = &search["receipt"];
+        println!(
+            "actual unrelated search status={} state={} returned={} eligible={}",
+            r["http_status"],
+            r["state"],
+            r["leads"].as_array().map(Vec::len).unwrap_or(0),
+            s.remaining_commons_image_ids().len()
+        );
+        let ids = s
+            .remaining_commons_image_ids()
+            .into_iter()
+            .filter(|id| {
+                s.commons_rows.get(id).is_some_and(|row| {
+                    row["rendition_kind"] == "commons_server_generated_thumbnail"
+                })
+            })
+            .take(1)
+            .collect::<Vec<_>>();
+        let mut captured = 0;
+        let mut seen = BTreeSet::new();
+        for id in ids {
+            if !s.remaining_commons_image_ids().contains(&id) {
+                break;
+            }
+            let r = s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline,
+                )
+                .unwrap();
+            println!(
+                "actual selected Commons id={id} status={} state={} local={}",
+                r["receipt"]["http_status"], r["receipt"]["state"], r["local_image"]["state"]
+            );
+            if let Some(asset) = s.take_local_candidate_image() {
+                assert_eq!(asset.source.source_id, format!("commons-file-{id}"));
+                assert!(seen.insert(asset.rgb_sha256.clone()));
+                assert!(!asset.encoded_bytes.is_empty());
+                captured += 1;
+            }
+            // Never replay this exact selected URL and do not retry the service if blocked.
+            assert!(s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline
+                )
+                .is_err());
+            if s.commons_asset_provider_blocked || r["receipt"]["state"] != "source_bytes_acquired"
+            {
+                break;
+            }
+        }
+        println!("actual distinct decoded local images={captured}; no model or automatic egress");
+        assert_eq!(captured, 1, "no actual eligible thumbnail was acquired");
+        assert!(s.admitted_image().unwrap().is_none());
+    }
+    #[test]
+    #[ignore = "explicitly authorized one new thumbnail GET from already retained public metadata; no metadata replay"]
+    fn actual_retained_commons_rendition_selection() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_ROOT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_MULTI_IMAGE_CURL_SHA").unwrap();
+        let metadata =
+            fs::read(std::env::var_os("TOMOAI_RETAINED_COMMONS_METADATA").unwrap()).unwrap();
+        assert_eq!(
+            crate::agent_loop::hash(&metadata),
+            std::env::var("TOMOAI_RETAINED_COMMONS_SHA").unwrap()
+        );
+        let original = "请根据公开资料把Guggenheim Museum Bilbao建成可编辑建筑，保留可见形态。";
+        let mut s = Session::bind(
+            original,
+            curl,
+            pin,
+            root.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(original).unwrap();
+        // Operator test replay of actual retained metadata only; no source search request.
+        let rows = crate::commons_image::parse_leads(&metadata).unwrap().0;
+        s.commons_sha = Some(crate::agent_loop::hash(&metadata));
+        fs::write(
+            root.join("retained-commons-search-response.json"),
+            &metadata,
+        )
+        .unwrap();
+        for row in rows {
+            s.commons_rows.insert(row["page_id"].as_u64().unwrap(), row);
+        }
+        let ids = s.remaining_commons_image_ids();
+        let id = ids
+            .into_iter()
+            .find(|id| {
+                s.commons_rows.get(id).is_some_and(|row| {
+                    row["rendition_kind"] == "commons_server_generated_thumbnail"
+                })
+            })
+            .expect("no eligible retained rendition");
+        let result = s
+            .call(
+                &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                Instant::now() + Duration::from_secs(180),
+            )
+            .unwrap();
+        println!(
+            "actual retained metadata selected id={id} HTTP={} result={} local={}",
+            result["receipt"]["http_status"], result["receipt"]["state"], result["local_image"]
+        );
+        let asset = s
+            .take_local_candidate_image()
+            .expect("thumbnail not locally admitted");
+        assert!(!asset.encoded_bytes.is_empty());
+        assert_eq!(
+            result["local_image"]["rendition_kind"],
+            "commons_server_generated_thumbnail"
+        );
+        assert_eq!(result["local_image"]["original_bytes_acquired"], false);
+        assert!(s.admitted_image().unwrap().is_none());
+        assert!(s
+            .call(
+                &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                Instant::now() + Duration::from_secs(180)
+            )
+            .is_err());
     }
     #[test]
     fn two_local_html_documents_produce_verified_numeric_disagreement_and_stale_pin_refusal() {
@@ -3449,6 +3946,7 @@ mod research_chain_tests {
         struct Carrier {
             calls: Arc<Mutex<Vec<String>>>,
             png: Vec<u8>,
+            png_two: Vec<u8>,
             blocked: bool,
             block_preview: bool,
             provider_blocked: bool,
@@ -3476,10 +3974,17 @@ mod research_chain_tests {
                             displayed_domain: Some("example.org".into()),
                         },
                         BrowserImageLead {
+                            title: "Third actual fixture card".into(),
+                            page_url: "https://example.org/public/third".into(),
+                            preview_url:
+                                "https://www.bing.com/images/search?view=detailV2&id=actual3".into(),
+                            displayed_domain: Some("example.org".into()),
+                        },
+                        BrowserImageLead {
                             title: "Invalid private publisher".into(),
                             page_url: "https://127.0.0.1/local".into(),
                             preview_url:
-                                "https://www.bing.com/images/search?view=detailV2&id=actual3".into(),
+                                "https://www.bing.com/images/search?view=detailV2&id=actual4".into(),
                             displayed_domain: None,
                         },
                     ],
@@ -3511,7 +4016,11 @@ mod research_chain_tests {
                     ordinary_public_page_visible: true,
                     fresh_unauthenticated_browser: true,
                     blocked_or_challenge: false,
-                    screenshot_bytes: self.png.clone(),
+                    screenshot_bytes: if lead.preview_url.ends_with("actual3") {
+                        self.png_two.clone()
+                    } else {
+                        self.png.clone()
+                    },
                 })
             }
             fn provider_blocked(&self) -> bool {
@@ -3532,6 +4041,17 @@ mod research_chain_tests {
             e.set_color(png::ColorType::Rgb);
             e.set_depth(png::BitDepth::Eight);
             e.write_header().unwrap().write_image_data(&rgb).unwrap();
+        }
+        let rgb_two = vec![180; 80 * 80 * 3];
+        let mut png_two = vec![];
+        {
+            let mut e = png::Encoder::new(&mut png_two, 80, 80);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header()
+                .unwrap()
+                .write_image_data(&rgb_two)
+                .unwrap();
         }
         for (blocked, block_preview) in [(false, false), (true, false), (false, true)] {
             let dir = p.join(if blocked {
@@ -3555,6 +4075,7 @@ mod research_chain_tests {
             mcp.bind_browser_research(Box::new(Carrier {
                 calls: calls.clone(),
                 png: png.clone(),
+                png_two: png_two.clone(),
                 blocked,
                 block_preview,
                 provider_blocked: false,
@@ -3609,13 +4130,13 @@ mod research_chain_tests {
             );
             assert_eq!(search["isError"], false);
             let r = &search["structuredContent"]["receipt"];
-            assert_eq!(r["returned_result_count"], 3);
-            assert_eq!(r["admitted_candidate_count"], if blocked { 0 } else { 2 });
+            assert_eq!(r["returned_result_count"], 4);
+            assert_eq!(r["admitted_candidate_count"], if blocked { 0 } else { 3 });
             assert!(!search.to_string().contains("detailV2"));
             let bad = exchange(
                 &mut mcp,
                 "tools/call",
-                json!({"name":TOOL,"arguments":{"operation":"browser_open_image","lead_id":3}}),
+                json!({"name":TOOL,"arguments":{"operation":"browser_open_image","lead_id":4}}),
             );
             assert_eq!(bad["isError"], true);
             let open = exchange(
@@ -3636,7 +4157,11 @@ mod research_chain_tests {
             );
             assert_eq!(
                 open["structuredContent"]["unconsumed_browser_lead_ids"],
-                if block_preview { json!([]) } else { json!([2]) }
+                if block_preview {
+                    json!([])
+                } else {
+                    json!([2, 3])
+                }
             );
             let replay = exchange(
                 &mut mcp,
@@ -3684,6 +4209,31 @@ mod research_chain_tests {
             assert!(mcp.take_browser_candidate_image().is_none());
             assert!(mcp.admitted_public_image().unwrap().is_none());
             assert_eq!(calls.lock().unwrap().len(), 3);
+            let next = exchange(
+                &mut mcp,
+                "tools/call",
+                json!({"name":TOOL,"arguments":{"operation":"browser_open_image","lead_id":3}}),
+            );
+            assert_eq!(next["isError"], false);
+            assert_eq!(
+                next["structuredContent"]["receipt"]["state"],
+                "public_browser_screenshot_acquired"
+            );
+            let other = mcp.take_browser_candidate_image().unwrap();
+            assert_eq!(other.publisher_page_url, "https://example.org/public/third");
+            assert_eq!(other.screenshot_bytes, png_two);
+            assert_ne!(other.rgb_sha256, asset.rgb_sha256);
+            assert_eq!(
+                fs::read(dir.join("browser-selected-screenshot-3.png")).unwrap(),
+                png_two
+            );
+            assert_eq!(
+                fs::read(dir.join("browser-selected-screenshot.png")).unwrap(),
+                png
+            );
+            assert!(dir.join("browser-image-open-receipt-3.json").is_file());
+            assert!(mcp.take_browser_candidate_image().is_none());
+            assert_eq!(calls.lock().unwrap().len(), 4);
             assert_eq!(
                 exchange(
                     &mut mcp,
@@ -3692,7 +4242,7 @@ mod research_chain_tests {
                 )["isError"],
                 true
             );
-            assert_eq!(calls.lock().unwrap().len(), 3);
+            assert_eq!(calls.lock().unwrap().len(), 4);
         }
     }
     #[test]

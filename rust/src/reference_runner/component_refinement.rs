@@ -218,7 +218,7 @@ fn atomic_station_command(recipe: &[u8], r: &Request, graph: &Value) -> Result<V
         json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"respace_body_stations","definition":definition.ok_or_else(||bad("definition absent"))?,"ordered_objects":ids,"axis":axis,"expected_pitch_mm":old_pitch,"new_pitch_mm":pitch_mm}}}),
     )
 }
-fn verify_atomic_transition(old: &Value, new: &Value, expected: &Value) -> Result<()> {
+pub(super) fn verify_atomic_transition(old: &Value, new: &Value, expected: &Value) -> Result<()> {
     let (a, b) = (rows(&old["edits"])?, rows(&new["edits"])?);
     if old["cursor"] != a.len()
         || new["cursor"] != b.len()

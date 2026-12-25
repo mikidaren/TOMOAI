@@ -168,7 +168,10 @@ fn strict_url(s: &str, o: Origin) -> bool {
         return flickr_rendition_photo_id(s).is_some();
     }
 
-    if o == Origin::WikimediaCommonsImages && crate::commons_image::canonical_upload(s) != Some(s) {
+    if o == Origin::WikimediaCommonsImages
+        && crate::commons_image::canonical_upload(s) != Some(s)
+        && crate::commons_image::canonical_rendition(s) != Some(s)
+    {
         return false;
     }
     if s.len() > 2048
@@ -187,7 +190,12 @@ fn strict_url(s: &str, o: Origin) -> bool {
     let Some(rest) = s.strip_prefix("https://") else {
         return false;
     };
-    let Some(path) = rest.strip_prefix(o.host()) else {
+    let host = if o == Origin::WikimediaCommonsImages && rest.starts_with("thumb.wikimedia.org/") {
+        "thumb.wikimedia.org"
+    } else {
+        o.host()
+    };
+    let Some(path) = rest.strip_prefix(host) else {
         return false;
     };
     if !path.starts_with('/') || path.starts_with("//") {
