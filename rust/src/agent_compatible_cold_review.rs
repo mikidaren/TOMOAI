@@ -226,7 +226,9 @@ fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> 
     // Existing chain verifier cold-reconstructs the actual current graph, every
     // prior native transaction, source binding, subset and occurrence count.
     // Do not accept a caller-supplied successor or rerun the geometry commands.
-    let (current_cp, current_rev, current_count) = if let Some(last) = previous.last() {
+    let (current_cp, current_rev, current_count, split_count, edit_count) = if let Some(last) =
+        previous.last()
+    {
         let current = crate::reference_runner::component_split::inspect_chain(&docroot, previous)?;
         let last_raw = read_bounded(&last.join("result.json"), 4 * 1024 * 1024)?;
         let last_result = strict_json_bounded(&last_raw, 4 * 1024 * 1024)
@@ -241,12 +243,16 @@ fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> 
             current["checkpoint_sha256"].clone(),
             current["revision"].clone(),
             last_result["world_occurrences_checked"].clone(),
+            current["verified_previous_splits"].clone(),
+            current["verified_previous_edits"].clone(),
         )
     } else {
         (
             json!(cp),
             d["native_revision"].clone(),
             leaf["actual_occurrence_bounds_checked"].clone(),
+            json!(0),
+            json!(0),
         )
     };
     let c = json_file(&capture.join("complete.json"))?;
@@ -310,7 +316,7 @@ fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> 
     Ok(ColdReview {
         references: refs,
         preview,
-        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"verified_previous_splits":previous.len(),"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
     })
 }
 
