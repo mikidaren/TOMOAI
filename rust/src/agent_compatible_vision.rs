@@ -654,6 +654,55 @@ mod tests {
             .is_err());
     }
 
+    #[test]
+    fn refused_unmaterialized_page_does_not_consume_vision_grant() {
+        let cfg = config();
+        let cap =
+            DocumentedVisionCapability::review(&cfg, 1, "https://example.com/docs", |_, _, _| true)
+                .unwrap();
+        let mut host = CompatibleHost::new(
+            cfg,
+            std::env::current_exe().unwrap(),
+            "b".repeat(64),
+            true,
+            CancelToken::default(),
+        )
+        .unwrap();
+        host.public_image_vision = Some(cap);
+        host.public_image_vision_enabled = true;
+        host.research_goal_sha = Some("a".repeat(64));
+        let dir =
+            std::env::temp_dir().join(format!("tomoai-no-browser-carrier-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("not-launched");
+        std::fs::write(&path, b"fixture").unwrap();
+        host.public_browser_capture =
+            Some(browser_capture::BrowserCaptureConfig::new(path, hash(b"fixture")).unwrap());
+        // Authored local tool envelopes only. Neither lead has an actual retained
+        // source in this Session, so both must refuse before launching a process.
+        for lead in [64, 65] {
+            let q = json!({"params":{"name":crate::public_research_mcp::TOOL,"arguments":{"operation":"acquire","lead_id":lead}}});
+            let reply = json!({"result":{"structuredContent":{"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","lead_id":lead,"secondary_concept_source":true,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1}}}});
+            let result = host
+                .after_research_image(
+                    &serde_json::to_vec(&q).unwrap(),
+                    Some(serde_json::to_vec(&reply).unwrap()),
+                    Instant::now() + Duration::from_secs(5),
+                )
+                .unwrap()
+                .unwrap();
+            let decoded: Value = serde_json::from_slice(&result).unwrap();
+            assert_eq!(
+                decoded["result"]["structuredContent"]["qualitative_visual_candidate"]
+                    ["different_candidate_allowed"],
+                true
+            );
+            assert!(host.public_image_vision.is_some());
+            assert!(host.receipts.is_empty());
+        }
+        std::fs::remove_file(dir.join("not-launched")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     // This transport is a synthetic reply-schema witness, NOT a provider
     // invocation. The host receipt deliberately never authenticates a live model.
     struct LocalReplyFixture {
