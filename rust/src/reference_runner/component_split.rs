@@ -3,6 +3,8 @@
 //! historical recipe and no full-document regeneration.
 use super::*;
 use serde::{Deserialize, Serialize};
+#[path = "component_split/material.rs"]
+mod material;
 type Mm = [i64; 3];
 struct Head {
     pins: Vec<InputPin>,
@@ -14,6 +16,7 @@ struct Head {
     cp_sha: String,
     controls: Vec<Value>,
     placed: usize,
+    previous_split_count: usize,
 }
 fn rows(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| bad("split table missing"))
@@ -81,7 +84,9 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
             .get("reported_envelope")
             .is_some()
     {
-        return Err(bad("verified flat rectangular generated concept without dependent family/support or bound envelope required"));
+        return Err(bad(
+            "verified flat rectangular generated concept without dependent family/support or bound envelope required",
+        ));
     }
     let seed_path = draft.join("geometry/master.checkpoint.json");
     let seed = pin_read(
@@ -218,15 +223,16 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
         cp_sha,
         controls,
         placed,
+        previous_split_count: 0,
     })
 }
 pub fn inspect_current(draft: &Path) -> Result<Value> {
     inspect_chain(draft, &[])
 }
 pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
-    let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"]})).collect::<Vec<_>>();
+    let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"],"material":v["material"]})).collect::<Vec<_>>();
     encode(
-        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","stop"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. All Block instances share this edit, inherit material. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
+        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
     )
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -243,6 +249,11 @@ enum Decision {
         prototype: String,
         part: String,
         parts: Vec<Part>,
+    },
+    SetMaterial {
+        prototype: String,
+        part: String,
+        material: String,
     },
     Stop {
         reason: StopReason,
@@ -298,6 +309,11 @@ pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
         Decision::Stop {
             reason: StopReason::AmbiguousOrUnsupported,
         } => Ok(None),
+        Decision::SetMaterial {
+            prototype,
+            part,
+            material,
+        } => material::bind(controls, &prototype, &part, &material).map(Some),
         Decision::SplitRectMember {
             prototype,
             part,
@@ -617,6 +633,10 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
         )?;
         let prior: Value =
             serde_json::from_slice(&raw).map_err(|_| bad("prior split receipt JSON"))?;
+        if prior["schema"] == "tomoai.component-material-result/1" {
+            material::replay(&mut h, &selected, &raw, &prior)?;
+            continue;
+        }
         let rev = h.cp["revision"]
             .as_u64()
             .ok_or_else(|| bad("previous head revision"))?;
@@ -738,6 +758,7 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
         }
         h.controls.splice(index..=index, children);
         h.placed = prep.next_count;
+        h.previous_split_count += 1;
         h.cp = after;
         h.cp_raw = after_raw;
         h.cp_sha = cp_sha;
@@ -748,9 +769,7 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
 }
 pub fn inspect_chain(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
     let h = load_chain(draft, previous)?;
-    Ok(
-        json!({"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"controls":h.controls,"verified_previous_splits":previous.len()}),
-    )
+    material::inspect(h, previous.len())
 }
 pub fn run_local(
     raw: &[u8],
@@ -778,6 +797,11 @@ pub fn run_chain_local(
         || digest_file(native, 256 * 1024 * 1024)? != pin
     {
         return Err(bad("explicit isolated split and pinned native required"));
+    }
+    let value = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict component edit request"))?;
+    if value["schema"] == "tomoai.component-material/1" {
+        return material::run(value, draft, previous, native, pin, out);
     }
     let r: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 32768).map_err(|_| bad("strict split request"))?,
@@ -860,7 +884,7 @@ pub fn run_chain_local(
         return Err(bad("native carrier changed after split"));
     }
     verify_all_pins(&h.pins)?;
-    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"verified_previous_splits":previous.len()});
+    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"verified_previous_splits":h.previous_split_count,"verified_previous_edits":previous.len()});
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
@@ -936,10 +960,12 @@ mod tests {
             .iter()
             .find(|v| v["object_id"] == prior["source_object"])
             .unwrap();
-        assert!(!rows(&next["controls"])
-            .unwrap()
-            .iter()
-            .any(|v| v["object_id"] == old["object_id"]));
+        assert!(
+            !rows(&next["controls"])
+                .unwrap()
+                .iter()
+                .any(|v| v["object_id"] == old["object_id"])
+        );
         for (id, part) in rows(&prior["new_objects"])
             .unwrap()
             .iter()
