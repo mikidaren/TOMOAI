@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CP_MAX: usize = 64 * 1024 * 1024;
+const CP_MAX: usize = crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES;
 type V3 = [f64; 3];
 const O: V3 = [0., 0., 0.];
 const X: V3 = [1., 0., 0.];
