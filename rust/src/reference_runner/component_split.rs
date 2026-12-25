@@ -285,10 +285,29 @@ pub fn inspect_current(draft: &Path) -> Result<Value> {
 // Inspect all supported controls from one verified current chain, avoiding
 // redundant reads of large native archives between independent tool offers.
 pub(crate) fn inspect_agent_controls(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    inspect_agent_controls_with_facade(draft, previous, false)
+}
+pub(crate) fn inspect_agent_controls_with_facade(
+    draft: &Path,
+    previous: &[PathBuf],
+    allow_facade_pattern: bool,
+) -> Result<Value> {
     let h = load_chain(draft, previous)?;
+    let facade_count = h.placed;
+    let facade = if allow_facade_pattern {
+        Some(facade_pattern::eligible(&h)?)
+    } else {
+        None
+    };
     let tiers = taper::inspect(&h)?;
     let nominal = nominal_taper::inspect(&h)?;
     let mut controls = material::inspect(h, previous.len())?;
+    if let Some(c) = facade {
+        if !c.is_empty() && facade_count < 1024 {
+            controls["facade_pattern_controls"] = json!(c);
+            controls["facade_world_occurrences"] = json!(facade_count);
+        }
+    }
     for report in [&tiers, &nominal] {
         for key in ["receipt_sha256", "checkpoint_sha256", "revision"] {
             if report[key] != controls[key] {
@@ -371,6 +390,7 @@ pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
             }));
         }
     }
+    facade_pattern::model_frame(&mut packet, controls)?;
     encode(&packet)
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -465,6 +485,11 @@ fn boxes(parts: &[Part], size: Mm) -> Result<Vec<(Mm, Mm)>> {
     Ok(out)
 }
 pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
+    let value = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict split decision JSON"))?;
+    if value["type"] == "refine_facade_pattern" {
+        return facade_pattern::bind_model(raw, controls).map(Some);
+    }
     let d: Decision = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 32768)
             .map_err(|_| bad("strict split decision JSON"))?,
@@ -972,6 +997,10 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
         )?;
         let prior: Value =
             serde_json::from_slice(&raw).map_err(|_| bad("prior split receipt JSON"))?;
+        if prior["schema"] == "tomoai.facade-pattern-result/1" {
+            h = facade_pattern::replay(h, &selected, &raw, &prior)?;
+            continue;
+        }
         if prior["schema"] == "tomoai.component-resize-result/1"
             || prior["schema"] == "tomoai.component-resize-world-result/1"
         {
@@ -1155,6 +1184,9 @@ pub fn run_chain_local(
     }
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict component edit request"))?;
+    if value["schema"] == "tomoai.component-facade-pattern/1" {
+        return facade_pattern::run_bound(value, draft, previous, native, pin, out, allowed);
+    }
     if value["schema"] == "tomoai.component-resize/1"
         || value["schema"] == "tomoai.component-resize-world/1"
     {

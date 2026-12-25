@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -173,6 +173,7 @@ struct Parsed {
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
     split: bool,
+    allow_facade_pattern: bool,
     previous_splits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
@@ -213,7 +214,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
             | "--allow-local-render"
-            | "--allow-public-component-controls" => {
+            | "--allow-public-component-controls"
+            | "--allow-facade-pattern" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -508,6 +510,12 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let allow_facade_pattern = switches.contains("--allow-facade-pattern");
+    if allow_facade_pattern && !split {
+        return Err(invalid(
+            "facade-pattern compatibility declaration only for split",
+        ));
+    }
     Ok(Parsed {
         provider,
         model,
@@ -526,6 +534,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         preview_out,
         refinement_draft,
         split,
+        allow_facade_pattern,
         previous_splits,
     })
 }
@@ -615,6 +624,15 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.split && p.allow_facade_pattern => host.run_component_facade_pattern_chain(
+            text,
+            p.refinement_draft.as_ref().unwrap(),
+            &p.previous_splits,
+            &b.native,
+            &b.native_pin,
+            &b.output,
+            true,
+        ),
         Some(b) if p.split => host.run_component_split_chain(
             text,
             p.refinement_draft.as_ref().unwrap(),

@@ -90,12 +90,28 @@ fn merge_proved(expected: &mut Value, single: &Value, p: &PreparedSplit) -> Resu
     Ok(())
 }
 
+fn seed_report(
+    head: &Head,
+    raw: &[u8],
+    nominal: &Value,
+    target_count: usize,
+    replacement_count: usize,
+    expected: &Value,
+    edit_rows: &[Value],
+    receipts: &[Value],
+) -> Result<Value> {
+    Ok(
+        json!({"schema":"tomoai.facade-pattern-seed-proof/1","state":"native_replacement_seeds_verified_source_document_unchanged","source_checkpoint_sha256":head.cp_sha,"source_receipt_sha256":head.receipt_sha,"source_revision":head.cp["revision"],"request_sha256":digest(raw),"nominal_result_occurrences":nominal["nominal_result_occurrences"],"target_count":target_count,"new_parts":replacement_count,"expected_graph_sha256":digest(&encode(&expected)?),"prepared_native_rows_sha256":digest(&encode(&json!(edit_rows))?),"member_seed_proofs":receipts,"native_replacement_seeds_verified":true,"successor_document_written":false,"project_write_authorized":false,"visibility_verified":false}),
+    )
+}
+
 fn prepare_and_prove(
     raw: &[u8],
     draft: &Path,
     previous: &[PathBuf],
     expected_receipt: &str,
     expected_checkpoint: &str,
+    expected_revision: Option<u64>,
     native: &Path,
     pin: &str,
     out: &Path,
@@ -112,7 +128,10 @@ fn prepare_and_prove(
         ));
     }
     let head = load_chain(draft, previous)?;
-    if head.receipt_sha != expected_receipt || head.cp_sha != expected_checkpoint {
+    if head.receipt_sha != expected_receipt
+        || head.cp_sha != expected_checkpoint
+        || expected_revision.is_some_and(|r| head.cp["revision"] != r)
+    {
         return Err(bad("facade displayed head changed"));
     }
     let (nominal, targets, all_ids) = select(&head, raw)?;
@@ -156,7 +175,16 @@ fn prepare_and_prove(
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed after facade seeds"));
     }
-    let report = json!({"schema":"tomoai.facade-pattern-seed-proof/1","state":"native_replacement_seeds_verified_source_document_unchanged","source_checkpoint_sha256":head.cp_sha,"source_receipt_sha256":head.receipt_sha,"source_revision":head.cp["revision"],"request_sha256":digest(raw),"nominal_result_occurrences":nominal["nominal_result_occurrences"],"target_count":targets.len(),"new_parts":all_ids.len(),"expected_graph_sha256":digest(&encode(&expected)?),"prepared_native_rows_sha256":digest(&encode(&json!(edit_rows))?),"member_seed_proofs":receipts,"native_replacement_seeds_verified":true,"successor_document_written":false,"project_write_authorized":false,"visibility_verified":false});
+    let report = seed_report(
+        &head,
+        raw,
+        &nominal,
+        targets.len(),
+        all_ids.len(),
+        &expected,
+        &edit_rows,
+        &receipts,
+    )?;
     json_new(&dir.join("seed-proof.json"), &report)?;
     Ok(Prepared {
         head,
@@ -165,6 +193,116 @@ fn prepare_and_prove(
         all_ids,
         report,
     })
+}
+
+// Model offers are generated only from the host's current verified actual
+// rectangular body inventory. Non-rectangular/tapered members stay unoffered.
+pub(super) fn eligible(head: &Head) -> Result<Vec<Value>> {
+    let g = graph(&head.cp)?;
+    let mut out = Vec::new();
+    for c in &head.controls {
+        if !matches!(c["role"].as_str(), Some("facade_frame" | "glazing")) {
+            continue;
+        }
+        let Some(o) = rows(&g["objects"])?
+            .iter()
+            .find(|o| o["id"] == c["object_id"])
+        else {
+            continue;
+        };
+        let Ok(body) = serde_json::from_str::<Value>(str_key(&o["geometry"]["entity"], "archive")?)
+        else {
+            continue;
+        };
+        if o["owner"]["id"] != c["definition_id"]
+            || body["id"] != c["body_id"]
+            || old_bounds(&body).is_err()
+        {
+            continue;
+        }
+        out.push(c.clone());
+    }
+    Ok(out)
+}
+pub(super) fn model_frame(packet: &mut Value, controls: &Value) -> Result<()> {
+    let Some(c) = controls.get("facade_pattern_controls") else {
+        return Ok(());
+    };
+    let c = rows(c)?;
+    if c.is_empty() {
+        return Ok(());
+    }
+    let public = c
+        .iter()
+        .map(|v| json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"]}))
+        .collect::<Vec<_>>();
+    packet["facade_pattern_targets"] = json!(public);
+    packet["facade_pattern_remaining_world_occurrences"] = json!(
+        1024 - controls["facade_world_occurrences"]
+            .as_u64()
+            .ok_or_else(|| bad("facade current count"))?
+            .min(1024)
+    );
+    packet["offers"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!("refine_facade_pattern"));
+    packet["facade_pattern_scope"]=json!("For a consistent facade refinement across multiple listed rectangular members, explicitly select every intended prototype/part/role from facade_pattern_targets. Each pattern shares the same box-relative integer-mm series across its targets; use different patterns for opposite orientations or sizes. Axis repeats count includes the first, with positive step_mm and distinct axes. Empty repeat is one part. All expanded parts must fit inside each original box without positive overlap; keep requested gaps. Use repeated ribs/rails instead of enumerating identical translated parts. All shared Block instances of each replaced definition member change together; the entire selected batch is one native edit. Only material subsets are supported, not added exterior material, taper, relocation or structural certification. Do not claim whole-building visibility or fidelity. If only a local subset can be changed, do not imply the entire facade was refined.");
+    packet["reply_contract"]["exactly_one_json_object"].as_array_mut().unwrap().insert(0,json!({"type":"refine_facade_pattern","patterns":[{"targets":[{"prototype":"listed prototype","part":"listed part","role":"listed role"}],"series":[{"key_prefix":"short lowercase key","origin_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"],"repeat":[{"axis":"x|y|z","count":"integer 2..64 including first","step_mm":"positive integer mm"}]}]}]}));
+    Ok(())
+}
+pub(super) fn bind_model(raw: &[u8], controls: &Value) -> Result<Vec<u8>> {
+    let c = controls
+        .get("facade_pattern_controls")
+        .ok_or_else(|| bad("facade pattern capability not offered"))?;
+    let n = controls["facade_world_occurrences"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("facade current count"))?;
+    let current = json!({"controls":c,"receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"]});
+    crate::facade_pattern::prepare_facade_pattern(raw, &current, n)?;
+    let decision = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict facade pattern decision"))?;
+    encode(
+        &json!({"schema":"tomoai.component-facade-pattern/1","receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"decision":decision}),
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bound {
+    schema: String,
+    receipt_sha256: String,
+    checkpoint_sha256: String,
+    revision: u64,
+    decision: Value,
+}
+pub(super) fn run_bound(
+    value: Value,
+    draft: &Path,
+    previous: &[PathBuf],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    let b: Bound = serde_json::from_value(value).map_err(|_| bad("strict bound facade pattern"))?;
+    if b.schema != "tomoai.component-facade-pattern/1" {
+        return Err(bad("bound facade pattern schema"));
+    }
+    let raw = encode(&b.decision)?;
+    let p = prepare_and_prove(
+        &raw,
+        draft,
+        previous,
+        &b.receipt_sha256,
+        &b.checkpoint_sha256,
+        Some(b.revision),
+        native,
+        pin,
+        out,
+        allowed,
+    )?;
+    finish_atomic(p, native, pin, out)
 }
 
 // Group proven single member substitutions by their actual native definition,
@@ -252,6 +390,20 @@ fn verify_successor(p: &Prepared, after: &Value) -> Result<()> {
         &p.expected,
     )
 }
+fn result_report(
+    p: &Prepared,
+    after: &Value,
+    successor_sha: &str,
+    seed_proof_sha: &str,
+) -> Result<Value> {
+    let rev = p.head.cp["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("facade revision"))?;
+    Ok(
+        json!({"schema":"tomoai.facade-pattern-result/1","state":"isolated_same_history_facade_pattern_verified","source_checkpoint_sha256":p.head.cp_sha,"source_receipt_sha256":p.head.receipt_sha,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":successor_sha,"request_sha256":p.report["request_sha256"],"seed_proof_sha256":seed_proof_sha,"target_count":p.report["target_count"],"replacement_count":p.all_ids.len(),"old_occurrences":p.head.placed,"world_occurrences_checked":p.report["nominal_result_occurrences"],"world_count_basis":"verified_flat_graph_and_exact_material_subset_of_original_definition_bounds","protected_voids_preserved_by_subset":rows(&p.head.candidate["world_protected_voids"])?.len(),"source_binding":p.head.binding,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false}),
+    )
+}
+
 fn finish_atomic(p: Prepared, native: &Path, pin: &str, out: &Path) -> Result<Value> {
     let dir = fs::canonicalize(out).map_err(|_| bad("facade output directory"))?;
     let command = atomic_command(&p)?;
@@ -285,9 +437,164 @@ fn finish_atomic(p: Prepared, native: &Path, pin: &str, out: &Path) -> Result<Va
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed after facade edit"));
     }
-    let result = json!({"schema":"tomoai.facade-pattern-result/1","state":"isolated_same_history_facade_pattern_verified","source_checkpoint_sha256":p.head.cp_sha,"source_receipt_sha256":p.head.receipt_sha,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&raw),"request_sha256":p.report["request_sha256"],"seed_proof_sha256":digest(&read_bounded(&dir.join("seed-proof.json"),1024*1024)?),"target_count":p.report["target_count"],"replacement_count":p.all_ids.len(),"old_occurrences":p.head.placed,"world_occurrences_checked":p.report["nominal_result_occurrences"],"world_count_basis":"verified_flat_graph_and_exact_material_subset_of_original_definition_bounds","protected_voids_preserved_by_subset":rows(&p.head.candidate["world_protected_voids"])?.len(),"source_binding":p.head.binding,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false});
+    let result = result_report(
+        &p,
+        &after,
+        &digest(&raw),
+        &digest(&read_bounded(&dir.join("seed-proof.json"), 1024 * 1024)?),
+    )?;
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
+}
+
+pub(super) fn replay(mut head: Head, dir: &Path, result_raw: &[u8], prior: &Value) -> Result<Head> {
+    let request_sha = str_key(prior, "request_sha256")?;
+    let raw = pin_read(
+        &mut head.pins,
+        dir.join("request.json"),
+        32768,
+        Some(request_sha),
+    )?;
+    if prior["source_receipt_sha256"] != head.receipt_sha
+        || prior["source_checkpoint_sha256"] != head.cp_sha
+        || prior["source_revision"] != head.cp["revision"]
+    {
+        return Err(bad(
+            "prior facade pattern does not name verified current head",
+        ));
+    }
+    let frozen = pin_read(
+        &mut head.pins,
+        dir.join("source.checkpoint.json"),
+        MAX_CP,
+        Some(&head.cp_sha),
+    )?;
+    if frozen != head.cp_raw {
+        return Err(bad("prior facade frozen source differs"));
+    }
+    let (nominal, targets, all_ids) = select(&head, &raw)?;
+    let mut expected = graph(&head.cp)?.clone();
+    let mut edit_rows = Vec::new();
+    let mut receipts = Vec::new();
+    for (ordinal, t) in targets.iter().enumerate() {
+        let subdir = dir.join(format!("member-{ordinal:03}"));
+        let seed_batch = pin_read(
+            &mut head.pins,
+            subdir.join("subparts.batch.json"),
+            4 * 1024 * 1024,
+            None,
+        )?;
+        if serde_json::from_slice::<Value>(&seed_batch)
+            .map_err(|_| bad("prior facade seed batch"))?
+            != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":t.prep.commands})
+        {
+            return Err(bad("prior facade seed batch differs"));
+        }
+        let seed_path = subdir.join("subparts.checkpoint.json");
+        let seed = pin_read(&mut head.pins, seed_path.clone(), MAX_CP, None)?;
+        let (single, command) = prove_split(&head, &t.prep, &t.parts, &seed_path, &seed)?;
+        merge_proved(&mut expected, &single, &t.prep)?;
+        let mut row = command["edit"]["edit"].clone();
+        row.as_object_mut()
+            .ok_or_else(|| bad("proved replay row"))?
+            .remove("operation");
+        edit_rows.push(row);
+        receipts.push(json!({"target":t.logical,"seed_checkpoint_sha256":digest(&seed),"replacement_count":t.prep.ids.len(),"seed_command_count":t.prep.commands.len(),"source_chart_inherited":t.prep.chart.is_some()}));
+    }
+    let report = seed_report(
+        &head,
+        &raw,
+        &nominal,
+        targets.len(),
+        all_ids.len(),
+        &expected,
+        &edit_rows,
+        &receipts,
+    )?;
+    let proof = pin_read(
+        &mut head.pins,
+        dir.join("seed-proof.json"),
+        1024 * 1024,
+        Some(str_key(prior, "seed_proof_sha256")?),
+    )?;
+    if serde_json::from_slice::<Value>(&proof).map_err(|_| bad("prior facade seed proof"))?
+        != report
+    {
+        return Err(bad("prior facade seed proof differs"));
+    }
+    let batch = pin_read(
+        &mut head.pins,
+        dir.join("atomic.batch.json"),
+        16 * 1024 * 1024,
+        None,
+    )?;
+    let after_raw = pin_read(
+        &mut head.pins,
+        dir.join("successor.checkpoint.json"),
+        MAX_CP,
+        Some(str_key(prior, "successor_checkpoint_sha256")?),
+    )?;
+    let after: Value =
+        serde_json::from_slice(&after_raw).map_err(|_| bad("prior facade successor"))?;
+    let mut p = Prepared {
+        head,
+        expected,
+        edit_rows,
+        all_ids,
+        report,
+    };
+    if serde_json::from_slice::<Value>(&batch).map_err(|_| bad("prior facade edit batch"))?
+        != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":p.head.cp["revision"],"commands":[atomic_command(&p)?]})
+    {
+        return Err(bad("prior atomic facade batch differs"));
+    }
+    verify_successor(&p, &after)?;
+    let after_sha = digest(&after_raw);
+    if result_report(&p, &after, &after_sha, &digest(&proof))? != *prior {
+        return Err(bad("prior atomic facade receipt differs"));
+    }
+    for t in &targets {
+        let index = p
+            .head
+            .controls
+            .iter()
+            .position(|c| c["object_id"] == t.prep.source)
+            .ok_or_else(|| bad("prior facade control absent"))?;
+        let c = p.head.controls[index].clone();
+        let parent = str_key(&c, "part")?;
+        let world = mm(&c["first_world_origin_mm"])?;
+        let stage = mm(&c["staged_origin_mm"])?;
+        let mut children = Vec::new();
+        for (id, part) in t.prep.ids.iter().zip(&t.parts) {
+            let key = format!("{parent}/{}", part.key);
+            if p.head
+                .controls
+                .iter()
+                .any(|o| o["prototype"] == c["prototype"] && o["part"] == key)
+            {
+                return Err(bad("facade logical child key collision"));
+            }
+            let mut v = c.clone();
+            v["part"] = json!(key);
+            v["object_id"] = json!(id);
+            v["body_id"] = json!(format!("replace-{id}"));
+            v["first_world_origin_mm"] = json!(add(world, part.origin_mm)?);
+            v["staged_origin_mm"] = json!(add(stage, part.origin_mm)?);
+            v["size_mm"] = json!(part.size_mm);
+            children.push(v);
+        }
+        p.head.controls.splice(index..=index, children);
+    }
+    p.head.placed = nominal["nominal_result_occurrences"]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or_else(|| bad("facade occurrence count"))?;
+    p.head.previous_split_count += 1;
+    p.head.cp = after;
+    p.head.cp_raw = after_raw;
+    p.head.cp_sha = after_sha;
+    p.head.receipt_sha = digest(result_raw);
+    Ok(p.head)
 }
 
 /// Explicit local isolated operation, requiring the actual atomic native
@@ -309,6 +616,7 @@ pub fn run_atomic_local(
         previous,
         expected_receipt,
         expected_checkpoint,
+        None,
         native,
         pin,
         out,
@@ -338,6 +646,7 @@ pub fn prepare_seeds_local(
         previous,
         expected_receipt,
         expected_checkpoint,
+        None,
         native,
         pin,
         out,
@@ -388,8 +697,19 @@ mod tests {
         let request = pattern();
         let bytes = encode(&request).unwrap();
         let out = root.join("seed-proofs");
-        let p = prepare_and_prove(&bytes, &draft, &[], &receipt, cp, &native, &pin, &out, true)
-            .unwrap();
+        let p = prepare_and_prove(
+            &bytes,
+            &draft,
+            &[],
+            &receipt,
+            cp,
+            None,
+            &native,
+            &pin,
+            &out,
+            true,
+        )
+        .unwrap();
         assert_eq!(p.report["target_count"], 3);
         assert_eq!(p.report["new_parts"], 6);
         assert_eq!(p.report["nominal_result_occurrences"], 10);
@@ -423,6 +743,7 @@ mod tests {
             &[],
             &"0".repeat(64),
             cp,
+            None,
             &native,
             &pin,
             &invalid,
@@ -506,5 +827,45 @@ mod tests {
             original,
             fs::read(draft.join("document/master.checkpoint.json")).unwrap()
         );
+        // Cold continuation reconstructs the original batch and all native seed
+        // proofs, then selects a new logical child of the same source definition.
+        let cold = load_chain(&draft, &[out.clone()]).unwrap();
+        assert_eq!(cold.cp, after);
+        assert_eq!(cold.placed, 10);
+        assert_eq!(cold.controls.len(), 6);
+        assert!(!cold
+            .controls
+            .iter()
+            .any(|c| c["prototype"] == "lower" && c["part"] == "east"));
+        let child = cold
+            .controls
+            .iter()
+            .find(|c| c["prototype"] == "lower" && c["part"] == "east/rib-00")
+            .unwrap();
+        assert_eq!(child["size_mm"], json!([1000, 200, 3000]));
+        let request = json!({"schema":"tomoai.component-split/1","checkpoint_sha256":cold.cp_sha,"receipt_sha256":cold.receipt_sha,"revision":cold.cp["revision"],"prototype":"lower","part":"east/rib-00","parts":[{"key":"left","origin_mm":[0,0,0],"size_mm":[400,200,3000]},{"key":"right","origin_mm":[600,0,0],"size_mm":[400,200,3000]}]});
+        let next = root.join("continued");
+        let r = run_chain_local(
+            &encode(&request).unwrap(),
+            &draft,
+            &[out.clone()],
+            &native,
+            &pin,
+            &next,
+            true,
+        )
+        .unwrap();
+        assert_eq!(r["world_occurrences_checked"], 12);
+        assert_eq!(r["native_undo_steps"], 1);
+        let final_head = load_chain(&draft, &[out, next]).unwrap();
+        assert_eq!(final_head.placed, 12);
+        assert_eq!(
+            final_head.cp["revision"],
+            h.cp["revision"].as_u64().unwrap() + 2
+        );
+        assert!(final_head
+            .controls
+            .iter()
+            .any(|c| c["prototype"] == "lower" && c["part"] == "east/rib-00/right"));
     }
 }
