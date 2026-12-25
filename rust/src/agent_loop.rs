@@ -337,12 +337,13 @@ fn researched_layout_scope(v: &Value) -> bool {
     let s = &v["spatial_scope_receipt"];
     v["schema"] == "tomoai.component-layout-plan/1"
         && v["evidence"]["state"] == "explicit_concept"
-        && s["schema"] == "tomoai.component-spatial-scope/1"
-        && s["basis"] == "explicit_concept_assumption"
-        && s["nominal_only"] == true
-        && s["survey_verified"] == false
-        && s["structural_verified"] == false
-        && s["execution_authorized"] == false
+        && (s.is_null()
+            || (s["schema"] == "tomoai.component-spatial-scope/1"
+                && s["basis"] == "explicit_concept_assumption"
+                && s["nominal_only"] == true
+                && s["survey_verified"] == false
+                && s["structural_verified"] == false
+                && s["execution_authorized"] == false))
 }
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
@@ -1701,7 +1702,7 @@ pub fn run_loop(
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
         }
         if research_ready {
-            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence and spatial_scope; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
+            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence. Use admitted qualitative visual observations to guide form and appearance, not dimensions. spatial_scope is optional; when absent the concept coverage remains unspecified; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
         if research_eligible && provisional_concept_grant {
             frame_value["provisional_reference_scope"] = json!({
@@ -1908,8 +1909,8 @@ pub fn run_loop(
             }
             Decision::Call {
                 tool: t,
-                arguments: a,
-                reported_envelope,
+                arguments: mut a,
+                mut reported_envelope,
                 finish_if_prepared,
             } => {
                 let draft_tool = matches!(
@@ -1924,13 +1925,55 @@ pub fn run_loop(
                 if research_ready && draft_tool && !researched_geometry(t) {
                     return Err(invalid("researched context admits only scoped component layout or shared-wall parametric concept"));
                 }
-                if research_ready
-                    && t == PrepareTool::ComponentLayout
-                    && (a["evidence"] != json!({"kind":"explicit_concept"})
-                        || !a["spatial_scope"].is_object()
-                        || reported_envelope.is_some())
-                {
-                    return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope or photo"));
+                // A validated qualitative response is an advisory visual cue,
+                // not a measured photo or an identity assertion. The host
+                // supplies its actual correlation; the model need not echo
+                // source IDs or a numeric certification to build a concept.
+                let visual_context = observations
+                    .iter()
+                    .rev()
+                    .filter_map(|o| o["observation"].get("qualitative_visual_candidate"))
+                    .find(|v| {
+                        v["state"] == "model_suggested_qualitative_cues"
+                            && v["observation"]["status"] == "observations"
+                    })
+                    .cloned();
+                if research_ready && t == PrepareTool::ComponentLayout {
+                    let original_argument_sha = hash(&bytes(&a));
+                    let dropped_envelope = reported_envelope.take().is_some();
+                    let mut normalized_photo = false;
+                    if visual_context.is_some() && a["evidence"]["kind"] == "declared_photo" {
+                        a["evidence"] = json!({"kind":"explicit_concept"});
+                        if let Some(prototypes) = a["prototypes"].as_array_mut() {
+                            for prototype in prototypes {
+                                if let Some(parts) = prototype["parts"].as_array_mut() {
+                                    for part in parts {
+                                        if part["basis"] == "reference_image_estimate" {
+                                            part["basis"] = json!("explicit_concept_assumption");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        normalized_photo = true;
+                    }
+                    if dropped_envelope || normalized_photo {
+                        j.events.push(json!({"event":"research_concept_advisory_evidence_normalized",
+                            "original_arguments_sha256":original_argument_sha,"effective_arguments_sha256":hash(&bytes(&a)),
+                            "reported_envelope_not_certified":dropped_envelope,"visual_cues_used_as_assumptions":normalized_photo,
+                            "geometry_dimensions_changed":false,"measurement_verified":false}));
+                    }
+                    if a["evidence"] != json!({"kind":"explicit_concept"}) {
+                        if corrections_used < correction_limit {
+                            corrections_used += 1;
+                            observations.push(json!({"status":"rejected","tool":t,
+                                "message":"Use evidence={kind:explicit_concept}; source text and actual qualitative visual cues are advisory, dimensions remain adjustable assumptions. spatial_scope may be omitted (coverage then unspecified). No measured envelope claim.",
+                                "remaining_corrections":correction_limit-corrections_used,"previous_arguments":correction_arguments(&a,&hash(&bytes(&a)))}));
+                            awaiting_correction = Some(t);
+                            continue;
+                        }
+                        return Err(invalid("researched draft needs explicit concept evidence"));
+                    }
                 }
                 if t == PrepareTool::FamilyLayout
                     && (reported_envelope.is_some()
@@ -2048,6 +2091,12 @@ pub fn run_loop(
                             binding["provisional_concept_only"]=json!(true);
                             binding["photo_requested_as_reference"]=json!(photo_requested);
                             binding["photo_observation_verified"]=json!(false);
+                            if let Some(visual) = &visual_context {
+                                binding["qualitative_visual_observation_admitted"] = json!(true);
+                                binding["qualitative_visual_context"] = visual.clone();
+                            } else {
+                                binding["qualitative_visual_observation_admitted"] = json!(false);
+                            }
                             binding["visual_likeness_verified"]=json!(false);
                         }
                         source_binding=Some(binding);}
