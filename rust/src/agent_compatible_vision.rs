@@ -1139,6 +1139,14 @@ fn draft_review_body(
     references: &[(String, Vec<u8>)],
     preview: &[u8],
 ) -> Result<Vec<u8>> {
+    draft_review_body_with_view(config, references, preview, None)
+}
+fn draft_review_body_with_view(
+    config: &CompatibleConfig,
+    references: &[(String, Vec<u8>)],
+    preview: &[u8],
+    view_label: Option<&str>,
+) -> Result<Vec<u8>> {
     if references.is_empty()
         || references.len() > 3
         || preview.len() > 4 * 1024 * 1024
@@ -1160,7 +1168,7 @@ fn draft_review_body(
         content.push(json!({"type":"text","text":format!("Public reference {}", index+1)}));
         content.push(json!({"type":"image_url","image_url":{"url":format!("data:{media};base64,{}",base64(bytes))}}));
     }
-    content.push(json!({"type":"text","text":"Fresh native generated draft preview (compare against preceding references)"}));
+    content.push(json!({"type":"text","text":view_label.unwrap_or("Fresh native generated draft preview (compare against preceding references)")}));
     content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",base64(preview))}}));
     serde_json::to_vec(&json!({"model":config.model,"n":1,"stream":true,"stream_options":{"include_usage":true},"max_tokens":16384,"reasoning_effort":"low","messages":[{"role":"system","content":"You are reviewing the visible architectural concept. Give concise advisory comparisons, not measurements or actions."},{"role":"user","content":content}],"response_format":{"type":"json_object"}}))
         .map_err(|_|err(ErrorCode::Unknown,"visual comparison encoding"))

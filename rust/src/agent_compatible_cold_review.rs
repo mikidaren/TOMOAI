@@ -185,6 +185,76 @@ fn read_reference(research: &Path, binding: &Value) -> Result<(String, Vec<u8>)>
     }
     Err(bad("no exact retained public pixels for observed image"))
 }
+// Keep the renderer's raw PNG unchanged on disk. Transport can use a
+// losslessly re-encoded RGB8 PNG when native uncompressed bytes exceed the
+// existing model image budget; never resize or silently crop the raster.
+fn review_preview_transport(
+    raw: Vec<u8>,
+    capture: &Value,
+    report: &Value,
+) -> Result<(Vec<u8>, Value)> {
+    use crate::native_preview_capture::NativePreviewSpec;
+    let view = capture
+        .get("view")
+        .and_then(Value::as_str)
+        .unwrap_or("4view");
+    let dimension = |key: &str| {
+        capture[key]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| bad("native preview dimensions missing"))
+    };
+    let spec = NativePreviewSpec::new(view, dimension("width")?, dimension("height")?)?;
+    let (w, h, rgb) = crate::reference_input::decode(&raw)?;
+    if (w as u32, h as u32) != spec.dimensions()
+        || report["views"] != spec.view()
+        || report["width"] != w
+        || report["height"] != h
+        || report["bytes"] != raw.len()
+    {
+        return Err(bad(
+            "native report, captured view and decoded raster differ",
+        ));
+    }
+    let raw_sha = hash(&raw);
+    let rgb_sha = hash(&rgb);
+    let reencoded = raw.len() > 4 * 1024 * 1024;
+    let transport = if reencoded {
+        let mut out = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.set_compression(png::Compression::Balanced);
+            let mut writer = e
+                .write_header()
+                .map_err(|_| bad("native review PNG encoding"))?;
+            writer
+                .write_image_data(&rgb)
+                .map_err(|_| bad("native review PNG re-encoding"))?;
+            writer
+                .finish()
+                .map_err(|_| bad("native review PNG completion"))?;
+        }
+        if out.len() > 4 * 1024 * 1024 {
+            return Err(err(
+                ErrorCode::LimitExceeded,
+                "lossless native preview exceeds provider image limit; choose fewer native pixels",
+            ));
+        }
+        let (ow, oh, orgb) = crate::reference_input::decode(&out)?;
+        if (ow, oh) != (w, h) || orgb != rgb {
+            return Err(bad("native preview transport changed decoded pixels"));
+        }
+        out
+    } else {
+        raw
+    };
+    let meta = json!({"view":view,"width":w,"height":h,"native_png_sha256":raw_sha,
+        "decoded_rgb_sha256":rgb_sha,"transport_png_sha256":hash(&transport),"transport_png_bytes":transport.len(),
+        "lossless_reencoded":reencoded,"decoded_pixels_identical":true,"resampled":false});
+    Ok((transport, meta))
+}
 struct ColdReview {
     references: Vec<(String, Vec<u8>)>,
     preview: Vec<u8>,
@@ -339,7 +409,11 @@ fn load(
         )
     };
     let c = json_file(&capture.join("complete.json"))?;
-    let preview = read_bounded(&capture.join("preview.png"), 4 * 1024 * 1024)?;
+    let preview = read_bounded(
+        &capture.join("preview.png"),
+        crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize,
+    )?;
+    let report_raw = read_bounded(&capture.join("report.json"), 4 * 1024 * 1024)?;
     if c["schema"] != "tomoai.native-preview/1"
         || c["actual_carrier_started"] != true
         || c["project_write_authorized"] != false
@@ -348,14 +422,22 @@ fn load(
         || c["occurrence_count"] != current_count
         || c["png_sha256"] != hash(&preview)
         || c["png_bytes"] != preview.len()
-        || c["report_sha256"]
-            != hash(&read_bounded(
-                &capture.join("report.json"),
-                4 * 1024 * 1024,
-            )?)
+        || c["report_sha256"] != hash(&report_raw)
     {
         return Err(bad("native preview does not belong to actual draft"));
     }
+    let report = strict_json_bounded(&report_raw, 4 * 1024 * 1024)
+        .map_err(|_| bad("native preview report JSON"))?;
+    if report["ok"] != true
+        || report["command"] != "render-exact"
+        || report["body_count"] != current_count
+        || report["profile"] != "bounded_native_document_translation_assembly"
+    {
+        return Err(bad(
+            "native preview report does not describe current document",
+        ));
+    }
+    let (preview, preview_transport) = review_preview_transport(preview, &c, &report)?;
     let receipts = r["public_image_vision_receipts"]
         .as_array()
         .filter(|x| !x.is_empty())
@@ -399,7 +481,7 @@ fn load(
     Ok(ColdReview {
         references: refs,
         preview,
-        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"native_preview_transport":preview_transport,"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
     })
 }
 
@@ -441,7 +523,22 @@ impl CompatibleHost {
             ));
         }
         let mut cold = load(run, capture, previous, recovered)?;
-        let body = draft_review_body(&self.config, &cold.references, &cold.preview)?;
+        let view = &cold.receipt["native_preview_transport"];
+        let description = if view["view"] == "4view"
+            && view["width"] == 1200
+            && view["height"] == 600
+        {
+            None
+        } else {
+            Some(format!("Native CAD {} view at {} × {} pixels; compare the visible architectural features, not an unrelated view. No dimension or survey inference.",
+                view["view"].as_str().unwrap_or("selected"),view["width"],view["height"]))
+        };
+        let body = draft_review_body_with_view(
+            &self.config,
+            &cold.references,
+            &cold.preview,
+            description.as_deref(),
+        )?;
         cold.receipt["request_sha256"] = json!(hash(&body));
         cold.receipt["request_bytes"] = json!(body.len());
         cold.receipt["provider_boundary_attempts"] = json!(0);

@@ -1432,7 +1432,7 @@ fn main() {
         std::process::exit(c);
     }
     if args.first().and_then(|s| s.to_str()) == Some("capture-native-preview-local") {
-        let result = if args.len() == 16
+        let result = if (args.len() == 16 || args.len() == 22)
             && args[1] == "--checkpoint"
             && args[3] == "--checkpoint-sha256"
             && args[5] == "--renderer"
@@ -1441,22 +1441,45 @@ fn main() {
             && args[11] == "--revision"
             && args[13] == "--occurrences"
             && args[15] == "--allow-local-render"
+            && (args.len() == 16
+                || (args[16] == "--view" && args[18] == "--width" && args[20] == "--height"))
         {
             match (
                 args[12].to_str().and_then(|s| s.parse::<u64>().ok()),
                 args[14].to_str().and_then(|s| s.parse::<u64>().ok()),
             ) {
                 (Some(revision), Some(occurrences)) => {
-                    tomoai_core::native_preview_capture::capture_local_preview(
-                        std::path::Path::new(&args[2]),
-                        args[4].to_str().unwrap_or(""),
-                        std::path::Path::new(&args[6]),
-                        args[8].to_str().unwrap_or(""),
-                        std::path::Path::new(&args[10]),
-                        revision,
-                        occurrences,
-                        true,
-                    )
+                    use tomoai_core::native_preview_capture::{
+                        capture_local_preview_with_spec, NativePreviewSpec,
+                    };
+                    let spec = if args.len() == 16 {
+                        Ok(NativePreviewSpec::default())
+                    } else {
+                        match (
+                            args[17].to_str(),
+                            args[19].to_str().and_then(|s| s.parse::<u32>().ok()),
+                            args[21].to_str().and_then(|s| s.parse::<u32>().ok()),
+                        ) {
+                            (Some(view), Some(w), Some(h)) => NativePreviewSpec::new(view, w, h),
+                            _ => Err(tomoai_core::types::Fault::new(
+                                tomoai_core::types::ErrorCode::InvalidIntent,
+                                "native view and integer raster dimensions required",
+                            )),
+                        }
+                    };
+                    spec.and_then(|spec| {
+                        capture_local_preview_with_spec(
+                            std::path::Path::new(&args[2]),
+                            args[4].to_str().unwrap_or(""),
+                            std::path::Path::new(&args[6]),
+                            args[8].to_str().unwrap_or(""),
+                            std::path::Path::new(&args[10]),
+                            revision,
+                            occurrences,
+                            spec,
+                            true,
+                        )
+                    })
                 }
                 _ => Err(tomoai_core::types::Fault::new(
                     tomoai_core::types::ErrorCode::InvalidIntent,
@@ -1464,7 +1487,7 @@ fn main() {
                 )),
             }
         } else {
-            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::InvalidIntent,"capture-native-preview-local --checkpoint ABS --checkpoint-sha256 SHA --renderer ABS --renderer-sha256 SHA --out NEW --revision N --occurrences N --allow-local-render"))
+            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::InvalidIntent,"capture-native-preview-local --checkpoint ABS --checkpoint-sha256 SHA --renderer ABS --renderer-sha256 SHA --out NEW --revision N --occurrences N --allow-local-render [--view 4view|front|top|right|iso --width N --height N]"))
         };
         std::process::exit(match result {
             Ok(v) => emit(&v, 0),
