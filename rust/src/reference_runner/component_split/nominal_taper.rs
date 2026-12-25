@@ -11,6 +11,7 @@ const PROFILE_SCHEMA: &str = "tomoai.component-tier-world-profile/1";
 #[path = "nominal_profile.rs"]
 mod nominal_profile;
 pub(super) use nominal_profile::run_profile;
+pub(crate) use nominal_profile::run_profile_storey_verified;
 pub(crate) use nominal_profile::{
     inspect_world_profile_successor, load_world_profile_successor, recover_world_profile,
     VerifiedWorldProfile,

@@ -1,0 +1,675 @@
+//! Explicit additive selected-profile through-core deck/shaft/portal edit.
+//! Source preimage partitions are integer exact; all material and private
+//! air use the same native station map, never a mesh or a world AABB.
+use super::super::super::{
+    facade_pattern,
+    storey_core_revision::{connected, disjoint, envelope, from_bounds, Cell},
+};
+use super::*;
+use crate::raw_rect_loft::ConceptInterference;
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Air {
+    origin_mm: Mm,
+    size_mm: Mm,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    part: String,
+    parts: Vec<Part>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RequestProfile {
+    schema: String,
+    receipt_sha256: String,
+    checkpoint_sha256: String,
+    revision: u64,
+    prototype: String,
+    instance: String,
+    basis: String,
+    scope: String,
+    allow_additive_material: bool,
+    targets: Vec<Target>,
+    shaft: Air,
+    portal: Air,
+}
+#[derive(Clone)]
+struct Child {
+    object: String,
+    name: String,
+    source_part: String,
+    cell: Cell,
+}
+struct PlannedTarget {
+    control: Value,
+    old: Cell,
+    cells: Vec<(Part, Cell)>,
+    children: Vec<Child>,
+}
+struct StoreyPlan {
+    targets: Vec<PlannedTarget>,
+    seed: Prepared,
+    air: Vec<(String, Cell)>,
+    shaft: Cell,
+    portal: Cell,
+    station_breaks: Vec<i64>,
+}
+fn box_cell(lo: Mm, size: Mm) -> Result<Cell> {
+    from_bounds((lo, add(lo, size)?))
+}
+fn preimage(row: &Value) -> Result<Cell> {
+    from_bounds((
+        mm(&row["source_world_nominal_bounds_mm"]["min_mm"])?,
+        mm(&row["source_world_nominal_bounds_mm"]["max_mm"])?,
+    ))
+}
+fn through_core(
+    floors: &[Cell; 2],
+    core: Cell,
+    new_floors: &[Cell],
+    new_core: &[Cell],
+    shaft: Cell,
+    portal: Cell,
+) -> Result<()> {
+    let deck = envelope(floors)?;
+    if floors
+        .iter()
+        .any(|f| f.lo[2] != deck.lo[2] || f.hi[2] != deck.hi[2])
+        || !disjoint(floors)
+        || core.lo[2] > deck.lo[2]
+        || core.hi[2] <= deck.hi[2]
+        || (0..2).any(|k| {
+            core.lo[k] < deck.lo[k]
+                || core.hi[k] > deck.hi[k]
+                || shaft.lo[k] <= core.lo[k]
+                || shaft.hi[k] >= core.hi[k]
+        })
+        || shaft.lo[2] != core.lo[2]
+        || shaft.hi[2] != core.hi[2]
+        || !core.contains(portal)
+        || portal.lo[2] != deck.hi[2]
+        || portal.hi[2] >= core.hi[2]
+        || !shaft.face(portal)
+        || shaft.intersection(portal).is_some()
+    {
+        return Err(bad(
+            "through-core shaft, selected deck and floor-level portal relation differs",
+        ));
+    }
+    if !(0..2).any(|k| {
+        portal.lo[k] == core.lo[k] && portal.hi[k] == shaft.lo[k]
+            || portal.hi[k] == core.hi[k] && portal.lo[k] == shaft.hi[k]
+    }) {
+        return Err(bad(
+            "profile portal must cross actual core exterior to shaft",
+        ));
+    }
+    if new_floors.is_empty()
+        || !disjoint(new_floors)
+        || !connected(new_floors)
+        || new_floors.iter().any(|p| {
+            !deck.contains(*p)
+                || p.lo[2] != deck.lo[2]
+                || p.hi[2] != deck.hi[2]
+                || p.intersection(shaft).is_some()
+        })
+        || new_floors.iter().map(|c| c.area()).sum::<i128>() != deck.area() - shaft.area()
+    {
+        return Err(bad(
+            "profile deck must form complete connected rectangle minus shaft at selected Z",
+        ));
+    }
+    let old_core_at_deck = core
+        .intersection(deck)
+        .ok_or_else(|| bad("profile core must cross selected deck"))?;
+    let shaft_at_deck = shaft
+        .intersection(deck)
+        .ok_or_else(|| bad("shaft must cross selected deck"))?;
+    let deck_replaces_core = old_core_at_deck.volume() - shaft_at_deck.volume();
+    if new_core.is_empty()
+        || !disjoint(new_core)
+        || new_core.iter().any(|p| {
+            !core.contains(*p)
+                || p.intersection(shaft).is_some()
+                || p.intersection(portal).is_some()
+                || new_floors.iter().any(|f| p.intersection(*f).is_some())
+        })
+        || new_core.iter().map(|c| c.volume()).sum::<i128>()
+            != core.volume() - shaft.volume() - portal.volume() - deck_replaces_core
+    {
+        return Err(bad("profile core partition must exactly preserve old material outside shaft, portal and selected deck replacement"));
+    }
+    Ok(())
+}
+fn subdivide(cell: Cell, breaks: &[i64]) -> Result<Vec<Cell>> {
+    let stations = breaks
+        .iter()
+        .copied()
+        .filter(|z| cell.lo[2] <= *z && *z <= cell.hi[2])
+        .collect::<Vec<_>>();
+    if stations.first() != Some(&cell.lo[2]) || stations.last() != Some(&cell.hi[2]) {
+        return Err(bad("profile common station cell endpoints missing"));
+    }
+    stations
+        .windows(2)
+        .map(|w| {
+            from_bounds((
+                [cell.lo[0], cell.lo[1], w[0]],
+                [cell.hi[0], cell.hi[1], w[1]],
+            ))
+        })
+        .collect()
+}
+fn prepare_storey(h: &VerifiedWorldProfile, r: &RequestProfile) -> Result<StoreyPlan> {
+    if r.schema != "tomoai.profile-storey-core-revision/1"
+        || r.receipt_sha256 != h.receipt_sha256
+        || r.checkpoint_sha256 != h.checkpoint_sha256
+        || h.current_cp["revision"] != r.revision
+        || r.basis != "explicit_adjustable_concept"
+        || r.scope != "selected_unique_profiled_definition"
+        || !r.allow_additive_material
+        || r.targets.len() != 3
+    {
+        return Err(bad(
+            "explicit current profiled through-core additive concept required",
+        ));
+    }
+    let g = graph(&h.current_cp)?;
+    let mut targets = Vec::new();
+    let mut selected = BTreeSet::new();
+    let mut shared = None::<Value>;
+    for t in &r.targets {
+        if !selected.insert(t.part.clone()) || !(2..=16).contains(&t.parts.len()) {
+            return Err(bad("three distinct profile storey targets required"));
+        }
+        let mut candidates = rows(&h.controls["members"])?.iter().filter(|m| {
+            m["prototype"] == r.prototype && m["instance"] == r.instance && m["part"] == t.part
+        });
+        let c = candidates
+            .next()
+            .ok_or_else(|| bad("profile storey member missing"))?;
+        if candidates.next().is_some() {
+            return Err(bad("ambiguous profile storey member"));
+        }
+        let identity = json!({"root":c["root_id"],"definition":c["definition_id"],"root_translation_m":c["root_translation_m"],"sections":c["profile_station_mapping"]});
+        if shared.as_ref().is_some_and(|x| x != &identity) {
+            return Err(bad("selected storey members must share actual unique profile definition and station map"));
+        }
+        shared = Some(identity);
+        let o = unique(&g["objects"], "id", str_key(c, "object_id")?)?;
+        if o["owner"]["id"] != c["definition_id"] || body(o)?["id"] != c["body_id"] {
+            return Err(bad("profile storey native ownership differs"));
+        }
+        let old = preimage(c)?;
+        let mut nameset = BTreeSet::new();
+        let mut cells = Vec::new();
+        for part in &t.parts {
+            if !names(&part.key) || !nameset.insert(part.key.clone()) {
+                return Err(bad("profile replacement key collision"));
+            }
+            cells.push((
+                part.clone(),
+                box_cell(add(old.lo, part.origin_mm)?, part.size_mm)?,
+            ));
+        }
+        targets.push(PlannedTarget {
+            control: c.clone(),
+            old,
+            cells,
+            children: Vec::new(),
+        });
+    }
+    let floor = targets
+        .iter()
+        .filter(|t| t.control["role"] == "floor")
+        .collect::<Vec<_>>();
+    let core = targets
+        .iter()
+        .filter(|t| t.control["role"] == "core")
+        .collect::<Vec<_>>();
+    if floor.len() != 2 || core.len() != 1 {
+        return Err(bad(
+            "select two existing floor panels and one through-storey core",
+        ));
+    }
+    let core = core[0];
+    let shaft = box_cell(add(core.old.lo, r.shaft.origin_mm)?, r.shaft.size_mm)?;
+    let portal = box_cell(add(core.old.lo, r.portal.origin_mm)?, r.portal.size_mm)?;
+    let new_floor = floor
+        .iter()
+        .flat_map(|t| t.cells.iter().map(|(_, c)| *c))
+        .collect::<Vec<_>>();
+    let new_core = core.cells.iter().map(|(_, c)| *c).collect::<Vec<_>>();
+    through_core(
+        &[floor[0].old, floor[1].old],
+        core.old,
+        &new_floor,
+        &new_core,
+        shaft,
+        portal,
+    )?;
+    let breaks = targets
+        .iter()
+        .flat_map(|t| t.cells.iter().flat_map(|(_, c)| [c.lo[2], c.hi[2]]))
+        .chain([shaft.lo[2], shaft.hi[2], portal.lo[2], portal.hi[2]])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let s = shared.ok_or_else(|| bad("profile storey identity"))?;
+    let root = str_key(&s, "root")?.to_owned();
+    let definition = str_key(&s, "definition")?.to_owned();
+    let root_translation: [f64; 3] = serde_json::from_value(s["root_translation_m"].clone())
+        .map_err(|_| bad("profile root translation"))?;
+    let sections: Sections = serde_json::from_value(s["sections"].clone())
+        .map_err(|_| bad("profile station mapping"))?;
+    sections.validate()?;
+    let def = unique(&g["definitions"], "id", &definition)?;
+    if rows(&g["instances"])?
+        .iter()
+        .filter(|i| i["definition"] == definition)
+        .count()
+        != 1
+        || unique(&g["instances"], "id", &root)?["definition"] != definition
+    {
+        return Err(bad("profile storey unique direct root differs"));
+    }
+    let mut seeds = Vec::new();
+    let mut all_ids = BTreeSet::new();
+    for t in &mut targets {
+        let source = str_key(&t.control, "object_id")?;
+        if !rows(&def["members"])?.iter().any(|m| m == source) {
+            return Err(bad("profile storey membership missing"));
+        }
+        let mut labels = BTreeSet::new();
+        for (j, (part, cell)) in t.cells.iter().enumerate() {
+            let split = subdivide(*cell, &breaks)?;
+            let n = split.len();
+            for (k, c) in split.into_iter().enumerate() {
+                let name = if n == 1 {
+                    part.key.clone()
+                } else {
+                    format!("{}-s{:02}-{:02}", &part.key[..part.key.len().min(8)], j, k)
+                };
+                if !names(&name) || !labels.insert(name.clone()) {
+                    return Err(bad("profile shared station part key collision"));
+                }
+                let recipe = Part {
+                    key: name.clone(),
+                    origin_mm: diff(c.lo, t.old.lo),
+                    size_mm: diff(c.hi, c.lo),
+                };
+                let object = fresh(&h.checkpoint_sha256, source, &recipe)?;
+                if rows(&h.current_cp["allocated_document"])?
+                    .iter()
+                    .any(|v| v == &object)
+                    || !all_ids.insert(object.clone())
+                {
+                    return Err(bad("profile storey fresh identity collision"));
+                }
+                t.children.push(Child {
+                    object: object.clone(),
+                    name,
+                    source_part: part.key.clone(),
+                    cell: c,
+                });
+                seeds.push(Seed {
+                    id: format!("replace-{object}"),
+                    object: Some(object),
+                    lo: c.lo,
+                    hi: c.hi,
+                });
+            }
+        }
+        if t.children.len() > 64 {
+            return Err(bad(
+                "profile storey selected member exceeds bounded native replacement limit",
+            ));
+        }
+    }
+    let mut air = Vec::new();
+    for (kind, c) in [("shaft", shaft), ("portal", portal)] {
+        for (i, c) in subdivide(c, &breaks)?.into_iter().enumerate() {
+            let id = format!("profile-private-{kind}-{i:02}");
+            seeds.push(Seed {
+                id: id.clone(),
+                object: None,
+                lo: c.lo,
+                hi: c.hi,
+            });
+            air.push((id, c));
+        }
+    }
+    if seeds.len() > 256 {
+        return Err(bad("profile storey shared station seed budget"));
+    }
+    let seed = Prepared {
+        root,
+        definition,
+        sections,
+        seeds,
+        old_error_upper: 0.,
+        root_translation,
+        root_nominal_error_upper: 0.,
+    };
+    Ok(StoreyPlan {
+        targets,
+        seed,
+        air,
+        shaft,
+        portal,
+        station_breaks: breaks,
+    })
+}
+fn verify_air(
+    h: &VerifiedWorldProfile,
+    g: &Value,
+    plan: &StoreyPlan,
+    new_ids: &BTreeSet<String>,
+    air: &[RawLoft],
+) -> Result<Value> {
+    let mut world = Vec::new();
+    let mut used = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    for i in rows(&g["instances"])? {
+        let root = tx(i)?;
+        let root_id = str_key(i, "id")?;
+        let def = unique(&g["definitions"], "id", str_key(i, "definition")?)?;
+        for m in rows(&def["members"])? {
+            let id = m.as_str().ok_or_else(|| bad("profile world member"))?;
+            let o = unique(&g["objects"], "id", id)?;
+            if o["owner"]["id"] != def["id"] || !seen.insert((root_id, id)) {
+                return Err(bad("profile storey world ownership"));
+            }
+            used.insert(id);
+            world.push((new_ids.contains(id), from_native_archive(&body(o)?, root)?));
+        }
+    }
+    let expected = h.controls["world_occurrences_checked"]
+        .as_u64()
+        .ok_or_else(|| bad("current world count"))? as usize;
+    if used.len() != rows(&g["objects"])?.len()
+        || world.len() != expected - 3 + new_ids.len()
+        || world.iter().filter(|x| x.0).count() != new_ids.len()
+        || world.len() > 1024
+    {
+        return Err(bad("profile storey full actual world coverage differs"));
+    }
+    let mut pair_count = 0usize;
+    let mut contacts = 0usize;
+    let mut upper = 0f64;
+    for (i, a) in world.iter().enumerate() {
+        for b in &world[..i] {
+            if a.0 || b.0 {
+                pair_count += 1;
+                match a.1.concept_interference(&b.1) {
+                    ConceptInterference::Disjoint => {}
+                    ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                        contacts += 1;
+                        upper = upper.max(thickness_upper_mm);
+                    }
+                    ConceptInterference::Penetration => {
+                        return Err(bad("profile storey actual material penetration"))
+                    }
+                }
+            }
+        }
+    }
+    let mut air_pairs = 0usize;
+    for v in h.protected_voids.iter().chain(air.iter()) {
+        for (_, b) in &world {
+            air_pairs += 1;
+            if v.overlaps(b) {
+                return Err(bad(
+                    "profile storey actual material intrudes old or new protected air",
+                ));
+            }
+        }
+    }
+    Ok(
+        json!({"actual_world_occurrences":world.len(),"changed_material_pairs_checked":pair_count,"raw_material_numerical_contact_count":contacts,"max_material_contact_thickness_mm_upper_bound":upper,"concept_contact_threshold_mm":0.000001,"strict_zero_raw_changed_material_overlap":contacts==0,"strict_protected_air":true,"protected_air_pairs_checked":air_pairs,"old_protected_void_count":h.protected_voids.len(),"new_air_interval_count":air.len(),"connected_nominal_deck_verified":true,"through_core_partition_verified":true,"shared_station_z_breaks_mm":plan.station_breaks,"physical_circulation_verified":false,"structural_verified":false}),
+    )
+}
+pub(crate) fn run_profile_storey_verified(
+    raw: &[u8],
+    h: &VerifiedWorldProfile,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    if !allowed
+        || !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("explicit isolated pinned profile-storey edit required"));
+    }
+    let r: RequestProfile = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 32768)
+            .map_err(|_| bad("profile storey request JSON"))?,
+    )
+    .map_err(|_| bad("profile storey typed request"))?;
+    let p = prepare_storey(h, &r)?;
+    h.verify_pins()?;
+    fs::create_dir(out).map_err(|_| bad("fresh profile storey output"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("profile storey output path"))?;
+    write_new(&dir.join("request.json"), raw)?;
+    let (archives, seed_receipt) = seed_report(&p.seed, native, pin, &dir.join("seed"))?;
+    let mut endpoint_upper = 0f64;
+    let mut air = Vec::new();
+    for s in &p.seed.seeds {
+        let a = archives
+            .get(&s.id)
+            .ok_or_else(|| bad("profile storey native seed absent"))?;
+        let b: Value = serde_json::from_str(a).map_err(|_| bad("profile storey seed archive"))?;
+        if b["id"] != s.id {
+            return Err(bad("profile storey seed identity"));
+        }
+        endpoint_upper = endpoint_upper.max(endpoint_error(&p.seed, s, &b)?);
+        if s.object.is_none() {
+            air.push(from_native_archive(&b, p.seed.root_translation)?);
+        }
+    }
+    let g = graph(&h.current_cp)?;
+    let mut expected = g.clone();
+    let mut edits = Vec::new();
+    let mut ids = BTreeSet::new();
+    let mut relation = Vec::new();
+    for t in &p.targets {
+        let source = str_key(&t.control, "object_id")?;
+        let old = unique(&g["objects"], "id", source)?;
+        let mut replacements = Vec::new();
+        let mut new_rows = Vec::new();
+        let mut target_ids = Vec::new();
+        for c in &t.children {
+            let bid = format!("replace-{}", c.object);
+            let text = archives
+                .get(&bid)
+                .ok_or_else(|| bad("profile storey changed seed missing"))?;
+            let entity = json!({"kind":"body","archive":text});
+            replacements.push(json!({"new_object":c.object,"name":c.name,"replacement":entity}));
+            let mut row = old.clone();
+            row["id"] = json!(c.object);
+            row["name"] = json!(c.name);
+            row["geometry"]["entity"] = entity;
+            new_rows.push(row);
+            ids.insert(c.object.clone());
+            target_ids.push(c.object.clone());
+            relation.push(json!({"source_part":c.source_part,"new_part":c.name,"source_member":t.control["part"],"object":c.object,"source_world_preimage_bounds_mm":{"min_mm":c.cell.lo,"max_mm":c.cell.hi}}));
+        }
+        facade_pattern::merge_replacement_rows(
+            &mut expected,
+            source,
+            &p.seed.definition,
+            &target_ids,
+            new_rows,
+        )?;
+        edits.push(json!({"definition":p.seed.definition,"source_object":source,"expected_entity":t.control["body_id"],"replacements":replacements}));
+    }
+    let proof = verify_air(h, &expected, &p, &ids, &air)?;
+    let command = facade_pattern::atomic_command_rows(g, &edits)?;
+    h.verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("profile storey native changed"));
+    }
+    let frozen = dir.join("source.checkpoint.json");
+    write_new(&frozen, &h.current_cp_raw)?;
+    let batch = dir.join("atomic.batch.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":r.revision,"commands":[command]}),
+    )?;
+    let successor = dir.join("successor.checkpoint.json");
+    let report = execute_stage(native, &dir, &batch, Some(&frozen), &successor, 1)?;
+    let bytes = read_bounded(&successor, MAX_CP)?;
+    let cp: Value =
+        serde_json::from_slice(&bytes).map_err(|_| bad("profile storey successor checkpoint"))?;
+    if report["ok"] != true || report["base_revision"] != r.revision || report["command_count"] != 1
+    {
+        return Err(bad("profile storey native atomic receipt"));
+    }
+    facade_pattern::verify_batch_successor(&h.current_cp, &expected, &ids, &cp)?;
+    if verify_air(h, graph(&cp)?, &p, &ids, &air)? != proof {
+        return Err(bad("profile storey successor raw proof differs"));
+    }
+    h.verify_pins()?;
+    let air_rows=p.air.iter().map(|(id,c)|json!({"private_witness":id,"source_world_preimage_bounds_mm":{"min_mm":c.lo,"max_mm":c.hi},"archive_sha256":digest(archives[id].as_bytes())})).collect::<Vec<_>>();
+    let result = json!({"schema":"tomoai.profile-storey-core-revision-result/1","state":"isolated_same_history_profile_storey_core_verified","source_receipt_sha256":h.receipt_sha256,"source_checkpoint_sha256":h.checkpoint_sha256,"source_revision":r.revision,"successor_checkpoint_sha256":digest(&bytes),"successor_revision":cp["revision"],"world_occurrences_checked":proof["actual_world_occurrences"],"new_material_explicitly_authorized":true,"new_material_relations":relation,"raw_world_proof":proof,"seed":seed_receipt,"native_parameter_endpoint_deviation_mm_upper_bound":endpoint_upper,"new_protected_air_private_intervals":air_rows,"source_preimage_shaft":{"min_mm":p.shaft.lo,"max_mm":p.shaft.hi},"source_preimage_portal":{"min_mm":p.portal.lo,"max_mm":p.portal.hi},"profile_station_mapping":p.seed.sections,"native_undo_steps":1,"single_undo":true,"all_unselected_native_rows_preserved":true,"profile_storey_continuation_supported":false,"project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,"circulation_verified":false});
+    json_new(&dir.join("result.json"), &result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual native profile mapped through-core deck and private air, one edit"]
+    fn actual_profile_storey_through_core_connected_deck() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_OUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let part = |key: &str, role: &str, o: Mm, s: Mm| json!({"key":key,"role":role,"rect":{"origin_mm":o,"size_mm":s},"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Generic adjustable concept","repeats":[]});
+        let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"profile-storey","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,170,160]}],
+            "prototypes":[{"key":"base","extent_mm":[8000,8000,1000],"parts":[part("base","floor",[0,0,0],[8000,8000,1000])],"protected_voids":[]},
+            {"key":"storey","extent_mm":[8000,8000,4000],"parts":[part("west","floor",[0,0,1000],[2750,8000,250]),part("east","floor",[5250,0,1000],[2750,8000,250]),part("core","core",[2750,2750,0],[2500,2500,4000]),part("column","pilotis",[0,0,0],[250,250,1000])],"protected_voids":[]}],
+            "instances":[{"key":"base-a","prototype":"base","group":"base-group","origin_mm":[0,0,0]},{"key":"storey-a","prototype":"storey","group":"storey-group","origin_mm":[0,0,1000]}]});
+        let raw = encode(&layout).unwrap();
+        let candidate = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&candidate).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::super::super::super::run_agent_draft(
+            &candidate, &binding, &native, &pin, &draft,
+        )
+        .unwrap();
+        let h = load_chain(&draft, &[]).unwrap();
+        let request = json!({"schema":PROFILE_SCHEMA,"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"instances":["base-a","storey-a"],"stations":[{"z_mm":0,"origin_xy_mm":[0,0],"size_xy_mm":[8000,8000]},{"z_mm":1000,"origin_xy_mm":[0,0],"size_xy_mm":[8000,8000]},{"z_mm":5000,"origin_xy_mm":[2000,2000],"size_xy_mm":[4000,4000]}],"deform_owned_voids":true,"selected_nominal_concept_reconstruction":true});
+        let profile: Profile = serde_json::from_value(request.clone()).unwrap();
+        let prepared = prepare_profile(&h, &profile).unwrap();
+        assert_eq!(prepared.changed.len(), 1);
+        let attempt = root.join("retained");
+        fs::create_dir(&attempt).unwrap();
+        let bytes = encode(&request).unwrap();
+        write_new(&attempt.join("request.json"), &bytes).unwrap();
+        let mut files = Vec::new();
+        for (i, (_, p)) in prepared.changed.iter().enumerate() {
+            let dir = attempt.join(format!("seed-{i:02}"));
+            seed_report(p, &native, &pin, &dir).unwrap();
+            for (j, _) in planned_seed_batches(p).unwrap().iter().enumerate() {
+                for file in [
+                    format!("nominal-{j:03}.batch.json"),
+                    format!("nominal-{j:03}.checkpoint.json"),
+                    format!("stage-{j:03}.stdout.json"),
+                ] {
+                    let path = dir.join(&file);
+                    files.push(json!({"path":format!("seed-{i:02}/{file}"),"sha256":digest_file(&path,MAX_CP as u64).unwrap()}));
+                }
+            }
+            files.push(json!({"path":format!("seed-{i:02}/master.checkpoint.json"),"sha256":digest_file(&dir.join("master.checkpoint.json"),MAX_CP as u64).unwrap()}));
+        }
+        let manifest=encode(&json!({"schema":"tomoai.world-profile-seed-recovery/1","request_sha256":digest(&bytes),"seed_files":files})).unwrap();
+        let profile_dir = root.join("profile");
+        recover_world_profile(
+            &draft,
+            &[],
+            &attempt,
+            &manifest,
+            &digest(&manifest),
+            &native,
+            &pin,
+            &profile_dir,
+            true,
+        )
+        .unwrap();
+        let current = load_world_profile_successor(
+            &draft,
+            &[],
+            &attempt,
+            &profile_dir,
+            &manifest,
+            &digest(&manifest),
+        )
+        .unwrap();
+        let p =
+            |key: &str, origin: Mm, size: Mm| json!({"key":key,"origin_mm":origin,"size_mm":size});
+        let req = json!({"schema":"tomoai.profile-storey-core-revision/1","receipt_sha256":current.receipt_sha256,"checkpoint_sha256":current.checkpoint_sha256,"revision":current.current_cp["revision"],"prototype":"storey","instance":"storey-a","basis":"explicit_adjustable_concept","scope":"selected_unique_profiled_definition","allow_additive_material":true,
+            "targets":[{"part":"west","parts":[p("west-main",[0,0,0],[3000,8000,250]),p("west-south",[3000,0,0],[1000,3000,250]),p("west-north",[3000,5000,0],[1000,3000,250])]},
+            {"part":"east","parts":[p("east-main",[-250,0,0],[3000,8000,250]),p("east-south",[-1250,0,0],[1000,3000,250]),p("east-north",[-1250,5000,0],[1000,3000,250])]},
+            {"part":"core","parts":[p("lower-west",[0,0,0],[250,2500,1000]),p("lower-east",[2250,0,0],[250,2500,1000]),p("lower-north",[250,2250,0],[2000,250,1000]),p("lower-south",[250,0,0],[2000,250,1000]),
+                p("upper-west",[0,0,1250],[250,2500,2750]),p("upper-east",[2250,0,1250],[250,2500,2750]),p("upper-north",[250,2250,1250],[2000,250,2750]),p("door-left",[250,0,1250],[375,250,2250]),p("door-right",[1875,0,1250],[375,250,2250]),p("door-head",[250,0,3500],[2000,250,500])]}],
+            "shaft":{"origin_mm":[250,250,0],"size_mm":[2000,2000,4000]},"portal":{"origin_mm":[625,0,1250],"size_mm":[1250,250,2250]}});
+        let mut wrong = req.clone();
+        wrong["portal"]["origin_mm"][2] = json!(1000);
+        assert!(prepare_storey(&current, &serde_json::from_value(wrong).unwrap()).is_err());
+        let out = root.join("edited");
+        let result = run_profile_storey_verified(
+            &encode(&req).unwrap(),
+            &current,
+            &native,
+            &pin,
+            &out,
+            true,
+        )
+        .unwrap();
+        assert_eq!(result["native_undo_steps"], 1);
+        assert_eq!(result["world_occurrences_checked"], 21);
+        assert_eq!(result["raw_world_proof"]["new_air_interval_count"], 5);
+        assert_eq!(result["raw_world_proof"]["strict_protected_air"], true);
+        assert_eq!(
+            result["raw_world_proof"]["protected_air_pairs_checked"],
+            105
+        );
+        let cp: Value = serde_json::from_slice(
+            &read_bounded(&out.join("successor.checkpoint.json"), MAX_CP).unwrap(),
+        )
+        .unwrap();
+        let undo = out.join("undo.batch.json");
+        json_new(&undo,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":cp["revision"],"commands":[{"type":"undo"}]})).unwrap();
+        let undone = out.join("undo.checkpoint.json");
+        execute_stage(
+            &native,
+            &out,
+            &undo,
+            Some(&out.join("successor.checkpoint.json")),
+            &undone,
+            10,
+        )
+        .unwrap();
+        let u: Value = serde_json::from_slice(&read_bounded(&undone, MAX_CP).unwrap()).unwrap();
+        assert_eq!(graph(&u).unwrap(), graph(&current.current_cp).unwrap());
+        let redo = out.join("redo.batch.json");
+        json_new(&redo,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":u["revision"],"commands":[{"type":"redo"}]})).unwrap();
+        let redone = out.join("redo.checkpoint.json");
+        execute_stage(&native, &out, &redo, Some(&undone), &redone, 11).unwrap();
+        let v: Value = serde_json::from_slice(&read_bounded(&redone, MAX_CP).unwrap()).unwrap();
+        assert_eq!(graph(&v).unwrap(), graph(&cp).unwrap());
+        current.verify_pins().unwrap();
+        println!(
+            "{}",
+            json!({"source_revision":result["source_revision"],"successor_revision":result["successor_revision"],"world_occurrences":result["world_occurrences_checked"],"raw_world_proof":result["raw_world_proof"]})
+        );
+    }
+}
