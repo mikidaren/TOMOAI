@@ -840,6 +840,43 @@ impl CompatibleHost {
     ) -> Value {
         self.run_internal(prompt, Some((native, pin, out)), true)
     }
+    /// Single direct-model turn over an operator-approved public/synthetic
+    /// isolated draft. No source/browser tools or arbitrary native commands.
+    pub fn run_component_refinement(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+    ) -> Value {
+        use crate::reference_runner::component_refinement::{
+            bind_refinement_decision, inspect_current, refinement_frame, run_local,
+        };
+        let state =
+            |name: &str, fault: Option<crate::types::Fault>| json!({"state":name,"fault":fault});
+        if self.run_started || !self.receipts.is_empty() {
+            return json!({"state":"already_used","automatic_replay_authorized":false});
+        }
+        self.run_started = true;
+        let local=(||->Result<Value>{
+            if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
+            if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
+            let controls=inspect_current(draft)?;
+            let packet=refinement_frame(prompt,&controls)?;
+            let deadline=Instant::now()+self.config.timeout;
+            let decision=self.infer(&packet,deadline,8192)?;
+            let bound=bind_refinement_decision(&decision,&controls)?;
+            let Some(request)=bound else {return Ok(state("need_user_choice",None));};
+            if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
+            let result=run_local(&request,draft,native,pin,out,true)?;
+            let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
+            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"]},"native_successor":result}))
+        })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
+        let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
+        json!({"schema":"tomoai.compatible-component-refinement-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+    }
     fn verify_researched_target(
         &self,
         native: &Path,

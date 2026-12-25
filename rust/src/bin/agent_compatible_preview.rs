@@ -124,3 +124,53 @@ pub(super) fn after_build(
         }
     }
 }
+
+pub(super) fn after_refinement(
+    result: &Value,
+    root: &Path,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    cancelled: bool,
+) -> Value {
+    if cancelled
+        || result["outcome"]["state"] != "verified_native_refinement"
+        || result["actual_geometry_generated"] != true
+    {
+        return json!({"state":"not_started","reason":"verified current successor unavailable or cancelled","completion_verified":false});
+    }
+    let verified = (|| -> Result<Value> {
+        let r = &result["outcome"]["native_successor"];
+        if disk_receipt(&root.join("result.json"))? != *r || r["project_write_authorized"] != false
+        {
+            return Err(bad("refinement receipt differs"));
+        }
+        let sha = r["successor_checkpoint_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("successor pin"))?;
+        let rev = r["successor_revision"]
+            .as_u64()
+            .ok_or_else(|| bad("successor revision"))?;
+        let n = r["world_occurrences_checked"]
+            .as_u64()
+            .ok_or_else(|| bad("successor occurrences"))?;
+        capture_local_preview(
+            &root.join("successor.checkpoint.json"),
+            sha,
+            native,
+            pin,
+            out,
+            rev,
+            n,
+            true,
+        )
+    })();
+    match verified {
+        Ok(receipt) => {
+            json!({"state":"captured","completion_verified":true,"receipt":receipt,"automatic_replay_authorized":false})
+        }
+        Err(fault) => {
+            json!({"state":"unverified_no_replay","completion_verified":false,"fault":fault,"automatic_replay_authorized":false})
+        }
+    }
+}

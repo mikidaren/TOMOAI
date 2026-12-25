@@ -350,6 +350,77 @@ pub fn inspect_local(draft: &Path, receipt_sha: &str, checkpoint_sha: &str) -> R
         json!({"schema":"tomoai.component-refinement-controls/1","receipt_sha256":receipt_sha,"checkpoint_sha256":checkpoint_sha,"revision":cp["revision"],"controls":controls,"operations":[{"kind":"size","size_mm":"positive integer-mm triple"},{"kind":"repeat_pitch","repeat_index":"existing index","pitch_mm":"positive integer mm; multiple native undo steps"},{"kind":"atomic_repeat_pitch","repeat_index":0,"pitch_mm":"existing one-axis certified 125mm-grid; no rounding; native may refuse"}],"execution_authorized":false,"changes_existing_project":false,"native_members_verified":true}),
     )
 }
+/// Operator chose a public/synthetic isolated draft. Compute current pins locally;
+/// the following inference projection never carries a path, file, digest or UUID.
+pub(crate) fn inspect_current(draft: &Path) -> Result<Value> {
+    if !draft.is_absolute() {
+        return Err(bad("absolute isolated draft required"));
+    }
+    let draft = fs::canonicalize(draft).map_err(|_| bad("isolated draft path"))?;
+    regular_canonical_artifact(&draft.join("agent-draft-result.json"))?;
+    regular_canonical_artifact(&draft.join("document/master.checkpoint.json"))?;
+    let r = digest_file(&draft.join("agent-draft-result.json"), 4 * 1024 * 1024)?;
+    let c = digest_file(
+        &draft.join("document/master.checkpoint.json"),
+        MAX_CP as u64,
+    )?;
+    inspect_local(&draft, &r, &c)
+}
+pub(crate) fn refinement_frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
+    if prompt.trim().is_empty() || prompt.len() > 8192 {
+        return Err(bad("bounded natural refinement request"));
+    }
+    let compact=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"origin_mm":v["origin_mm"],"size_mm":v["size_mm"],"repeats":v["repeats"],"member_count":v["members"].as_array().map(Vec::len)})).collect::<Vec<_>>();
+    encode(
+        &json!({"schema":"tomoai.component-refinement-turn/1","original":prompt,"current_controls":compact,"offers":["refine_existing_component","stop"],"scope":"One existing public concept prototype part; change size or pitch only. All occurrences sharing its Block change. Keep other geometry, materials, groups and protected voids. Not a current project, no new members. Do not infer which part if ambiguous. Never round the requested millimetres. For an existing one-axis repeat choose atomic_repeat_pitch only if requested pitch and original pitch are exact multiples of 125mm; otherwise repeat_pitch. Native may refuse unsupported contact/geometry. No measurement or construction claim.","reply_contract":{"exactly_one_json_object":[{"type":"refine","prototype":"exact current key","part":"exact current key","change":{"kind":"size","size_mm":["X integer mm","Y integer mm","Z integer mm"]}},{"type":"refine","prototype":"exact current key","part":"exact current key","change":{"kind":"repeat_pitch or atomic_repeat_pitch","repeat_index":"existing integer index","pitch_mm":"positive integer mm"}},{"type":"stop","reason":"ambiguous_or_unsupported"}],"no_extra_fields":true}}),
+    )
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum RefinementDecision {
+    Refine {
+        prototype: String,
+        part: String,
+        change: Value,
+    },
+    Stop {
+        reason: StopReason,
+    },
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StopReason {
+    AmbiguousOrUnsupported,
+}
+/// Host maps a model's one logical selection to the exact inspected receipt;
+/// model never supplies selected native IDs, revisions, hashes, paths or commands.
+pub(crate) fn bind_refinement_decision(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
+    let decision: RefinementDecision = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 8192)
+            .map_err(|_| bad("strict refinement decision JSON"))?,
+    )
+    .map_err(|_| bad("expected one refinement or stop decision"))?;
+    let (prototype, part, change) = match decision {
+        RefinementDecision::Stop {
+            reason: StopReason::AmbiguousOrUnsupported,
+        } => return Ok(None),
+        RefinementDecision::Refine {
+            prototype,
+            part,
+            change,
+        } => (prototype, part, change),
+    };
+    if !rows(&controls["controls"])?
+        .iter()
+        .any(|v| v["prototype"] == prototype && v["part"] == part)
+    {
+        return Err(bad("chosen logical part absent from current controls"));
+    }
+    serde_json::from_value::<Change>(change.clone())
+        .map_err(|_| bad("typed positive integer-mm component change"))?;
+    let v = json!({"schema":"tomoai.component-refinement/1","checkpoint_sha256":controls["checkpoint_sha256"],"receipt_sha256":controls["receipt_sha256"],"revision":controls["revision"],"prototype":prototype,"part":part,"change":change});
+    Ok(Some(encode(&v)?))
+}
 /// Trusted local host only; never advertised as a model tool. One explicit
 /// edit to the selected original draft, output always a new isolated folder.
 pub fn run_local(
@@ -560,6 +631,38 @@ mod tests {
                 pitch_mm: pitch,
             },
         }
+    }
+    #[test]
+    fn refinement_model_frame_only_contains_public_logical_controls_and_binds_one_decision() {
+        let controls = json!({"receipt_sha256":"receipt-secret","checkpoint_sha256":"checkpoint-secret","revision":12,"controls":[{"prototype":"screen","part":"fin","role":"facade_frame","origin_mm":[250,0,250],"size_mm":[250,250,2500],"repeats":[{"axis":0,"count":3,"pitch_mm":750}],"members":[{"object_id":"private-native-id"}]}]});
+        let prompt = "把三根立面竖向构件的间距改为1米，不改底座。";
+        let frame = refinement_frame(prompt, &controls).unwrap();
+        let v: Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(v["original"], prompt);
+        let text = String::from_utf8(frame).unwrap();
+        for secret in ["receipt-secret", "checkpoint-secret", "private-native-id"] {
+            assert!(!text.contains(secret));
+        }
+        let choice = json!({"type":"refine","prototype":"screen","part":"fin","change":{"kind":"atomic_repeat_pitch","repeat_index":0,"pitch_mm":1000}});
+        let bound = bind_refinement_decision(&encode(&choice).unwrap(), &controls)
+            .unwrap()
+            .unwrap();
+        let req: Value = serde_json::from_slice(&bound).unwrap();
+        assert_eq!(req["revision"], 12);
+        assert_eq!(req["checkpoint_sha256"], "checkpoint-secret");
+        assert_eq!(req["change"]["pitch_mm"], 1000);
+        let mut invalid = choice.clone();
+        invalid["checkpoint_sha256"] = json!("fake");
+        assert!(bind_refinement_decision(&encode(&invalid).unwrap(), &controls).is_err());
+        invalid = choice;
+        invalid["part"] = json!("other");
+        assert!(bind_refinement_decision(&encode(&invalid).unwrap(), &controls).is_err());
+        assert!(bind_refinement_decision(
+            br#"{"type":"stop","reason":"ambiguous_or_unsupported"}"#,
+            &controls
+        )
+        .unwrap()
+        .is_none());
     }
     #[test]
     fn selected_repeat_pitch_keeps_manifest_and_voids() {

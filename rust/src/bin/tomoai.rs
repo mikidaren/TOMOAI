@@ -63,7 +63,7 @@ fn main() {
 
     if matches!(
         args.first().and_then(|s| s.to_str()),
-        Some("agent-compatible-plan" | "agent-compatible-build")
+        Some("agent-compatible-plan" | "agent-compatible-build" | "agent-compatible-refine")
     ) {
         if args.len() == 2 && args[1] == "--help" {
             std::process::exit(emit(
