@@ -298,6 +298,160 @@ fn research_flags_are_host_only_and_missing_key_does_not_search() {
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
+#[test]
+fn public_named_visual_reference_intake_discloses_only_subject_without_model() {
+    for (name, prompt) in [
+        ("法国马赛公寓", "请上网收集公开资料，帮我做法国马赛公寓的可编辑建筑模型。以真实实体照片和可用图纸为参考，允许有依据的可调概念假设，不要求测绘级一比一。请自主完成资料查找和建模，不是效果图。"),
+        ("海湾音乐厅", "请搜索公开建筑资料，帮我建立海湾音乐厅的可编辑概念建筑模型。以公开照片和公开图纸为参考，可以采用合理的概念假设，无需精确还原。"),
+    ] {
+        let (rc, a) = invoke(child(&["ask".into()]), prompt);
+        assert_eq!(rc, 0, "{a}");
+        assert_eq!(a["outcome"]["kind"], "goal_intake", "{a}");
+        assert_eq!(a["outcome"]["goal"]["goalKind"], "reference_reconstruction");
+        assert_eq!(a["outcome"]["goal"]["source"], "public_research");
+        assert_eq!(a["outcome"]["goal"]["requestedFidelity"], "evidence_bounded");
+        assert_eq!(a["networkCalls"], 0);
+        assert_eq!(a["modelCalls"], 0);
+        let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc, r) = invoke(child(&["prepare-public-reference-discovery".into()]), &req.to_string());
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["disclosure_manifest"]["public_query"], name);
+        assert_eq!(r["full_prompt_not_in_disclosure"], true);
+        assert_eq!(r["requires_operator_disclosure_approval"], true);
+        assert_eq!(r["actual_network_calls"], 0);
+        assert_eq!(r["actual_model_calls"], 0);
+        assert_eq!(r["execution_authorized"], false);
+        let mut wrong = req.clone();
+        wrong["public_subject"] = json!("另一个建筑");
+        assert_eq!(invoke(child(&["prepare-public-reference-discovery".into()]), &wrong.to_string()).0, 2);
+
+        for tail in ["请同时做蓝湖图书馆的可编辑建筑模型。", "必须按实景一比一精确还原。", "不允许任何假设。", "使用我的私有图纸。", "禁止联网。"] {
+            let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc, r) = invoke(child(&["prepare-public-reference-discovery".into()]), &req.to_string());
+            assert_eq!(rc, 2, "{tail}: {r}");
+        }
+    }
+}
+
+#[test]
+fn natural_named_source_request_and_explicit_photo_fallback_stay_evidence_bound() {
+    let cases=[
+        ("法国马赛公寓","请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。"),
+        ("海湾音乐厅","请搜集海湾音乐厅的可信公开照片和资料，制作一份可编辑建筑概念模型，参照可用公开照片和公开图纸。允许合理的概念假设，无需精确还原。如果没有足够的公开照片仍可以依据已获得的公开资料生成可编辑概念模型。"),
+    ];
+    for (name, prompt) in cases {
+        let (rc, r) = invoke(child(&["ask".into()]), prompt);
+        assert_eq!(rc, 0, "{r}");
+        assert_eq!(r["outcome"]["kind"], "goal_intake", "{r}");
+        let g = &r["outcome"]["goal"];
+        assert_eq!(g["goalKind"], "reference_reconstruction");
+        assert_eq!(g["source"], "public_research");
+        assert_eq!(g["requestedFidelity"], "evidence_bounded");
+        assert_eq!(g["userGoal"], prompt);
+        assert_eq!(r["networkCalls"], 0);
+        let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc, p) = invoke(
+            child(&["prepare-public-reference-discovery".into()]),
+            &req.to_string(),
+        );
+        assert_eq!(rc, 0, "{p}");
+        assert_eq!(p["disclosure_manifest"]["public_query"], name);
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["execution_authorized"], false);
+        for tail in [
+            "必须按现状测绘级一比一。",
+            "不允许任何假设。",
+            "请使用我的私有图纸。",
+            "同时制作红湖博物馆的可编辑建筑模型。",
+            "请上网收集红湖博物馆的公开照片和资料。",
+        ] {
+            let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc, res) = invoke(
+                child(&["prepare-public-reference-discovery".into()]),
+                &req.to_string(),
+            );
+            assert_eq!(rc, 2, "{tail}: {res}");
+        }
+    }
+}
+
+// Ordinary absolute Windows paths are the inputs users actually paste into CMD/PowerShell.
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_research_root_keeps_offline_and_separation_guards() {
+    let t = Temp::new();
+    let root = t.0.join("research");
+    fs::create_dir(&root).unwrap();
+    let ordinary = PathBuf::from(root.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+    assert!(ordinary.is_absolute());
+    assert_ne!(ordinary, ordinary.canonicalize().unwrap());
+
+    let mut a = basic("deepseek", dummy(), &"0".repeat(64));
+    a.extend([
+        "--allow-public-text".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        ordinary.clone().into_os_string(),
+    ]);
+    let prompt = "Find public sources about an example municipal library and make a concept.";
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    // Research and cancellation are compared after both paths canonicalize.
+    let mut overlap = a.clone();
+    overlap.extend([
+        "--cancel-file".into(),
+        ordinary.join("cancel").into_os_string(),
+    ]);
+    assert_eq!(invoke(child(&overlap), prompt).0, 2);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    // The researched-build CLI also canonicalizes an ordinary pinned native
+    // file. No provider credential means this file must never be launched.
+    use sha2::{Digest, Sha256};
+    let native_bytes = b"local preflight only, never executed";
+    let native = ordinary.parent().unwrap().join("native.exe");
+    fs::write(&native, native_bytes).unwrap();
+    let native_pin: String = Sha256::digest(native_bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let output = ordinary.parent().unwrap().join("draft");
+    let mut build = a.clone();
+    build[0] = "agent-compatible-build".into();
+    build.extend([
+        "--allow-isolated-draft".into(),
+        "--allow-researched-assumption-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        native_pin.into(),
+        "--out".into(),
+        output.clone().into_os_string(),
+    ]);
+    let (rc, r) = invoke(child(&build), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "offline_fallback");
+    assert_eq!(r["actual_provider_attempts"], 0);
+    assert!(!output.exists());
+    let mut wrong_pin = build.clone();
+    let i = wrong_pin
+        .iter()
+        .position(|x| x == "--native-sha256")
+        .unwrap();
+    wrong_pin[i + 1] = "0".repeat(64).into();
+    assert_eq!(invoke(child(&wrong_pin), prompt).0, 2);
+    assert!(!output.exists());
+
+    fs::write(root.join("existing"), b"keep").unwrap();
+    assert_eq!(invoke(child(&a), prompt).0, 2);
+    assert_eq!(fs::read(root.join("existing")).unwrap(), b"keep");
+}
+
 /// Actual process/localhost SSE -> product Agent -> real MCP -> pinned local
 /// source carrier fixture. The public HTTP marker is synthetic; no Internet.
 #[cfg(unix)]
@@ -1540,6 +1694,15 @@ fn actual_cli_natural_adjustable_host_grant() {
 }
 #[cfg(unix)]
 #[test]
+#[ignore = "pinned local source/native; actual source receipts, synthetic inference, no photo fidelity claim"]
+fn actual_cli_public_photo_preference_with_explicit_concept_grant() {
+    run_researched_pdf_fixture_scoped(7, "-photo");
+    run_researched_pdf_fixture_scoped(8, "-photo");
+    run_researched_pdf_fixture_scoped(4, "-photo");
+    run_researched_pdf_fixture_scoped(7, "-photo-inline");
+}
+#[cfg(unix)]
+#[test]
 #[ignore = "pinned local source/native, synthetic model only"]
 fn actual_cli_natural_subject_choice_and_empty_search() {
     run_researched_pdf_fixture(10);
@@ -1705,7 +1868,11 @@ esac
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     l.set_nonblocking(true).unwrap();
-    let prompt = if mode >= 12 {
+    let inline_researched = scope == "-photo-inline";
+    let photo_preference = scope == "-photo" || inline_researched;
+    let prompt = if photo_preference {
+        "上网找资料，帮我做蓝河市立图书馆的可调概念模型。以公开照片为参考，允许有依据的可调概念假设，不要求测绘级一比一。"
+    } else if mode >= 12 {
         "请上网查找公开资料，帮我做青湖市蓝河市立图书馆的可调概念模型。"
     } else if matches!(mode, 6 | 8 | 10 | 11) {
         "上网找资料，帮我做蓝河市立图书馆的可调概念模型。"
@@ -1725,7 +1892,7 @@ esac
             2
         } else if mode == 1 {
             6
-        } else if mode == 8 {
+        } else if mode == 8 || inline_researched {
             4
         } else if mode >= 3 {
             5
@@ -1792,6 +1959,20 @@ esac
                 }
                 3 => {
                     assert_eq!(last["lead_id"], html_id);
+                    if photo_preference && mode != 8 {
+                        assert_eq!(
+                            f["provisional_reference_scope"]["photo_observation_verified"],
+                            false
+                        );
+                        assert_eq!(
+                            f["provisional_reference_scope"]["editable_concept_only"],
+                            true
+                        );
+                        assert_eq!(
+                            f["provisional_reference_scope"]["visual_likeness_verified"],
+                            false
+                        );
+                    }
                     assert_eq!(last["numeric_observations"], json!([]));
                     assert_eq!(last["numeric_context"], "no_admitted_numeric_observations");
                     if mode == 8 {
@@ -1808,7 +1989,12 @@ esac
                             .iter()
                             .any(|r| r["tool"] == "component_layout"));
                         // Explicit fixture assumptions, not derived source measurements.
-                        call("component_layout", scoped_from_observations(5000, 2))
+                        let mut decision =
+                            call("component_layout", scoped_from_observations(5000, 2));
+                        if inline_researched {
+                            decision["finish_if_prepared"] = json!(true);
+                        }
+                        decision
                     } else {
                         call(
                             "public_research",
@@ -1957,7 +2143,7 @@ esac
             2
         } else if mode == 1 {
             6
-        } else if mode == 8 {
+        } else if mode == 8 || inline_researched {
             4
         } else if mode >= 3 {
             5
@@ -2022,7 +2208,9 @@ esac
     }
     assert_eq!(
         r["total_reported_tokens"],
-        if matches!(mode, 3 | 5 | 6 | 7 | 12) {
+        if inline_researched {
+            80
+        } else if matches!(mode, 3 | 5 | 6 | 7 | 12) {
             100
         } else {
             160
@@ -2047,6 +2235,12 @@ esac
     let e = &b["source_evidence"];
     assert_eq!(e["state"], "research_context_assumption_isolated");
     assert_eq!(e["original_prompt_sha256"], sha(prompt.as_bytes()));
+    if photo_preference {
+        assert_eq!(e["provisional_concept_only"], true);
+        assert_eq!(e["photo_requested_as_reference"], true);
+        assert_eq!(e["photo_observation_verified"], false);
+        assert_eq!(e["visual_likeness_verified"], false);
+    }
     for k in [
         "subject_identity_verified",
         "epoch_verified",

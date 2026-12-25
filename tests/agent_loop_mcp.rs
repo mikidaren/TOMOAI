@@ -22,6 +22,7 @@ struct Harness {
     catalog: Option<Value>,
     concept_measurement: Option<(usize, usize)>,
     assumption_sha: Option<String>,
+    research_sha: Option<String>,
 }
 impl Harness {
     fn new(consent: bool, mode: u8) -> Self {
@@ -45,6 +46,7 @@ impl Harness {
             catalog: None,
             concept_measurement: None,
             assumption_sha: None,
+            research_sha: None,
         }
     }
 }
@@ -54,6 +56,9 @@ impl Drop for Harness {
         let _ = self.process.wait();
     }
 }
+const PHOTO_FALLBACK_WISH: &str = "请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。";
+
+const ACTUAL_LONG_VISUAL_WISH: &str = r#"请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。请自主搜资料并建模，不是效果图。这轮重点是真正看到建筑照片。如果某个公开网页只有文字或图标，请继续找其他真实候选并观察实际图片或正常网页截图。对照实景做立面凹凸、窗框、玻璃、栏杆、色调和屋顶细部，重复开间建立可重复使用的Block，每层用Group。"#;
 fn generated_args(z: i64) -> Value {
     let part = |key: &str, origin, size| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"unmeasured conceptual fixture"});
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
@@ -75,8 +80,84 @@ impl LoopHost for Harness {
         self.assumption_sha.as_deref() == Some(goal_sha)
     }
 
+    fn allows_researched_assumption_draft(&self, goal_sha: &str) -> bool {
+        self.research_sha.as_deref() == Some(goal_sha)
+    }
+
+    fn current_researched_visual_candidate(&self, goal_sha: &str) -> Option<Value> {
+        if (self.mode == 49 && self.calls >= 1 || self.mode == 50 && self.calls >= 2)
+            && self.research_sha.as_deref() == Some(goal_sha)
+        {
+            Some(
+                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"model_suggested_qualitative_cues","binding":{"goal_sha256":goal_sha},"observation":{"schema":"tomoai.qualitative-image-reply/2","status":"observations","view":"oblique","structure":["columns"],"surface_appearance":[],"rhythm":"repeated_bays","unknown":["scale_unknown"]},"execution_authorized":false}),
+            )
+        } else {
+            None
+        }
+    }
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if self.mode == 50 && v["params"]["name"] == "tomoai_public_research" {
+            if self.calls == 1 {
+                return Err(Fault::new(
+                    ErrorCode::WriteNotAuthorized,
+                    "browser image search unavailable or consumed; no replay",
+                ));
+            }
+            assert_eq!(
+                self.calls, 2,
+                "redundant research must not be dispatched once the image was observed"
+            );
+            let result = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":1,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1},"execution_authorized":false});
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":result}}).to_string().into_bytes()));
+        }
+        if matches!(self.mode, 48 | 49) && v["params"]["name"] == "tomoai_public_research" {
+            // Synthetic receipt with no raw/derived source pins. Real intake,
+            // skill and ordinary geometry tools still go through the MCP child.
+            assert_eq!(v["params"]["arguments"]["operation"], "acquire");
+            let fixture = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","lead_id":1,"execution_authorized":false,
+                "receipt":{"state":"source_bytes_acquired","verified_http_successes":1}});
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+        }
+        if self.mode == 47 && v["params"]["name"] == "tomoai_public_research" {
+            let args = &v["params"]["arguments"];
+            let op = args["operation"].as_str().unwrap();
+            let mut fixture = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":op,"execution_authorized":false});
+            match op {
+                "search" => {
+                    fixture["receipt"] = json!({"state":"search_leads","verified_http_successes":1,"candidates":[{"page_id":7,"title":"Example Gallery"}]})
+                }
+                "discover_authority" => fixture["state"] = json!("no_results"),
+                "commons_images" | "openverse_images" => {
+                    fixture["receipt"] =
+                        json!({"state":"no_candidates","verified_http_successes":1,"leads":[]})
+                }
+                "source_links" => {
+                    fixture["receipt"] =
+                        json!({"state":"source_leads","verified_http_successes":1});
+                    fixture["leads"] = json!([{"lead_id":1,"catalog_profile_hint":true},{"lead_id":2,"catalog_profile_hint":true}]);
+                }
+                "acquire" => {
+                    let id = args["lead_id"].as_u64().unwrap();
+                    fixture["lead_id"] = json!(id);
+                    match id {
+                        1 => {
+                            fixture["receipt"] = json!({"state":"source_failed_or_unknown_no_replay","verified_http_successes":0,"http_status":302,"transport_exit_code":0,"transport_diagnostic":"http_non_success","response_media_type":"text/html"});
+                            fixture["unconsumed_acquire_lead_ids"] = json!([2]);
+                            fixture["remaining_acquire_attempts"] = json!(3);
+                        }
+                        2 => {
+                            fixture["receipt"] = json!({"state":"source_bytes_acquired","verified_http_successes":1});
+                            fixture["unconsumed_acquire_lead_ids"] = json!([]);
+                            fixture["remaining_acquire_attempts"] = json!(2);
+                        }
+                        _ => panic!("unexpected fixture lead"),
+                    }
+                }
+                _ => panic!("unexpected fixture operation {op}"),
+            }
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":fixture}}).to_string().into_bytes()));
+        }
         if (28..=30).contains(&self.mode) {
             assert_ne!(v["params"]["name"], "tomoai_prepare_component_layout");
             if v["params"]["name"] == "tomoai_public_research" {
@@ -113,7 +194,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || self.mode == 38 {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49 | 50) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -136,9 +217,9 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
-        if matches!(self.mode, 47 | 48 | 49) {
+        if matches!(self.mode, 77 | 78 | 79) {
             let offers = turn["offers"].as_array().unwrap();
-            if self.mode == 48 {
+            if self.mode == 78 {
                 assert!(offers.iter().any(|x| x["tool"] == "component_layout"));
                 assert!(offers.iter().all(|x| x["tool"] != "family_layout"));
                 return Ok(
@@ -149,7 +230,7 @@ impl LoopHost for Harness {
             assert_eq!(offers.len(), 1);
             assert_eq!(offers[0]["tool"], "family_layout");
             let mut args = json!({"schema":"tomoai.family-layout/1","building_key":"pair","materials":[{"key":"wall","rgb":[180,170,160]},{"key":"frame","rgb":[70,70,70]},{"key":"glass","rgb":[140,180,200]}],"families":[{"family_id":"fixed_rectangular_window/1","key":"fixed","wall_size_mm":[4000,240,3200],"opening_x_mm":1000,"sill_mm":800,"width_mm":1500,"height_mm":1200,"frame_width_mm":80,"frame_depth_mm":120,"glass_depth_mm":20,"wall_material":"wall","frame_material":"frame","glass_material":"glass","occurrences":[{"key":"first","group":"level-one","origin_mm":[0,0,0]},{"key":"second","group":"level-two","origin_mm":[4500,0,0]}]}]});
-            if self.mode == 49 {
+            if self.mode == 79 {
                 if self.calls == 1 {
                     args["families"][0]["wall_size_mm"] = json!([2500, 240, 2000]);
                 } else {
@@ -170,6 +251,127 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 50 {
+            let decision = match self.calls {
+                1 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"fr"}})
+                }
+                2 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire_openverse_image","lead_id":1}})
+                }
+                3 => {
+                    assert_eq!(
+                        turn["provisional_reference_scope"]["qualitative_visual_context_admitted"],
+                        true
+                    );
+                    assert!(turn["offers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|o| o["tool"] != "public_research"));
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"fr"}})
+                }
+                4 => {
+                    json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                }
+                _ => panic!("unexpected test turn"),
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
+        if self.mode == 49 {
+            let decision = if self.calls == 1 {
+                json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
+            } else {
+                assert_eq!(
+                    turn["provisional_reference_scope"]["public_text_context_retained"],
+                    false
+                );
+                assert_eq!(
+                    turn["provisional_reference_scope"]["qualitative_visual_context_admitted"],
+                    true
+                );
+                assert!(turn["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["tool"] == "component_layout"));
+                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
+        if self.mode == 48 {
+            assert_eq!(turn["original"], PHOTO_FALLBACK_WISH);
+            assert!(turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["tool"] == "public_research"));
+            if self.research_sha.is_some() {
+                assert_eq!(
+                    turn["provisional_reference_scope"]["editable_concept_only"],
+                    true
+                );
+                assert_eq!(
+                    turn["provisional_reference_scope"]["public_text_context_retained"],
+                    false
+                );
+            } else {
+                assert!(turn["provisional_reference_scope"].is_null());
+            }
+            let decision = if self.calls == 1 {
+                json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
+            } else {
+                json!({"type":"stop","reason":"unsupported"})
+            };
+            return Ok(decision.to_string().into_bytes());
+        }
+        if self.mode == 47 {
+            let args = match self.calls {
+                1 => json!({"operation":"search"}),
+                2 => json!({"operation":"discover_authority","provider":"unesco"}),
+                3 => json!({"operation":"commons_images"}),
+                4 => json!({"operation":"openverse_images"}),
+                5 => json!({"operation":"source_links","page_id":7}),
+                6 => json!({"operation":"acquire","lead_id":1}),
+                7 => {
+                    let o =
+                        &turn["observations"].as_array().unwrap().last().unwrap()["observation"];
+                    assert_eq!(o["http_status"], 302);
+                    assert_eq!(o["unconsumed_acquire_lead_ids"], json!([2]));
+                    return Ok(json!({"type":"stop","reason":"need_evidence"})
+                        .to_string()
+                        .into_bytes());
+                }
+                8 => {
+                    assert_eq!(
+                        turn["observations"].as_array().unwrap().last().unwrap()["status"],
+                        "evidence_capability_available"
+                    );
+                    json!({"operation":"acquire","lead_id":2})
+                }
+                9 => {
+                    return Ok(json!({"type":"stop","reason":"need_evidence"})
+                        .to_string()
+                        .into_bytes())
+                }
+                _ => panic!("unexpected additional provider turn"),
+            };
+            return Ok(
+                json!({"type":"call","tool":"public_research","arguments":args})
+                    .to_string()
+                    .into_bytes(),
+            );
+        }
+        if self.mode == 49 {
+            let decision = if self.calls == 1 {
+                let (_, compact) = tall_repeat_recipes();
+                json!({"type":"call","tool":"component_layout","arguments":compact})
+            } else {
+                let o = turn["observations"].as_array().unwrap().last().unwrap();
+                json!({"type":"finish","receipt_id":o["receipt_id"]})
+            };
+            return Ok(decision.to_string().into_bytes());
         }
         if matches!(self.mode, 43 | 44 | 45 | 46) {
             let d = if self.calls == 1 {
@@ -535,6 +737,89 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
     }
 }
+#[test]
+fn consumed_local_research_then_actual_long_visual_wish_switches_to_real_mcp_build() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(ACTUAL_LONG_VISUAL_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 50);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let result = run_loop(
+        &mut h,
+        ACTUAL_LONG_VISUAL_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    let End::PreparedDraft { receipt_id } = result else {
+        panic!("expected actual local concept plan");
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "redundant_research_not_dispatched"));
+    assert_eq!(j.provider_attempts, 4);
+}
+#[test]
+fn current_host_visual_only_admits_real_mcp_editable_concept() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 49);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let result = run_loop(
+        &mut h,
+        PHOTO_FALLBACK_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    let End::PreparedDraft { receipt_id } = result else {
+        panic!(
+            "expected actual local compiler concept draft: {:?}",
+            serde_json::to_value(result).unwrap()
+        );
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert_eq!(j.provider_attempts, 2);
+    assert!(j.local_result(receipt_id).is_some());
+}
+#[test]
+fn named_photo_fallback_keeps_actual_mcp_research_only_until_source_pinned() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    for grant in [false, true] {
+        let mut h = Harness::new(true, 48);
+        if grant {
+            h.research_sha = Some(digest.clone());
+        }
+        let mut j = Journal::default();
+        let outcome = run_loop(
+            &mut h,
+            PHOTO_FALLBACK_WISH,
+            &PrepareTool::WITH_PUBLIC_RESEARCH,
+            &mut j,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(outcome).unwrap(),
+            json!({"state":"stopped","reason":"unsupported"})
+        );
+        assert_eq!(j.provider_attempts, 2);
+        assert_eq!(j.mcp_tool_attempts, 3);
+    }
+}
+
 #[test]
 fn ordinary_download_decode_and_one_registry_do_not_bind_named_identity() {
     for mode in [28, 29, 30] {
@@ -1531,6 +1816,28 @@ fn actual_mcp_32_occurrence_pattern_is_byte_equal_with_bounded_rejections() {
     }
 }
 #[test]
+#[ignore = "requires pinned native local CLI and fresh output; synthetic Agent, actual closed BRep and graph"]
+fn actual_tall_compact_patterns_preserve_floor_groups_and_unit_blocks() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_TALL_PATTERN_OUT").unwrap());
+    let (mut j, id) = select_split_level_agent_plan_for_mode(49);
+    let r = j
+        .execute_prepared_isolated(id, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["actual_occurrence_bounds_checked"], 96);
+    assert_eq!(r["protected_voids_checked"], 96);
+    assert_eq!(r["native_document"]["native_definition_count"], 2);
+    assert_eq!(r["native_document"]["native_instance_count"], 32);
+    assert_eq!(r["native_document"]["native_group_count"], 16);
+    assert_eq!(r["native_document"]["native_graph_verified"], true);
+    assert_eq!(
+        r["native_document"]["source_body_archives_byte_identical"],
+        6
+    );
+    assert_eq!(r["native_document"]["persisted_material_bindings"], 6);
+}
+#[test]
 #[ignore = "requires pinned native local CLI and fresh parent directory; synthetic Agent"]
 fn actual_compact_explicit_split_level_native_checkpoints_are_byte_identical() {
     let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
@@ -1773,7 +2080,7 @@ fn ordinary_concept_cannot_drop_explicit_field_measurement_or_no_assumption_requ
 
 #[test]
 fn compact_family_mcp_corrects_host_bounds_without_changing_window() {
-    let mut h = Harness::new(true, 49);
+    let mut h = Harness::new(true, 79);
     let mut j = Journal::default();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut h,
@@ -1795,7 +2102,7 @@ fn compact_family_mcp_corrects_host_bounds_without_changing_window() {
 }
 #[test]
 fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
-    let mut h = Harness::new(true, 47);
+    let mut h = Harness::new(true, 77);
     let mut j = Journal::default();
     let End::PreparedDraft { receipt_id } = run_loop(
         &mut h,
@@ -1815,7 +2122,7 @@ fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
         1
     );
     assert!(inline_selected(&j));
-    let mut mixed = Harness::new(true, 48);
+    let mut mixed = Harness::new(true, 78);
     let mut j = Journal::default();
     run_loop(
         &mut mixed,
@@ -1825,4 +2132,38 @@ fn explicit_family_only_offer_uses_actual_mcp_and_mixed_keeps_generic() {
     )
     .unwrap();
     assert_eq!(mixed.calls, 1);
+}
+#[test]
+fn failed_source_guides_distinct_returned_lead_without_replay_or_geometry() {
+    let mut host = Harness::new(true, 47);
+    let mut journal = Journal::default();
+    let prompt = "请上网收集公开资料，帮我做海湾音乐厅的可编辑建筑模型。以公开照片和可用图纸为参考，允许有依据的可调概念假设，不要求一比一。";
+    let end = run_loop(
+        &mut host,
+        prompt,
+        &[PrepareTool::PublicResearch],
+        &mut journal,
+    )
+    .unwrap();
+    assert!(matches!(
+        end,
+        End::Stopped {
+            reason: tomoai_core::agent_loop::StopReason::NeedEvidence
+        }
+    ));
+    assert_eq!(host.calls, 9);
+    let events: Vec<_> = journal
+        .events
+        .iter()
+        .filter(|e| e["event"] == "public_research_observation" && e["operation"] == "acquire")
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["http_status"], 302);
+    assert_eq!(events[0]["unconsumed_acquire_lead_ids"], json!([2]));
+    assert_eq!(events[1]["state"], "source_bytes_acquired");
+    assert!(journal
+        .events
+        .iter()
+        .any(|e| e["event"] == "evidence_capability_reminder"
+            && e["next_route"] == "distinct_source"));
 }

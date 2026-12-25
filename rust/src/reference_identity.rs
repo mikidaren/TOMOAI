@@ -75,7 +75,8 @@ impl IdentityRequest {
                     "pageids",
                     ids.iter().map(u64::to_string).collect::<Vec<_>>().join("|"),
                 ),
-                ("prop", "pageprops".into()),
+                ("prop", "pageprops|langlinks".into()),
+                ("lllimit", "100".into()),
                 ("ppprop", "wikibase_item|disambiguation".into()),
                 ("format", "json".into()),
                 ("formatversion", "2".into()),
@@ -230,6 +231,13 @@ pub struct RegistryClaim {
     pub registry: RegistryKind,
     pub identifier: String,
 }
+/// Page-provided interlanguage link, never an independently verified subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageLanguageAlias {
+    pub language: WikiLanguage,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IdentityCandidate {
     pub page: PageCandidate,
@@ -238,6 +246,10 @@ pub struct IdentityCandidate {
     pub kind: IdentityKind,
     pub reason: IdentityReason,
     pub sitelinks: Vec<IdentitySitelink>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub page_language_aliases: Vec<PageLanguageAlias>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_aliases_more_not_requested: Option<bool>,
     pub registry_claims: Vec<RegistryClaim>,
     pub registry_conflicts: Vec<RegistryKind>,
     pub wikidata_lastrevid: Option<u64>,
@@ -252,6 +264,8 @@ impl IdentityCandidate {
             kind: IdentityKind::Unknown,
             reason: IdentityReason::Unavailable,
             sitelinks: vec![],
+            page_language_aliases: vec![],
+            page_aliases_more_not_requested: None,
             registry_claims: vec![],
             registry_conflicts: vec![],
             wikidata_lastrevid: None,
@@ -372,11 +386,24 @@ struct PageRow {
     title: Option<String>,
     item: Option<String>,
     reason: IdentityReason,
+    page_language_aliases: Vec<PageLanguageAlias>,
+    page_aliases_more_not_requested: Option<bool>,
 }
 fn page_rows(v: &Value, ids: &[u64]) -> Option<BTreeMap<u64, PageRow>> {
-    if v.get("error").is_some() || v.get("continue").is_some() {
+    if v.get("error").is_some() {
         return None;
     }
+    // The new optional langlinks property can paginate independently; base
+    // page IDs/title/pageprops still have to be complete. Never request more.
+    let more_aliases = if let Some(c) = v.get("continue") {
+        let c = c.as_object()?;
+        if !c.contains_key("llcontinue") || c.keys().any(|k| k != "llcontinue" && k != "continue") {
+            return None;
+        }
+        true
+    } else {
+        false
+    };
     let rows = v["query"]["pages"].as_array()?;
     if rows.len() != ids.len() {
         return None;
@@ -392,6 +419,8 @@ fn page_rows(v: &Value, ids: &[u64]) -> Option<BTreeMap<u64, PageRow>> {
                 title: None,
                 item: None,
                 reason: IdentityReason::MissingPage,
+                page_language_aliases: vec![],
+                page_aliases_more_not_requested: None,
             }
         } else {
             if page["ns"].as_i64()? != 0 {
@@ -407,9 +436,43 @@ fn page_rows(v: &Value, ids: &[u64]) -> Option<BTreeMap<u64, PageRow>> {
                 Some(value) => Some(value.as_str().filter(|s| qid(s))?.to_owned()),
                 None => None,
             };
+            // Malformed optional alias metadata cannot erase an otherwise
+            // valid page identity candidate. Never merge conflicting titles.
+            let mut aliases = BTreeMap::new();
+            let mut conflicted = BTreeSet::new();
+            let mut incomplete = more_aliases;
+            if let Some(links) = page.get("langlinks") {
+                if let Some(links) = links.as_array().filter(|xs| xs.len() <= 100) {
+                    for x in links {
+                        let Ok(lang) = serde_json::from_value::<WikiLanguage>(x["lang"].clone())
+                        else {
+                            continue;
+                        };
+                        let Some(t) = x["title"].as_str().and_then(public_title) else {
+                            incomplete = true;
+                            continue;
+                        };
+                        if aliases.get(&lang).is_some_and(|previous| previous != &t) {
+                            conflicted.insert(lang);
+                            incomplete = true;
+                        }
+                        aliases.insert(lang, t);
+                    }
+                } else {
+                    incomplete = true;
+                }
+            }
+            let page_language_aliases = aliases
+                .into_iter()
+                .filter(|(lang, _)| !conflicted.contains(lang))
+                .map(|(language, title)| PageLanguageAlias { language, title })
+                .collect();
             PageRow {
                 title,
                 item,
+                page_language_aliases,
+                page_aliases_more_not_requested: (page.get("langlinks").is_some() || more_aliases)
+                    .then_some(incomplete),
                 reason: if disambiguation {
                     IdentityReason::WikipediaDisambiguation
                 } else if props.is_none_or(|p| !p.contains_key("wikibase_item")) {
@@ -675,6 +738,8 @@ pub fn resolve_identity(
                 row.title = observed.title.clone();
                 row.qid = observed.item.clone();
                 row.reason = observed.reason;
+                row.page_language_aliases = observed.page_language_aliases.clone();
+                row.page_aliases_more_not_requested = observed.page_aliases_more_not_requested;
                 if row.reason == IdentityReason::WikipediaDisambiguation {
                     row.kind = IdentityKind::Disambiguation;
                 }
@@ -793,4 +858,62 @@ pub fn resolve_identity(
         identity_verified: false,
         execution_authorized: false,
     })
+}
+#[cfg(test)]
+mod page_alias_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn page_language_aliases_preserve_base_identity_and_optional_partial_result() {
+        let response = json!({"continue":{"llcontinue":"1|fr","continue":"||"},"query":{"pages":[
+            {"pageid":1,"ns":0,"title":"Example Gallery","pageprops":{"wikibase_item":"Q123"},
+             "langlinks":[{"lang":"fr","title":"Galerie Exemple"},{"lang":"en","title":"Example Gallery"},{"lang":"xx","title":"Other"}]},
+            {"pageid":2,"ns":0,"title":"Other Place","pageprops":{"wikibase_item":"Q999"}}
+        ]}});
+        let rows = page_rows(&response, &[1, 2]).unwrap();
+        assert_eq!(rows[&1].item.as_deref(), Some("Q123"));
+        assert_eq!(rows[&1].page_language_aliases.len(), 2);
+        assert_eq!(rows[&1].page_aliases_more_not_requested, Some(true));
+        assert!(rows[&2].page_language_aliases.is_empty());
+        assert_eq!(rows[&2].item.as_deref(), Some("Q999"));
+        let q = IdentityRequest(Query::Pages(WikiLanguage::Zh, vec![1]));
+        assert!(q.params().contains(&("prop", "pageprops|langlinks".into())));
+    }
+    #[test]
+    #[ignore = "actual frozen public Wikimedia same-page response, no network"]
+    fn actual_wikimedia_page_response_retains_returned_aliases_without_p31() {
+        let path =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_WIKI_ALIAS_RESPONSE").unwrap());
+        let raw = std::fs::read(path).unwrap();
+        assert_eq!(
+            digest(&raw),
+            std::env::var("TOMOAI_WIKI_ALIAS_SHA").unwrap()
+        );
+        let v = strict_json_bounded(&raw, MAX_IDENTITY_RESPONSE_BYTES).unwrap();
+        let page = &v["query"]["pages"][0];
+        let id = page["pageid"].as_u64().unwrap();
+        let rows = page_rows(&v, &[id]).unwrap();
+        let row = &rows[&id];
+        assert_eq!(row.page_aliases_more_not_requested, Some(false));
+        assert_eq!(
+            row.page_language_aliases
+                .iter()
+                .find(|a| a.language == WikiLanguage::Fr)
+                .unwrap()
+                .title,
+            "Cité radieuse de Marseille"
+        );
+        assert_eq!(
+            row.page_language_aliases
+                .iter()
+                .find(|a| a.language == WikiLanguage::Es)
+                .unwrap()
+                .title,
+            "Unité d'Habitation de Marseille"
+        );
+        assert!(!row
+            .page_language_aliases
+            .iter()
+            .any(|a| a.language == WikiLanguage::En));
+    }
 }

@@ -20,12 +20,13 @@ use std::{
 use tomoai_core::{
     agent_provider::compatible::{
         CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        DocumentedVisionCapability,
     },
     types::{ErrorCode, Fault, Result},
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -69,6 +70,20 @@ fn integer(s: &str) -> Result<u64> {
     s.parse()
         .map_err(|_| invalid("provider numeric argument outside range"))
 }
+fn same_canonical_path(supplied: &Path, actual: &Path) -> bool {
+    // Windows canonicalize adds the verbatim drive prefix to the same directory.
+    // Accept that representation of an ordinary absolute path, not a different
+    // resolved directory, and use the canonical value for all subsequent work.
+    #[cfg(windows)]
+    let same_path = actual == supplied
+        || actual
+            .to_str()
+            .and_then(|x| x.strip_prefix("\\\\?\\"))
+            .is_some_and(|x| supplied.to_str() == Some(x));
+    #[cfg(not(windows))]
+    let same_path = actual == supplied;
+    same_path
+}
 fn fresh_path(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err(invalid("absolute new local path required"));
@@ -82,17 +97,7 @@ fn fresh_path(path: &Path) -> Result<PathBuf> {
         .ok_or_else(|| invalid("local path parent required"))?;
     let parent_actual =
         fs::canonicalize(parent).map_err(|_| invalid("local path parent unavailable"))?;
-    // Windows canonicalize adds the verbatim drive prefix to the same directory.
-    // Accept that representation of an ordinary absolute path, not a different
-    // resolved directory, and use the canonical value for all subsequent work.
-    #[cfg(windows)]
-    let same_parent = parent_actual == parent
-        || parent_actual
-            .to_str()
-            .and_then(|x| x.strip_prefix("\\\\?\\"))
-            .is_some_and(|x| parent.to_str() == Some(x));
-    #[cfg(not(windows))]
-    let same_parent = parent_actual == parent;
+    let same_parent = same_canonical_path(parent, &parent_actual);
     if !same_parent || !fs::metadata(parent).is_ok_and(|m| m.is_dir()) {
         return Err(invalid("canonical existing local directory required"));
     }
@@ -158,6 +163,8 @@ struct Parsed {
     curl_pin: String,
     timeout: u64,
     allow_text: bool,
+    allow_public_image_vision: bool,
+    browser: Option<(PathBuf, String)>,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
@@ -178,6 +185,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
             "--allow-public-text"
+            | "--allow-public-image-vision"
             | "--allow-isolated-draft"
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
@@ -200,6 +208,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--research-root"
             | "--pdf-text-tool"
             | "--pdf-text-tool-sha256"
+            | "--public-browser-cli"
+            | "--public-browser-sha256"
             | "--preview-out" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
@@ -235,6 +245,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "local port is only valid for explicit local provider",
         ));
     }
+    let large_deepseek = matches!(
+        provider,
+        CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
+    ) && text(&values, "--model")? == "deepseek-v4.1-flash";
     let timeout = values
         .get("--timeout-seconds")
         .map(|s| {
@@ -244,9 +258,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             )
         })
         .transpose()?
-        .unwrap_or(35);
-    if !(1..=480).contains(&timeout) {
-        return Err(invalid("provider timeout must be 1..480 seconds"));
+        .unwrap_or(if large_deepseek { 1200 } else { 35 });
+    if !(1..=if large_deepseek { 1800 } else { 480 }).contains(&timeout) {
+        return Err(invalid(
+            "provider timeout must be 1..480 seconds (OpenCode DeepSeek: 1..1800)",
+        ));
     }
     let expected_model = values
         .get("--expected-model")
@@ -266,6 +282,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         .get("--cancel-file")
         .map(|p| fresh_path(Path::new(p)))
         .transpose()?;
+    let researched_grant = switches.contains("--allow-researched-assumption-draft");
     let build_args = if build {
         if !switches.contains("--allow-isolated-draft") {
             return Err(Fault::new(
@@ -283,6 +300,18 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             return Err(invalid("cancellation path must be separate from new draft"));
         }
         verify_native(&native, &native_pin)?;
+        // The researched host rechecks this path against its canonical identity.
+        // Keep ordinary Windows drive paths usable without accepting aliases.
+        let native = if researched_grant {
+            let actual =
+                fs::canonicalize(&native).map_err(|_| invalid("native program unavailable"))?;
+            if !same_canonical_path(&native, &actual) {
+                return Err(invalid("canonical researched native program required"));
+            }
+            actual
+        } else {
+            native
+        };
         Some(BuildArgs {
             native,
             native_pin,
@@ -301,7 +330,6 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         None
     };
     let research_enabled = switches.contains("--allow-public-research");
-    let researched_grant = switches.contains("--allow-researched-assumption-draft");
     if researched_grant
         && (!build
             || !research_enabled
@@ -322,10 +350,14 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         ));
     }
     let research = if research_enabled {
-        let root = PathBuf::from(required(&values, "--research-root")?);
-        if !root.is_absolute()
-            || fs::canonicalize(&root).ok().as_ref() != Some(&root)
-            || !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir())
+        let supplied = PathBuf::from(required(&values, "--research-root")?);
+        if !supplied.is_absolute() {
+            return Err(invalid("dedicated empty canonical research root required"));
+        }
+        let root = fs::canonicalize(&supplied)
+            .map_err(|_| invalid("dedicated empty canonical research root required"))?;
+        if !same_canonical_path(&supplied, &root)
+            || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_dir())
             || !fs::read_dir(&root).is_ok_and(|mut it| it.next().is_none())
         {
             return Err(invalid("dedicated empty canonical research root required"));
@@ -354,6 +386,30 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     } else {
         None
     };
+    let allow_public_image_vision = switches.contains("--allow-public-image-vision");
+    let browser = match (
+        values.contains_key("--public-browser-cli"),
+        values.contains_key("--public-browser-sha256"),
+    ) {
+        (false, false) => None,
+        (true, true) if allow_public_image_vision => Some((
+            PathBuf::from(required(&values, "--public-browser-cli")?),
+            pin(&values, "--public-browser-sha256")?.to_owned(),
+        )),
+        _ => {
+            return Err(invalid(
+                "public browser requires explicit vision grant and pinned executable",
+            ))
+        }
+    };
+    if allow_public_image_vision
+        && (!research_enabled
+            || !switches.contains("--allow-public-text")
+            || !matches!(provider, CompatibleProvider::OpenCodeGo)
+            || model != "deepseek-v4.1-flash")
+    {
+        return Err(invalid("public-image vision requires public text/research and the documented OpenCode Go deepseek-v4.1-flash route"));
+    }
     let preview_grant = switches.contains("--allow-local-render");
     let preview_out = values
         .get("--preview-out")
@@ -383,6 +439,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         curl_pin,
         timeout,
         allow_text: switches.contains("--allow-public-text"),
+        allow_public_image_vision,
+        browser,
         cancel_file,
         build: build_args,
         research,
@@ -434,6 +492,18 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     if let Some(exact) = p.expected_model.as_deref() {
         config = config.with_expected_model(exact)?;
     }
+    // This CLI only offers the exact public-image route whose official model
+    // catalog was reviewed: OpenCode Go deepseek-v4.1-flash.
+    let vision = if p.allow_public_image_vision {
+        Some(DocumentedVisionCapability::review(
+            &config,
+            1,
+            "https://opencode.ai/docs/console/api/models/",
+            |provider, model, _| provider == "opencode-go" && model == "deepseek-v4.1-flash",
+        )?)
+    } else {
+        None
+    };
     let token = CancelToken::default();
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
     if let Some(r) = p.research {
@@ -444,6 +514,12 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 .as_ref()
                 .map(|(tool, pin)| (tool.as_path(), pin.as_str())),
         )?;
+    }
+    if let Some(cap) = vision {
+        host.enable_public_image_vision(cap)?;
+        if let Some((exe, pin)) = p.browser {
+            host.enable_public_browser_capture(exe, pin)?;
+        }
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.

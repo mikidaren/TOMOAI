@@ -44,10 +44,29 @@ enum Origin {
     FrenchCultureRegistry,
     UnescoWorldHeritage,
     ArchDaily,
+    Structurae,
     ArchDailyImages,
     WikimediaCommonsImages,
+    FlickrOpenverseImages,
+    WikipediaZh,
+    WikipediaEn,
+    WikipediaFr,
+    WikipediaNl,
+    WikipediaDe,
+    WikipediaEs,
 }
 impl Origin {
+    fn wikipedia(self) -> bool {
+        matches!(
+            self,
+            Self::WikipediaZh
+                | Self::WikipediaEn
+                | Self::WikipediaFr
+                | Self::WikipediaNl
+                | Self::WikipediaDe
+                | Self::WikipediaEs
+        )
+    }
     fn host(self) -> &'static str {
         match self {
             Self::DocomomoFrance => "www.docomomo.fr",
@@ -58,8 +77,16 @@ impl Origin {
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
             Self::UnescoWorldHeritage => "whc.unesco.org",
             Self::ArchDaily => "www.archdaily.com",
+            Self::Structurae => "structurae.net",
             Self::ArchDailyImages => "images.adsttc.com",
             Self::WikimediaCommonsImages => "upload.wikimedia.org",
+            Self::FlickrOpenverseImages => "live.staticflickr.com",
+            Self::WikipediaZh => "zh.wikipedia.org",
+            Self::WikipediaEn => "en.wikipedia.org",
+            Self::WikipediaFr => "fr.wikipedia.org",
+            Self::WikipediaNl => "nl.wikipedia.org",
+            Self::WikipediaDe => "de.wikipedia.org",
+            Self::WikipediaEs => "es.wikipedia.org",
         }
     }
 }
@@ -102,7 +129,45 @@ struct Manifest {
     extraction: Extract,
     publisher_and_rights_host_declared: bool,
 }
+/// Flickr documents this exact public photo rendition structure. Never
+/// construct a URL or request an original/owner-restricted alternate size.
+pub(crate) fn flickr_rendition_photo_id(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://live.staticflickr.com/")?;
+    let (server, file) = rest.split_once('/')?;
+    let digits = |s: &str, max: usize| {
+        !s.is_empty()
+            && s.len() <= max
+            && s.bytes().all(|c| c.is_ascii_digit())
+            && !s.starts_with('0')
+    };
+    if !digits(server, 6) {
+        return None;
+    }
+    let file = file.strip_suffix(".jpg")?;
+    let mut p = file.split('_');
+    let id = p.next()?;
+    let secret = p.next()?;
+    if !digits(id, 20)
+        || secret.len() != 10
+        || !secret
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    if p.next()
+        .is_some_and(|size| !matches!(size, "s" | "q" | "t" | "m" | "n" | "w" | "z" | "c" | "b"))
+        || p.next().is_some()
+    {
+        return None;
+    }
+    Some(id)
+}
 fn strict_url(s: &str, o: Origin) -> bool {
+    if o == Origin::FlickrOpenverseImages {
+        return flickr_rendition_photo_id(s).is_some();
+    }
+
     if o == Origin::WikimediaCommonsImages && crate::commons_image::canonical_upload(s) != Some(s) {
         return false;
     }
@@ -141,6 +206,35 @@ fn strict_url(s: &str, o: Origin) -> bool {
     {
         return false;
     }
+    if o == Origin::Structurae {
+        // Ordinary public structure detail pages only; no broad domain crawling,
+        // login, search, arbitrary file, or redirect assistance.
+        let Some(key) = plain
+            .strip_prefix("/structures/")
+            .or_else(|| plain.strip_prefix("/en/structures/"))
+        else {
+            return false;
+        };
+        let key = key.strip_suffix('/').unwrap_or(key);
+        if query.is_some()
+            || key.is_empty()
+            || key.len() > 600
+            || key.contains(['/', ':'])
+            || key.to_ascii_lowercase().contains("%3a")
+        {
+            return false;
+        }
+    }
+    if o.wikipedia()
+        && (query.is_some()
+            || !plain.strip_prefix("/wiki/").is_some_and(|key| {
+                !key.is_empty()
+                    && !key.contains(['/', ':'])
+                    && !key.to_ascii_lowercase().contains("%3a")
+            }))
+    {
+        return false;
+    }
     if plain.split('/').any(|p| p == "." || p == "..") {
         return false;
     }
@@ -164,18 +258,23 @@ fn strict_url(s: &str, o: Origin) -> bool {
     }
     true
 }
-fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
+fn prepare_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<(Input, Manifest, String)> {
     let v = strict_json_bounded(bytes, MAX_ACQUISITION_INPUT)
         .map_err(|_| bad("strict acquisition input"))?;
     if !v.is_object() {
         return Err(bad("named acquisition request"));
     }
     let r: Input = serde_json::from_value(v).map_err(|_| bad("invalid source acquisition"))?;
-    if (r.origin == Origin::WikimediaCommonsImages && !matches!(r.media, Media::Jpeg | Media::Png))
+    if (r.origin == Origin::FlickrOpenverseImages
+        && (!allow_openverse_flickr || r.media != Media::Jpeg))
+        || (r.origin == Origin::WikimediaCommonsImages
+            && !matches!(r.media, Media::Jpeg | Media::Png))
         || r.schema != "tomoai.public-source-acquisition/1"
         || !strict_url(&r.url, r.origin)
         || r.source_id.ends_with("-text")
         || r.media != Media::Html && r.extraction != Extract::None
+        || (r.origin.wikipedia() && r.media != Media::Html)
+        || (r.origin == Origin::Structurae && r.media != Media::Html)
         || (r.origin == Origin::ArchDaily && r.media != Media::Html)
         || (r.origin == Origin::ArchDailyImages && !matches!(r.media, Media::Jpeg | Media::Png))
     {
@@ -219,12 +318,20 @@ fn prepare(bytes: &[u8]) -> Result<(Input, Manifest, String)> {
     let digest=sha(&serde_json::to_vec(&json!({"manifest":m,"source_id":r.source_id,"publisher":r.publisher,"title":r.title,"rights":r.rights})).map_err(|_|bad("manifest encoding"))?);
     Ok((r, m, digest))
 }
-pub fn prepare_source_acquisition(bytes: &[u8]) -> Result<Value> {
-    let (_, m, d) = prepare(bytes)?;
+fn prepare_source_acquisition_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<Value> {
+    let (_, m, d) = prepare_bound(bytes, allow_openverse_flickr)?;
     Ok(
         json!({"schema":"tomoai.public-source-acquisition-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"operator_approval_required":true,"actual_network_calls":0,"source_rights_not_verified":true,"execution_authorized":false}),
     )
 }
+
+pub fn prepare_source_acquisition(bytes: &[u8]) -> Result<Value> {
+    prepare_source_acquisition_bound(bytes, false)
+}
+pub(crate) fn prepare_openverse_source_acquisition(bytes: &[u8]) -> Result<Value> {
+    prepare_source_acquisition_bound(bytes, true)
+}
+
 fn write(p: &Path, b: &[u8]) -> Result<()> {
     let mut f = fs::OpenOptions::new()
         .write(true)
@@ -431,14 +538,51 @@ pub fn extract_html_text(raw: &[u8], headings: bool) -> Result<String> {
     }
     Ok(out)
 }
-pub fn run_source_acquisition(
+/// curl's bounded write-out trailer is separate from the retained body.
+fn source_transport_trailer(output: &[u8]) -> Option<(usize, u16, &str)> {
+    const MARK: &[u8] = b"\nTOMOAI_HTTP:";
+    const MEDIA: &[u8] = b"\nTOMOAI_MEDIA:";
+    let at = output.windows(MARK.len()).rposition(|w| w == MARK)?;
+    let tail = &output[at + MARK.len()..];
+    let digits = tail.get(..3)?;
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let status = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let media = std::str::from_utf8(tail.get(3..)?.strip_prefix(MEDIA)?).ok()?;
+    Some((at, status, media))
+}
+fn source_transport_diagnostic(output: &[u8], success: bool, exit_code: Option<i32>) -> Value {
+    let trailer = source_transport_trailer(output);
+    let status = trailer.map(|t| t.1).filter(|n| (100..=599).contains(n));
+    // Only the media-type token, not arbitrary response headers or body.
+    let media = trailer
+        .map(|t| t.2.split(';').next().unwrap_or("").trim())
+        .filter(|m| {
+            !m.is_empty()
+                && m.len() <= 96
+                && m.bytes().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'+' | b'.' | b'_')
+                })
+        });
+    let kind = match (status, success) {
+        (Some(n), _) if n != 200 => "http_non_success",
+        (_, false) => "transport_error",
+        (Some(200), true) => "http_200",
+        _ => "missing_or_invalid_trailer",
+    };
+    json!({"transport_exit_code":exit_code,"http_status":status,"response_media_type":media,
+        "transport_diagnostic":kind})
+}
+fn run_source_acquisition_bound(
     bytes: &[u8],
     curl: &Path,
     curl_sha: &str,
     approved_sha: &str,
     output: &Path,
+    allow_openverse_flickr: bool,
 ) -> Result<Value> {
-    let (r, m, d) = prepare(bytes)?;
+    let (r, m, d) = prepare_bound(bytes, allow_openverse_flickr)?;
     if approved_sha != d {
         return Err(Fault::new(
             ErrorCode::WriteNotAuthorized,
@@ -512,16 +656,18 @@ pub fn run_source_acquisition(
         return Ok(report);
     }
     let status = child.wait().map_err(|_| bad("source transport status"))?;
-    const MARK: &[u8] = b"\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:";
-    let marker = output_buf.windows(MARK.len()).rposition(|w| w == MARK);
-    if !status.success() || marker.is_none() {
-        let report = json!({"state":"source_failed_or_unknown_no_replay","transport_attempts":1,"verified_http_successes":0,"elapsed_ms":t.elapsed().as_millis(),"retry_allowed":false});
+    let trailer = source_transport_trailer(&output_buf);
+    let diagnostic = source_transport_diagnostic(&output_buf, status.success(), status.code());
+    if !status.success() || !trailer.is_some_and(|(_, code, _)| code == 200) {
+        let mut report = json!({"state":"source_failed_or_unknown_no_replay","transport_attempts":1,"verified_http_successes":0,"elapsed_ms":t.elapsed().as_millis(),"retry_allowed":false});
+        report
+            .as_object_mut()
+            .unwrap()
+            .extend(diagnostic.as_object().unwrap().clone());
         save(&dir.join("receipt.json"), &report)?;
         return Ok(report);
     }
-    let at = marker.unwrap();
-    let ct = std::str::from_utf8(&output_buf[at + MARK.len()..])
-        .map_err(|_| bad("source content type"))?;
+    let (at, _, ct) = trailer.unwrap();
     let media = ct.split(';').next().unwrap_or("").trim();
     let body = &output_buf[..at];
     if body.is_empty()
@@ -541,7 +687,11 @@ pub fn run_source_acquisition(
             }
         }
     {
-        let report = json!({"state":"source_media_or_size_refused","transport_attempts":1,"verified_http_successes":1,"response_sha256":sha(body),"response_bytes":body.len(),"retry_allowed":false});
+        let mut report = json!({"state":"source_media_or_size_refused","transport_attempts":1,"verified_http_successes":1,"response_sha256":sha(body),"response_bytes":body.len(),"retry_allowed":false});
+        report
+            .as_object_mut()
+            .unwrap()
+            .extend(diagnostic.as_object().unwrap().clone());
         save(&dir.join("receipt.json"), &report)?;
         return Ok(report);
     }
@@ -624,8 +774,86 @@ pub fn run_source_acquisition(
     save(&dir.join("receipt.json"), &report)?;
     Ok(report)
 }
+pub fn run_source_acquisition(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    run_source_acquisition_bound(bytes, curl, curl_sha, approved_sha, output, false)
+}
+pub(crate) fn run_openverse_source_acquisition(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<Value> {
+    run_source_acquisition_bound(bytes, curl, curl_sha, approved_sha, output, true)
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ordinary_structurae_structure_detail_profile_is_html_only() {
+        let mut req = json!({"schema":"tomoai.public-source-acquisition/1","origin":"structurae",
+            "url":"https://structurae.net/structures/12345678","source_id":"research-source-9","publisher":"structurae.net",
+            "title":"Returned structure page","media":"html","extraction":"paragraphs_and_headings","rights":{"kind":"unknown"}});
+        let prepare = |v: &Value| prepare_source_acquisition(&serde_json::to_vec(v).unwrap());
+        let p = prepare(&req).unwrap();
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["source_rights_not_verified"], true);
+        assert_eq!(p["execution_authorized"], false);
+        req["url"] = json!("https://structurae.net/en/structures/example-public-structure");
+        assert!(prepare(&req).is_ok());
+        for url in [
+            "http://structurae.net/structures/12345678",
+            "https://structurae.net.evil.example/structures/12345678",
+            "https://structurae.net/login",
+            "https://structurae.net/en/search?q=building",
+            "https://structurae.net/structures/",
+            "https://structurae.net/structures/example/detail",
+            "https://structurae.net/structures/example?token=x",
+            "https://structurae.net/structures/%2e%2e",
+            "https://structurae.net/structures/example%3Anamespace",
+        ] {
+            req["url"] = json!(url);
+            assert!(prepare(&req).is_err(), "{url}");
+        }
+        req["url"] = json!("https://structurae.net/structures/example");
+        req["media"] = json!("pdf");
+        req["extraction"] = json!("none");
+        assert!(prepare(&req).is_err());
+    }
+    #[test]
+    fn ordinary_wiki_html_uses_fixed_language_and_article_shape_only() {
+        let mut req = json!({"schema":"tomoai.public-source-acquisition/1","origin":"wikipedia_fr",
+            "url":"https://fr.wikipedia.org/wiki/Un_ouvrage_public","source_id":"research-source-64",
+            "publisher":"fr.wikipedia.org","title":"Public secondary reference", "media":"html",
+            "extraction":"paragraphs_and_headings","rights":{"kind":"unknown"}});
+        let prepare = |v: &Value| prepare_source_acquisition(&serde_json::to_vec(v).unwrap());
+        let good = prepare(&req).unwrap();
+        assert_eq!(good["actual_network_calls"], 0);
+        assert_eq!(good["execution_authorized"], false);
+        for url in [
+            "https://fr.wikipedia.org.evil.example/wiki/Fixture",
+            "https://en.wikipedia.org/wiki/Fixture",
+            "https://fr.wikipedia.org/w/index.php?title=Fixture",
+            "https://fr.wikipedia.org/wiki/File:Fixture",
+            "https://fr.wikipedia.org/wiki/Fichier%3AFixture",
+            "https://fr.wikipedia.org/wiki/Fixture/extra",
+            "https://fr.wikipedia.org/wiki/Fixture?x=1",
+            "https://fr.wikipedia.org/wiki/%2f",
+        ] {
+            req["url"] = json!(url);
+            assert!(prepare(&req).is_err(), "{url}");
+        }
+        req["url"] = json!("https://fr.wikipedia.org/wiki/Un_ouvrage_public");
+        req["media"] = json!("pdf");
+        req["extraction"] = json!("none");
+        assert!(prepare(&req).is_err());
+    }
+
     use super::*;
     fn request() -> Value {
         json!({"schema":"tomoai.public-source-acquisition/1","origin":"library_of_congress","url":"https://blogs.loc.gov/law/2019/01/test/","source_id":"test-source","publisher":"Fixture","title":"Fixture","media":"html","extraction":"paragraphs","rights":{"kind":"unknown"}})
@@ -722,6 +950,179 @@ mod tests {
         assert!(extract_html_text(b"<p>open", false).is_err());
         assert!(extract_html_text(b"<script>unfinished<p>x</p>", false).is_err());
         assert!(extract_html_text(b"<p title='bad>x</p>", false).is_err());
+    }
+    #[test]
+    fn source_transport_diagnostics_distinguish_http_and_missing_status() {
+        for (out, success, exit, code, kind) in [
+            (
+                &b"Redirect\nTOMOAI_HTTP:302\nTOMOAI_MEDIA:text/html; charset=utf-8"[..],
+                true,
+                Some(0),
+                Some(302),
+                "http_non_success",
+            ),
+            (
+                &b"\nTOMOAI_HTTP:404\nTOMOAI_MEDIA:text/html"[..],
+                false,
+                Some(22),
+                Some(404),
+                "http_non_success",
+            ),
+            (
+                &b"\nTOMOAI_HTTP:000\nTOMOAI_MEDIA:"[..],
+                false,
+                Some(6),
+                None,
+                "transport_error",
+            ),
+            (
+                &b"unrecognized output"[..],
+                true,
+                Some(0),
+                None,
+                "missing_or_invalid_trailer",
+            ),
+            (
+                &b"partial\nTOMOAI_HTTP:200\nTOMOAI_MEDIA:text/html"[..],
+                false,
+                Some(18),
+                Some(200),
+                "transport_error",
+            ),
+        ] {
+            let d = source_transport_diagnostic(out, success, exit);
+            assert_eq!(d["http_status"], json!(code));
+            assert_eq!(d["transport_exit_code"], json!(exit));
+            assert_eq!(d["transport_diagnostic"], kind);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires explicit pinned local curl; localhost HTTP fixture only"]
+    fn actual_local_curl_redirect_and_http_error_trailers() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::path::PathBuf;
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+        assert!(curl.is_absolute());
+        assert_eq!(
+            sha(&fs::read(&curl).unwrap()),
+            std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap()
+        );
+        for (code, reason, exit) in [(302, "Found", 0), (404, "Not Found", 22)] {
+            let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = socket.local_addr().unwrap().port();
+            socket.set_nonblocking(true).unwrap();
+            let server = std::thread::spawn(move || {
+                let start = Instant::now();
+                let (mut stream, _) = loop {
+                    match socket.accept() {
+                        Ok(pair) => break pair,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && start.elapsed() < std::time::Duration::from_secs(6) =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10))
+                        }
+                        Err(e) => panic!("local fixture accept: {e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.trim_end(), "GET /fixture HTTP/1.1");
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                drop(reader);
+                write!(stream,"HTTP/1.1 {code} {reason}\r\nLocation: http://127.0.0.1:{port}/not-requested\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            });
+            // Test-only HTTP loopback; production remains fixed HTTPS and no redirects.
+            let mut cmd = Command::new(&curl);
+            configure_research_process(&mut cmd, false, |key| std::env::var_os(key));
+            let out = cmd
+                .args([
+                    "--disable",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--max-redirs",
+                    "0",
+                    "--max-time",
+                    "5",
+                    "--noproxy",
+                    "*",
+                    "--write-out",
+                    "\nTOMOAI_HTTP:%{http_code}\nTOMOAI_MEDIA:%{content_type}",
+                ])
+                .arg(format!("http://127.0.0.1:{port}/fixture"))
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            assert_eq!(out.status.code(), Some(exit));
+            let d =
+                source_transport_diagnostic(&out.stdout, out.status.success(), out.status.code());
+            assert_eq!(d["http_status"], code);
+            assert_eq!(d["response_media_type"], "text/html");
+            assert_eq!(d["transport_exit_code"], exit);
+            assert_eq!(d["transport_diagnostic"], "http_non_success");
+        }
+    }
+
+    // Real local carrier subprocess, deliberately a shell fixture: emits the
+    // exact curl write-out format without contacting the disclosed HTTPS URL.
+    #[cfg(unix)]
+    #[test]
+    fn local_source_carrier_failure_retains_receipt_without_source_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-source-diagnostic-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let req = request().to_string();
+        let prep = prepare_source_acquisition(req.as_bytes()).unwrap();
+        for (code, exit) in [(302, 0), (404, 22)] {
+            let carrier = root.join(format!("carrier-{code}"));
+            let script = format!(
+                "#!/bin/sh\nprintf '\nTOMOAI_HTTP:{code}\nTOMOAI_MEDIA:text/html'\nexit {exit}\n"
+            );
+            fs::write(&carrier, script.as_bytes()).unwrap();
+            fs::set_permissions(&carrier, fs::Permissions::from_mode(0o700)).unwrap();
+            let out = root.join(format!("out-{code}"));
+            let r = run_source_acquisition(
+                req.as_bytes(),
+                &carrier,
+                &sha(script.as_bytes()),
+                prep["disclosure_sha256"].as_str().unwrap(),
+                &out,
+            )
+            .unwrap();
+            assert_eq!(r["state"], "source_failed_or_unknown_no_replay");
+            assert_eq!(r["http_status"], code);
+            assert_eq!(r["transport_exit_code"], exit);
+            assert_eq!(r["verified_http_successes"], 0);
+            assert_eq!(r["retry_allowed"], false);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(out.join("receipt.json")).unwrap())
+                    .unwrap(),
+                r
+            );
+            assert!(!out.join("source.bin").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn approval_is_checked_before_any_transport_or_output() {

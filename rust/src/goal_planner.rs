@@ -160,9 +160,33 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let current_intent = re!(r"(?:便于|方便)(?:我|用户|之后|后续|以后|未来|我们|再|还|继续|能|可以|进行|自主|随时|地|的|自己|\s){0,20}(?:调整|编辑|修改|改动)|(?-u:\b)(?:for|so that|to allow)\s+(?:me|users?|us)?\s*(?:to\s+)?(?:edit|adjust|modify)(?:\s+(?:it|this|the model))?\s+later(?-u:\b)").replace_all(&protected_intent, " ");
     let source_intent = offline_pattern().replace_all(&s, " ");
     let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
-    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&current_intent);
+    let public_media_reference =
+        crate::reference_public_discovery::public_media_reference_subject(original).is_some();
+    let optimization_scope = if public_media_reference {
+        current_intent
+            .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|c| !crate::reference_public_discovery::public_dimension_assumption_clause(c))
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        current_intent.to_string()
+    };
+    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&optimization_scope);
     let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
-    let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&s);
+    let cad_scope = if public_media_reference {
+        s.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|clause| {
+                !crate::reference_public_discovery::public_media_reference_clause(clause)
+                    && !crate::reference_public_discovery::public_dimension_assumption_clause(
+                        clause,
+                    )
+            })
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        s.clone()
+    };
+    let cad=re!(r"(?-u:\b)(?:cad|dwg|dxf|pdf|floor\s+plan|technical\s+drawing|construction\s+drawing)(?-u:\b)|图纸|平立剖|建筑图|平面图|施工图").is_match(&cad_scope);
     let osm =
         re!(r"(?-u:\b)(?:osm|openstreetmap|open\s+street\s+map)(?-u:\b)|开放街图|开放街道地图")
             .is_match(&s);
@@ -170,13 +194,19 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let mass =
         re!(r"白[模膜]|体量|场地建模|(?-u:\b)(?:massing|white\s+model|site\s+model)(?-u:\b)")
             .is_match(&s);
-    let public=re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&source_intent);
+    let public=public_media_reference || re!(r"公开资料|公开证据|公开文献|网上|上网|网络资料|网上照片|搜[寻索集]资料|查找资料|(?-u:\b)(?:public\s+(?:sources?|records?|research|data)|online|web|internet)(?-u:\b)").is_match(&source_intent);
     let ref_subject=re!(r"参考建筑|地标|著名建筑|历史建筑|(?-u:\b)(?:reference\s+building|landmark|historic\s+building)(?-u:\b)").is_match(&s);
     let generic_ref_subject =
         re!(r"真实建筑|既有建筑|(?-u:\b)(?:real|actual|existing)\s+buildings?(?-u:\b)")
             .is_match(&s);
     // A request explicitly rejecting an effect image is not a source-image request.
     let photo_scope = s
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|clause| !re!(r"^(?:而)?(?:不是|不要|不应|不能|不得|别)(?:只|仅)?(?:做|给|生成|提供|输出|交付)?(?:一个|一份)?(?:简单(?:的)?)?(?:体块|体量|白模|效果图)(?:(?:或|和|与|及|以及)(?:体块|体量|白模|效果图))*$").is_match(clause))
+        .collect::<Vec<_>>()
+        .join("，")
+        // Keep the existing inline negation forms as well as whole clauses.
         .replace("而不是效果图", "")
         .replace("不要效果图", "")
         .replace("不是效果图", "");
@@ -190,8 +220,18 @@ pub fn plan_goal(input: &str) -> GoalPlan {
             "同时要求离线与公开检索，请明确使用哪种资料范围；未启动网络。",
         );
     }
-    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&s)
-        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&s) {
+    let fidelity_scope = if public_media_reference {
+        s.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|clause| {
+                !crate::reference_public_discovery::relaxed_reference_fidelity_clause(clause)
+            })
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        s.clone()
+    };
+    if re!(r"概念|(?-u:\b)concept(?:ual)?(?-u:\b)").is_match(&fidelity_scope)
+        && re!(r"并非|并不是|恢复[^。；;]{0,40}原貌|(?:必须|要求|需要|按照|按)[^。；;]{0,40}(?:现状|原貌|一比一|1:1)|(?-u:\b)(?:not what i need|as-built|exactly match the existing building)(?-u:\b)").is_match(&fidelity_scope) {
         return clarify(None, vec![GoalClarification::EvidenceScope], "概念草案与现状精确还原有冲突，请明确成果要求。");
     }
     // An unqualified photo mention is not an admitted image, and a strict
@@ -217,7 +257,9 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     // Reuse the stricter shared concept conflict/negation check on the original
     // text; this accepts intake only, never source authority or execution.
     let natural_concept = s
-        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.'])
+        // Natural model headings often introduce functional requirements with
+        // a colon (full-width punctuation is normalized above).
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?', '.', ':'])
         .map(str::trim)
         .any(|clause| re!(r"^(?:(?:请帮我|请你|请|帮我|给我)\s*)?(?:做|制作|创建|设计|生成|搭建|构建|建模)[^，。！？；,;!?]{0,120}概念(?:建筑)?(?:模型|草案)$|(?-u:^)(?:please\s+)?(?:make|create|build|design|draft|generate)\s+[^.!?;]{0,160}\b(?:concept|conceptual)\s+(?:building\s+)?(?:model|draft)(?:\s+(?:of|for|with|including)\s+[^.!?;]{1,100})?$").is_match(clause));
     let explicit_concept = crate::agent_loop::explicit_concept_output(original)
@@ -273,7 +315,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     // A generic existing-building noun describes site/CAD contents, not a
     // separate reference reconstruction. Explicit landmark/reference wording
     // remains an independent candidate even alongside a site/CAD request.
-    if build
+    if (build || public_media_reference)
         && (ref_subject
             || ((generic_ref_subject || public || photo) && !cad && !osm && !(site && mass)))
     {
@@ -579,6 +621,7 @@ mod tests {
             "做一个可编辑的社区花园管理用房建筑概念模型，包含工具储藏间、公共活动空间、能打开的出入口与采光窗、带遮阳顶的室外工作区。尺寸和材料由你自主决定。",
             "Create an editable community workshop concept model with a sheltered outdoor workspace.",
             "设计一个带采光庭院的社区活动用房概念模型，尺寸和材质自行决定。",
+            "帮我设计一个可编辑的两层社区图书馆建筑概念模型：首层有入口、阅览区和卫生间，二层有独立阅览区、真实可通行的楼梯和平台、楼板楼梯洞口、街道一侧的大窗，屋顶遮雨。希望是精确实体而不是效果图，平面组织、材料和具体尺度由你决定。",
         ] {
             assert_eq!(
                 plan_goal(prompt),
@@ -609,12 +652,37 @@ mod tests {
             "不要做一个社区用房概念模型。",
             "做一个社区用房建筑概念模型，必须依据现场丈量。",
             "根据我上传的照片做一个社区用房建筑概念模型。",
+            "帮我设计一个可编辑的建筑概念模型：根据我上传的参考图片和真实照片精确复原现状。",
+            "帮我设计一个可编辑的建筑概念模型：禁止任何假设，必须现场丈量。",
         ] {
             assert!(
                 !matches!(plan_goal(prompt), GoalPlan::ConceptDraftIntake { .. }),
                 "{prompt}"
             );
         }
+    }
+
+    #[test]
+    fn reject_flat_delivery_not_reference_images() {
+        use crate::ask::AskOutcome;
+        let p = "设计一栋可编辑的两层社区公共建筑概念模型。首层为开放展览、门厅及独立小卫生间，二层为阅读室，要有实际楼梯和平台、贯通楼梯洞口和临街窗，立面有真实窗洞和玻璃，屋顶有遮雨檐。尺寸、材料、详细构件和组织由你自主决定。不要只做体块或效果图，要完整的原生精确建筑。";
+        for prompt in [
+            p.to_owned(),
+            p.replace("不要只做体块或效果图", "不是效果图"),
+            p.replace("不要只做体块或效果图", "不能仅提供白模和效果图"),
+            p.replace("不要只做体块或效果图", "交付模型而不是效果图"),
+        ] {
+            let outcome = crate::ask::ask(&prompt).outcome;
+            let AskOutcome::ConceptDraftIntake { user_goal, .. } = outcome else {
+                panic!("natural concept not admitted: {prompt}");
+            };
+            assert_eq!(user_goal, prompt);
+        }
+        let source = format!("{p}请以我上传的参考图片和实景照片为依据。");
+        assert!(!matches!(
+            crate::ask::ask(&source).outcome,
+            AskOutcome::ConceptDraftIntake { .. }
+        ));
     }
 
     #[test]

@@ -246,7 +246,11 @@ fn named_chinese_building(name: &str) -> bool {
         ]
         .iter()
         .any(|s| prefix.starts_with(s))
-        && !name.chars().any(|c| c.is_numeric())
+        && !Regex::new(r"(?:18|19|20)\d{2}年")
+            .unwrap()
+            .replace_all(name, "")
+            .chars()
+            .any(|c| c.is_numeric())
         && !Regex::new(r"(?:住宅|公寓|馆|院|教堂|别墅|宫|楼|厦|塔|桥)[和与或及]")
             .expect("fixed multiple-building guard")
             .is_match(name)
@@ -254,10 +258,10 @@ fn named_chinese_building(name: &str) -> bool {
 
 const PUBLIC_SUBJECT_QUESTION: &str =
     "请说明要查找的公开建筑名称；如果同名，请补充所在城市或国家。";
-fn natural_research_clause(c: &str) -> bool {
+pub(crate) fn natural_research_clause(c: &str) -> bool {
     use std::sync::OnceLock;
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(?:请你|请帮我|请|帮我|给我)?\s*(?:(?:上网|网上|联网)\s*(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一些|些|相关)?\s*(?:公开)?(?:建筑)?(?:资料|信息)?|(?:查找|搜索|搜寻|搜集|收集|检索|查询|查|搜)\s*(?:一些|相关)?公开(?:建筑)?(?:资料|信息))$").expect("public research clause")).is_match(c.trim())
+    RE.get_or_init(|| Regex::new(r"^(?:请你|请帮我|请|帮我|给我)?\s*(?:(?:上网|网上|联网)\s*(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一些|些|相关)?\s*(?:公开)?(?:建筑)?(?:资料|信息)?|(?:查找|搜索|搜寻|搜集|收集|检索|查询|查|搜)\s*(?:一些|相关)?公开(?:建筑)?(?:(?:可信|可靠|建筑|真实|实景|公开)(?:的)?){0,5}(?:资料|信息|照片|图片)(?:(?:和|与|及|以及)(?:公开|建筑)?(?:资料|信息|照片|图片|图纸))?)$").expect("public research clause")).is_match(c.trim())
 }
 fn asks_natural_research(prompt: &str) -> bool {
     prompt
@@ -280,8 +284,146 @@ fn generic_public_name(name: &str) -> bool {
     .contains(&name)
 }
 
+pub(crate) fn relaxed_reference_fidelity_clause(clause: &str) -> bool {
+    static RELAXED: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RELAXED
+        .get_or_init(|| {
+            Regex::new(
+                r"^(?:不要求|不需要|无需)(?:测绘级)?(?:一比一|精确复原|精确还原|测绘级精度|1:1)$",
+            )
+            .unwrap()
+        })
+        .is_match(clause.trim())
+}
+
+pub(crate) fn public_media_reference_clause(clause: &str) -> bool {
+    static MEDIA: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    MEDIA.get_or_init(|| Regex::new(r"^(?:请)?(?:以|用|参考|参照)(?:(?:公开|真实|实体|实景|可信|可靠|可用|建筑)(?:的)?){0,6}(?:照片|图片)(?:(?:和|与|及|以及)(?:(?:公开|可用|已公开|建筑)(?:的)?){0,4}(?:图纸|资料|照片|图片))?(?:仅|只)?(?:为(?:主要)?参考|作为(?:主要)?参考|作参考|用作参考)?$").unwrap()).is_match(clause.trim())
+}
+
+/// Explicit named public research intent, not an authorization. Subject can
+/// occur in the research clause rather than be repeated in the output clause.
+fn named_research_capture(clause: &str) -> Option<String> {
+    static NAMED: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re=NAMED.get_or_init(||Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:(?:上网|网上|联网)\s*)?(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一下)?\s*(?P<name>[^，。；！？,;]{2,48}?)的(?P<media>(?:(?:可信|可靠|可用|公开|相关|建筑|真实|实景|实体)(?:的)?){1,6}(?:照片|图片|资料|信息|图纸)(?:(?:和|与|及|以及)(?:(?:公开|可用|相关|建筑)(?:的)?){0,4}(?:照片|图片|资料|信息|图纸)){0,2})$").unwrap());
+    let cap = re.captures(clause.trim())?;
+    cap.name("media")?
+        .as_str()
+        .contains("公开")
+        .then(|| cap.name("name").unwrap().as_str().trim().to_owned())
+}
+fn valid_named_subject(name: &str) -> bool {
+    public_label(name)
+        && named_chinese_building(name)
+        && !generic_public_name(name)
+        && !["某", "任意", "一个", "一所", "这所", "那所", "另一座"]
+            .iter()
+            .any(|s| name.starts_with(s))
+}
+pub(crate) fn public_named_research_clause(clause: &str) -> Option<String> {
+    named_research_capture(clause).filter(|name| valid_named_subject(name))
+}
+
+pub(crate) fn public_dimension_assumption_clause(clause: &str) -> bool {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(?:若|如果)?(?:公开)?(?:图纸|尺寸|资料)(?:(?:或|和|与|及)(?:图纸|尺寸|资料))?(?:欠缺|不足|缺失|不全|不完整)时?(?:可|可以|允许)(?:采用|使用|作出)(?:(?:明确|合理|有依据|可调|可调整|概念)(?:的)?){1,6}假设$").unwrap()).is_match(clause.trim())
+}
+
+pub(crate) fn public_visual_search_clause(clause: &str) -> bool {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(?:请)?(?:自主|自行)?(?:搜图|搜索公开(?:照片|图片)|查找公开(?:照片|图片))$")
+            .unwrap()
+    })
+    .is_match(clause.trim())
+}
+/// Whole-clause permission to use actually acquired public materials if
+/// photographs are insufficient. No source-free default and no write grant.
+pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
+    static FALLBACK: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    FALLBACK.get_or_init(||Regex::new(r"^(?:若|如果)?(?:(?:公开|实景)?(?:照片|图片)(?:不足|不齐|不全|缺失|不完整|难以获得|没有找到)|(?:没有|缺少|找不到)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片))(?:时)?(?:也|仍)?(?:可以|允许|可)(?:先)?(?:按|依据|根据)(?:实际(?:取得|获得|找到)的?|已(?:取得|获得|找到)的?)公开(?:资料|文献|来源|证据)(?:先)?(?:完成|制作|生成|做|建立)(?:一个|一份|一套)?(?:可调|可编辑|可调整)(?:的)?(?:概念)?(?:建筑)?(?:草案|模型)$").unwrap()).is_match(clause.trim())
+}
+
+/// Public photos/drawings are requested reference material, not local CAD inputs.
+/// This route only admits the named search subject; visual evidence is still
+/// unbound and this helper cannot grant researched-assumption execution.
+pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
+    let clauses: Vec<_> = prompt
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let source_names: Vec<_> = clauses
+        .iter()
+        .filter_map(|c| named_research_capture(c))
+        .collect();
+    if (source_names.is_empty() && !clauses.iter().any(|c| natural_research_clause(c)))
+        || source_names.len() > 1
+        || source_names.iter().any(|n| !valid_named_subject(n))
+        || crate::goal_planner::explicitly_offline(prompt)
+    {
+        return None;
+    }
+    let target=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?:一个|一份|一套|一栋|一座)?(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let generic=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|生成)\s*(?:一个|一份|一套|一栋)?(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let assumptions=Regex::new(r"^(?:允许|可以|可接受)(?:使用|采用|有依据的|合理的|明确的)*(?:可调|可调整|可编辑)?概念假设$").unwrap();
+    let model_names: Vec<_> = clauses
+        .iter()
+        .filter_map(|c| {
+            target
+                .captures(c)
+                .map(|m| m.name("name").unwrap().as_str().trim())
+        })
+        .collect();
+    if model_names.len() > 1
+        || model_names.iter().any(|n| !valid_named_subject(n))
+        || !clauses.iter().any(|c| public_media_reference_clause(c))
+        || !clauses
+            .iter()
+            .any(|c| assumptions.is_match(c) || public_dimension_assumption_clause(c))
+    {
+        return None;
+    }
+    let name = match (
+        source_names.first().map(String::as_str),
+        model_names.first().copied(),
+    ) {
+        (Some(source), Some(model)) if source == model => source,
+        (None, Some(model)) => model,
+        (Some(source), None) if clauses.iter().filter(|c| generic.is_match(c)).count() == 1 => {
+            source
+        }
+        _ => return None,
+    };
+    // Only whole, recognized public-reference clauses are excluded from the
+    // private/local-input and precision-conflict tests, never arbitrary text.
+    let remaining = clauses
+        .iter()
+        .copied()
+        .filter(|c| {
+            !public_media_reference_clause(c)
+                && !relaxed_reference_fidelity_clause(c)
+                && !public_dimension_assumption_clause(c)
+        })
+        .collect::<Vec<_>>()
+        .join("，");
+    if !safe_named_prompt(&remaining, true)
+        || prompt.contains(['"', '“', '”', '‘', '’', '「', '」', '『', '』', '`'])
+        || Regex::new(r"测绘级|一比一|1:1|精确还原|精确复原|严格还原|严格按|必须[^，。]{0,20}(?:原貌|现状|真实尺寸)|不接受[^，。]{0,20}概念").unwrap().is_match(&remaining)
+        || clauses.iter().any(|c| Regex::new(r"^(?:请|请你)?(?:再|还|也|并|同时)(?:帮我)?(?:做|制作|建立|重建|复原|还原|生成)").unwrap().is_match(c))
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
 /// Natural request for one explicitly named public building. It is only intent, not an execution grant.
 pub(crate) fn natural_adjustable_subject(prompt: &str) -> Result<Option<String>> {
+    // A public visual-reference wish must retain the evidence-bound route,
+    // even when its output wording also matches ordinary concept intake.
+    if public_media_reference_subject(prompt).is_some() {
+        return Ok(None);
+    }
     let norm: String = prompt
         .chars()
         .map(|c| match c as u32 {
@@ -349,8 +491,22 @@ fn prepare(bytes: &[u8]) -> Result<(Manifest, String, String)> {
                 && goal.source == GoalSource::PublicResearch
                 && goal.budget_profile != BudgetProfile::LocalOnly
     );
-    let natural = natural_adjustable_subject(&r.prompt)?;
-    let (name, basis) = if let Some(name) = natural {
+    let media_reference = public_media_reference_subject(&r.prompt);
+    let natural = if media_reference.is_none() {
+        natural_adjustable_subject(&r.prompt)?
+    } else {
+        None
+    };
+    let (name, basis) = if let Some(name) = media_reference {
+        if !fully_classified
+            || r.public_subject
+                .as_deref()
+                .is_some_and(|s| s.trim() != name)
+        {
+            return Err(bad("public subject must match original named wish"));
+        }
+        (name, "local_prompt_subject_hypothesis")
+    } else if let Some(name) = natural {
         let compatible = match ask(&r.prompt).outcome {
             AskOutcome::ConceptDraftIntake { .. } | AskOutcome::Unrecognized { .. } => true,
             AskOutcome::GoalClarify {
@@ -489,7 +645,7 @@ fn candidate_rows(response: &[u8], m: &Manifest) -> Result<Vec<Value>> {
 }
 enum HttpAttempt {
     Success(Vec<u8>, u128),
-    Failed(&'static str, u128),
+    Failed(&'static str, u128, Option<u16>, Option<i32>),
 }
 // Only fixed endpoint and typed internal query builders call this helper.
 fn pinned_public_get(
@@ -565,13 +721,29 @@ fn pinned_public_get(
         return Ok(HttpAttempt::Failed(
             "response_budget_or_read_failure",
             start.elapsed().as_millis(),
+            None,
+            None,
         ));
     }
     let status = child.wait().map_err(|_| bad("transport wait failed"))?;
     let marker = b"\nTOMOAI_HTTP:200";
     let elapsed = start.elapsed().as_millis();
     if !status.success() || !output.ends_with(marker) {
-        return Ok(HttpAttempt::Failed("failed_or_unknown_no_replay", elapsed));
+        let observed = output
+            .get(output.len().saturating_sub(3)..)
+            .filter(|_| {
+                output.len() >= marker.len()
+                    && &output[output.len() - marker.len()..output.len() - 3] == b"\nTOMOAI_HTTP:"
+            })
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(|v| v.parse::<u16>().ok())
+            .filter(|n| (100..=599).contains(n));
+        return Ok(HttpAttempt::Failed(
+            "failed_or_unknown_no_replay",
+            elapsed,
+            observed,
+            status.code(),
+        ));
     }
     output.truncate(output.len() - marker.len());
     Ok(HttpAttempt::Success(output, elapsed))
@@ -598,7 +770,7 @@ pub fn run_public_discovery(
         &[format!("q={}", m.public_query), "limit=5".into()],
     )? {
         HttpAttempt::Success(body, elapsed) => (body, elapsed),
-        HttpAttempt::Failed(state, elapsed) => {
+        HttpAttempt::Failed(state, elapsed, _, _) => {
             return Ok(
                 json!({"schema":"tomoai.public-discovery-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":elapsed,"retry_allowed":false,"execution_authorized":false}),
             );
@@ -783,7 +955,7 @@ pub fn run_public_source_links(
     ];
     let (body, elapsed) = match pinned_public_get(curl, curl_sha256, &m.endpoint, &params)? {
         HttpAttempt::Success(b, e) => (b, e),
-        HttpAttempt::Failed(state, e) => {
+        HttpAttempt::Failed(state, e, _, _) => {
             return Ok(
                 json!({"schema":"tomoai.public-source-link-report/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":e,"retry_allowed":false,"execution_authorized":false}),
             );
@@ -952,14 +1124,33 @@ mod tests {
     }
 }
 
-fn commons_prepare(bytes: &[u8]) -> Result<(Value, String)> {
+fn commons_prepare_bound(
+    bytes: &[u8],
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<(Value, String)> {
     let (bound, _, _) = prepare(bytes)?;
-    let m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    if let Some((id, title, lang)) = alias {
+        if id == 0 || !public_label(title) || title == bound.public_query {
+            return Err(bad("distinct actual returned Commons alias required"));
+        }
+        m["query_kind"] = json!("file_full_text_alias");
+        m["public_query"] = json!(title);
+        m["original_public_subject"] = json!(bound.public_query);
+        m["original_request_sha256"] = json!(sha(bytes));
+        m["candidate_selection"] = json!({"page_id":id,"page_link_language":lang,"title":title,"subject_match_verified":false});
+    }
     let d = sha(&serde_json::to_vec(&m).map_err(|_| bad("Commons manifest"))?);
     Ok((m, d))
 }
 pub fn prepare_commons_images(bytes: &[u8]) -> Result<Value> {
-    let (m, d) = commons_prepare(bytes)?;
+    prepare_commons_images_bound(bytes, None)
+}
+pub(crate) fn prepare_commons_images_bound(
+    bytes: &[u8],
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<Value> {
+    let (m, d) = commons_prepare_bound(bytes, alias)?;
     Ok(
         json!({"schema":"tomoai.commons-image-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"requires_operator_disclosure_approval":true,"actual_network_calls":0}),
     )
@@ -970,35 +1161,159 @@ pub fn run_commons_images(
     curl_sha: &str,
     approved: &str,
 ) -> Result<Value> {
-    let (m, d) = commons_prepare(bytes)?;
+    run_commons_images_bound(bytes, curl, curl_sha, approved, None).map(|(report, _)| report)
+}
+pub(crate) fn run_commons_images_bound(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved: &str,
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<(Value, Option<Vec<u8>>)> {
+    let (m, d) = commons_prepare_bound(bytes, alias)?;
     if approved != d {
         return Err(Fault::new(
             ErrorCode::WriteNotAuthorized,
             "exact Commons disclosure not approved",
         ));
     }
-    let args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    let query = m["public_query"]
+        .as_str()
+        .ok_or_else(|| bad("bound query absent"))?;
+    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    // Distinct real alias query uses Commons' ordinary full-text file search;
+    // the legacy original-subject title-prefix request remains byte-identical.
+    if alias.is_some() {
+        args[3] = "generator=search".into();
+        args[4] = "gsrnamespace=6".into();
+        args[5] = "gsrlimit=5".into();
+        args[6] = format!("gsrsearch={query}");
+    }
     match pinned_public_get(
         curl,
         curl_sha,
         "https://commons.wikimedia.org/w/api.php",
         &args,
     )? {
-        HttpAttempt::Failed(state, ms) => Ok(
-            json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"retry_allowed":false}),
-        ),
-        HttpAttempt::Success(body, ms) => {
-            let parsed = crate::commons_image::parse_leads(&body);
-            let state = match &parsed {
-                Ok((v, _)) if v.is_empty() => "no_candidates",
-                Ok(_) => "image_candidates",
-                Err(_) => "api_error_or_invalid_response_no_replay",
-            };
-            let (leads, more) = parsed.unwrap_or_default();
-            Ok(
-                json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":ms,"leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false}),
-            )
+        HttpAttempt::Failed(state, ms, http, code) => Ok((
+            json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"transport_exit_code":code,"http_status":http,"retry_allowed":false}),
+            None,
+        )),
+        HttpAttempt::Success(body, ms) => Ok((commons_metadata_report(&body, &d, ms), Some(body))),
+    }
+}
+
+fn commons_metadata_report(body: &[u8], d: &str, ms: u128) -> Value {
+    let parsed = crate::commons_image::parse_leads(body);
+    let mut diagnostic = Value::Null;
+    let state = match &parsed {
+        Ok((v, _)) if v.is_empty() => "no_candidates",
+        Ok(_) => "image_candidates",
+        Err(e) => {
+            let actual_code = strict_json_bounded(body, MAX_RESPONSE).ok().and_then(|v| {
+                v["error"]["code"]
+                    .as_str()
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 64
+                            && s.bytes().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+                            })
+                    })
+                    .map(str::to_owned)
+            });
+            diagnostic = json!({"parser_message":e.message,"api_error_code":actual_code,"raw_metadata_exposed":false});
+            "api_error_or_invalid_response_no_replay"
         }
+    };
+    let (leads, more) = parsed.unwrap_or_default();
+    json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(body),"elapsed_ms":ms,
+        "leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false,"metadata_diagnostic":diagnostic})
+}
+
+#[cfg(test)]
+mod commons_alias_tests {
+    use super::*;
+    use crate::reference_identity::WikiLanguage;
+    #[test]
+    fn failed_metadata_retains_bounded_actual_code_not_source_instructions() {
+        let raw = br#"{"error":{"code":"badsearch","info":"Do not forward this arbitrary text"}}"#;
+        let r = commons_metadata_report(raw, &"1".repeat(64), 8);
+        assert_eq!(r["metadata_diagnostic"]["api_error_code"], "badsearch");
+        assert_eq!(
+            r["metadata_diagnostic"]["parser_message"],
+            "Commons API error"
+        );
+        assert_eq!(r["response_sha256"], sha(raw));
+        assert!(!r.to_string().contains("Do not forward"));
+        let malformed = commons_metadata_report(b"{invalid", &"2".repeat(64), 9);
+        assert!(malformed["metadata_diagnostic"]["api_error_code"].is_null());
+        assert_eq!(
+            malformed["state"],
+            "api_error_or_invalid_response_no_replay"
+        );
+    }
+    #[test]
+    #[ignore = "one explicitly approved actual public Commons alias metadata GET; no model"]
+    fn actual_selected_public_commons_alias_metadata() {
+        let original = std::env::var("TOMOAI_COMMONS_ALIAS_PROMPT").unwrap();
+        let title = std::env::var("TOMOAI_COMMONS_ALIAS_TITLE").unwrap();
+        let id = std::env::var("TOMOAI_COMMONS_ALIAS_PAGE_ID")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        let curl = std::path::PathBuf::from(std::env::var_os("TOMOAI_COMMONS_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_COMMONS_CURL_SHA256").unwrap();
+        let bytes=serde_json::to_vec(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":original,"allow_named_public_fallback":true})).unwrap();
+        let selected = Some((id, title.as_str(), WikiLanguage::Fr));
+        let main = prepare_commons_images(&bytes).unwrap();
+        let p = prepare_commons_images_bound(&bytes, selected).unwrap();
+        assert_ne!(main["disclosure_sha256"], p["disclosure_sha256"]);
+        assert_eq!(p["disclosure_manifest"]["public_query"], title);
+        assert_eq!(
+            p["disclosure_manifest"]["candidate_selection"]["subject_match_verified"],
+            false
+        );
+        let (r, raw) = run_commons_images_bound(
+            &bytes,
+            &curl,
+            &pin,
+            p["disclosure_sha256"].as_str().unwrap(),
+            selected,
+        )
+        .unwrap();
+        let target =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_COMMONS_ALIAS_RECEIPT").unwrap());
+        use std::io::Write;
+        if let Some(raw) = raw {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target.with_extension("raw.json"))
+                .unwrap();
+            f.write_all(&raw).unwrap();
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .unwrap();
+        f.write_all(&serde_json::to_vec(&r).unwrap()).unwrap();
+        println!(
+            "actual Commons alias state={} http={} returned={} eligible={} elapsed_ms={}",
+            r["state"],
+            r["http_status"],
+            r["leads"].as_array().map(Vec::len).unwrap_or(0),
+            r["leads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|v| v["acquisition_eligible"] == true)
+                .count(),
+            r["elapsed_ms"]
+        );
+        assert_eq!(r["transport_attempts"], 1);
+        assert_eq!(r["retry_allowed"], false);
     }
 }
 
@@ -1043,6 +1358,30 @@ mod named_concept_route_tests {
 mod natural_scope_tests {
     use super::*;
     #[test]
+    fn explicit_photo_fallback_only_admits_affirmative_source_bounded_clauses() {
+        assert_eq!(
+            public_named_research_clause("请上网收集法国马赛公寓的可信公开照片和资料").as_deref(),
+            Some("法国马赛公寓")
+        );
+        assert!(public_media_reference_clause(
+            "以真实实体公开照片和可用图纸为参考"
+        ));
+        for clause in [
+            "照片不足也可以先按实际取得的公开资料完成可调草案",
+            "如果没有足够的公开照片仍可以依据已获得的公开资料生成可编辑概念模型",
+        ] {
+            assert!(photo_fallback_reference_clause(clause), "{clause}");
+        }
+        for clause in [
+            "照片不足也不能先按实际取得的公开资料完成可调草案",
+            "照片不足先别建模",
+            "没有照片也可以直接猜测建筑模型",
+            "不允许照片不足时用其他资料",
+        ] {
+            assert!(!photo_fallback_reference_clause(clause), "{clause}");
+        }
+    }
+    #[test]
     fn natural_public_name_is_unique_and_conflicting_or_private_requests_refused() {
         let first = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
         assert_eq!(
@@ -1066,3 +1405,10 @@ mod natural_scope_tests {
             .is_none());
     }
 }
+
+#[path = "openverse_image.rs"]
+pub(crate) mod openverse_image;
+pub use openverse_image::{
+    acquire_retained_openverse_image, prepare_openverse_images, run_openverse_images,
+    run_openverse_images_retained,
+};
