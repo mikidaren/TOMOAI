@@ -32,7 +32,7 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 - Actual direct-model natural-language isolated draft refinement: one valid HTTP 200, 792 tokens / 66.037 s, selected two repeated members changed, others preserved; revision12→13 and independent cold one Undo/Redo exact. Repeat pitch is certified as one native edit; no desktop write claim.
 - Direct-model topology refinement of a previously generated public landmark: 1 valid HTTP 200, 5,175 tokens / 95.389 s, selected one old member and created 11 exact members, 35 to 45 world occurrences. Revision65 to66, actual cold Undo67/Redo68 full original/edited graphs equal; all other groups, definitions and source archives unchanged. Not surveyed visual or engineering proof. Optional up to three different public reference images, one usable view sufficient. Official thumbnail 263,528 B; original not downloaded. Still need better full facade likeness. P4 gate 592/594 Rust tests green, 0 fail.
 
-- Second actual model edit: 4,732 tokens / 89.489s, 45→52 occurrences, prior split retained; cold Undo/Redo exact. Native palette/resize/reposition and exact occupancy-checked external enlargement restore whole graphs. Existing tiny overlaps retained, no new positive intersection; structural proof not claimed. Native public draft review compared an actual public image and native PNG in one real call (2,102 tokens / 38.983 s), identifying six visual discrepancies; advisory only. Latest successor review reuses retained evidence. None certifies preliminary-design quality.
+- Actual second topology edit: 4,732 tokens /89.489s, 45 to52 occurrences, prior split retained; cold Undo/Redo exact. Native palette/resize/reposition verified; existing tiny overlaps retained. Visual draft review: 2,102 tokens /38.983s, six discrepancies, advisory only.
 - Earlier preliminary trial: 16 live replies / 69,904 tokens, no geometry; repaired ordinary image discovery and phase budgets.
 
 - Exact convex profile extrusion: actual native triangular/tapered supports, 2 source bodies / 4 placed, 2 voids, 1 shared Block. Explicit visual concept path reached real MCP/native with simulated model and vision only. Two-station rectangular taper now has true continuous closed geometry, actual native 16m³ and separate 0.75m³ slab. No unrestricted freeform loft.
@@ -42,6 +42,7 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 - Tower live edit: 13,749 tokens, 821→855; 4096px detail. Live profile 13,492 tokens; retained 834 seeds, 442 raw overlaps <2e-11 mm (concept 1nm), one actual native rev833→834, cold Undo/Redo exact, visibly continuous waist/crown; no extra model call. Interior/crown/facade fidelity pending.
 
 - Live facade 34,632 tokens, 855 to 1019 native. Real visual review 3,217 tokens: dark facade, weak crown/bands. Semantic storey 12,378 tokens: 1031 native/4124 strict air/one Undo, cold redo. Palette 3,821 tokens:208 material refs, geometry unchanged, actual visual advice bound to native history. Exterior not initial-design.
+- Rounded alternative 22:53: retained public cues, 80k output cap; HTTP200/curl0 15.661s, incomplete SSE, 43,749 received bytes; 0 admitted/new geometry, tokens unknown. Raw response not retained, missing marker unknown.
 
 ## 下一步
 
