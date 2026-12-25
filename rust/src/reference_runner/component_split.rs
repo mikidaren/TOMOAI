@@ -13,6 +13,7 @@ struct Head {
     receipt_sha: String,
     cp_sha: String,
     controls: Vec<Value>,
+    placed: usize,
 }
 fn rows(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| bad("split table missing"))
@@ -206,6 +207,7 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
         return Err(bad("no single rectangular logical part in generated draft"));
     }
     verify_all_pins(&pins)?;
+    let placed = rows(&candidate["world_components"])?.len();
     Ok(Head {
         pins,
         candidate,
@@ -215,13 +217,11 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
         receipt_sha: digest(&receipt_raw),
         cp_sha,
         controls,
+        placed,
     })
 }
 pub fn inspect_current(draft: &Path) -> Result<Value> {
-    let h = load(draft, None)?;
-    Ok(
-        json!({"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"controls":h.controls}),
-    )
+    inspect_chain(draft, &[])
 }
 pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
     let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"]})).collect::<Vec<_>>();
@@ -388,46 +388,26 @@ fn contains_exact(old: &([(f64, f64); 3], [(f64, f64); 3]), new: ([f64; 3], [f64
     })
 }
 
-pub fn run_local(
-    raw: &[u8],
-    draft: &Path,
-    native: &Path,
-    pin: &str,
-    out: &Path,
-    allowed: bool,
-) -> Result<Value> {
-    if !allowed
-        || !out.is_absolute()
-        || out.exists()
-        || !native.is_absolute()
-        || digest_file(native, 256 * 1024 * 1024)? != pin
-    {
-        return Err(bad("explicit isolated split and pinned native required"));
-    }
-    let r: Request = serde_json::from_value(
-        crate::request::strict_json_bounded(raw, 32768).map_err(|_| bad("strict split request"))?,
-    )
-    .map_err(|_| bad("split request"))?;
-    if r.schema != "tomoai.component-split/1" {
-        return Err(bad("split schema"));
-    }
-    let h = load(draft, Some((&r.receipt_sha256, &r.checkpoint_sha256)))?;
-    if h.cp["revision"] != r.revision {
-        return Err(bad("split source revision changed"));
-    }
-    let c = h
-        .controls
-        .iter()
-        .find(|c| c["prototype"] == r.prototype && c["part"] == r.part)
-        .ok_or_else(|| bad("selected single member absent"))?;
-    let relative = boxes(&r.parts, mm(&c["size_mm"])?)?;
+struct PreparedSplit {
+    ids: Vec<String>,
+    absolute: Vec<(Mm, Mm)>,
+    commands: Vec<Value>,
+    source: String,
+    def: String,
+    body_id: String,
+    limits: ([(f64, f64); 3], [(f64, f64); 3]),
+    occurrence_count: u64,
+    next_count: usize,
+}
+fn prepare_split(h: &Head, c: &Value, parts: &[Part]) -> Result<PreparedSplit> {
+    let relative = boxes(parts, mm(&c["size_mm"])?)?;
     let origin = mm(&c["staged_origin_mm"])?;
     let occurrence_count = c["occurrence_count"]
         .as_u64()
         .ok_or_else(|| bad("occurrence count"))?;
-    let placed = rows(&h.candidate["world_components"])?.len();
+    let placed = h.placed;
     let next_count = placed
-        .checked_add((r.parts.len() - 1) * occurrence_count as usize)
+        .checked_add((parts.len() - 1) * occurrence_count as usize)
         .filter(|n| *n <= 1024)
         .ok_or_else(|| bad("split occurrence budget"))?;
     let g = graph(&h.cp)?;
@@ -452,7 +432,7 @@ pub fn run_local(
     let mut absolute = Vec::new();
     let mut newids = BTreeSet::new();
     let old_allocated = rows(&h.cp["allocated_document"])?;
-    for (p, (lo, hi)) in r.parts.iter().zip(relative) {
+    for (p, (lo, hi)) in parts.iter().zip(relative) {
         let id = fresh(&h.cp_sha, source, p)?;
         if old_allocated.iter().any(|v| v == &id)
             || !newids.insert(id.clone())
@@ -477,24 +457,38 @@ pub fn run_local(
         ids.push(id);
         absolute.push((a, b));
     }
-    verify_all_pins(&h.pins)?;
-    fs::create_dir(out).map_err(|_| bad("new isolated split directory"))?;
-    let dir = fs::canonicalize(out).map_err(|_| bad("split output directory"))?;
-    let seed_batch = dir.join("subparts.batch.json");
-    json_new(
-        &seed_batch,
-        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands}),
-    )?;
-    let seed = dir.join("subparts.checkpoint.json");
-    if digest_file(native, 256 * 1024 * 1024)? != pin {
-        return Err(bad("native carrier changed before seeds"));
-    }
-    let result = execute_stage(native, &dir, &seed_batch, None, &seed, 0)?;
-    if result["ok"] != true || result["revision"] != ids.len() {
-        return Err(bad("native subpart generation failed"));
-    }
-    let (sha, _, bounds) = archive(&seed, ids.len())?;
-    let seed_raw = read_bounded(&seed, MAX_CP)?;
+
+    Ok(PreparedSplit {
+        ids,
+        absolute,
+        commands,
+        source: source.into(),
+        def: def.into(),
+        body_id: body_id.into(),
+        limits,
+        occurrence_count,
+        next_count,
+    })
+}
+fn prove_split(
+    h: &Head,
+    prep: &PreparedSplit,
+    parts: &[Part],
+    seed: &Path,
+    seed_raw: &[u8],
+) -> Result<(Value, Value)> {
+    let ids = &prep.ids;
+    let source = prep.source.as_str();
+    let def = prep.def.as_str();
+    let body_id = prep.body_id.as_str();
+    let limits = prep.limits;
+    let g = graph(&h.cp)?;
+    let old = rows(&g["objects"])?
+        .iter()
+        .find(|o| o["id"] == source)
+        .ok_or_else(|| bad("source object absent"))?;
+    let (sha, _, bounds) = archive(seed, ids.len())?;
+    let seed_raw = seed_raw.to_vec();
     if digest(&seed_raw) != sha {
         return Err(bad("subpart checkpoint changed"));
     }
@@ -512,7 +506,7 @@ pub fn run_local(
     let mut replacements = Vec::new();
     let mut new_rows = Vec::new();
     let mut observed = Vec::<([f64; 3], [f64; 3])>::new();
-    for ((id, p), (a, b)) in ids.iter().zip(&r.parts).zip(absolute) {
+    for ((id, p), (a, b)) in ids.iter().zip(parts).zip(prep.absolute.iter().copied()) {
         let bid = format!("replace-{id}");
         let actual = *bounds
             .get(&bid)
@@ -570,6 +564,268 @@ pub fn run_local(
         }
     }
     let command = json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"replace_definition_members","definition":def,"source_object":source,"expected_entity":body_id,"replacements":replacements}}});
+
+    Ok((expected, command))
+}
+fn verify_split_history(
+    h: &Head,
+    prep: &PreparedSplit,
+    after: &Value,
+    expected: &Value,
+) -> Result<()> {
+    let old_allocated = rows(&h.cp["allocated_document"])?;
+    let mut expected_history = h.cp.clone();
+    let mut allocated = old_allocated
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad("allocated identity"))
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    if allocated.len() != old_allocated.len() {
+        return Err(bad("allocated identity duplicate"));
+    }
+    allocated.extend(prep.ids.iter().cloned());
+    expected_history["allocated_document"] = json!(allocated);
+    super::component_refinement::verify_atomic_transition(&expected_history, after, expected)?;
+
+    Ok(())
+}
+/// Verify a caller-chosen ordered chain of actual isolated successor packages.
+/// No predecessor command is executed; every past graph and selected native
+/// seed is checked against the already verified current head.
+fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
+    if previous.len() > 8 {
+        return Err(bad("split continuation depth exceeds eight"));
+    }
+    let mut h = load(draft, None)?;
+    let mut seen = BTreeSet::new();
+    for selected in previous {
+        if !selected.is_absolute() {
+            return Err(bad("absolute predecessor directory required"));
+        }
+        let selected = fs::canonicalize(selected).map_err(|_| bad("predecessor directory"))?;
+        if !seen.insert(selected.clone()) {
+            return Err(bad("duplicate predecessor directory"));
+        }
+        let raw = pin_read(
+            &mut h.pins,
+            selected.join("result.json"),
+            4 * 1024 * 1024,
+            None,
+        )?;
+        let prior: Value =
+            serde_json::from_slice(&raw).map_err(|_| bad("prior split receipt JSON"))?;
+        let rev = h.cp["revision"]
+            .as_u64()
+            .ok_or_else(|| bad("previous head revision"))?;
+        let next_rev = rev
+            .checked_add(1)
+            .ok_or_else(|| bad("split revision overflow"))?;
+        if prior["schema"] != "tomoai.component-split-result/1"
+            || prior["state"] != "isolated_same_history_component_split_verified"
+            || prior["source_checkpoint_sha256"] != h.cp_sha
+            || prior["source_receipt_sha256"] != h.receipt_sha
+            || prior["source_revision"] != rev
+            || prior["successor_revision"] != next_rev
+            || prior["source_binding"] != h.binding
+            || prior["new_full_document_generated"] != false
+            || prior["project_write_authorized"] != false
+            || prior["single_undo"] != true
+            || prior["native_undo_steps"] != 1
+            || prior["old_occurrences"] != h.placed
+            || prior["protected_voids_preserved_by_subset"]
+                != rows(&h.candidate["world_protected_voids"])?.len()
+        {
+            return Err(bad(
+                "prior split receipt does not name current verified head",
+            ));
+        }
+        let c = h
+            .controls
+            .iter()
+            .find(|c| {
+                c["object_id"] == prior["source_object"] && c["body_id"] == prior["source_body_id"]
+            })
+            .ok_or_else(|| bad("prior split target retired or unknown"))?
+            .clone();
+        let parts: Vec<Part> = serde_json::from_value(prior["new_parts"].clone())
+            .map_err(|_| bad("prior typed parts"))?;
+        let prep = prepare_split(&h, &c, &parts)?;
+        if prior["new_objects"] != json!(prep.ids)
+            || prior["world_occurrences_checked"] != prep.next_count
+            || prior["affected_block_occurrences"] != prep.occurrence_count
+            || prior["original_material_subset_verified"] != true
+        {
+            return Err(bad("prior split member lineage or count differs"));
+        }
+        let source = pin_read(
+            &mut h.pins,
+            selected.join("source.checkpoint.json"),
+            MAX_CP,
+            Some(&h.cp_sha),
+        )?;
+        if source != h.cp_raw {
+            return Err(bad(
+                "prior frozen source differs from verified current head",
+            ));
+        }
+        let seed_path = selected.join("subparts.checkpoint.json");
+        let seed = pin_read(&mut h.pins, seed_path.clone(), MAX_CP, None)?;
+        let (expected, command) = prove_split(&h, &prep, &parts, &seed_path, &seed)?;
+        let seed_batch = pin_read(
+            &mut h.pins,
+            selected.join("subparts.batch.json"),
+            4 * 1024 * 1024,
+            None,
+        )?;
+        let batch = pin_read(
+            &mut h.pins,
+            selected.join("split.batch.json"),
+            16 * 1024 * 1024,
+            None,
+        )?;
+        if serde_json::from_slice::<Value>(&seed_batch).map_err(|_| bad("prior seed batch"))?
+            != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":prep.commands})
+            || serde_json::from_slice::<Value>(&batch).map_err(|_| bad("prior split batch"))?
+                != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":[command]})
+        {
+            return Err(bad(
+                "prior native batches differ from reconstructed selected lineage",
+            ));
+        }
+        let cp_sha = str_key(&prior, "successor_checkpoint_sha256")?.to_owned();
+        let after_raw = pin_read(
+            &mut h.pins,
+            selected.join("successor.checkpoint.json"),
+            MAX_CP,
+            Some(&cp_sha),
+        )?;
+        let after: Value =
+            serde_json::from_slice(&after_raw).map_err(|_| bad("prior successor JSON"))?;
+        if after["revision"] != next_rev || graph(&after)? != &expected {
+            return Err(bad("prior successor graph differs"));
+        }
+        verify_split_history(&h, &prep, &after, &expected)?;
+        // Logical keys are derived from the previously current parent key, never
+        // from source labels supplied by a model or a stale retired UUID.
+        let parent = str_key(&c, "part")?;
+        let world = mm(&c["first_world_origin_mm"])?;
+        let stage = mm(&c["staged_origin_mm"])?;
+        let index = h
+            .controls
+            .iter()
+            .position(|v| v["object_id"] == c["object_id"])
+            .ok_or_else(|| bad("prior current member absent"))?;
+        let mut children = Vec::new();
+        for (id, p) in prep.ids.iter().zip(&parts) {
+            let mut v = c.clone();
+            let child = format!("{parent}/{}", p.key);
+            if h.controls
+                .iter()
+                .any(|o| o["prototype"] == c["prototype"] && o["part"] == child)
+            {
+                return Err(bad("logical child key collision"));
+            }
+            v["part"] = json!(child);
+            v["body_id"] = json!(format!("replace-{id}"));
+            v["object_id"] = json!(id);
+            v["staged_origin_mm"] = json!(add(stage, p.origin_mm)?);
+            v["first_world_origin_mm"] = json!(add(world, p.origin_mm)?);
+            v["size_mm"] = json!(p.size_mm);
+            children.push(v);
+        }
+        h.controls.splice(index..=index, children);
+        h.placed = prep.next_count;
+        h.cp = after;
+        h.cp_raw = after_raw;
+        h.cp_sha = cp_sha;
+        h.receipt_sha = digest(&raw);
+    }
+    verify_all_pins(&h.pins)?;
+    Ok(h)
+}
+pub fn inspect_chain(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    let h = load_chain(draft, previous)?;
+    Ok(
+        json!({"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"controls":h.controls,"verified_previous_splits":previous.len()}),
+    )
+}
+pub fn run_local(
+    raw: &[u8],
+    draft: &Path,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    run_chain_local(raw, draft, &[], native, pin, out, allowed)
+}
+pub fn run_chain_local(
+    raw: &[u8],
+    draft: &Path,
+    previous: &[PathBuf],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    if !allowed
+        || !out.is_absolute()
+        || out.exists()
+        || !native.is_absolute()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("explicit isolated split and pinned native required"));
+    }
+    let r: Request = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 32768).map_err(|_| bad("strict split request"))?,
+    )
+    .map_err(|_| bad("split request"))?;
+    if r.schema != "tomoai.component-split/1" {
+        return Err(bad("split schema"));
+    }
+    let h = load_chain(draft, previous)?;
+    if h.receipt_sha != r.receipt_sha256 || h.cp_sha != r.checkpoint_sha256 {
+        return Err(bad("split current chain pin mismatch"));
+    }
+    if h.cp["revision"] != r.revision {
+        return Err(bad("split source revision changed"));
+    }
+    let c = h
+        .controls
+        .iter()
+        .find(|c| c["prototype"] == r.prototype && c["part"] == r.part)
+        .ok_or_else(|| bad("selected single member absent"))?;
+
+    let prep = prepare_split(&h, c, &r.parts)?;
+    let ids = &prep.ids;
+    let commands = &prep.commands;
+    let source = &prep.source;
+    let body_id = &prep.body_id;
+    let placed = h.placed;
+    let next_count = prep.next_count;
+    let occurrence_count = prep.occurrence_count;
+    verify_all_pins(&h.pins)?;
+    fs::create_dir(out).map_err(|_| bad("new isolated split directory"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("split output directory"))?;
+    let seed_batch = dir.join("subparts.batch.json");
+    json_new(
+        &seed_batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands}),
+    )?;
+    let seed = dir.join("subparts.checkpoint.json");
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed before seeds"));
+    }
+    let result = execute_stage(native, &dir, &seed_batch, None, &seed, 0)?;
+    if result["ok"] != true || result["revision"] != ids.len() {
+        return Err(bad("native subpart generation failed"));
+    }
+
+    let seed_raw = read_bounded(&seed, MAX_CP)?;
+    let (expected, command) = prove_split(&h, &prep, &r.parts, &seed, &seed_raw)?;
     verify_all_pins(&h.pins)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed"));
@@ -598,26 +854,13 @@ pub fn run_local(
     {
         return Err(bad("native split graph differs"));
     }
-    let mut expected_history = h.cp.clone();
-    let mut allocated = old_allocated
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| bad("allocated identity"))
-        })
-        .collect::<Result<BTreeSet<_>>>()?;
-    if allocated.len() != old_allocated.len() {
-        return Err(bad("allocated identity duplicate"));
-    }
-    allocated.extend(ids.iter().cloned());
-    expected_history["allocated_document"] = json!(allocated);
-    super::component_refinement::verify_atomic_transition(&expected_history, &after, &expected)?;
+
+    verify_split_history(&h, &prep, &after, &expected)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed after split"));
     }
     verify_all_pins(&h.pins)?;
-    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false});
+    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"verified_previous_splits":previous.len()});
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
@@ -678,5 +921,50 @@ mod tests {
         let half = size[0] / 4;
         let selected = json!({"type":"split_rect_member","prototype":c["prototype"],"part":c["part"],"parts":[{"key":"left-piece","origin_mm":[0,0,0],"size_mm":[half,size[1],size[2]]},{"key":"right-piece","origin_mm":[size[0]-half,0,0],"size_mm":[half,size[1],size[2]]}]});
         assert!(bind(&encode(&selected).unwrap(), &v).unwrap().is_some());
+    }
+    #[test]
+    #[ignore = "requires actual public original draft and one native successor; read-only"]
+    fn actual_prior_split_retired_parent_and_current_children() {
+        let original = PathBuf::from(std::env::var_os("TOMOAI_SPLIT_DRAFT").unwrap());
+        let previous = PathBuf::from(std::env::var_os("TOMOAI_SPLIT_PREVIOUS").unwrap());
+        let initial = inspect_current(&original).unwrap();
+        let next = inspect_chain(&original, &[previous.clone()]).unwrap();
+        let prior: Value =
+            serde_json::from_slice(&fs::read(previous.join("result.json")).unwrap()).unwrap();
+        let old = rows(&initial["controls"])
+            .unwrap()
+            .iter()
+            .find(|v| v["object_id"] == prior["source_object"])
+            .unwrap();
+        assert!(!rows(&next["controls"])
+            .unwrap()
+            .iter()
+            .any(|v| v["object_id"] == old["object_id"]));
+        for (id, part) in rows(&prior["new_objects"])
+            .unwrap()
+            .iter()
+            .zip(rows(&prior["new_parts"]).unwrap())
+        {
+            let child = rows(&next["controls"])
+                .unwrap()
+                .iter()
+                .find(|v| v["object_id"] == *id)
+                .unwrap();
+            assert_eq!(
+                child["part"],
+                format!(
+                    "{}/{}",
+                    old["part"].as_str().unwrap(),
+                    part["key"].as_str().unwrap()
+                )
+            );
+            assert_eq!(child["size_mm"], part["size_mm"]);
+        }
+        assert_eq!(
+            next["checkpoint_sha256"],
+            prior["successor_checkpoint_sha256"]
+        );
+        assert_eq!(next["revision"], prior["successor_revision"]);
+        assert!(inspect_chain(&original, &[previous.clone(), previous]).is_err());
     }
 }

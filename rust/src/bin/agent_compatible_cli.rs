@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -172,6 +172,7 @@ struct Parsed {
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
     split: bool,
+    previous_splits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let split = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-split");
@@ -187,10 +188,23 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
     let mut values = BTreeMap::<String, OsString>::new();
     let mut switches = BTreeSet::<String>::new();
+    let mut previous_splits = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
+            "--previous-split" => {
+                let p = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
+                if !split || !p.is_absolute() || previous_splits.len() >= 8 {
+                    return Err(invalid(
+                        "previous-split only for bounded ordered isolated split chain",
+                    ));
+                }
+                previous_splits.push(
+                    fs::canonicalize(&p)
+                        .map_err(|_| invalid("previous split directory unavailable"))?,
+                );
+            }
             "--allow-public-text"
             | "--allow-public-image-vision"
             | "--allow-isolated-draft"
@@ -471,6 +485,17 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         }
         None
     };
+    for prev in &previous_splits {
+        let overlaps = |other: &Path| prev.starts_with(other) || other.starts_with(prev);
+        if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+            || preview_out.as_ref().is_some_and(|p| overlaps(p))
+            || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+        {
+            return Err(invalid(
+                "continuation outputs must be outside previous drafts",
+            ));
+        }
+    }
     Ok(Parsed {
         provider,
         model,
@@ -488,6 +513,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         preview_out,
         refinement_draft,
         split,
+        previous_splits,
     })
 }
 
@@ -573,9 +599,10 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
-        Some(b) if p.split => host.run_component_split(
+        Some(b) if p.split => host.run_component_split_chain(
             text,
             p.refinement_draft.as_ref().unwrap(),
+            &p.previous_splits,
             &b.native,
             &b.native_pin,
             &b.output,

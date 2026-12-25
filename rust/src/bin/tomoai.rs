@@ -167,14 +167,25 @@ fn main() {
         std::process::exit(c);
     }
     if args.first().and_then(|s| s.to_str()) == Some("inspect-component-split-local") {
-        let r = if args.len() == 3 && args[1] == "--draft" {
-            tomoai_core::reference_runner::component_split::inspect_current(std::path::Path::new(
-                &args[2],
-            ))
+        let r = if args.len() >= 3
+            && args[1] == "--draft"
+            && (args.len() - 3) % 2 == 0
+            && args[3..]
+                .chunks_exact(2)
+                .all(|p| p[0] == "--previous-split")
+        {
+            let previous = args[3..]
+                .chunks_exact(2)
+                .map(|p| std::path::PathBuf::from(&p[1]))
+                .collect::<Vec<_>>();
+            tomoai_core::reference_runner::component_split::inspect_chain(
+                std::path::Path::new(&args[2]),
+                &previous,
+            )
         } else {
             Err(Fault::new(
                 ErrorCode::InvalidIntent,
-                "inspect-component-split-local --draft ABS",
+                "inspect-component-split-local --draft ABS [--previous-split ABS ...]",
             ))
         };
         std::process::exit(match r {
@@ -183,17 +194,26 @@ fn main() {
         });
     }
     if args.first().and_then(|s| s.to_str()) == Some("split-component-layout-local") {
-        let c = if args.len() == 10
+        let c = if args.len() >= 10
             && args[1] == "--draft"
             && args[3] == "--native-cli"
             && args[5] == "--native-sha256"
             && args[7] == "--out"
             && args[9] == "--allow-isolated-draft"
+            && (args.len() - 10) % 2 == 0
+            && args[10..]
+                .chunks_exact(2)
+                .all(|p| p[0] == "--previous-split")
         {
+            let previous = args[10..]
+                .chunks_exact(2)
+                .map(|p| std::path::PathBuf::from(&p[1]))
+                .collect::<Vec<_>>();
             raw_mode(32768, |b| {
-                tomoai_core::reference_runner::component_split::run_local(
+                tomoai_core::reference_runner::component_split::run_chain_local(
                     b,
                     std::path::Path::new(&args[2]),
+                    &previous,
                     std::path::Path::new(&args[4]),
                     args[6].to_str().unwrap_or(""),
                     std::path::Path::new(&args[8]),
@@ -202,7 +222,7 @@ fn main() {
             })
         } else {
             emit(
-                &json!({"ok":false,"message":"split-component-layout-local --draft ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; typed split request via stdin"}),
+                &json!({"ok":false,"message":"split-component-layout-local --draft ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--previous-split ABS ...]; typed split request via stdin"}),
                 2,
             )
         };
