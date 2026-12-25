@@ -846,9 +846,60 @@ struct Choice {
     instance: String,
     floor_parts: [String; 2],
     core_part: String,
-    shaft: Air,
+    shaft: ShaftChoice,
     portal: PortalChoice,
-    allow_additive_material: bool,
+    allow_additive_material: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShaftChoice {
+    Semantic(ShaftIntent),
+    Legacy(Air),
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShaftIntent {
+    width_mm: u64,
+    depth_mm: u64,
+    center_x_mm: Option<i64>,
+    center_y_mm: Option<i64>,
+}
+fn resolve_shaft(choice: ShaftChoice, core: Cell) -> Result<(Air, Cell)> {
+    let air = match choice {
+        ShaftChoice::Legacy(air) => air,
+        ShaftChoice::Semantic(p) => {
+            let mut lo = core.lo;
+            let mut hi = core.hi;
+            for (axis, (width, offset)) in [
+                (p.width_mm, p.center_x_mm.unwrap_or(0)),
+                (p.depth_mm, p.center_y_mm.unwrap_or(0)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let width = i128::from(width);
+                let center2 =
+                    i128::from(core.lo[axis]) + i128::from(core.hi[axis]) + 2 * i128::from(offset);
+                let lo2 = center2 - width;
+                let hi2 = center2 + width;
+                if width == 0 || lo2 % 2 != 0 || hi2 % 2 != 0 {
+                    return Err(bad("shaft width/depth must be positive and center offsets yield integer-mm boundaries"));
+                }
+                if lo2 <= 2 * i128::from(core.lo[axis]) || hi2 >= 2 * i128::from(core.hi[axis]) {
+                    return Err(bad("shaft clear width/depth and center offsets must fit strictly inside selected core"));
+                }
+                lo[axis] = i64::try_from(lo2 / 2).map_err(|_| bad("shaft boundary range"))?;
+                hi[axis] = i64::try_from(hi2 / 2).map_err(|_| bad("shaft boundary range"))?;
+            }
+            let cell = from_bounds((lo, hi))?;
+            Air {
+                origin_mm: diff(cell.lo, core.lo),
+                size_mm: diff(cell.hi, cell.lo),
+            }
+        }
+    };
+    let cell = box_cell(add(core.lo, air.origin_mm)?, air.size_mm)?;
+    Ok((air, cell))
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -1049,8 +1100,14 @@ pub(crate) fn bind_profile_storey_choice(
     let c: Choice = serde_json::from_value(value).map_err(|_| {
         bad("invalid profile storey choice; choose two floor parts, core part, shaft and portal")
     })?;
+    // Legacy coordinate choices retain their old explicit opt-in.
+    // Semantic choices are bound only as a plan; the actual local runner
+    // still requires the independent host's explicit additive edit grant.
+    let semantic = matches!(&c.shaft, ShaftChoice::Semantic(_))
+        && matches!(&c.portal, PortalChoice::Semantic(_));
     if c.kind != "storey_core_revision"
-        || !c.allow_additive_material
+        || c.allow_additive_material == Some(false)
+        || (!semantic && c.allow_additive_material != Some(true))
         || c.floor_parts[0] == c.floor_parts[1]
     {
         return Err(bad("explicit through-core concept choice required"));
@@ -1082,7 +1139,7 @@ pub(crate) fn bind_profile_storey_choice(
     } else {
         (b, a, bc, ac)
     };
-    let shaft = box_cell(add(core.lo, c.shaft.origin_mm)?, c.shaft.size_mm)?;
+    let (shaft_air, shaft) = resolve_shaft(c.shaft, core)?;
     let (portal_air, portal) = resolve_portal(c.portal, core, deck, shaft)?;
     let [left, right] = deck_parts(deck, shaft, axis)?;
     let core_cells = ring_parts(core, deck, shaft, portal)?;
@@ -1112,7 +1169,7 @@ pub(crate) fn bind_profile_storey_choice(
                 parts: to_parts(core_cells, core),
             },
         ],
-        shaft: c.shaft,
+        shaft: shaft_air,
         portal: portal_air,
     };
     prepare_storey(h, &r)?;
@@ -1297,8 +1354,21 @@ mod tests {
         let legacy = bind_profile_storey_choice(choice.clone(), &head).unwrap();
         let mut semantic = choice;
         semantic["portal"] = json!({"side":"negative_y","width_mm":1250,"height_mm":2250});
+        let portal_only = bind_profile_storey_choice(semantic.clone(), &head).unwrap();
+        assert_eq!(portal_only, legacy);
+        semantic["shaft"] = json!({"width_mm":2000,"depth_mm":2000});
+        semantic
+            .as_object_mut()
+            .unwrap()
+            .remove("allow_additive_material");
         let request = bind_profile_storey_choice(semantic.clone(), &head).unwrap();
         assert_eq!(request, legacy);
+        let mut denied_semantic = semantic.clone();
+        denied_semantic["allow_additive_material"] = json!(false);
+        assert!(bind_profile_storey_choice(denied_semantic, &head).is_err());
+        let mut out_of_core = semantic.clone();
+        out_of_core["shaft"]["center_x_mm"] = json!(250);
+        assert!(bind_profile_storey_choice(out_of_core, &head).is_err());
         semantic["portal"]["center_mm"] = json!(1250);
         assert_eq!(
             bind_profile_storey_choice(semantic.clone(), &head).unwrap(),
