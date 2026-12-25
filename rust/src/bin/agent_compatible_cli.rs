@@ -657,3 +657,64 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     Ok(result)
 }
+
+pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
+    let mut values = BTreeMap::<String, OsString>::new();
+    let mut modes = BTreeSet::<String>::new();
+    let mut it = args.iter().skip(1);
+    while let Some(arg) = it.next() {
+        let a = arg
+            .to_str()
+            .ok_or_else(|| invalid("cold review arguments"))?;
+        match a{
+            "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
+            "--run"|"--capture"|"--curl"|"--curl-sha256"|"--expected-model"=>{
+                let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
+                if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
+            }
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--prepare-only|--allow-public-draft-review]"))
+        }
+    }
+    if modes.len() != 1 {
+        return Err(invalid(
+            "explicit prepare-only or public draft image review consent required",
+        ));
+    }
+    let execute = modes.contains("--allow-public-draft-review");
+    let directory = |key: &str| -> Result<PathBuf> {
+        let p = PathBuf::from(required(&values, key)?);
+        if !p.is_absolute() {
+            return Err(invalid(
+                "absolute prior run and capture directories required",
+            ));
+        }
+        fs::canonicalize(&p).map_err(|_| invalid("prior run or capture directory unavailable"))
+    };
+    let run = directory("--run")?;
+    let capture = directory("--capture")?;
+    let mut config = if execute {
+        CompatibleConfig::from_selected_env(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            300,
+        )?
+    } else {
+        CompatibleConfig::new(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            None,
+            300,
+        )?
+    };
+    if let Some(model) = values.get("--expected-model").and_then(|s| s.to_str()) {
+        config = config.with_expected_model(model)?;
+    }
+    let mut host = CompatibleHost::new(
+        config,
+        PathBuf::from(required(&values, "--curl")?),
+        pin(&values, "--curl-sha256")?.into(),
+        execute,
+        CancelToken::default(),
+    )?;
+    host.review_retained_public_draft(&run, &capture, execute)
+}

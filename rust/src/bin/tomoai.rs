@@ -57,6 +57,18 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("agent-compatible-review") {
+        if args.len() == 2 && args[1] == "--help" {
+            std::process::exit(emit(
+                &json!({"usage":"agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] --prepare-only OR --allow-public-draft-review","provider":"opencode-go","model":"deepseek-v4.1-flash","scope":"existing isolated generated public concept; advisory only, no project writes or automatic retry"}),
+                0,
+            ));
+        }
+        std::process::exit(match agent_compatible_cli::cold_review(&args) {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
     if knowledge_catalog_cli::matches(&args) {
         std::process::exit(knowledge_catalog_cli::run(&args));
     }

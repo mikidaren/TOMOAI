@@ -1352,3 +1352,6 @@ mod draft_review_tests {
         );
     }
 }
+
+#[path = "agent_compatible_cold_review.rs"]
+mod cold_review;

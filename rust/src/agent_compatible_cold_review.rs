@@ -1,0 +1,350 @@
+//! Read-only cold comparison of one prior actual public concept and its native preview.
+use super::*;
+use crate::source_receipt::{
+    parse_source_receipt, verify_supplied_bytes, AcquisitionReceipt, ByteCheck, RightsStatement,
+    SourceLocation, SourceReceipt,
+};
+
+fn bad(s: &str) -> crate::types::Fault {
+    err(ErrorCode::Stale, s)
+}
+fn read_bounded(path: &Path, cap: usize) -> Result<Vec<u8>> {
+    let m = std::fs::symlink_metadata(path).map_err(|_| bad("cold review artifact unavailable"))?;
+    if !m.is_file()
+        || m.len() == 0
+        || m.len() > cap as u64
+        || std::fs::canonicalize(path).ok().as_deref() != Some(path)
+    {
+        return Err(bad("cold review artifact path/size"));
+    }
+    let mut b = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(cap as u64 + 1).read_to_end(&mut b))
+        .map_err(|_| bad("cold artifact read"))?;
+    if b.len() as u64 != m.len() {
+        return Err(bad("cold artifact changed"));
+    }
+    Ok(b)
+}
+fn json_file(path: &Path) -> Result<Value> {
+    strict_json_bounded(&read_bounded(path, 64 * 1024 * 1024)?, 64 * 1024 * 1024)
+        .map_err(|_| bad("invalid cold artifact JSON"))
+}
+fn verify_pixels(source: &SourceReceipt, bytes: &[u8], binding: &Value, media: &str) -> Result<()> {
+    if !matches!(source.source, SourceLocation::PublicHttps { .. })
+        || binding["canonical_source_receipt_sha256"]
+            != hash(&serde_json::to_vec(source).map_err(|_| bad("public receipt encoding"))?)
+        || binding["image_sha256"] != hash(bytes)
+    {
+        return Err(bad("cold public image/source binding"));
+    }
+    let (w, h, rgb) = match media {
+        "image/jpeg" => crate::reference_image_roi::decoded_jpeg(bytes)?,
+        "image/png" => crate::reference_input::decode(bytes)?,
+        _ => return Err(bad("review image media unsupported")),
+    };
+    if binding["rgb_sha256"] != hash(&rgb) || binding["dimensions_px"] != json!([w, h]) {
+        return Err(bad("cold public image decode differs"));
+    }
+    Ok(())
+}
+fn read_reference(research: &Path, binding: &Value) -> Result<(String, Vec<u8>)> {
+    // Only recognized existing product-owned source directories and screenshot
+    // receipts are considered; never scan arbitrary user file trees.
+    let entries = std::fs::read_dir(research).map_err(|_| bad("retained research unavailable"))?;
+    let mut entries = entries
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|_| bad("retained research listing"))?;
+    if entries.len() > 256 {
+        return Err(bad("retained research inventory budget"));
+    }
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        if (name.starts_with("commons-") || name.starts_with("openverse-image-"))
+            && e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            let Ok(raw) = read_bounded(&p.join("source-receipt.json"), 256 * 1024) else {
+                continue;
+            };
+            let Ok(source) = std::str::from_utf8(&raw)
+                .map_err(|_| bad("source UTF8"))
+                .and_then(parse_source_receipt)
+            else {
+                continue;
+            };
+            let AcquisitionReceipt::Bytes {
+                media_type, sha256, ..
+            } = &source.acquisition
+            else {
+                continue;
+            };
+            if binding["image_sha256"] != *sha256 {
+                continue;
+            }
+            let bytes = read_bounded(&p.join("source.bin"), 4 * 1024 * 1024)?;
+            if !matches!(source.rights, RightsStatement::DeclaredLicense { .. })
+                || verify_supplied_bytes(&source, Some(&bytes))? != ByteCheck::ByteIdentityMatches
+            {
+                return Err(bad("retained image source bytes not verified"));
+            }
+            verify_pixels(&source, &bytes, binding, media_type)?;
+            return Ok((media_type.clone(), bytes));
+        }
+        if name.starts_with("tomoai-visual-") && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let Ok(bytes) = read_bounded(&p.join("public-page.png"), 4 * 1024 * 1024) else {
+                continue;
+            };
+            if binding["image_sha256"] != hash(&bytes) {
+                continue;
+            }
+            let preflight = json_file(&p.join("preflight.json"))?;
+            if preflight["schema"] != "tomoai.public-browser-preflight/1"
+                || preflight["navigation_http_status"] != 200
+                || preflight["same_url"] != true
+                || preflight["ordinary"] != true
+                || preflight["blocked"] != false
+                || preflight["visible_image"] != true
+                || binding["browser_capture"]["public_page_url_sha256"] != preflight["url_sha256"]
+                || binding["browser_capture"]["screenshot_sha256"] != binding["image_sha256"]
+            {
+                return Err(bad("retained article screenshot preflight differs"));
+            }
+            for row in
+                std::fs::read_dir(research).map_err(|_| bad("retained article receipt listing"))?
+            {
+                let row = row.map_err(|_| bad("retained article receipt entry"))?;
+                if !row
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("public-research-source")
+                    || !row.file_type().is_ok_and(|t| t.is_dir())
+                {
+                    continue;
+                }
+                let Ok(raw) = read_bounded(&row.path().join("source-receipt.json"), 256 * 1024)
+                else {
+                    continue;
+                };
+                let Ok(source) = std::str::from_utf8(&raw)
+                    .map_err(|_| bad("article source UTF8"))
+                    .and_then(parse_source_receipt)
+                else {
+                    continue;
+                };
+                let SourceLocation::PublicHttps { url } = &source.source else {
+                    continue;
+                };
+                if preflight["url_sha256"] != hash(url.as_bytes())
+                    || binding["canonical_source_receipt_sha256"]
+                        != hash(
+                            &serde_json::to_vec(&source)
+                                .map_err(|_| bad("article receipt encoding"))?,
+                        )
+                {
+                    continue;
+                }
+                let html = read_bounded(&row.path().join("source.bin"), 4 * 1024 * 1024)?;
+                if verify_supplied_bytes(&source, Some(&html))? != ByteCheck::ByteIdentityMatches {
+                    return Err(bad("retained article source bytes changed"));
+                }
+                verify_pixels(&source, &bytes, binding, "image/png")?;
+                return Ok(("image/png".into(), bytes));
+            }
+            return Err(bad("retained public article screenshot source missing"));
+        }
+        if name.starts_with("browser-image-open-receipt")
+            && name.ends_with(".json")
+            && e.file_type().is_ok_and(|t| t.is_file())
+        {
+            let r = json_file(&p)?;
+            if r["local_image"]["encoded_sha256"] != binding["image_sha256"] {
+                continue;
+            }
+            if r["local_image"]["state"] != "ordinary_public_browser_screenshot_checked"
+                || r["local_image"]["navigation_http_status"] != 200
+                || r["original_image_bytes_acquired"] != false
+            {
+                return Err(bad("public screenshot provenance unavailable"));
+            }
+            let filename = r["screenshot_file"]
+                .as_str()
+                .filter(|s| {
+                    s.starts_with("browser-selected-screenshot")
+                        && s.ends_with(".png")
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+                })
+                .ok_or_else(|| bad("screenshot filename"))?;
+            let source = parse_source_receipt(&r["page_source_citation"].to_string())?;
+            let bytes = read_bounded(&research.join(filename), 4 * 1024 * 1024)?;
+            verify_pixels(&source, &bytes, binding, "image/png")?;
+            return Ok(("image/png".into(), bytes));
+        }
+    }
+    Err(bad("no exact retained public pixels for observed image"))
+}
+struct ColdReview {
+    references: Vec<(String, Vec<u8>)>,
+    preview: Vec<u8>,
+    receipt: Value,
+}
+fn load(run: &Path, capture: &Path) -> Result<ColdReview> {
+    let r = json_file(&run.join("receipt.json"))?;
+    let top = &r["native_draft"];
+    let (leaf, docroot) = match top["schema"].as_str() {
+        Some("tomoai.agent-isolated-draft/1") => (top, run.join("draft")),
+        Some("tomoai.parametric-building-isolated-result/1") => {
+            (&top["native_result"], run.join("draft/native"))
+        }
+        _ => return Err(bad("prior actual isolated native draft required")),
+    };
+    if r["schema"] != "tomoai.compatible-agent-plan-run/1"
+        || r["mode"] != "live_llm"
+        || r["actual_geometry_generated"] != true
+        || r["public_image_vision_enabled"] != true
+        || leaf["state"] != "isolated_native_document_verified"
+        || leaf["project_write_authorized"] != false
+        || leaf["binding"]["source_evidence"]["provisional_concept_only"] != true
+        || json_file(&docroot.join("agent-draft-result.json"))? != *leaf
+    {
+        return Err(bad("prior public concept/native receipt mismatch"));
+    }
+    let d = &leaf["native_document"];
+    let cp = d["native_checkpoint_sha256"]
+        .as_str()
+        .ok_or_else(|| bad("native checkpoint receipt absent"))?;
+    let checkpoint = read_bounded(
+        &docroot.join("document/master.checkpoint.json"),
+        64 * 1024 * 1024,
+    )?;
+    if hash(&checkpoint) != cp {
+        return Err(bad("native checkpoint changed"));
+    }
+    let c = json_file(&capture.join("complete.json"))?;
+    let preview = read_bounded(&capture.join("preview.png"), 4 * 1024 * 1024)?;
+    if c["schema"] != "tomoai.native-preview/1"
+        || c["actual_carrier_started"] != true
+        || c["project_write_authorized"] != false
+        || c["checkpoint_sha256"] != cp
+        || c["revision"] != d["native_revision"]
+        || c["occurrence_count"] != leaf["actual_occurrence_bounds_checked"]
+        || c["png_sha256"] != hash(&preview)
+        || c["png_bytes"] != preview.len()
+        || c["report_sha256"]
+            != hash(&read_bounded(
+                &capture.join("report.json"),
+                4 * 1024 * 1024,
+            )?)
+    {
+        return Err(bad("native preview does not belong to actual draft"));
+    }
+    let receipts = r["public_image_vision_receipts"]
+        .as_array()
+        .filter(|x| !x.is_empty())
+        .cloned()
+        .unwrap_or_else(|| vec![r["public_image_vision_receipt"].clone()]);
+    let mut refs = Vec::new();
+    let mut bindings = Vec::new();
+    let mut unavailable = Vec::new();
+    for observed in receipts {
+        let candidate = &observed["qualitative_candidate"];
+        let binding = &candidate["binding"];
+        if observed["state"] != "reply_received"
+            || observed["simulated"] != false
+            || candidate["state"] != "model_suggested_qualitative_cues"
+            || candidate["reply_sha256"] != observed["reply_sha256"]
+            || binding["goal_sha256"] != leaf["binding"]["original_prompt_sha256"]
+        {
+            continue;
+        }
+        if refs.len() == 3 {
+            break;
+        }
+        if bindings
+            .iter()
+            .any(|b: &Value| b["image_sha256"] == binding["image_sha256"])
+        {
+            continue;
+        }
+        if let Ok(reference) = read_reference(&run.join("research"), binding) {
+            refs.push(reference);
+            bindings.push(binding.clone());
+        } else {
+            unavailable.push(binding["image_sha256"].clone());
+        }
+    }
+    if refs.is_empty() {
+        return Err(bad(
+            "no actual retained public reference image could be rechecked",
+        ));
+    }
+    Ok(ColdReview {
+        references: refs,
+        preview,
+        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":cp,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+    })
+}
+
+impl CompatibleHost {
+    /// Local preparation may be called with no credential; explicit execution
+    /// is a new one-request public-photo comparison, never native editing.
+    pub fn review_retained_public_draft(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        execute: bool,
+    ) -> Result<Value> {
+        if self.run_started
+            || self.config.provider.name() != "opencode-go"
+            || self.config.model != "deepseek-v4.1-flash"
+        {
+            return Err(bad(
+                "cold review requires fresh configured documented vision host",
+            ));
+        }
+        let mut cold = load(run, capture)?;
+        let body = draft_review_body(&self.config, &cold.references, &cold.preview)?;
+        cold.receipt["request_sha256"] = json!(hash(&body));
+        cold.receipt["request_bytes"] = json!(body.len());
+        cold.receipt["provider_boundary_attempts"] = json!(0);
+        cold.receipt["provider_http_receipts"] = json!([]);
+        if !execute {
+            return Ok(cold.receipt);
+        }
+        if !self.allow_text
+            || !self.config.credential_ready()
+            || self.cancel.is_cancelled()
+            || verify_carrier(&self.curl, &self.curl_pin).is_err()
+        {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "explicit cold public draft review/provider authorization required",
+            ));
+        }
+        self.run_started = true;
+        let raw = self.send_compatible_body(body, Instant::now() + Duration::from_secs(300), 8192);
+        if let Some(r) = self.receipts.last_mut() {
+            r["request_kind"] = json!("public_draft_visual_review");
+        }
+        cold.receipt["state"] = json!("observation_unavailable_no_replay");
+        if let Ok(reply) = raw {
+            cold.receipt["raw_reply_sha256"] = json!(hash(&reply));
+            if let Some(v) = decode_draft_review(&reply) {
+                cold.receipt["state"] = json!("review_received");
+                cold.receipt["observation"] = v;
+            } else {
+                cold.receipt["state"] = json!("review_reply_invalid_no_replay");
+            }
+        }
+        cold.receipt["provider_boundary_attempts"] = json!(self.receipts.len());
+        cold.receipt["provider_http_receipts"] = json!(self.receipts);
+        cold.receipt["total_reported_tokens"] = json!(self
+            .receipts
+            .iter()
+            .any(|r| r["reported_usage"].is_object())
+            .then_some(self.total_tokens));
+        Ok(cold.receipt)
+    }
+}
