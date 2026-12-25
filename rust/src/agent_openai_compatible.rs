@@ -773,6 +773,7 @@ impl CompatibleHost {
         if let Some((tool, pin)) = pdf {
             session.bind_pdf_text_tool(tool.to_path_buf(), pin.to_owned())?;
         }
+        session.enable_secondary_text_projection();
         self.mcp = LocalAgentMcp::with_public_research(session);
         self.research_goal_sha = Some(hash(original.as_bytes()));
         self.research_root = Some(root.to_path_buf());
@@ -1105,10 +1106,13 @@ impl CompatibleHost {
         max_reply: usize,
     ) -> Result<Vec<u8>> {
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
-        let parsed: Value = serde_json::from_slice(&body).map_err(|_| err(ErrorCode::InvalidIntent,"compatible request encoding"))?;
-        let output_limit = parsed["max_tokens"].as_u64().or_else(|| parsed["max_completion_tokens"].as_u64())
+        let parsed: Value = serde_json::from_slice(&body)
+            .map_err(|_| err(ErrorCode::InvalidIntent, "compatible request encoding"))?;
+        let output_limit = parsed["max_tokens"]
+            .as_u64()
+            .or_else(|| parsed["max_completion_tokens"].as_u64())
             .filter(|v| *v > 0 && *v <= self.config.output_limit() && *v <= remaining)
-            .ok_or_else(|| err(ErrorCode::LimitExceeded,"compatible request output budget"))?;
+            .ok_or_else(|| err(ErrorCode::LimitExceeded, "compatible request output budget"))?;
         let input_reservation = body.len() as u64 + 1024;
         let start = Instant::now();
         let deadline = deadline.min(start + self.config.timeout);

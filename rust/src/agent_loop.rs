@@ -993,6 +993,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "source_url",
                 "derived_text_sha256",
                 "secondary_concept_source",
+                "secondary_text_excerpt",
             ] {
                 if let Some(field) = v.get(key) {
                     info[key] = field.clone();
@@ -2011,6 +2012,21 @@ pub fn run_loop(
                             .take(180)
                             .collect::<String>());
                     }
+                    if matches!(
+                        t,
+                        PrepareTool::ComponentLayout
+                            | PrepareTool::AnalyticComponentLayout
+                            | PrepareTool::FamilyLayout
+                            | PrepareTool::ParametricBuilding
+                    ) {
+                        rejection["message"] = json!(e
+                            .message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(180)
+                            .collect::<String>());
+                        rejection["review_state"] = json!("rejected");
+                    }
                     j.events.push(rejection);
                 }
                 let result = match invoked {
@@ -2227,7 +2243,7 @@ pub fn run_loop(
                         .push((rpc_id, t, a.clone(), source_binding));
                 }
                 let digest = hash(&bytes(&result));
-                j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"sha256":digest,"native_geometry_generated":false}));
+                j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha,"sha256":digest,"candidate_ready":candidate,"inline_requested":inline_requested,"result_schema":result["schema"],"native_geometry_generated":false}));
                 j.local_results.push((rpc_id, result));
                 if inline_selection {
                     j.prepared_receipt = Some(rpc_id);

@@ -154,7 +154,7 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
         if !self.host.allow_text
             || !self.host.config.credential_ready()
             || self.host.cancel.is_cancelled()
-            || self.host.total_tokens >= MAX_TOTAL
+            || self.host.budget_used() >= self.host.config.total_limit()
             || self.host.receipts.len() >= MAX_PROVIDER_BOUNDARY_ATTEMPTS
             || self
                 .host
@@ -168,6 +168,20 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
         let Ok(body) = vision_body(&self.host.config, self.capability, p) else {
             return TransportOutcome::Refused;
         };
+        if self.host.config.large_deepseek()
+            && self
+                .host
+                .config
+                .total_limit()
+                .saturating_sub(self.host.budget_used())
+                <= self
+                    .host
+                    .config
+                    .output_limit()
+                    .saturating_add(body.len() as u64 + 2048)
+        {
+            return TransportOutcome::Refused;
+        }
         let before = self.host.receipts.len();
         let deadline = Instant::now() + Duration::from_millis(p.manifest().budget.timeout_ms);
         let result =
@@ -278,7 +292,7 @@ impl CompatibleHost {
         let Some(raw) = reply else {
             return Ok(None);
         };
-        let q = strict_json_bounded(frame, MAX_FRAME)
+        let q = strict_json_bounded(frame, crate::mcp::MAX_AGENT_MCP_FRAME_BYTES)
             .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool request"))?;
         let operation = q["params"]["arguments"]["operation"].as_str().unwrap_or("");
         let screenshot = operation == "acquire" && self.public_browser_capture.is_some();
