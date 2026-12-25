@@ -524,3 +524,56 @@ pub(crate) fn mapped_mm_error_upper(
     let den_lower = (w as f64 * h as f64).next_down();
     Ok((magnitude_upper(&actual.sub(&exact_num)) / den_lower).next_up())
 }
+
+/// Cold containment of a real child rectangular-section body in its real parent.
+/// Z bounds must be exact; XY outward residual at either endpoint is a
+/// separately classified concept-only numerical contact (≤1nm). Since
+/// sides are affine in height, no intermediate sample is needed.
+pub(crate) fn verify_raw_profile_child(
+    parent: &serde_json::Value,
+    child: &serde_json::Value,
+    root: [f64; 3],
+) -> Result<serde_json::Value> {
+    let p = from_native_archive(parent, root)?;
+    let c = from_native_archive(child, root)?;
+    if c.z[0].cmp(&p.z[0]) == Ordering::Less || c.z[1].cmp(&p.z[1]) == Ordering::Greater {
+        return Err(Fault::new(
+            ErrorCode::InvalidIntent,
+            "native profile child exceeds exact parent Z interval",
+        ));
+    }
+    let den = p.height();
+    let billion = E(vec![1_000_000_000.]);
+    let lower = den.0.iter().fold(0., |acc, &x| (acc + x).next_down());
+    if lower <= 0. {
+        return Err(bad());
+    }
+    let mut positive_count = 0usize;
+    let mut max_upper = 0f64;
+    for k in 0..2 {
+        for axis in 0..2 {
+            let left = p
+                .side_numerator(axis, 0, &c.z[k])
+                .sub(&c.rect[k][axis][0].mul(&den));
+            let right = c.rect[k][axis][1]
+                .mul(&den)
+                .sub(&p.side_numerator(axis, 1, &c.z[k]));
+            for n in [left, right] {
+                if n.sign() == Ordering::Greater {
+                    if n.mul(&billion).cmp(&den) == Ordering::Greater {
+                        return Err(Fault::new(
+                            ErrorCode::InvalidIntent,
+                            "native profile child exceeds concept parent XY limit",
+                        ));
+                    }
+                    positive_count += 1;
+                    max_upper =
+                        max_upper.max(((magnitude_upper(&n) / lower).next_up() * 1000.).next_up());
+                }
+            }
+        }
+    }
+    Ok(
+        serde_json::json!({"strict_raw_containment":positive_count==0,"concept_containment":true,"exact_parent_z_containment":true,"raw_outward_endpoint_side_count":positive_count,"max_raw_outward_thickness_mm_upper_bound":max_upper,"concept_contact_threshold_mm":0.000001,"protected_void_preservation_claimed":false}),
+    )
+}

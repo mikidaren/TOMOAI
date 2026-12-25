@@ -26,7 +26,12 @@ fn sha_valid(s: &str) -> bool {
         && s.bytes()
             .all(|x| x.is_ascii_digit() || (b'a'..=b'f').contains(&x))
 }
-fn pin_seed(pins: &mut Vec<SeedPin>, path: PathBuf, cap: usize, sha: &str) -> Result<Vec<u8>> {
+pub(super) fn pin_seed(
+    pins: &mut Vec<SeedPin>,
+    path: PathBuf,
+    cap: usize,
+    sha: &str,
+) -> Result<Vec<u8>> {
     regular_canonical_artifact(&path)?;
     let raw = read_bounded(&path, cap)?;
     if digest(&raw) != sha {
@@ -226,6 +231,46 @@ pub(crate) fn recover_world_profile(
     {
         return Err(bad("recovery output must not be inside source or attempt"));
     }
+    let recovered = load_retained_profile(draft, previous, &attempt, manifest_raw, manifest_sha)?;
+    let RetainedProfile {
+        h,
+        r,
+        prepared,
+        archives,
+        receipts,
+        pins,
+        raw,
+        recovery,
+    } = recovered;
+    fs::create_dir(out).map_err(|_| bad("fresh world profile recovery output required"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("recovery output path"))?;
+    write_new(&dir.join("request.json"), &raw)?;
+    write_new(&dir.join("seed-manifest.json"), manifest_raw)?;
+    finish_profile(
+        &h, &r, &prepared, &archives, &receipts, native, pin, &dir, &pins, recovery,
+    )
+}
+pub(super) struct RetainedProfile {
+    pub(super) h: Head,
+    pub(super) r: Profile,
+    pub(super) prepared: PreparedProfile,
+    pub(super) archives: Vec<BTreeMap<String, String>>,
+    pub(super) receipts: Vec<Value>,
+    pub(super) pins: Vec<SeedPin>,
+    pub(super) raw: Vec<u8>,
+    pub(super) recovery: Value,
+}
+pub(super) fn load_retained_profile(
+    draft: &Path,
+    previous: &[PathBuf],
+    attempt: &Path,
+    manifest_raw: &[u8],
+    manifest_sha: &str,
+) -> Result<RetainedProfile> {
+    if !attempt.is_absolute() || digest(manifest_raw) != manifest_sha {
+        return Err(bad("explicit pinned retained profile required"));
+    }
+    let attempt = fs::canonicalize(attempt).map_err(|_| bad("retained seed directory"))?;
     let m: SeedManifest = serde_json::from_value(
         crate::request::strict_json_bounded(manifest_raw, 128 * 1024)
             .map_err(|_| bad("typed seed manifest JSON"))?,
@@ -270,14 +315,17 @@ pub(crate) fn recover_world_profile(
     }
     verify_all_pins(&h.pins)?;
     verify_seed_pins(&pins)?;
-    fs::create_dir(out).map_err(|_| bad("fresh world profile recovery output required"))?;
-    let dir = fs::canonicalize(out).map_err(|_| bad("recovery output path"))?;
-    write_new(&dir.join("request.json"), &raw)?;
-    write_new(&dir.join("seed-manifest.json"), manifest_raw)?;
     let recovery = json!({"schema":"tomoai.world-profile-seed-recovery-result/1","retained_request_sha256":m.request_sha256,"manifest_sha256":manifest_sha,"retained_seed_file_count":pins.len().saturating_sub(1),"retained_bytes_checked":pins.iter().map(|p|p.len).sum::<usize>(),"native_seed_commands_replayed":false,"provider_called":false,"retained_source_geometry_rechecked":true});
-    finish_profile(
-        &h, &r, &prepared, &archives, &receipts, native, pin, &dir, &pins, recovery,
-    )
+    Ok(RetainedProfile {
+        h,
+        r,
+        prepared,
+        archives,
+        receipts,
+        pins,
+        raw,
+        recovery,
+    })
 }
 
 #[cfg(test)]
