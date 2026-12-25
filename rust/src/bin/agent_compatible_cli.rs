@@ -20,12 +20,13 @@ use std::{
 use tomoai_core::{
     agent_provider::compatible::{
         CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        DocumentedVisionCapability,
     },
     types::{ErrorCode, Fault, Result},
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -162,6 +163,7 @@ struct Parsed {
     curl_pin: String,
     timeout: u64,
     allow_text: bool,
+    allow_public_image_vision: bool,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
     research: Option<ResearchArgs>,
@@ -182,6 +184,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
             "--allow-public-text"
+            | "--allow-public-image-vision"
             | "--allow-isolated-draft"
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
@@ -374,6 +377,15 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     } else {
         None
     };
+    let allow_public_image_vision = switches.contains("--allow-public-image-vision");
+    if allow_public_image_vision
+        && (!research_enabled
+            || !switches.contains("--allow-public-text")
+            || !matches!(provider, CompatibleProvider::OpenCodeGo)
+            || model != "deepseek-v4.1-flash")
+    {
+        return Err(invalid("public-image vision requires public text/research and the documented OpenCode Go deepseek-v4.1-flash route"));
+    }
     let preview_grant = switches.contains("--allow-local-render");
     let preview_out = values
         .get("--preview-out")
@@ -403,6 +415,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         curl_pin,
         timeout,
         allow_text: switches.contains("--allow-public-text"),
+        allow_public_image_vision,
         cancel_file,
         build: build_args,
         research,
@@ -454,6 +467,18 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     if let Some(exact) = p.expected_model.as_deref() {
         config = config.with_expected_model(exact)?;
     }
+    // This CLI only offers the exact public-image route whose official model
+    // catalog was reviewed: OpenCode Go deepseek-v4.1-flash.
+    let vision = if p.allow_public_image_vision {
+        Some(DocumentedVisionCapability::review(
+            &config,
+            1,
+            "https://opencode.ai/docs/console/api/models/",
+            |provider, model, _| provider == "opencode-go" && model == "deepseek-v4.1-flash",
+        )?)
+    } else {
+        None
+    };
     let token = CancelToken::default();
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
     if let Some(r) = p.research {
@@ -464,6 +489,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 .as_ref()
                 .map(|(tool, pin)| (tool.as_path(), pin.as_str())),
         )?;
+    }
+    if let Some(cap) = vision {
+        host.enable_public_image_vision(cap)?;
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.

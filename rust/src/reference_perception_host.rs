@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 #[path = "reference_qualitative_vision.rs"]
 mod qualitative;
 pub use qualitative::{
-    prepare_qualitative_public_image, QualitativeImageBinding, QualitativePublicImage,
+    prepare_qualitative_public_browser_screenshot, prepare_qualitative_public_image,
+    BrowserCaptureBinding, QualitativeImageBinding, QualitativePublicImage,
+    ReviewedPublicBrowserScreenshot,
 };
 const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES: usize = 32 * 1024;

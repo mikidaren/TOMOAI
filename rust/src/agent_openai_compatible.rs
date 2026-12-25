@@ -26,6 +26,7 @@ const MAX_EVENT: usize = 64 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
 const MAX_TOKENS: u64 = 200_000;
 const MAX_TOTAL: u64 = 1_000_000;
+const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
 #[derive(Clone, Copy)]
@@ -680,6 +681,9 @@ pub struct CompatibleHost {
     research_goal_sha: Option<String>,
     research_root: Option<PathBuf>,
     research_isolated: bool,
+    public_image_vision: Option<DocumentedVisionCapability>,
+    public_image_vision_enabled: bool,
+    public_image_vision_receipt: Option<Value>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -717,6 +721,9 @@ impl CompatibleHost {
             research_goal_sha: None,
             research_root: None,
             research_isolated: false,
+            public_image_vision: None,
+            public_image_vision_enabled: false,
+            public_image_vision_receipt: None,
         })
     }
 
@@ -919,8 +926,14 @@ impl CompatibleHost {
             .and_then(|id| j.local_result(id))
             .cloned();
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
+        let visual_attempts = self
+            .receipts
+            .iter()
+            .filter(|r| r["request_kind"] == "public_image_vision")
+            .count();
+        let total_boundary_attempts = usize::from(j.provider_attempts) + visual_attempts;
         let complete_streams = valid
-            && self.receipts.len() == usize::from(j.provider_attempts)
+            && self.receipts.len() == total_boundary_attempts
             && self.receipts.iter().all(|r| r["state"] == "valid_reply");
         let native_draft = match (
             isolated,
@@ -980,8 +993,8 @@ impl CompatibleHost {
         json!({
             "schema":"tomoai.compatible-agent-plan-run/1","mode":mode,
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
-            "provider_boundary_attempts":j.provider_attempts,
-            "provider_http_receipts":self.receipts,
+            "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
+            "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,
             "provider_streams_complete":complete_streams,
             "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
             "actual_remote_model_calls":if self.config.provider.is_local() {json!(0)} else {Value::Null},
@@ -1056,12 +1069,14 @@ impl LoopHost for CompatibleHost {
                 "compatible operation cancelled before MCP dispatch",
             ));
         }
-        self.mcp.exchange(frame, deadline)
+        let reply = self.mcp.exchange(frame, deadline)?;
+        self.after_research_image(frame, reply, deadline)
     }
     fn allow_provider_payload(&mut self, exact: &[u8]) -> bool {
         self.allow_text
             && self.config.credential_ready()
             && self.budget_used() < self.config.total_limit()
+            && self.receipts.len() < MAX_PROVIDER_BOUNDARY_ATTEMPTS
             && !self.cancel.is_cancelled()
             && exact.len() <= MAX_FRAME
             && !self.receipts.iter().any(|r| r["state"] != "valid_reply")

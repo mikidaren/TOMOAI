@@ -982,6 +982,9 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     }
                 }
             }
+            if let Some(c) = v.get("qualitative_visual_candidate") {
+                info["qualitative_visual_candidate"] = c.clone();
+            }
             // Only bounded local receipt metadata; never raw images/text or ledger input.
             for key in [
                 "lead_id",

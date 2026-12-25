@@ -52,7 +52,7 @@ impl DocumentedVisionCapability {
     pub fn backend(&self) -> &BackendIdentity {
         &self.backend
     }
-    fn matches(&self, config: &CompatibleConfig) -> bool {
+    pub(super) fn matches(&self, config: &CompatibleConfig) -> bool {
         self.endpoint == config.provider.endpoint()
             && self.backend.model_id == config.model
             && self.expected_model == config.expected_model
@@ -155,6 +155,7 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
             || !self.host.config.credential_ready()
             || self.host.cancel.is_cancelled()
             || self.host.total_tokens >= MAX_TOTAL
+            || self.host.receipts.len() >= MAX_PROVIDER_BOUNDARY_ATTEMPTS
             || self
                 .host
                 .receipts
@@ -172,6 +173,9 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
         let result =
             self.host
                 .send_compatible_body(body, deadline, p.manifest().budget.max_reply_bytes);
+        if let Some(r) = self.host.receipts.get_mut(before) {
+            r["request_kind"] = json!("public_image_vision");
+        }
         let receipt = self.host.receipts.get(before);
         match result {
             Ok(reply_bytes) => {
@@ -223,6 +227,123 @@ impl CompatibleHost {
             }
         }
         Ok(result)
+    }
+}
+impl CompatibleHost {
+    /// Host opt-in before the run. No credential or provider call occurs here.
+    pub fn enable_public_image_vision(
+        &mut self,
+        capability: DocumentedVisionCapability,
+    ) -> Result<()> {
+        if self.run_started
+            || self.public_image_vision_enabled
+            || !self.allow_text
+            || !self.research_requested
+            || !capability.matches(&self.config)
+        {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "explicit public research vision scope required",
+            ));
+        }
+        self.public_image_vision_enabled = true;
+        self.public_image_vision = Some(capability);
+        Ok(())
+    }
+
+    pub(super) fn after_research_image(
+        &mut self,
+        frame: &[u8],
+        reply: Option<Vec<u8>>,
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.public_image_vision.is_none() {
+            return Ok(reply);
+        }
+        let Some(raw) = reply else {
+            return Ok(None);
+        };
+        let q = strict_json_bounded(frame, MAX_FRAME)
+            .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool request"))?;
+        if q["params"]["name"] != crate::public_research_mcp::TOOL
+            || q["params"]["arguments"]["operation"] != "acquire_openverse_image"
+        {
+            return Ok(Some(raw));
+        }
+        let mut r = strict_json_bounded(&raw, 256 * 1024)
+            .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool reply"))?;
+        let v = &mut r["result"]["structuredContent"];
+        if r#"tomoai.public-research-tool-receipt/1"# != v["schema"].as_str().unwrap_or("")
+            || v["operation"] != "acquire_openverse_image"
+            || v["lead_id"] != q["params"]["arguments"]["lead_id"]
+        {
+            return Ok(Some(raw));
+        }
+        let Some(asset) = self.mcp.take_local_candidate_image() else {
+            return Ok(Some(raw));
+        };
+        let cap = self.public_image_vision.take().expect("checked");
+        let goal = asset.goal_sha256;
+        let result = (|| -> Result<Value> {
+            use crate::reference_perception_host::{
+                approve_host_perception, prepare_qualitative_public_image, DisclosureClass,
+                HostAsset, InferenceBudget, QualitativePublicImage,
+            };
+            if self.research_goal_sha.as_deref() != Some(goal.as_str())
+                || v["local_image"]["encoded_sha256"] != hash(&asset.encoded_bytes)
+                || v["local_image"]["decoded_rgb_sha256"] != asset.rgb_sha256
+                || self.cancel.is_cancelled()
+            {
+                return Err(err(ErrorCode::Stale, "public image scope changed"));
+            }
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .min(60_000) as u64;
+            let epoch = cap.backend().configuration_epoch;
+            let p = prepare_qualitative_public_image(
+                QualitativePublicImage {
+                    goal_sha256: &goal,
+                    source: &asset.source,
+                    rgb_sha256: &asset.rgb_sha256,
+                    asset: HostAsset {
+                        image_id: asset.source.source_id.clone(),
+                        encoded_bytes: asset.encoded_bytes,
+                        disclosure_class: DisclosureClass::PublicApprovedByHost,
+                    },
+                },
+                cap.backend().clone(),
+                epoch,
+                InferenceBudget {
+                    timeout_ms: remaining,
+                    max_reply_bytes: 8192,
+                    max_output_tokens: 1024,
+                },
+            )?;
+            let mut a = approve_host_perception(p, |_| {
+                self.public_image_vision_enabled && !self.cancel.is_cancelled()
+            })?;
+            let observed = self.observe_approved_public_image(&mut a, epoch, &cap)?;
+            self.public_image_vision_receipt = Some(json!(observed.receipt()));
+            observed.qualitative_observation_for_goal(&goal, epoch)
+        })();
+        v["qualitative_visual_candidate"] = match result {
+            Ok(x) => x,
+            Err(_) => {
+                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"observation_unavailable_no_replay","execution_authorized":false,"raw_image_included":false})
+            }
+        };
+        if self.public_image_vision_receipt.is_none() {
+            self.public_image_vision_receipt = Some(
+                json!({"state":"preflight_refused_no_provider_attempt","automatic_replay_authorized":false}),
+            );
+        }
+        let bytes = serde_json::to_vec(&r)
+            .map_err(|_| err(ErrorCode::Unknown, "local vision reply encoding"))?;
+        if bytes.len() > 256 * 1024 {
+            return Err(err(ErrorCode::LimitExceeded, "local vision result budget"));
+        }
+        Ok(Some(bytes))
     }
 }
 #[cfg(test)]
@@ -547,5 +668,73 @@ mod tests {
         assert!(approve_host_perception(p, |_| false).is_err());
         assert_eq!(std::fs::read(d.join("source.bin")).unwrap(), raw);
         println!("actual public image local decode+JSON ready; body_bytes={} body_sha256={} model_calls=0 carrier_started=false",wire.len(),hash(&wire));
+    }
+
+    #[test]
+    #[ignore = "real local browser screenshot codec witness only; no public navigation or egress"]
+    fn actual_browser_screenshot_zero_egress() {
+        use crate::reference_perception_host::{
+            prepare_qualitative_public_browser_screenshot, ReviewedPublicBrowserScreenshot,
+        };
+        let path = std::env::var_os("TOMOAI_BROWSER_SCREENSHOT_WITNESS").unwrap();
+        let raw = std::fs::read(path).unwrap();
+        let (source, _, _) = fixture();
+        let cfg = config();
+        let cap =
+            DocumentedVisionCapability::review(&cfg, 1, "https://example.com/docs", |_, _, _| true)
+                .unwrap();
+        // Synthetic public receipt only to exercise policy. PNG itself came
+        // from an actual isolated local browser; no public-page authenticity.
+        for (status, blocked, ok) in [
+            (200, false, true),
+            (403, false, false),
+            (429, false, false),
+            (200, true, false),
+        ] {
+            let request = ReviewedPublicBrowserScreenshot {
+                goal_sha256: &"a".repeat(64),
+                page_source: &source,
+                observed_page_url: "https://example.com/pixel.png",
+                navigation_http_status: status,
+                ordinary_public_page_visible: true,
+                fresh_unauthenticated_browser: true,
+                blocked_or_challenge: blocked,
+                screenshot: HostAsset {
+                    image_id: "browser-local-test".into(),
+                    encoded_bytes: raw.clone(),
+                    disclosure_class: DisclosureClass::PublicApprovedByHost,
+                },
+            };
+            let result = prepare_qualitative_public_browser_screenshot(
+                request,
+                cap.backend().clone(),
+                1,
+                InferenceBudget {
+                    timeout_ms: 10000,
+                    max_reply_bytes: 8192,
+                    max_output_tokens: 512,
+                },
+                |_| true,
+            );
+            assert_eq!(result.is_ok(), ok);
+            if let Ok(p) = result {
+                let b = p
+                    .manifest()
+                    .qualitative_image
+                    .as_ref()
+                    .unwrap()
+                    .browser_capture
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(b.screenshot_sha256, hash(&raw));
+                assert_eq!(b.source_kind, "ordinary_public_browser_screenshot");
+                let wire = vision_body(&cfg, &cap, &p).unwrap();
+                assert!(approve_host_perception(p, |_| false).is_err());
+                println!(
+                    "browser PNG actual decoded and request prepared; body_bytes={} model_calls=0",
+                    wire.len()
+                );
+            }
+        }
     }
 }

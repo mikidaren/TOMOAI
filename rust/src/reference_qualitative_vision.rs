@@ -67,6 +67,8 @@ pub struct QualitativeImageBinding {
     pub image_sha256: String,
     pub rgb_sha256: String,
     pub dimensions_px: [usize; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_capture: Option<BrowserCaptureBinding>,
 }
 
 fn lower_sha(s: &str) -> bool {
@@ -133,16 +135,132 @@ pub fn prepare_qualitative_public_image(
     if sha(&rgb) != rgb_sha256 {
         return Err(bad("qualitative source RGB identity changed"));
     }
+    prepare_reviewed_pixels(
+        goal_sha256,
+        sha(&source_raw),
+        rgb_sha256,
+        asset,
+        media_type,
+        w,
+        h,
+        None,
+        backend,
+        host_epoch,
+        budget,
+    )
+}
+
+/// The trusted browser host records the visible public page, not a claimed
+/// direct image download. A normal browser screenshot never proves the
+/// original photo bytes or source building identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrowserCaptureBinding {
+    pub public_page_url_sha256: String,
+    pub screenshot_sha256: String,
+    pub navigation_http_status: u16,
+    pub source_kind: &'static str,
+}
+pub struct ReviewedPublicBrowserScreenshot<'a> {
+    pub goal_sha256: &'a str,
+    pub page_source: &'a crate::source_receipt::SourceReceipt,
+    pub observed_page_url: &'a str,
+    pub navigation_http_status: u16,
+    pub ordinary_public_page_visible: bool,
+    pub fresh_unauthenticated_browser: bool,
+    pub blocked_or_challenge: bool,
+    pub screenshot: HostAsset,
+}
+
+/// Host-only screenshot handoff after actual normal public navigation and
+/// visual review. No browsing, challenge solving, or image egress occurs here.
+pub fn prepare_qualitative_public_browser_screenshot(
+    selected: ReviewedPublicBrowserScreenshot<'_>,
+    backend: BackendIdentity,
+    host_epoch: u64,
+    budget: InferenceBudget,
+    owner_reviewed_screenshot_and_rights: impl FnOnce(&ReviewedPublicBrowserScreenshot<'_>) -> bool,
+) -> Result<PreparedHostPerception> {
+    let SourceLocation::PublicHttps { url } = &selected.page_source.source else {
+        return Err(fault(
+            ErrorCode::WriteNotAuthorized,
+            "public source page required",
+        ));
+    };
+    if url != selected.observed_page_url
+        || selected.navigation_http_status != 200
+        || !selected.ordinary_public_page_visible
+        || !selected.fresh_unauthenticated_browser
+        || selected.blocked_or_challenge
+        || !owner_reviewed_screenshot_and_rights(&selected)
+        || selected.screenshot.disclosure_class != DisclosureClass::PublicApprovedByHost
+        || selected.screenshot.encoded_bytes.is_empty()
+        || selected.screenshot.encoded_bytes.len() > MAX_ASSET_BYTES
+        || !text(&selected.screenshot.image_id, 64)
+        || !lower_sha(selected.goal_sha256)
+        || backend.mode != BackendMode::PublicOnlyRemote
+        || backend.configuration_epoch == 0
+        || host_epoch == 0
+        || !text(&backend.adapter_id, 128)
+        || !text(&backend.model_id, 128)
+        || !(100..=60_000).contains(&budget.timeout_ms)
+        || !(1..=MAX_REPLY_BYTES).contains(&budget.max_reply_bytes)
+        || !(1..=4096).contains(&budget.max_output_tokens)
+    {
+        return Err(fault(
+            ErrorCode::WriteNotAuthorized,
+            "ordinary visible public-browser screenshot not approved",
+        ));
+    }
+    let source_raw =
+        serde_json::to_vec(selected.page_source).map_err(|_| bad("page receipt encoding"))?;
+    parse_source_receipt(
+        std::str::from_utf8(&source_raw).map_err(|_| bad("page receipt encoding"))?,
+    )?;
+    let (w, h, rgb) = crate::reference_input::decode(&selected.screenshot.encoded_bytes)?;
+    let capture = BrowserCaptureBinding {
+        public_page_url_sha256: sha(url.as_bytes()),
+        screenshot_sha256: sha(&selected.screenshot.encoded_bytes),
+        navigation_http_status: 200,
+        source_kind: "ordinary_public_browser_screenshot",
+    };
+    prepare_reviewed_pixels(
+        selected.goal_sha256,
+        sha(&source_raw),
+        &sha(&rgb),
+        selected.screenshot,
+        "image/png",
+        w,
+        h,
+        Some(capture),
+        backend,
+        host_epoch,
+        budget,
+    )
+}
+
+fn prepare_reviewed_pixels(
+    goal_sha256: &str,
+    source_receipt_sha256: String,
+    rgb_sha256: &str,
+    asset: HostAsset,
+    media_type: &str,
+    w: usize,
+    h: usize,
+    browser_capture: Option<BrowserCaptureBinding>,
+    backend: BackendIdentity,
+    host_epoch: u64,
+    budget: InferenceBudget,
+) -> Result<PreparedHostPerception> {
     let identity = AssetIdentity {
         image_id: asset.image_id.clone(),
         sha256: sha(&asset.encoded_bytes),
         bytes: asset.encoded_bytes.len(),
-        media_type: media_type.clone(),
+        media_type: media_type.to_owned(),
         disclosure_class: asset.disclosure_class,
     };
     // This packet pin binds local goal and receipt. No URL, title, prompt, or
     // other source text is sent to the model; only the approved image is sent.
-    let packet = json!({"goal_sha256":goal_sha256,"source_receipt_sha256":sha(&source_raw),"image":identity,"rgb_sha256":rgb_sha256,"dimensions_px":[w,h]});
+    let packet = json!({"goal_sha256":goal_sha256,"source_receipt_sha256":source_receipt_sha256,"image":identity,"rgb_sha256":rgb_sha256,"dimensions_px":[w,h],"browser_capture":browser_capture});
     let packet_sha256 =
         sha(&serde_json::to_vec(&packet).map_err(|_| bad("qualitative packet encoding"))?);
     let payload = serde_json::to_vec(&json!({
@@ -163,10 +281,11 @@ pub fn prepare_qualitative_public_image(
         packet_class: DisclosureClass::PublicApprovedByHost,
         qualitative_image: Some(QualitativeImageBinding {
             goal_sha256: goal_sha256.to_owned(),
-            canonical_source_receipt_sha256: sha(&source_raw),
+            canonical_source_receipt_sha256: source_receipt_sha256,
             image_sha256: identity.sha256.clone(),
             rgb_sha256: rgb_sha256.to_owned(),
             dimensions_px: [w, h],
+            browser_capture,
         }),
         assets: vec![identity],
     };
