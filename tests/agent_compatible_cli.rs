@@ -2460,3 +2460,38 @@ fn actual_cli_refinement_uses_current_controls_and_native_single_undo() {
     assert_eq!(r["native_preview"]["state"], "captured", "{r}");
     assert!(out.join("successor.checkpoint.json").exists());
 }
+
+#[test]
+fn preliminary_public_named_object_and_missing_dimensions_do_not_require_magic_concept_word() {
+    let cases=[
+        ("林河展览馆","请自主搜集公开可信的建筑资料和真实照片，以林河展览馆为对象，做达到建筑初步设计深度的可编辑原生精确模型。先观察和组织，再以Block和Group建模。资料没有精确尺寸时使用明确可调的合理假设，不要求测绘级1:1。"),
+        ("海湾音乐厅","搜索公开照片和建筑资料，将海湾音乐厅作为建模对象，设计一份可编辑的参数化建筑模型。尺寸缺失时可采用明确合理假设，无需测绘级精度。"),
+    ];
+    for (name, prompt) in cases {
+        let req = json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc, p) = invoke(
+            child(&["prepare-public-reference-discovery".into()]),
+            &req.to_string(),
+        );
+        assert_eq!(rc, 0, "{p}");
+        assert_eq!(p["disclosure_manifest"]["public_query"], name);
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["actual_model_calls"], 0);
+        assert_eq!(p["execution_authorized"], false);
+        for tail in [
+            "同时制作红湖博物馆的可编辑原生精确模型。",
+            "以红湖博物馆为对象。",
+            "必须使用真实尺寸。",
+            "不允许假设。",
+            "禁止联网。",
+            "用我上传的私人图纸。",
+        ] {
+            let r = json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc, p) = invoke(
+                child(&["prepare-public-reference-discovery".into()]),
+                &r.to_string(),
+            );
+            assert_eq!(rc, 2, "{tail}: {p}");
+        }
+    }
+}

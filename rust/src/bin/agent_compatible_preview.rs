@@ -135,7 +135,8 @@ pub(super) fn after_refinement(
 ) -> Value {
     if cancelled
         || result["outcome"]["state"] != "verified_native_refinement"
-        || result["actual_geometry_generated"] != true
+        || (result["actual_geometry_generated"] != true
+            && result["actual_native_document_edited"] != true)
     {
         return json!({"state":"not_started","reason":"verified current successor unavailable or cancelled","completion_verified":false});
     }

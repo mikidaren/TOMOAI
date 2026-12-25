@@ -51,7 +51,7 @@ fn bytes(x: &Value) -> Vec<u8> {
 // The full MCP skill remains loaded and bound; the selected tool schema is unchanged.
 // Each provider decision may use a fresh process, so repeat the scoped policy.
 const RESEARCH_CONCEPT_RULES: &str = "Find public context, not a survey. Search and acquire returned source IDs. When the selected ordinary public article is an eligible secondary_concept_source, acquire it early as useful unverified context, then seek relevant public photos; do not spend the entire budget on inaccessible external leads. follow returned PDF/image attachments, then derive PDF text or inspect images. Keep sources separate: reported numbers are not measurements and pixels are not dimensions. Never invent evidence or permissions. Use missing dimensions as adjustable assumptions only within the explicit concept scope. No project writes or original file disclosure.";
-const CONCEPT_RULES: &str = "Design one complete editable native CAD concept, not survey or structural certification. Use the actual offered schema. For component_layout: schema/destination/units are their exact constants; evidence={kind:explicit_concept}; materials use key/rgb; prototypes use key/extent_mm/parts/protected_voids; instances use key/prototype/group/origin_mm (places local zero). Each part requires key, role, rect={origin_mm,size_mm}, repeats (empty array if none), material (material key), basis=explicit_concept_assumption and a short nonempty photo_region_note explaining the assumption. No invented fields. Use short lowercase ASCII keys; integer mm, positive sizes, no overlapping solids. Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline. For fixed rectangular windows use hosted_window_families and family_id=fixed_rectangular_window/1 with explicit dimensions, material keys and host positions; the compiler creates reusable frame/glass and wall opening members. Otherwise split wall pieces around actual door/window gaps; protected_voids contains the intentional air rectangles, not solids. Include floors, roof, relevant supports and requested spaces; groups by floor/zone, reusable Blocks. Repetitive buildings: model real local bay/unit prototypes with separated openings, recesses, glazing and frame/rail members, not facade-length color strips. For each horizontal station use an axis=2 instance_pattern with distinct key_prefix and common indexed floor group_key, shared actual level count/pitch. Use ordinary instances for base/core/roof. Up to 32 patterns, 128 expanded instances, 1024 placed parts and 1024 voids; preserve real bay and floor identities, and if a detailed whole building cannot fit, explicitly label representative partial coverage rather than flatten into one Block or silently simplify. Omit optional support/spatial/module fields unless needed; never send null or additional keys; no inferred load certification. For the complete proposal set finish_if_prepared=true so the host validates and executes the isolated draft. End only with one exact call/finish/stop object, not extra prose. If analytic_component_layout is offered, only use supported exact circular vertical geometry. No fake evidence or mesh/STEP fallback.";
+const CONCEPT_RULES: &str = "Design one complete editable native CAD concept, not survey or structural certification. Use the actual offered schema. For component_layout: schema/destination/units are their exact constants; evidence={kind:explicit_concept}; materials use key/rgb; prototypes use key/extent_mm/parts/protected_voids; instances use key/prototype/group/origin_mm (places local zero). Each part requires key, role, rect={origin_mm,size_mm}, repeats (empty array if none), material (material key), basis=explicit_concept_assumption and a short nonempty photo_region_note explaining the assumption. No invented fields. Use short lowercase ASCII keys; integer mm, positive sizes, no overlapping solids. Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline. For fixed rectangular windows use hosted_window_families and family_id=fixed_rectangular_window/1 with explicit dimensions, material keys and host positions; the compiler creates reusable frame/glass and wall opening members. Otherwise split wall pieces around actual door/window gaps; protected_voids contains the intentional air rectangles, not solids. Include relevant floors, roof, supports and spaces. Repetitive buildings: model real local bay/unit prototypes with separated openings, recesses, glazing and frame/rail members, not facade-length color strips. For each horizontal station use an axis=2 instance_pattern with distinct key_prefix and common indexed floor group_key, shared actual level count/pitch. Use ordinary instances for base/core/roof. Up to 32 patterns, 128 expanded instances, 1024 placed parts and 1024 voids; preserve real bay and floor identities, and if a detailed whole building cannot fit, explicitly label representative partial coverage rather than flatten into one Block or silently simplify. Omit optional support/spatial/module fields unless needed; never send null or additional keys; no inferred load certification. For the complete proposal set finish_if_prepared=true so the host validates and executes the isolated draft. End only with one exact call/finish/stop object, not extra prose. If analytic_component_layout is offered, it supports rectangular, disk/ring vertical prisms and straight convex profile_prism extrusions along X/Y/Z (e.g. a sloped support). Use its shape grammar and exact native 125 mm grid; do not change user-fixed dimensions. These are constant-cross-section solids, not arbitrary lofts. No fake evidence or mesh/STEP fallback.";
 const FAMILY_CONCEPT_RULES: &str = "Choose only the offered versioned family; preserve user-specified dimensions and occurrence count. wall_size_mm=[wall X length,Y thickness,Z height], not window dimensions. Positive left and bottom margins; wall length > opening_x_mm+width_mm and wall height > sill_mm+height_mm. Frame rim twice < both opening dimensions; glass depth <= frame depth <= wall thickness, with even differences for centering. Use declared material keys and nonoverlapping wall-local-zero placements. Return one exact family_layout call object, finish_if_prepared=true, no geometry or extra fields.";
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
@@ -330,7 +330,9 @@ fn public_source_clarification(
 fn researched_geometry(t: PrepareTool) -> bool {
     matches!(
         t,
-        PrepareTool::ParametricBuilding | PrepareTool::ComponentLayout
+        PrepareTool::ParametricBuilding
+            | PrepareTool::ComponentLayout
+            | PrepareTool::AnalyticComponentLayout
     )
 }
 fn researched_layout_scope(v: &Value) -> bool {
@@ -344,6 +346,12 @@ fn researched_layout_scope(v: &Value) -> bool {
                 && s["survey_verified"] == false
                 && s["structural_verified"] == false
                 && s["execution_authorized"] == false))
+}
+fn researched_analytic_scope(v: &Value) -> bool {
+    v["schema"] == "tomoai.component-layout-analytic-plan/1"
+        && v["evidence"]["state"] == "explicit_concept"
+        && v["survey_verified"] == false
+        && v["execution_authorized"] == false
 }
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
@@ -527,7 +535,9 @@ impl Journal {
         }
         if research_checked
             && (!researched_geometry(*tool)
-                || (*tool == PrepareTool::ComponentLayout && !researched_layout_scope(&recomputed)))
+                || (*tool == PrepareTool::ComponentLayout && !researched_layout_scope(&recomputed))
+                || (*tool == PrepareTool::AnalyticComponentLayout
+                    && !researched_analytic_scope(&recomputed)))
         {
             return Err(invalid(
                 "researched isolated execution needs typed concept scope",
@@ -642,6 +652,11 @@ pub trait LoopHost {
     /// Trusted local operator only. Never dispatched through MCP or a model decision.
     fn execute_local_cad_draft(&mut self, _exact_goal_sha: &str) -> Result<Option<Value>> {
         Ok(None)
+    }
+    /// Optional host-enforced remaining token allowance, including conservative
+    /// reservations for replies whose provider usage was unavailable.
+    fn remaining_provider_token_budget(&self) -> Option<u64> {
+        None
     }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         if public_research {
@@ -818,6 +833,11 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                     .is_some_and(|a| !a.is_empty()) =>
         {
             let mut info = json!({"state":"layout_draft_prepared","definition_part_count":v["assembly_plan"]["component_count"],"world_part_count":v["world_components"].as_array().map(Vec::len),"sample":v["world_components"].as_array().into_iter().flatten().take(12).map(|x|json!({"instance":x["instance"],"definition_body":x["definition_body"],"bounds_mm":x["bounds_mm"],"group":x["group"]})).collect::<Vec<_>>()});
+            if t == PrepareTool::ComponentLayout {
+                if let Some(review) = crate::preliminary_design_review::inspect(v) {
+                    info["preliminary_design_review"] = review;
+                }
+            }
             if let Some(families) = v.get("fixed_window_families") {
                 if families["schema"] != "tomoai.fixed-window-family-plan/1"
                     || families["actual_geometry_generated"] != false
@@ -908,10 +928,13 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 && v["native_bodies"].as_array().is_some_and(|x| !x.is_empty()) =>
         {
             match crate::analytic_native_runner::preflight_analytic_plan(v) {
-                Ok(()) => (
-                    true,
-                    json!({"state":"analytic_layout_draft_prepared","world_part_count":v["world_components"].as_array().map(Vec::len),"declared_void_count":v["world_protected_voids"].as_array().map(Vec::len),"scope":"vertical_analytic_prisms","native_grid_mm":125}),
-                ),
+                Ok(()) => {
+                    let mut info = json!({"state":"analytic_layout_draft_prepared","world_part_count":v["world_components"].as_array().map(Vec::len),"declared_void_count":v["world_protected_voids"].as_array().map(Vec::len),"scope":if v["scope"]=="cardinal_profile_analytic_component_concept" {"cardinal_convex_profile_prisms"} else {"vertical_analytic_prisms"},"native_grid_mm":125});
+                    if let Some(review) = crate::preliminary_design_review::inspect(v) {
+                        info["preliminary_design_review"] = review;
+                    }
+                    (true, info)
+                }
                 Err(e) => (
                     false,
                     json!({"state":"layout_valid_but_native_unsupported","native_grid_mm":125,"code":e.code,"message":e.message,"no_rounding":true,"next":"If concept dimensions are free, revise the geometry using the supported exact grid. Never change user-fixed dimensions without clarification."}),
@@ -1069,6 +1092,9 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "secondary_text_excerpt",
                 "numeric_cross_source_review",
                 "unconsumed_acquire_candidates",
+                "image_search_options",
+                "identity_operation_options",
+                "image_query_fallback",
             ] {
                 if let Some(field) = v.get(key) {
                     info[key] = field.clone();
@@ -1622,6 +1648,8 @@ pub fn run_loop(
     let mut provider_bytes = 0usize;
     let mut building_corrections_started = false;
     let mut concept_geometry_started = false;
+    let mut collection_finished_after_repeat = false;
+    let mut research_repeat_reminded = false;
     // Long architect tasks reserve three quarters of their wall-clock time
     // for the reference-informed model and its corrections. Short local
     // workflows retain their previous deadlines.
@@ -1673,12 +1701,12 @@ pub fn run_loop(
         let inline_finish_route = pure_inline_finish_route || research_ready;
         let skill_for_turn = if research_eligible || visual_concept_ready {
             if research_ready {
-                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE) }})
             } else {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"research-concept/1","instructions":RESEARCH_CONCEPT_RULES})
             }
         } else if concept_draft || assumption_preview || observed_concept {
-            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
+            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE) }})
         } else if turn_index == 0 {
             skill.clone()
         } else {
@@ -1701,9 +1729,20 @@ pub fn run_loop(
             3u8
         };
         let reserved_build_turn = public_required
-            && (turn_index >= MAX_RESEARCH_TURNS || Instant::now() >= source_deadline);
+            && (collection_finished_after_repeat
+                || turn_index >= MAX_RESEARCH_TURNS
+                || Instant::now() >= source_deadline);
         if reserved_build_turn && (!source_ready || photo_required) {
-            return Ok(End::BudgetExhausted);
+            j.events.push(json!({"event":"reference_collection_incomplete","reason":if Instant::now()>=source_deadline {"source_time_limit"} else {"source_decision_turn_limit"},"source_ready":source_ready,"photo_required":photo_required,"modeling_turns_remaining":turn_budget.saturating_sub(turn_index),"native_geometry_generated":false}));
+            j.source_clarification = public_source_clarification(
+                StopReason::NeedEvidence,
+                &observations,
+                source_ready,
+                photo_required,
+            );
+            return Ok(End::Stopped {
+                reason: StopReason::NeedEvidence,
+            });
         }
         let offered = if public_required && (!source_ready || photo_required) {
             offers
@@ -1737,9 +1776,25 @@ pub fn run_loop(
             && !observed_concept
             && generic_available
         {
-            let curved = ["弧", "曲", "圆", "curve", "circular", "ring"]
-                .iter()
-                .any(|term| input.to_lowercase().contains(*term));
+            let curved = [
+                "弧",
+                "曲",
+                "圆",
+                "curve",
+                "circular",
+                "ring",
+                "斜",
+                "收分",
+                "梯形",
+                "托架",
+                "sloped",
+                "tapered",
+                "trapezoid",
+                "bracket",
+                "profile",
+            ]
+            .iter()
+            .any(|term| input.to_lowercase().contains(*term));
             offered
                 .into_iter()
                 .filter(|v| {
@@ -1763,6 +1818,8 @@ pub fn run_loop(
                     (explicit_template && v["tool"] == json!(PrepareTool::ParametricBuilding))
                         || v["tool"] == json!(PrepareTool::PublicResearch)
                         || v["tool"] == json!(PrepareTool::ComponentLayout)
+                        || (visual_concept_ready
+                            && v["tool"] == json!(PrepareTool::AnalyticComponentLayout))
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -1777,7 +1834,7 @@ pub fn run_loop(
             offered
         };
         let mut offered = offered;
-        if research_eligible && !building_candidate_available {
+        if !building_candidate_available {
             if let Some(research) = offered
                 .iter_mut()
                 .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
@@ -1792,6 +1849,72 @@ pub fn run_loop(
                 }
             }
         }
+        if let Some(choices) = observations
+            .iter()
+            .rev()
+            .find_map(|o| o["observation"].get("identity_operation_options"))
+            .and_then(Value::as_array)
+        {
+            if let Some(research) = offered
+                .iter_mut()
+                .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+            {
+                if let Some(operations) = research["inputSchema"]["oneOf"].as_array_mut() {
+                    operations.retain_mut(|schema| {
+                        let op = schema["properties"]["operation"]["const"]
+                            .as_str()
+                            .unwrap_or("");
+                        if !matches!(
+                            op,
+                            "describe_building" | "identity_media" | "verify_registry"
+                        ) {
+                            return true;
+                        }
+                        let ids = choices
+                            .iter()
+                            .filter(|c| c["operation"] == op)
+                            .filter_map(|c| c["page_id"].as_u64())
+                            .collect::<Vec<_>>();
+                        if ids.is_empty() {
+                            return false;
+                        }
+                        schema["properties"]["page_id"] = json!({"type":"integer","enum":ids});
+                        true
+                    });
+                }
+            }
+        }
+        let image_search_options = observations
+            .iter()
+            .rev()
+            .find_map(|o| o["observation"].get("image_search_options"))
+            .cloned();
+        if let Some(options) = &image_search_options {
+            if let Some(research) = offered
+                .iter_mut()
+                .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+            {
+                if let Some(operations) = research["inputSchema"]["oneOf"].as_array_mut() {
+                    operations.retain(|schema| {
+                        let op = schema["properties"]["operation"]["const"]
+                            .as_str()
+                            .unwrap_or("");
+                        if matches!(
+                            op,
+                            "browser_images_for_alias"
+                                | "commons_images_for_alias"
+                                | "openverse_images_for_alias"
+                        ) {
+                            options["alias_operations"]
+                                .as_array()
+                                .is_some_and(|a| a.iter().any(|x| x == op))
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+        }
         let workflow_rule = if family_only {
             "Select the indexed family; supply its parameters only. Choose unspecified host dimensions to fit the requested opening."
         } else if assumption_preview {
@@ -1799,9 +1922,19 @@ pub fn run_loop(
         } else if concept_draft && !public_required {
             "Prepare a reversible editable concept with explicit assumptions; never claim unavailable evidence."
         } else {
-            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct eligible normal browser image search (browser_images or browser_images_for_alias, then browser_open_image with an actual returned lead_id when offered), Commons or Openverse image using the returned subject alias/ID before modeling where available; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
+            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct available original-subject image search (browser_images, openverse_images or commons_images, with no page_id or language). Select an actual returned image/result ID. Only use *_for_alias if an exact page_id/language pair was actually returned; never guess a language or repeat an invalid request; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
         };
         let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if family_only {"Assumption-based isolated family placement. Use only the four named fields of family-layout/1; the host supplies concept evidence and expands the family. No project writes or measured claims."} else if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
+        if photo_requested
+            && visual_context.is_none()
+            && offered
+                .iter()
+                .any(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+        {
+            if let Some(options) = &image_search_options {
+                frame_value["public_image_search_next"] = json!({"options":options,"instruction":"No usable photo has been observed yet. Prefer one available original_subject_calls object without IDs; use an alias only from actual_page_aliases and alias_operations. If no image search remains, continue the permitted concept and disclose the photo gap."});
+            }
+        }
         if public_required
             && offered
                 .iter()
@@ -1855,10 +1988,21 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        if let Some(tokens) = h.remaining_provider_token_budget() {
+            frame_value["remaining_provider_token_budget_including_reservations"] = json!(tokens);
+        }
         frame_value["remaining_corrections"] =
             json!(correction_limit.saturating_sub(corrections_used));
         frame_value["task_time_limit_seconds"] = json!(task_time_limit_seconds);
         if public_required {
+            frame_value["reference_collection_remaining_decision_turns"] =
+                json!(if reserved_build_turn {
+                    0
+                } else {
+                    MAX_RESEARCH_TURNS.saturating_sub(turn_index)
+                });
+            frame_value["modeling_decision_turns_reserved"] =
+                json!((turn_budget - turn_index).min(RESEARCH_BUILD_RESERVE));
             frame_value["reference_collection_time_limit_seconds"] =
                 json!(source_time_limit_seconds);
             frame_value["minimum_modeling_time_reserved_seconds"] =
@@ -2061,13 +2205,18 @@ pub fn run_loop(
                     concept_geometry_started = true;
                 }
                 if research_ready && draft_tool && !researched_geometry(t) {
-                    return Err(invalid("researched context admits only scoped component layout or shared-wall parametric concept"));
+                    return Err(invalid("researched context admits only scoped component layouts or shared-wall parametric concept"));
                 }
                 // A validated qualitative response is an advisory visual cue,
                 // not a measured photo or an identity assertion. The host
                 // supplies its actual correlation; the model need not echo
                 // source IDs or a numeric certification to build a concept.
-                if research_ready && t == PrepareTool::ComponentLayout {
+                if research_ready
+                    && matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    )
+                {
                     let original_argument_sha = hash(&bytes(&a));
                     let dropped_envelope = reported_envelope.take().is_some();
                     let mut normalized_photo = false;
@@ -2196,14 +2345,89 @@ pub fn run_loop(
                 {
                     return Err(invalid("unoffered tool or wrong correction target"));
                 }
-                let args_sha = hash(&bytes(&a));
-                let request_sha = hash(&bytes(
+                let mut args_sha = hash(&bytes(&a));
+                let mut request_sha = hash(&bytes(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
                 ));
+                let mut host_source_recovery = None;
+                if t == PrepareTool::PublicResearch
+                    && tried.contains(&(t, request_sha.clone()))
+                    && photo_requested
+                    && !visual_concept_ready
+                {
+                    // A repeated refused request cannot usefully consume another provider turn.
+                    // Only a concrete same-session unconsumed original-subject search is
+                    // substituted; the MCP still checks the owning host's exact grant.
+                    let next = image_search_options
+                        .as_ref()
+                        .and_then(|options| options["original_subject_calls"].as_array())
+                        .and_then(|calls| {
+                            calls.iter().find(|call| {
+                                call.as_object().is_some_and(|o| o.len() == 1)
+                                    && call["operation"].as_str().is_some_and(|op| {
+                                        matches!(
+                                            op,
+                                            "browser_images"
+                                                | "commons_images"
+                                                | "openverse_images"
+                                        ) && !research_operations.contains(op)
+                                    })
+                                    && offered
+                                        .iter()
+                                        .filter(|o| o["tool"] == json!(PrepareTool::PublicResearch))
+                                        .any(|o| {
+                                            o["inputSchema"]["oneOf"].as_array().is_some_and(
+                                                |schemas| {
+                                                    schemas.iter().any(|schema| {
+                                                        schema["properties"]["operation"]["const"]
+                                                            == call["operation"]
+                                                    })
+                                                },
+                                            )
+                                        })
+                                    && !tried.contains(&(
+                                        t,
+                                        hash(&bytes(
+                                            &json!({"args":call,"reported_envelope":null}),
+                                        )),
+                                    ))
+                            })
+                        })
+                        .cloned();
+                    if let Some(next) = next {
+                        let old_sha = args_sha;
+                        a = next;
+                        reported_envelope = None;
+                        args_sha = hash(&bytes(&a));
+                        request_sha = hash(&bytes(&json!({"args":a,"reported_envelope":null})));
+                        let recovery = json!({"reason":"repeated_research_request","original_arguments_sha256":old_sha,"effective_operation":a["operation"],"effective_arguments_sha256":args_sha,"original_public_subject_only":true});
+                        j.events.push(json!({"event":"research_duplicate_recovered_with_original_subject","recovery":recovery}));
+                        host_source_recovery = Some(recovery);
+                    }
+                }
                 if !tried.insert((t, request_sha)) {
                     if t == PrepareTool::PublicResearch {
+                        if research_repeat_reminded {
+                            j.events.push(json!({"event":"research_repetition_stalled","source_ready":source_ready,"photo_required":photo_required,"native_geometry_generated":false}));
+                            if source_ready && !photo_required {
+                                collection_finished_after_repeat = true;
+                                awaiting_correction = None;
+                                observations.push(json!({"status":"reference_collection_complete","message":"The repeated source request cannot advance. Prepare the authorized editable concept using actual retained context, disclose missing photos and unresolved details."}));
+                                continue;
+                            }
+                            j.source_clarification = public_source_clarification(
+                                StopReason::NeedEvidence,
+                                &observations,
+                                source_ready,
+                                photo_required,
+                            );
+                            return Ok(End::Stopped {
+                                reason: StopReason::NeedEvidence,
+                            });
+                        }
+                        research_repeat_reminded = true;
                         awaiting_correction = None;
-                        observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This research request is already consumed. Use the observed result or choose a distinct available source; no replay."}));
+                        observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This exact request is already consumed. Do not repeat it. For missing photos, use a distinct available original_subject_calls object without IDs from public_image_search_next, or an actual returned image ID."}));
                         j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
                         continue;
                     }
@@ -2291,7 +2515,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"research_request_unavailable_no_replay","tool":t,"message":message,"next":"Use the actual earlier evidence or choose a distinct available source; do not repeat this request."}));
+                        observations.push(json!({"status":"research_request_unavailable_no_replay","tool":t,"message":message,"next":"Use the actual earlier evidence or choose a distinct available source. For missing photos use an available original-subject image search without IDs, or an exact returned alias pair; do not repeat this request."}));
                         continue;
                     }
                     Err(e)
@@ -2316,7 +2540,11 @@ pub fn run_loop(
                 if matches!(
                     t,
                     PrepareTool::ParametricBuilding | PrepareTool::FamilyLayout
-                ) || (research_ready && t == PrepareTool::ComponentLayout)
+                ) || (research_ready
+                    && matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    ))
                 {
                     if source_binding
                         .as_ref()
@@ -2325,6 +2553,9 @@ pub fn run_loop(
                         || (research_ready
                             && t == PrepareTool::ComponentLayout
                             && !researched_layout_scope(&result))
+                        || (research_ready
+                            && t == PrepareTool::AnalyticComponentLayout
+                            && !researched_analytic_scope(&result))
                     {
                         return Err(fault(ErrorCode::Unknown,"MCP prepared concept differs from local compiler or required scope; receipt not selectable"));
                     }
@@ -2332,10 +2563,15 @@ pub fn run_loop(
                         return Ok(End::BudgetExhausted);
                     }
                 }
-                let (candidate, observation) = summarize(t, &result, source_binding.as_ref())?;
+                let (candidate, mut observation) = summarize(t, &result, source_binding.as_ref())?;
                 if t == PrepareTool::PublicResearch {
+                    research_repeat_reminded = false;
+                    if let Some(recovery) = host_source_recovery {
+                        observation["host_research_recovery"] = recovery;
+                    }
                     let r = &result["receipt"];
                     let op = result["operation"].as_str().unwrap_or("unknown");
+                    research_operations.insert(op.to_owned());
                     if research_eligible {
                         if let Some((lead, pin)) = researched_text_pin(&result, rpc_id) {
                             if research_pins.insert(lead, pin).is_some() {
@@ -2420,6 +2656,9 @@ pub fn run_loop(
                         };
                     }
                     let mut event = json!({"event":"public_research_observation","receipt_id":rpc_id,"operation":op,"state":observation["state"],"verified_http_successes":observation["verified_http_successes"],"candidate_count":observation["candidates"].as_array().map(Vec::len).unwrap_or(0),"identity_candidates":observation["identity_report"]["candidates"].as_array().map(Vec::len).unwrap_or(0),"lead_count":observation["leads"].as_array().map(Vec::len).unwrap_or(0),"image_candidate_count":observation["image_candidates"].as_array().map(Vec::len).unwrap_or(0),"source_bytes":observation["source_bytes"],"numeric_envelope_available":result["numeric_envelope"]["facts"].is_array(),"attachment_admitted":result["local_image"].is_object()});
+                    if let Some(fallback) = observation.get("image_query_fallback") {
+                        event["image_query_fallback"] = fallback.clone();
+                    }
                     if matches!(
                         op,
                         "openverse_images"

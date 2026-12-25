@@ -100,6 +100,7 @@ pub mod reference_role_selection;
 
 pub mod reference_image_roi;
 
+pub(crate) mod preliminary_design_review;
 pub mod reference_skill;
 
 pub mod reference_input;
@@ -138,6 +139,7 @@ pub mod desktop_session;
 pub mod analytic_native_runner;
 pub mod component_layout;
 pub mod component_layout_analytic;
+mod profile_prism;
 pub mod reference_building_plan;
 pub mod window_family;
 

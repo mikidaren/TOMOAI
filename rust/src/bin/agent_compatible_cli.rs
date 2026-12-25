@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -164,6 +164,7 @@ struct Parsed {
     timeout: u64,
     allow_text: bool,
     allow_public_image_vision: bool,
+    allow_public_draft_review: bool,
     browser: Option<(PathBuf, String)>,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
@@ -172,6 +173,7 @@ struct Parsed {
     preview_out: Option<PathBuf>,
     refinement_draft: Option<PathBuf>,
     split: bool,
+    previous_splits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let split = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-split");
@@ -187,12 +189,26 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
     let mut values = BTreeMap::<String, OsString>::new();
     let mut switches = BTreeSet::<String>::new();
+    let mut previous_splits = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
+            "--previous-split" => {
+                let p = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
+                if !split || !p.is_absolute() || previous_splits.len() >= 8 {
+                    return Err(invalid(
+                        "previous-split only for bounded ordered isolated split chain",
+                    ));
+                }
+                previous_splits.push(
+                    fs::canonicalize(&p)
+                        .map_err(|_| invalid("previous split directory unavailable"))?,
+                );
+            }
             "--allow-public-text"
             | "--allow-public-image-vision"
+            | "--allow-public-draft-review"
             | "--allow-isolated-draft"
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
@@ -440,6 +456,16 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let allow_public_draft_review = switches.contains("--allow-public-draft-review");
+    if allow_public_draft_review
+        && (!build
+            || refinement
+            || !allow_public_image_vision
+            || !preview_grant
+            || !researched_grant)
+    {
+        return Err(invalid("draft visual review requires explicit public concept build, public image vision and fresh native preview"));
+    }
     let refinement_draft = if refinement {
         if !switches.contains("--allow-public-component-controls")
             || !switches.contains("--allow-public-text")
@@ -471,6 +497,17 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         }
         None
     };
+    for prev in &previous_splits {
+        let overlaps = |other: &Path| prev.starts_with(other) || other.starts_with(prev);
+        if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+            || preview_out.as_ref().is_some_and(|p| overlaps(p))
+            || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+        {
+            return Err(invalid(
+                "continuation outputs must be outside previous drafts",
+            ));
+        }
+    }
     Ok(Parsed {
         provider,
         model,
@@ -480,6 +517,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         timeout,
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
+        allow_public_draft_review,
         browser,
         cancel_file,
         build: build_args,
@@ -488,6 +526,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         preview_out,
         refinement_draft,
         split,
+        previous_splits,
     })
 }
 
@@ -563,6 +602,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
             host.enable_public_browser_capture(exe, pin)?;
         }
     }
+    if p.allow_public_draft_review {
+        host.enable_public_draft_review()?;
+    }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.
     if p.cancel_file.as_ref().is_some_and(|path|!matches!(fs::symlink_metadata(path),Err(e) if e.kind()==std::io::ErrorKind::NotFound)){token.cancel();}
@@ -573,9 +615,10 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
-        Some(b) if p.split => host.run_component_split(
+        Some(b) if p.split => host.run_component_split_chain(
             text,
             p.refinement_draft.as_ref().unwrap(),
+            &p.previous_splits,
             &b.native,
             &b.native_pin,
             &b.output,
@@ -595,10 +638,7 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         Some(b) => host.run_isolated(text, &b.native, &b.native_pin, &b.output),
         None => host.run(text),
     };
-    done.store(true, Ordering::Release);
-    if let Some(w) = watcher {
-        let _ = w.join();
-    }
+    // Keep cancellation watcher active through optional actual preview comparison.
     if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {
         let cancelled = token.is_cancelled() || p.cancel_file.as_ref().is_some_and(|path| !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound));
         let value = if p.refinement_draft.is_some() {
@@ -607,6 +647,80 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
             preview::after_build(&result, &b.output, &b.native, &b.native_pin, out, cancelled)
         };
         result["native_preview"] = value;
+        if p.allow_public_draft_review {
+            host.review_public_generated_preview(&mut result, &out.join("preview.png"));
+        }
+    }
+    done.store(true, Ordering::Release);
+    if let Some(w) = watcher {
+        let _ = w.join();
     }
     Ok(result)
+}
+
+pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
+    let mut values = BTreeMap::<String, OsString>::new();
+    let mut modes = BTreeSet::<String>::new();
+    let mut previous = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(arg) = it.next() {
+        let a = arg
+            .to_str()
+            .ok_or_else(|| invalid("cold review arguments"))?;
+        match a{
+            "--previous-split"=>{
+                let p=PathBuf::from(it.next().ok_or_else(||invalid("previous split directory required"))?);
+                if !p.is_absolute()||previous.len()>=8{return Err(invalid("bounded ordered split chain required"));}
+                previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
+            }
+            "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
+            "--run"|"--capture"|"--curl"|"--curl-sha256"|"--expected-model"=>{
+                let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
+                if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
+            }
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
+        }
+    }
+    if modes.len() != 1 {
+        return Err(invalid(
+            "explicit prepare-only or public draft image review consent required",
+        ));
+    }
+    let execute = modes.contains("--allow-public-draft-review");
+    let directory = |key: &str| -> Result<PathBuf> {
+        let p = PathBuf::from(required(&values, key)?);
+        if !p.is_absolute() {
+            return Err(invalid(
+                "absolute prior run and capture directories required",
+            ));
+        }
+        fs::canonicalize(&p).map_err(|_| invalid("prior run or capture directory unavailable"))
+    };
+    let run = directory("--run")?;
+    let capture = directory("--capture")?;
+    let mut config = if execute {
+        CompatibleConfig::from_selected_env(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            300,
+        )?
+    } else {
+        CompatibleConfig::new(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            None,
+            300,
+        )?
+    };
+    if let Some(model) = values.get("--expected-model").and_then(|s| s.to_str()) {
+        config = config.with_expected_model(model)?;
+    }
+    let mut host = CompatibleHost::new(
+        config,
+        PathBuf::from(required(&values, "--curl")?),
+        pin(&values, "--curl-sha256")?.into(),
+        execute,
+        CancelToken::default(),
+    )?;
+    host.review_retained_public_draft_chain(&run, &capture, &previous, execute)
 }

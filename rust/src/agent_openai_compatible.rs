@@ -730,6 +730,8 @@ pub struct CompatibleHost {
     public_image_vision_receipt: Option<Value>,
     public_image_vision_receipts: Vec<Value>,
     public_image_vision_attempted_images: std::collections::BTreeSet<String>,
+    public_draft_review_enabled: bool,
+    public_draft_review_refs: Vec<(String, Vec<u8>)>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -773,6 +775,8 @@ impl CompatibleHost {
             public_image_vision_receipt: None,
             public_image_vision_receipts: Vec::new(),
             public_image_vision_attempted_images: Default::default(),
+            public_draft_review_enabled: false,
+            public_draft_review_refs: Vec::new(),
         })
     }
 
@@ -877,6 +881,7 @@ impl CompatibleHost {
             out,
             allow_public_controls,
             false,
+            &[],
         )
     }
     pub fn run_component_split(
@@ -888,7 +893,37 @@ impl CompatibleHost {
         out: &Path,
         allow_public_controls: bool,
     ) -> Value {
-        self.run_component_edit(prompt, draft, native, pin, out, allow_public_controls, true)
+        self.run_component_edit(
+            prompt,
+            draft,
+            native,
+            pin,
+            out,
+            allow_public_controls,
+            true,
+            &[],
+        )
+    }
+    pub fn run_component_split_chain(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        previous: &[PathBuf],
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+    ) -> Value {
+        self.run_component_edit(
+            prompt,
+            draft,
+            native,
+            pin,
+            out,
+            allow_public_controls,
+            true,
+            previous,
+        )
     }
     fn run_component_edit(
         &mut self,
@@ -899,6 +934,7 @@ impl CompatibleHost {
         out: &Path,
         allow_public_controls: bool,
         split: bool,
+        previous: &[PathBuf],
     ) -> Value {
         use crate::reference_runner::component_refinement::{
             bind_refinement_decision, inspect_current, refinement_frame, run_local,
@@ -913,19 +949,19 @@ impl CompatibleHost {
         let local=(||->Result<Value>{
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
-            let controls=if split {component_split::inspect_current(draft)?}else{inspect_current(draft)?};
+            let controls=if split {component_split::inspect_chain(draft,previous)?}else{inspect_current(draft)?};
             let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
             let deadline=Instant::now()+self.config.timeout;
             let decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
             let bound=if split {component_split::bind(&decision,&controls)?}else{bind_refinement_decision(&decision,&controls)?};
             let Some(request)=bound else {return Ok(state("need_user_choice",None));};
             if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
-            let result=if split {component_split::run_local(&request,draft,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
+            let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"]},"native_successor":result}))
+            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]},"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
     }
     fn verify_researched_target(
         &self,
@@ -1126,6 +1162,10 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn remaining_provider_token_budget(&self) -> Option<u64> {
+        Some(self.config.total_limit().saturating_sub(self.budget_used()))
+    }
+
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         // A declared per-request budget must not be cut short by the older
         // 90-second concept loop. Allow a bounded second corrective turn.

@@ -210,7 +210,10 @@ fn repeated_radius_bounds_and_world_instance_faults_are_actionable() {
     no_way(&r, "part 'round' repeat 1: axis x actual [2501, 3001]");
     r["prototypes"][0]["parts"][0]["repeats"] = json!([]);
     r["instances"][0]["origin_mm"][0] = json!(999999800);
-    no_way(&r,"instance 'one' prototype 'module' part 'round' repeat 0: axis x actual [999999550, 1000000050]");
+    no_way(
+        &r,
+        "instance 'one' prototype 'module' part 'round' repeat 0: axis x actual [999999550, 1000000050]",
+    );
 }
 
 #[test]
@@ -289,6 +292,7 @@ mod transport {
         stdin: ChildStdin,
         stdout: BufReader<ChildStdout>,
         offset: i64,
+        profile: bool,
         turns: usize,
         last_receipt: Option<u32>,
     }
@@ -307,6 +311,7 @@ mod transport {
                 stdin,
                 stdout,
                 offset,
+                profile: false,
                 turns: 0,
                 last_receipt: None,
             }
@@ -345,7 +350,14 @@ mod transport {
         }
         fn infer(&mut self, raw: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
             let turn: Value = serde_json::from_slice(raw).unwrap();
-            assert_eq!(turn["original"], PROMPT);
+            assert_eq!(
+                turn["original"],
+                if self.profile {
+                    "Make two repeated sloped bracket modules."
+                } else {
+                    PROMPT
+                }
+            );
             assert!(turn["offers"]
                 .as_array()
                 .unwrap()
@@ -354,7 +366,7 @@ mod transport {
             self.turns += 1;
             let answer = match self.turns {
                 1 => {
-                    json!({"type":"call","tool":"analytic_component_layout","arguments":mixed(self.offset)})
+                    json!({"type":"call","tool":"analytic_component_layout","arguments":if self.profile {super::sloped_fixture()} else {mixed(self.offset)}})
                 }
                 2 => {
                     let last = turn["observations"].as_array().unwrap().last().unwrap();
@@ -364,6 +376,18 @@ mod transport {
                             last["observation"]["state"],
                             "analytic_layout_draft_prepared"
                         );
+                        if self.profile {
+                            assert_eq!(
+                                last["observation"]["preliminary_design_review"]
+                                    ["placed_member_count"],
+                                4
+                            );
+                            assert_eq!(
+                                last["observation"]["preliminary_design_review"]
+                                    ["declared_protected_void_count"],
+                                2
+                            );
+                        }
                     } else {
                         assert_eq!(
                             last["observation"]["state"],
@@ -625,4 +649,105 @@ mod transport {
         assert!(!replay.exists());
         println!("Native stage and graph witnesses: {}", output.display());
     }
+    #[test]
+    #[ignore = "requires actual pinned TOMO3D and explicit output; no provider call"]
+    fn actual_profile_layout_native_document_and_repeated_block() {
+        use std::path::PathBuf;
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_PROOF_OUT").unwrap());
+        let mut h = Harness::new(0);
+        h.profile = true;
+        let mut journal = Journal::default();
+        let End::PreparedDraft { receipt_id } = run_loop(
+            &mut h,
+            "Make two repeated sloped bracket modules.",
+            &[PrepareTool::AnalyticComponentLayout],
+            &mut journal,
+        )
+        .unwrap() else {
+            panic!("profile proposal not prepared")
+        };
+        let actual = journal
+            .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+            .unwrap();
+        assert_eq!(actual["state"], "isolated_native_document_verified");
+        assert_eq!(actual["actual_occurrence_bounds_checked"], 4);
+        assert_eq!(actual["protected_voids_checked"], 2);
+        assert_eq!(
+            actual["preliminary_design_review"]["actual_native_occurrence_bounds_checked"],
+            4
+        );
+        assert_eq!(
+            actual["preliminary_design_review"]["actual_protected_voids_checked"],
+            2
+        );
+        assert_eq!(
+            actual["preliminary_design_review"]["visual_comparison_performed"],
+            false
+        );
+        assert_eq!(
+            actual["analytic_occurrence_proof"]["positive_material_overlap_count"],
+            0
+        );
+        assert_eq!(
+            actual["analytic_occurrence_proof"]["actual_world_components"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+}
+
+fn bracket(o: [i64; 3], axis: usize, outline: Value, depth: i64) -> Value {
+    json!({"kind":"profile_prism","origin_mm":o,"axis":axis,"outline_mm":outline,"depth_mm":depth})
+}
+fn sloped_fixture() -> Value {
+    // The triangular bracket occupies u+v<2000, not its full rectangle.
+    // A protected box in the empty corner overlaps its AABB by 500mm per axis.
+    let a = bracket([0, 0, 0], 1, json!([[0, 0], [2000, 0], [0, 2000]]), 500);
+    let mut r = req(
+        vec![part("brace", a)],
+        vec![rect([1500, 125, 1500], [500, 250, 500])],
+    );
+    r["prototypes"][0]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(part(
+            "taper",
+            bracket(
+                [2500, 500, 0],
+                1,
+                json!([[0, 0], [2500, 0], [2500, 250], [0, 500]]),
+                500,
+            ),
+        ));
+    r["instances"].as_array_mut().unwrap().push(
+        json!({"key":"two","prototype":"module","group":"floor","origin_mm":[3000,2000,1000]}),
+    );
+    r
+}
+#[test]
+fn convex_profile_material_not_aabb_and_invalid_ring_rejected() {
+    let r = sloped_fixture();
+    let p = plan(&r).unwrap();
+    assert_eq!(p["world_components"].as_array().unwrap().len(), 4);
+    assert_eq!(p["world_protected_voids"].as_array().unwrap().len(), 2);
+    assert_eq!(p["scope"], "cardinal_profile_analytic_component_concept");
+    let mut q = r.clone();
+    q["prototypes"][0]["protected_voids"][0] = rect([750, 125, 750], [500, 250, 500]);
+    no_way(&q, "protected void intrusion");
+    let mut q = r.clone();
+    q["prototypes"][0]["parts"][0]["shape"]["outline_mm"] =
+        json!([[0, 0], [2000, 0], [1000, 100], [2000, 2000], [0, 2000]]);
+    assert!(plan(&q).is_err());
+    let mut q = r.clone();
+    q["prototypes"][0]["parts"][0]["shape"]["outline_mm"] =
+        json!([[0, 0], [2000, 2000], [0, 2000], [2000, 0]]);
+    assert!(plan(&q).is_err());
+    let mut q = r.clone();
+    q["prototypes"][0]["parts"][0]["shape"]["outline_mm"] =
+        json!([[0, 0], [2000, 0], [0, 2000], [0, 0]]);
+    assert!(plan(&q).is_err());
 }

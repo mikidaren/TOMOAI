@@ -1610,6 +1610,11 @@ pub(crate) fn run_agent_draft(
             }
         }
     }
+    if is_layout {
+        if let Some(review) = crate::preliminary_design_review::native_review(candidate, &result) {
+            result["preliminary_design_review"] = review;
+        }
+    }
     json_new(&dir.join("agent-draft-result.json"), &result)?;
     Ok(result)
 }
@@ -1662,6 +1667,9 @@ fn run_agent_analytic_layout(
         result["reported_nominal_span_mm"] = n["nominal_span_mm"].clone();
         result["native_draft_nominal_dimensions_matched"] = json!(true);
         result["survey_measurement_verified"] = json!(false);
+    }
+    if let Some(review) = crate::preliminary_design_review::native_review(candidate, &result) {
+        result["preliminary_design_review"] = review;
     }
     json_new(&out.join("agent-draft-result.json"), &result)?;
     Ok(result)

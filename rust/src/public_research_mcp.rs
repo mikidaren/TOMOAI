@@ -278,6 +278,7 @@ pub struct Session {
     base: Vec<u8>,
     original_sha: String,
     armed: bool,
+    original_public_photo_requested: bool,
     curl: PathBuf,
     curl_sha: String,
     root: PathBuf,
@@ -373,6 +374,13 @@ impl Session {
             base,
             original_sha: crate::agent_loop::hash(original.as_bytes()),
             armed: false,
+            original_public_photo_requested:
+                crate::reference_public_discovery::public_media_reference_subject(original)
+                    .is_some()
+                    || original.to_ascii_lowercase().contains("photo")
+                    || original.contains("照片")
+                    || original.contains("实景")
+                    || original.contains("参考图"),
             curl,
             curl_sha,
             root,
@@ -665,7 +673,7 @@ impl Session {
             let title = if let Some(lang) = alias {
                 self.identity_report.as_ref().and_then(|r|r.candidates.iter().find(|c|c.page.page_id==id && c.title.as_deref()==Some(title.as_str())))
                     .and_then(|c|c.page_language_aliases.iter().find(|l|l.language==lang))
-                    .map(|l|l.title.clone()).ok_or_else(||bad("choose actual same-page language alias from the returned identity candidate"))?
+                    .map(|l|l.title.clone()).ok_or_else(||bad("Alias is not an actual returned page_id/language pair. Use an available original-subject image search (browser_images, openverse_images or commons_images) without IDs."))?
             } else {
                 title
             };
@@ -1202,7 +1210,138 @@ impl Session {
             .take(50)
             .collect()
     }
+    // Exact next search choices from the same session. This is a hint, not a
+    // grant, and never adds a caller-supplied query or invents an alias.
+    fn image_search_options(&self) -> Value {
+        let browser =
+            self.browser.is_some() && !self.browser_searched && !self.browser_provider_blocked;
+        let openverse = !self.openverse_attempted && !self.openverse_asset_provider_blocked;
+        let commons = !self.commons_attempted
+            && !self.commons_asset_provider_blocked
+            && self.commons_acquire_attempted.is_empty();
+        let commons_alias = !self.commons_alias_attempted
+            && !self.commons_asset_provider_blocked
+            && self.commons_acquire_attempted.is_empty()
+            && (!self.commons_attempted || self.commons_success_without_eligible);
+        let mut base_calls = Vec::new();
+        let mut alias_operations = Vec::new();
+        for (enabled, op) in [
+            (browser, "browser_images"),
+            (openverse, "openverse_images"),
+            (commons, "commons_images"),
+        ] {
+            if enabled {
+                base_calls.push(json!({"operation":op}));
+            }
+        }
+        for (enabled, op) in [
+            (browser, "browser_images_for_alias"),
+            (openverse, "openverse_images_for_alias"),
+            (commons_alias, "commons_images_for_alias"),
+        ] {
+            if enabled {
+                alias_operations.push(op);
+            }
+        }
+        let mut aliases = Vec::new();
+        if !alias_operations.is_empty() {
+            for row in self
+                .identity_report
+                .iter()
+                .flat_map(|r| r.candidates.iter())
+            {
+                for alias in &row.page_language_aliases {
+                    if let Ok(Some((page_id, title, Some(language)))) =
+                        self.selected_image_query(Some(row.page.page_id), Some(alias.language))
+                    {
+                        aliases.push(json!({"page_id":page_id,"language":language,"title":title}));
+                    }
+                }
+            }
+        }
+        json!({"original_subject_calls":base_calls,"alias_operations":if aliases.is_empty(){Vec::new()}else{alias_operations},"actual_page_aliases":aliases})
+    }
+    fn identity_operation_options(&self) -> Vec<Value> {
+        use crate::reference_identity::{IdentityKind, RegistryKind};
+        let mut calls = Vec::new();
+        for c in self
+            .identity_report
+            .iter()
+            .flat_map(|r| r.candidates.iter())
+            .filter(|c| c.kind == IdentityKind::Building)
+        {
+            let id = c.page.page_id;
+            if !self.summary_attempted {
+                calls.push(json!({"operation":"describe_building","page_id":id}));
+            }
+            if !self.category_attempted
+                && !self.commons_asset_provider_blocked
+                && self.commons_acquire_attempted.is_empty()
+                && crate::reference_identity_media::selected_category(c).is_ok()
+            {
+                calls.push(json!({"operation":"identity_media","page_id":id}));
+            }
+            if !self.registry_attempted
+                && !c
+                    .registry_conflicts
+                    .contains(&RegistryKind::UnescoWorldHeritage)
+                && c.registry_claims
+                    .iter()
+                    .filter(|r| r.registry == RegistryKind::UnescoWorldHeritage)
+                    .count()
+                    == 1
+            {
+                calls.push(json!({"operation":"verify_registry","page_id":id}));
+            }
+        }
+        calls
+    }
+    fn image_alias_search(
+        &mut self,
+        provider: &str,
+        page_id: u64,
+        language: crate::reference_identity::WikiLanguage,
+        deadline: Instant,
+    ) -> Result<Value> {
+        let alias = self.selected_image_query(Some(page_id), Some(language));
+        let use_original = alias.is_err()
+            && self.original_public_photo_requested
+            && self.image_search_options()["original_subject_calls"]
+                .as_array()
+                .is_some_and(|calls| calls.iter().any(|c| c["operation"] == provider));
+        if !use_original {
+            alias?;
+        }
+        // Route an invalid alias to a never-attempted search of the already
+        // approved original public subject, never a guessed language/URL.
+        // Each base method still performs its own exact host approval, time and
+        // single-consumption checks. No fallback after a transport failure.
+        let mut result = match provider {
+            "browser_images" => {
+                self.browser_search((!use_original).then_some((page_id, language)), deadline)?
+            }
+            "commons_images" => {
+                self.commons_search((!use_original).then_some((page_id, language)), deadline)?
+            }
+            "openverse_images" => self.openverse_search(
+                (!use_original).then_some(page_id),
+                (!use_original).then_some(language),
+                deadline,
+            )?,
+            _ => return Err(bad("unknown image search provider")),
+        };
+        if use_original {
+            result["image_query_fallback"] = json!({"requested_operation":format!("{provider}_for_alias"),"executed_operation":provider,"reason":"alias_not_returned_for_selected_page","original_public_subject_only":true,"guessed_alias_used":false});
+        }
+        Ok(result)
+    }
     pub fn call(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
+        let mut result = self.call_inner(b, deadline)?;
+        result["image_search_options"] = self.image_search_options();
+        result["identity_operation_options"] = json!(self.identity_operation_options());
+        Ok(result)
+    }
+    fn call_inner(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
         if !self.armed {
             return Err(denied("public research not bound to user goal"));
         }
@@ -1675,7 +1814,7 @@ impl Session {
                 )
             }
             Action::CommonsImages => self.commons_search(None,deadline),
-            Action::CommonsImagesForAlias {page_id,language} => self.commons_search(Some((page_id,language)),deadline),
+            Action::CommonsImagesForAlias {page_id,language} => self.image_alias_search("commons_images",page_id,language,deadline),
             Action::AcquireCommonsImage { page_id } => {
                 if self.local_candidate_image.is_some() || !self.remaining_commons_image_ids().contains(&page_id) {
                     return Err(bad("Commons image selection consumed, unavailable, or provider blocked; choose another eligible actual image"));
@@ -1718,7 +1857,7 @@ impl Session {
             }
             Action::OpenverseImages => self.openverse_search(None,None, deadline),
             Action::OpenverseImagesForCandidate {page_id} => self.openverse_search(Some(page_id),None,deadline),
-            Action::OpenverseImagesForAlias {page_id,language} => self.openverse_search(Some(page_id),Some(language),deadline),
+            Action::OpenverseImagesForAlias {page_id,language} => self.image_alias_search("openverse_images",page_id,language,deadline),
             Action::AcquireOpenverseImage {lead_id} => {
                 if self.local_candidate_image.is_some() || !self.remaining_openverse_image_ids().contains(&lead_id) {return Err(bad("Openverse image selection consumed, unavailable, or provider blocked; choose another eligible actual image"));}
                 let lead = self.openverse_rows.get(&lead_id).ok_or_else(||bad("choose actual same-run Openverse image lead_id"))?.clone();
@@ -1752,7 +1891,7 @@ impl Session {
                     "reference_candidate":lead,"raw_bytes_exposed":false,"provider_egress_authorized":false,"execution_authorized":false,"rights_or_authority_verified":false}))
             }
             Action::BrowserImages=>self.browser_search(None,deadline),
-            Action::BrowserImagesForAlias{page_id,language}=>self.browser_search(Some((page_id,language)),deadline),
+            Action::BrowserImagesForAlias{page_id,language}=>self.image_alias_search("browser_images",page_id,language,deadline),
             Action::BrowserOpenImage{lead_id}=>self.browser_open(lead_id,deadline),
             Action::SourceAttachments { lead_id } => self.source_attachments(lead_id),
             Action::DerivePdf { lead_id } => self.derive_pdf(lead_id, deadline),
@@ -4053,11 +4192,23 @@ mod research_chain_tests {
                 .write_image_data(&rgb_two)
                 .unwrap();
         }
-        for (blocked, block_preview) in [(false, false), (true, false), (false, true)] {
+        for (blocked, block_preview, recover_alias) in [
+            (false, false, false),
+            (false, false, true),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            let prompt = if recover_alias {
+                "请收集公开建筑照片和资料，做一座1992年海湾音乐厅的可编辑建筑概念模型。以真实建筑图片为主要参考。若图纸不足时可采用明确可调假设，无需精确还原。"
+            } else {
+                prompt
+            };
             let dir = p.join(if blocked {
                 "blocked"
             } else if block_preview {
                 "preview-blocked"
+            } else if recover_alias {
+                "normal-fallback"
             } else {
                 "normal"
             });
@@ -4123,12 +4274,55 @@ mod research_chain_tests {
             );
             assert_eq!(forged["isError"], true);
             assert!(calls.lock().unwrap().is_empty());
-            let search = exchange(
-                &mut mcp,
-                "tools/call",
-                json!({"name":TOOL,"arguments":{"operation":"browser_images"}}),
-            );
+            let alias_args = json!({"name":TOOL,"arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"en"}});
+            let alias = exchange(&mut mcp, "tools/call", alias_args.clone());
+            let search = if recover_alias {
+                assert_eq!(alias["isError"], false);
+                assert_eq!(alias["structuredContent"]["operation"], "browser_images");
+                assert_eq!(
+                    alias["structuredContent"]["image_query_fallback"]
+                        ["original_public_subject_only"],
+                    true
+                );
+                assert_eq!(
+                    alias["structuredContent"]["image_query_fallback"]["guessed_alias_used"],
+                    false
+                );
+                let repeated = exchange(&mut mcp, "tools/call", alias_args);
+                assert_eq!(repeated["isError"], true);
+                assert_eq!(calls.lock().unwrap().len(), 1);
+                alias
+            } else {
+                assert_eq!(alias["isError"], true);
+                assert!(calls.lock().unwrap().is_empty());
+                exchange(
+                    &mut mcp,
+                    "tools/call",
+                    json!({"name":TOOL,"arguments":{"operation":"browser_images"}}),
+                )
+            };
             assert_eq!(search["isError"], false);
+            let expected=prepare_public_discovery(&as_bytes(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true}))).unwrap();
+            assert_eq!(
+                calls.lock().unwrap()[0],
+                expected["disclosure_manifest"]["public_query"]
+                    .as_str()
+                    .unwrap()
+            );
+            assert_eq!(
+                search["structuredContent"]["identity_operation_options"],
+                json!([])
+            );
+            let options = &search["structuredContent"]["image_search_options"];
+            assert!(options["actual_page_aliases"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert!(options["alias_operations"].as_array().unwrap().is_empty());
+            assert_eq!(
+                options["original_subject_calls"],
+                json!([{"operation":"openverse_images"},{"operation":"commons_images"}])
+            );
             let r = &search["structuredContent"]["receipt"];
             assert_eq!(r["returned_result_count"], 4);
             assert_eq!(r["admitted_candidate_count"], if blocked { 0 } else { 3 });

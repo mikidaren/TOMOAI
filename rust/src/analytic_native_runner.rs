@@ -103,6 +103,9 @@ fn m3(mm: [i64; 3]) -> Result<V3> {
 }
 fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     let (o, d, r) = match s {
+        AnalyticShape::ProfilePrism { .. } => {
+            return Err(fail("profile has separate native compiler"));
+        }
         AnalyticShape::RectPrism { origin_mm, size_mm } => (m3(origin_mm)?, m3(size_mm)?, [0., 0.]),
         AnalyticShape::DiskPrism {
             center_mm: [x, y],
@@ -127,6 +130,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         ),
     };
     let ok = match s {
+        AnalyticShape::ProfilePrism { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
         AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
         AnalyticShape::RingPrism { .. } => d[2] > 0. && 0. < r[0] && r[0] < r[1],
@@ -136,11 +140,21 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
 }
 fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     need(id_ok(&b.id), "invalid analytic body ID")?;
+    if let AnalyticShape::ProfilePrism {
+        origin_mm,
+        axis,
+        outline_mm,
+        depth_mm,
+    } = b.shape
+    {
+        return profile_commands(&b.id, origin_mm, axis, outline_mm, depth_mm);
+    }
     let (o, d, [r, rr]) = dimensions(b.shape)?;
     let id = &b.id;
     let arc =
         |rad| json!([{"kind":"arc","center":[0,0],"radius":rad,"start_angle":0,"sweep_angle":TAU}]);
     let mut out = vec![match b.shape {
+        AnalyticShape::ProfilePrism { .. } => unreachable!(),
         AnalyticShape::RectPrism { .. } => {
             json!({"type":"box","id":id,"placement":frame(o),"width":d[0],"depth":d[1],"height":d[2]})
         }
@@ -157,6 +171,180 @@ fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
+
+use crate::profile_prism::{self, Outline};
+fn profile_commands(
+    id: &str,
+    origin: [i64; 3],
+    axis: usize,
+    outline: Outline,
+    depth: i64,
+) -> Result<Vec<Value>> {
+    let [u, v, n] = profile_prism::axes(axis)?;
+    let unit = |a| std::array::from_fn(|i| if i == a { 1. } else { 0. });
+    let o = m3(origin)?;
+    let points = outline
+        .slice()
+        .iter()
+        .map(|q| Ok([scalar(q[0])?, scalar(q[1])?]))
+        .collect::<Result<Vec<_>>>()?;
+    let d = scalar(depth)?;
+    need(d > 0., "positive profile depth")?;
+    let ring = (0..points.len())
+        .map(|i| json!({"kind":"line","start":points[i],"end":points[(i+1)%points.len()]}))
+        .collect::<Vec<_>>();
+    let mut result = vec![
+        json!({"type":"extrude_profile_options","id":id,"profile":{"frame":{"origin":vec(O),"x_axis":vec(unit(u)),"y_axis":vec(unit(v)),"normal":vec(unit(n))},"outer":ring,"holes":[]},"direction":vec(unit(n)),"distance":d,"both_sides":false}),
+    ];
+    if o != O {
+        result.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
+    }
+    Ok(result)
+}
+
+fn certify_profile(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    axis: usize,
+    outline: Outline,
+    depth: i64,
+) -> Result<Value> {
+    profile_commands(&expected.id, origin, axis, outline, depth)?;
+    let n = outline.slice().len();
+    let coords = profile_prism::vertices([0; 3], axis, outline, depth)?
+        .iter()
+        .map(|p| m3(p.map(|c| c as i64)))
+        .collect::<Result<Vec<_>>>()?;
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], m3(origin)?, Y, Z)?,
+        "native profile placement or identity",
+    )?;
+    let counts = [2 * n, 3 * n, n + 2, n + 2, 6 * n];
+    let t = topo(b, counts)?;
+    let mut indices = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (id, v) in &t.v {
+        let p = xy(&v["position"])?;
+        let ix = coords
+            .iter()
+            .position(|q| *q == p)
+            .ok_or_else(|| fail("native polygon endpoint differs"))?;
+        need(seen.insert(ix), "repeated profile vertex")?;
+        indices.insert(*id, ix);
+    }
+    let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
+    let mut wanted_edges = BTreeSet::new();
+    let mut wanted_faces = BTreeSet::new();
+    wanted_faces.insert((0..n).collect::<Vec<_>>());
+    wanted_faces.insert((n..2 * n).collect::<Vec<_>>());
+    for i in 0..n {
+        let j = (i + 1) % n;
+        for e in [pair(i, j), pair(n + i, n + j), pair(i, n + i)] {
+            wanted_edges.insert(e);
+        }
+        let mut face = vec![i, j, n + i, n + j];
+        face.sort_unstable();
+        wanted_faces.insert(face);
+    }
+    for e in t.e.values() {
+        let a = indices[st(&e["start"])?];
+        let z = indices[st(&e["end"])?];
+        need(
+            wanted_edges.remove(&pair(a, z))
+                && e["curve"]["kind"] == "line"
+                && range(&e["domain"], 0., 1.)
+                && xy(&e["curve"]["start"])? == coords[a]
+                && xy(&e["curve"]["end"])? == coords[z],
+            "native profile line master differs",
+        )?;
+    }
+    need(wanted_edges.is_empty(), "profile edge coverage")?;
+    let sub = |a: V3, b: V3| std::array::from_fn(|i| a[i] - b[i]);
+    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let cross = |a: V3, b: V3| {
+        std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
+    };
+    let center = std::array::from_fn(|i| coords.iter().map(|p| p[i]).sum::<f64>() / (2 * n) as f64);
+    for f in t.f.values() {
+        let ls = loops_of(f)?;
+        need(
+            ls.len() == 1 && f["surface"]["kind"] == "plane",
+            "profile face must be a single planar loop",
+        )?;
+        let c = arr(&lookup(&t.l, ls[0])?["coedges"])?;
+        let mut ring = Vec::new();
+        let mut uv_lo = [f64::INFINITY; 2];
+        let mut uv_hi = [f64::NEG_INFINITY; 2];
+        let frame = &f["surface"]["frame"];
+        let normal = xy(&frame["normal"])?;
+        let o = xy(&frame["origin"])?;
+        let u = xy(&frame["x_axis"])?;
+        let v = xy(&frame["y_axis"])?;
+        let sign = match f["orientation"].as_str() {
+            Some("forward") => 1.,
+            Some("reversed") => -1.,
+            _ => return Err(fail("invalid profile face orientation")),
+        };
+        for id in c {
+            let ce = lookup(&t.c, st(id)?)?;
+            let ed = lookup(&t.e, st(&ce["edge"])?)?;
+            let [a, z] = ends(ed, ce)?;
+            ring.push(indices[a]);
+            let pc = &ce["pcurve"];
+            need(
+                pc["kind"] == "line" && range(&pc["domain"], 0., 1.),
+                "profile trim is not linear",
+            )?;
+            for (k, id) in [("start", a), ("end", z)] {
+                let uv = arr(&pc[k])?;
+                need(uv.len() == 2, "invalid plane UV")?;
+                let uu = num(&uv[0])?;
+                let vv = num(&uv[1])?;
+                for (k, x) in [uu, vv].into_iter().enumerate() {
+                    uv_lo[k] = uv_lo[k].min(x);
+                    uv_hi[k] = uv_hi[k].max(x);
+                }
+                let q = coords[indices[id]];
+                // Native unit plane charts can contain irrational normalisations.
+                // Only chart evaluation uses the native tolerance; the vertex/
+                // master and material-intersection witnesses above remain exact.
+                need(
+                    (0..3).all(|i| (o[i] + u[i] * uu + v[i] * vv - q[i]).abs() <= 1e-8),
+                    "native profile chart endpoint mismatch",
+                )?;
+            }
+        }
+        need(
+            ring.len() >= 3
+                && range(&f["domain"]["u"], uv_lo[0], uv_hi[0])
+                && range(&f["domain"]["v"], uv_lo[1], uv_hi[1]),
+            "profile face bounds or loop mismatch",
+        )?;
+        let geometric = cross(
+            sub(coords[ring[1]], coords[ring[0]]),
+            sub(coords[ring[2]], coords[ring[1]]),
+        );
+        need(
+            dot(geometric, normal) * sign > 0.
+                && dot(sub(center, coords[ring[0]]), normal) * sign < 0.,
+            "native profile inward or inconsistent face",
+        )?;
+        ring.sort_unstable();
+        need(
+            wanted_faces.remove(&ring),
+            "native face boundary differs from profile",
+        )?;
+    }
+    need(wanted_faces.is_empty(), "profile face completeness")?;
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":(outline.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"material_proof":"exact_integer_convex_prism_line_master_boundary","chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
+
 fn table<'a>(v: &'a Value, count: usize) -> Result<BTreeMap<&'a str, &'a Value>> {
     let mut m = BTreeMap::new();
     for e in arr(v)? {
@@ -529,6 +717,15 @@ fn prove_rect(t: &Topo<'_>, d: V3) -> Result<()> {
 pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Value> {
     let b = strict_json_bounded_depth(bytes, 1024 * 1024, 24)
         .map_err(|_| fail("invalid native BRep archive"))?;
+    if let AnalyticShape::ProfilePrism {
+        origin_mm,
+        axis,
+        outline_mm,
+        depth_mm,
+    } = expected.shape
+    {
+        return certify_profile(bytes, &b, expected, origin_mm, axis, outline_mm, depth_mm);
+    }
     let (o, d, [r, rr]) = dimensions(expected.shape)?;
     need(
         b["schema"] == "tomo.brep/2"
@@ -537,6 +734,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         "native BRep identity/placement differs",
     )?;
     let counts = match expected.shape {
+        AnalyticShape::ProfilePrism { .. } => unreachable!(),
         AnalyticShape::RectPrism { .. } => [8, 12, 6, 6, 24],
         AnalyticShape::DiskPrism { .. } => [2, 3, 3, 3, 6],
         AnalyticShape::RingPrism { .. } => [8, 12, 6, 8, 24],
@@ -549,6 +747,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     }
     // All solid measures are exact rational coefficients; π is symbolic.
     let (numerator, pi) = match expected.shape {
+        AnalyticShape::ProfilePrism { .. } => unreachable!(),
         AnalyticShape::RectPrism {
             size_mm: [a, b, h], ..
         } => (i128::from(a) * i128::from(b) * i128::from(h), false),
