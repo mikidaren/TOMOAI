@@ -674,11 +674,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
                 previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
             }
             "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
-            "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"=>{
+            "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"|"--world-profile"|"--profile-attempt"|"--seed-manifest-sha256"=>{
                 let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
                 if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
             }
-            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA] [--prepare-only|--allow-public-draft-review]"))
         }
     }
     if modes.len() != 1 {
@@ -727,6 +727,31 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
         execute,
         CancelToken::default(),
     )?;
+    let profile_fields = [
+        "--world-profile",
+        "--profile-attempt",
+        "--seed-manifest-sha256",
+    ]
+    .iter()
+    .filter(|k| values.contains_key(**k))
+    .count();
+    if profile_fields == 3 {
+        return host.review_retained_public_world_profile(
+            &run,
+            &capture,
+            &previous,
+            recovered.as_deref(),
+            &directory("--profile-attempt")?,
+            &directory("--world-profile")?,
+            pin(&values, "--seed-manifest-sha256")?,
+            execute,
+        );
+    }
+    if profile_fields != 0 {
+        return Err(invalid(
+            "world-profile review requires successor, original seed attempt and manifest SHA",
+        ));
+    }
     host.review_retained_public_draft_with_recovery(
         &run,
         &capture,

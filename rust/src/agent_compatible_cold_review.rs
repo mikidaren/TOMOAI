@@ -329,11 +329,18 @@ fn recovered_result(run: &Path, root: &Path, r: &Value, raw_receipt: &[u8]) -> R
     }
     Ok(leaf)
 }
+struct WorldProfileReview<'a> {
+    attempt: &'a Path,
+    successor: &'a Path,
+    manifest_sha: &'a str,
+}
+
 fn load(
     run: &Path,
     capture: &Path,
     previous: &[PathBuf],
     recovered: Option<&Path>,
+    profile: Option<WorldProfileReview<'_>>,
 ) -> Result<ColdReview> {
     let raw_receipt = read_bounded(&run.join("receipt.json"), 64 * 1024 * 1024)?;
     let r = strict_json_bounded(&raw_receipt, 64 * 1024 * 1024)
@@ -379,9 +386,35 @@ fn load(
     // Existing chain verifier cold-reconstructs the actual current graph, every
     // prior native transaction, source binding, subset and occurrence count.
     // Do not accept a caller-supplied successor or rerun the geometry commands.
-    let (current_cp, current_rev, current_count, split_count, edit_count) = if let Some(last) =
-        previous.last()
+    let mut profile_receipt = None;
+    let (current_cp, current_rev, current_count, split_count, edit_count) = if let Some(profile) =
+        profile
     {
+        let manifest_raw =
+            read_bounded(&profile.successor.join("seed-manifest.json"), 1024 * 1024)?;
+        let head = crate::reference_runner::component_split::inspect_world_profile_successor(
+            &docroot,
+            previous,
+            profile.attempt,
+            profile.successor,
+            &manifest_raw,
+            profile.manifest_sha,
+        )?;
+        profile_receipt = Some(json!({
+            "profile_result_sha256": head["source_receipt_sha256"],
+            "retained_seed_manifest_sha256": profile.manifest_sha,
+            "stationary_anchors": head["stationary_anchors"],
+            "raw_material_proof": head["raw_material_proof"],
+            "advisory_only": true,
+        }));
+        (
+            head["checkpoint_sha256"].clone(),
+            head["revision"].clone(),
+            head["world_occurrences_checked"].clone(),
+            json!(null),
+            json!(null),
+        )
+    } else if let Some(last) = previous.last() {
         let current = crate::reference_runner::component_split::inspect_chain(&docroot, previous)?;
         let last_raw = read_bounded(&last.join("result.json"), 4 * 1024 * 1024)?;
         let last_result = strict_json_bounded(&last_raw, 4 * 1024 * 1024)
@@ -478,10 +511,15 @@ fn load(
             "no actual retained public reference image could be rechecked",
         ));
     }
+    let mut receipt = json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"native_preview_transport":preview_transport,"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false});
+    if let Some(profile_receipt) = profile_receipt {
+        receipt["verified_world_profile_successor"] = profile_receipt;
+        receipt["verified_previous_chain_entries"] = json!(previous.len());
+    }
     Ok(ColdReview {
         references: refs,
         preview,
-        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"native_preview_transport":preview_transport,"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+        receipt,
     })
 }
 
@@ -514,6 +552,44 @@ impl CompatibleHost {
         recovered: Option<&Path>,
         execute: bool,
     ) -> Result<Value> {
+        self.review_retained_public_draft_internal(run, capture, previous, recovered, None, execute)
+    }
+
+    /// Review a verified local analytic profile successor; no native or provider replay.
+    pub fn review_retained_public_world_profile(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        previous: &[PathBuf],
+        recovered: Option<&Path>,
+        attempt: &Path,
+        successor: &Path,
+        manifest_sha: &str,
+        execute: bool,
+    ) -> Result<Value> {
+        self.review_retained_public_draft_internal(
+            run,
+            capture,
+            previous,
+            recovered,
+            Some(WorldProfileReview {
+                attempt,
+                successor,
+                manifest_sha,
+            }),
+            execute,
+        )
+    }
+
+    fn review_retained_public_draft_internal(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        previous: &[PathBuf],
+        recovered: Option<&Path>,
+        profile: Option<WorldProfileReview<'_>>,
+        execute: bool,
+    ) -> Result<Value> {
         if self.run_started
             || self.config.provider.name() != "opencode-go"
             || self.config.model != "deepseek-v4.1-flash"
@@ -522,7 +598,7 @@ impl CompatibleHost {
                 "cold review requires fresh configured documented vision host",
             ));
         }
-        let mut cold = load(run, capture, previous, recovered)?;
+        let mut cold = load(run, capture, previous, recovered, profile)?;
         let view = &cold.receipt["native_preview_transport"];
         let description = if view["view"] == "4view"
             && view["width"] == 1200
