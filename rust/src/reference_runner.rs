@@ -1668,6 +1668,9 @@ fn run_agent_analytic_layout(
         result["native_draft_nominal_dimensions_matched"] = json!(true);
         result["survey_measurement_verified"] = json!(false);
     }
+    if let Some(review) = crate::preliminary_design_review::native_review(candidate, &result) {
+        result["preliminary_design_review"] = review;
+    }
     json_new(&out.join("agent-draft-result.json"), &result)?;
     Ok(result)
 }

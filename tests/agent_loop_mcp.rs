@@ -2688,6 +2688,10 @@ fn simulated_visual_context_actual_profile_native_execution() {
     assert_eq!(r["state"], "isolated_native_document_verified");
     assert_eq!(r["actual_occurrence_bounds_checked"], 2);
     assert_eq!(
+        r["preliminary_design_review"]["actual_native_occurrence_bounds_checked"],
+        2
+    );
+    assert_eq!(
         r["binding"]["source_evidence"]["state"],
         "research_context_assumption_isolated"
     );

@@ -6,10 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const GUIDANCE: &str = "Aim for preliminary architectural design, not stacked masses: resolve proportions and actual floor/space/circulation organization where evidenced; separate primary supports/main beams, secondary framing, slabs, enclosure and roof. Use existing roles (other for unsupported beam labels, descriptive part keys/notes); never imply load capacity. Model relevant doors/windows as real openings with separate frames, glazing and recesses, not painted strips. Reuse local bay/unit Blocks, floor Groups and editable dimensions; preserve meaningful unique exceptions. Before finish, mentally check mass proportions, floor organization, structural hierarchy, openings/depth, facade rhythm and roof against sources/brief. If important components are missing, improve the recipe now or clearly limit the conceptual scope. Never invent unseen details as observed facts. Review final native geometry and front/side/iso views separately; prioritize the largest meaningful discrepancy for a later approved edit.";
 
 pub(crate) fn inspect(plan: &Value) -> Option<Value> {
-    if plan["schema"] != "tomoai.component-layout-plan/1" {
+    let analytic = plan["schema"] == "tomoai.component-layout-analytic-plan/1";
+    let defs = if analytic {
+        plan["body_provenance"].as_array()?
+    } else if plan["schema"] == "tomoai.component-layout-plan/1" {
+        plan["assembly_plan"]["components"].as_array()?
+    } else {
         return None;
-    }
-    let defs = plan["assembly_plan"]["components"].as_array()?;
+    };
     let world = plan["world_components"].as_array()?;
     let voids = plan["world_protected_voids"].as_array()?;
     if defs.is_empty()
@@ -22,7 +26,7 @@ pub(crate) fn inspect(plan: &Value) -> Option<Value> {
     }
     let mut roles = BTreeMap::new();
     for d in defs {
-        let id = d["id"].as_str()?;
+        let id = d[if analytic { "body" } else { "id" }].as_str()?;
         let role = d["role"].as_str()?;
         if roles.insert(id, role).is_some() {
             return None;
@@ -39,14 +43,26 @@ pub(crate) fn inspect(plan: &Value) -> Option<Value> {
         *counts.entry(role).or_default() += 1;
         groups.insert(w["group"].as_str()?);
         instances.insert(w["instance"].as_str()?);
-        let origin: [i64; 3] = serde_json::from_value(w["bounds_mm"]["origin_mm"].clone()).ok()?;
-        let size: [i64; 3] = serde_json::from_value(w["bounds_mm"]["size_mm"].clone()).ok()?;
-        let mut top = [0; 3];
+        let (origin, top): ([i64; 3], [i64; 3]) = if analytic {
+            (
+                serde_json::from_value(w["bounds_mm"]["min_mm"].clone()).ok()?,
+                serde_json::from_value(w["bounds_mm"]["max_mm"].clone()).ok()?,
+            )
+        } else {
+            let origin: [i64; 3] =
+                serde_json::from_value(w["bounds_mm"]["origin_mm"].clone()).ok()?;
+            let size: [i64; 3] = serde_json::from_value(w["bounds_mm"]["size_mm"].clone()).ok()?;
+            let top = [
+                origin[0].checked_add(size[0])?,
+                origin[1].checked_add(size[1])?,
+                origin[2].checked_add(size[2])?,
+            ];
+            (origin, top)
+        };
         for k in 0..3 {
-            if size[k] <= 0 {
+            if top[k] <= origin[k] {
                 return None;
             }
-            top[k] = origin[k].checked_add(size[k])?;
             lo[k] = lo[k].min(origin[k]);
             hi[k] = hi[k].max(top[k]);
         }

@@ -376,6 +376,18 @@ mod transport {
                             last["observation"]["state"],
                             "analytic_layout_draft_prepared"
                         );
+                        if self.profile {
+                            assert_eq!(
+                                last["observation"]["preliminary_design_review"]
+                                    ["placed_member_count"],
+                                4
+                            );
+                            assert_eq!(
+                                last["observation"]["preliminary_design_review"]
+                                    ["declared_protected_void_count"],
+                                2
+                            );
+                        }
                     } else {
                         assert_eq!(
                             last["observation"]["state"],
@@ -662,6 +674,18 @@ mod transport {
         assert_eq!(actual["state"], "isolated_native_document_verified");
         assert_eq!(actual["actual_occurrence_bounds_checked"], 4);
         assert_eq!(actual["protected_voids_checked"], 2);
+        assert_eq!(
+            actual["preliminary_design_review"]["actual_native_occurrence_bounds_checked"],
+            4
+        );
+        assert_eq!(
+            actual["preliminary_design_review"]["actual_protected_voids_checked"],
+            2
+        );
+        assert_eq!(
+            actual["preliminary_design_review"]["visual_comparison_performed"],
+            false
+        );
         assert_eq!(
             actual["analytic_occurrence_proof"]["positive_material_overlap_count"],
             0

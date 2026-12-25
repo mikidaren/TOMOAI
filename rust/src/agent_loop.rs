@@ -928,10 +928,13 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 && v["native_bodies"].as_array().is_some_and(|x| !x.is_empty()) =>
         {
             match crate::analytic_native_runner::preflight_analytic_plan(v) {
-                Ok(()) => (
-                    true,
-                    json!({"state":"analytic_layout_draft_prepared","world_part_count":v["world_components"].as_array().map(Vec::len),"declared_void_count":v["world_protected_voids"].as_array().map(Vec::len),"scope":if v["scope"]=="cardinal_profile_analytic_component_concept" {"cardinal_convex_profile_prisms"} else {"vertical_analytic_prisms"},"native_grid_mm":125}),
-                ),
+                Ok(()) => {
+                    let mut info = json!({"state":"analytic_layout_draft_prepared","world_part_count":v["world_components"].as_array().map(Vec::len),"declared_void_count":v["world_protected_voids"].as_array().map(Vec::len),"scope":if v["scope"]=="cardinal_profile_analytic_component_concept" {"cardinal_convex_profile_prisms"} else {"vertical_analytic_prisms"},"native_grid_mm":125});
+                    if let Some(review) = crate::preliminary_design_review::inspect(v) {
+                        info["preliminary_design_review"] = review;
+                    }
+                    (true, info)
+                }
                 Err(e) => (
                     false,
                     json!({"state":"layout_valid_but_native_unsupported","native_grid_mm":125,"code":e.code,"message":e.message,"no_rounding":true,"next":"If concept dimensions are free, revise the geometry using the supported exact grid. Never change user-fixed dimensions without clarification."}),
