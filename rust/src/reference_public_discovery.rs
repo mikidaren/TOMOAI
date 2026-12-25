@@ -398,7 +398,7 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
         .iter()
         .filter_map(|c| named_research_capture(c))
         .collect::<Vec<_>>();
-    let target=TARGET.get_or_init(||Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|创建|建立|重建|复原|还原|生成|设计)\s*(?:一个|一份|一套|一栋|一座)?(?P<name>[^，。；！？,;]{2,48}?)的[^，。；！？,;]{0,40}(?:概念(?:建筑)?模型|概念草案)$").unwrap());
+    let target=TARGET.get_or_init(||Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|创建|建立|重建|复原|还原|生成|设计)\s*(?:一个|一份|一套|一栋|一座)?(?P<name>[^，。；！？,;]{2,48}?)的[^，。；！？,;]{0,40}(?:概念(?:建筑)?模型|概念草案|(?:可编辑|可调|可调整)(?:的)?(?:建筑)?模型)$").unwrap());
     for clause in &clauses {
         let additional = Regex::new(r"^(?:请|请你)?(?:再|还|也|并|同时)(?:帮我)?").unwrap();
         let target_clause = additional.replace(clause, "");
