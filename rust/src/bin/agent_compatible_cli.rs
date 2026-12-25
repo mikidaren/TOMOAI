@@ -674,11 +674,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
                 previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
             }
             "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
-            "--run"|"--capture"|"--curl"|"--curl-sha256"|"--expected-model"=>{
+            "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"=>{
                 let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
                 if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
             }
-            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
         }
     }
     if modes.len() != 1 {
@@ -698,6 +698,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
     };
     let run = directory("--run")?;
     let capture = directory("--capture")?;
+    let recovered = if values.contains_key("--recovered-draft") {
+        Some(directory("--recovered-draft")?)
+    } else {
+        None
+    };
     let mut config = if execute {
         CompatibleConfig::from_selected_env(
             CompatibleProvider::OpenCodeGo,
@@ -722,5 +727,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
         execute,
         CancelToken::default(),
     )?;
-    host.review_retained_public_draft_chain(&run, &capture, &previous, execute)
+    host.review_retained_public_draft_with_recovery(
+        &run,
+        &capture,
+        &previous,
+        recovered.as_deref(),
+        execute,
+    )
 }
