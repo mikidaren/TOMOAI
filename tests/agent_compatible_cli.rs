@@ -2717,3 +2717,118 @@ fn actual_cli_split_corrects_one_known_prewriting_geometry_failure() {
         assert_eq!(std::fs::read(&source).unwrap(), source_before);
     }
 }
+
+#[test]
+#[ignore = "requires pinned local curl and native carrier plus prior generic public tier draft; no remote model"]
+fn actual_cli_current_tier_control_loopback_then_native_fork() {
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_TIER_AGENT_DRAFT").unwrap());
+    let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let original = fs::read(draft.join("document/master.checkpoint.json")).unwrap();
+    let tmp = Temp::new();
+    let out = tmp.0.join("tier-edited");
+    let preview = tmp.0.join("preview");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut args = loopback_args(listener.local_addr().unwrap().port());
+    args[0] = "agent-compatible-split".into();
+    args.extend([
+        "--draft".into(),
+        draft.clone().into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let prompt = "Keep the right-hand tier unchanged; taper the left tier smoothly to half its width and depth at the top, centered, maintaining its height and openings.";
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut s = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing local tier model request: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let frame = request_with_schema(&s, "tomoai.component-split-turn/1");
+        assert_eq!(frame["original"], prompt);
+        assert!(frame["offers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("taper_tier")));
+        let tiers = frame["current_tier_controls"].as_array().unwrap();
+        assert_eq!(tiers.len(), 2);
+        // Select by actual spatial distinction, not prefilled target IDs.
+        let target = tiers
+            .iter()
+            .min_by_key(|t| t["world_bounds_mm"]["min_mm"][0].as_i64().unwrap())
+            .unwrap();
+        let extent = target["source_extent_mm"].as_array().unwrap();
+        let (w, d) = (extent[0].as_i64().unwrap(), extent[1].as_i64().unwrap());
+        assert_eq!([w, d], [4000, 4000]);
+        assert_eq!(target["owned_void_count"], 1);
+        for key in [
+            "receipt_sha256",
+            "checkpoint_sha256",
+            "object_id",
+            "definition_id",
+            "body_id",
+            "staged_origin_mm",
+        ] {
+            assert!(
+                !frame.to_string().contains(key),
+                "private native field disclosed: {key}"
+            );
+        }
+        let decision = json!({"type":"taper_tier","prototype":target["prototype"],"instance":target["instance"],
+            "bottom_offset_mm":[0,0],"bottom_size_mm":[w,d],
+            "top_offset_mm":[w/4,d/4],"top_size_mm":[w/2,d/2],"deform_owned_voids":true});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":14,"total_tokens":34}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&args), prompt);
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    assert_eq!(r["outcome"]["selected_control"]["type"], "taper_tier");
+    assert_eq!(
+        r["outcome"]["selected_control"]["top_size_mm"],
+        json!([2000, 2000])
+    );
+    let result = &r["outcome"]["native_successor"];
+    assert_eq!(result["state"], "isolated_same_history_tier_fork_verified");
+    assert_eq!(result["native_undo_steps"], 1);
+    assert_eq!(result["world_occurrences_checked"], 12);
+    assert_eq!(result["protected_voids_checked"], 2);
+    assert_eq!(
+        result["unselected_roots_and_original_geometry_preserved"],
+        true
+    );
+    assert_eq!(
+        fs::read(draft.join("document/master.checkpoint.json")).unwrap(),
+        original
+    );
+    assert!(out.join("successor.checkpoint.json").is_file());
+    assert!(preview.join("preview.png").is_file(), "{r}");
+}

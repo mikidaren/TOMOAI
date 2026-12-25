@@ -950,7 +950,7 @@ impl CompatibleHost {
         let local=(||->Result<Value>{
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
-            let controls=if split {component_split::inspect_chain(draft,previous)?}else{inspect_current(draft)?};
+            let controls=if split {component_split::inspect_agent_controls(draft,previous)?}else{inspect_current(draft)?};
             let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
             let deadline=Instant::now()+self.config.timeout;
             let mut decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
@@ -998,7 +998,12 @@ impl CompatibleHost {
             if self.cancel.is_cancelled() || self.receipts.is_empty() || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]},"native_successor":result}))
+            let selected = if request["schema"]=="tomoai.component-tier-taper/1" {
+                json!({"type":"taper_tier","prototype":request["prototype"],"instance":request["instance"],"source_extent_mm":request["source_extent_mm"],"bottom_offset_mm":request["bottom_offset_mm"],"bottom_size_mm":request["bottom_size_mm"],"top_offset_mm":request["top_offset_mm"],"top_size_mm":request["top_size_mm"],"deform_owned_voids":request["deform_owned_voids"]})
+            } else {
+                json!({"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]})
+            };
+            Ok(json!({"state":"verified_native_refinement","selected_control":selected,"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
         json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":proposal_reviews,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})

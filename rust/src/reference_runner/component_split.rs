@@ -237,11 +237,42 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
 pub fn inspect_current(draft: &Path) -> Result<Value> {
     inspect_chain(draft, &[])
 }
+pub(crate) fn inspect_agent_controls(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    let mut controls = inspect_chain(draft, previous)?;
+    let tiers = inspect_taper_tiers(draft, previous)?;
+    for key in ["receipt_sha256", "checkpoint_sha256", "revision"] {
+        if tiers[key] != controls[key] {
+            return Err(bad("tier controls changed during current inspection"));
+        }
+    }
+    if tiers["admitted"] == true && !rows(&tiers["tier_taper_controls"])?.is_empty() {
+        controls["tier_taper_controls"] = tiers["tier_taper_controls"].clone();
+    }
+    Ok(controls)
+}
+
 pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
     let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"],"material":v["material"]})).collect::<Vec<_>>();
-    encode(
-        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","resize_member","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. resize_member changes one rectangular member preserving the same object/body and all shared instances. Give signed offset_mm relative to current minimum and positive size_mm; all values integer mm. Expansion or translation outside old volume requires exact native no-added-overlap and protected-void verification. Existing physical contacts may change, so do not claim bearing or structural safety. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"resize_member","prototype":"exact current prototype","part":"exact current part","offset_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
-    )
+    let mut packet = json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","resize_member","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. resize_member changes one rectangular member preserving the same object/body and all shared instances. Give signed offset_mm relative to current minimum and positive size_mm; all values integer mm. Expansion or translation outside old volume requires exact native no-added-overlap and protected-void verification. Existing physical contacts may change, so do not claim bearing or structural safety. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"resize_member","prototype":"exact current prototype","part":"exact current part","offset_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}});
+    if let Some(tiers) = controls.get("tier_taper_controls") {
+        let public = rows(tiers)?.iter().map(|v|json!({
+            "prototype":v["prototype"],"instance":v["instance"],"source_extent_mm":v["source_extent_mm"],
+            "world_bounds_mm":v["world_bounds_mm"],"member_count":v["member_count"],"owned_void_count":v["owned_void_count"]
+        })).collect::<Vec<_>>();
+        if !public.is_empty() {
+            packet["current_tier_controls"] = json!(public);
+            packet["offers"]
+                .as_array_mut()
+                .unwrap()
+                .insert(0, json!("taper_tier"));
+            packet["tier_taper_scope"] = json!("For a continuous tapered profile choose one listed instance; fork its shared prototype, preserving all other instances. The entire tier (all direct members, its owned protected voids) follows a single linear section mapping, with fixed existing Z bounds. Bottom/top XY offsets are relative to the original tier minimum, sizes positive; all values integer mm and grid-compatible, not guessed or snapped. Current native exact map requires 125 mm lattice factors at every member/void endpoint; the host proves actual geometry and overlap/void relations. Full-height source extent and view elevation are listed. Do not split/resize individual members instead if the requested taper cannot be satisfied. Select deform_owned_voids:true explicitly; no structural or survey claims.");
+            packet["reply_contract"]["exactly_one_json_object"].as_array_mut().unwrap().insert(0,json!({
+                "type":"taper_tier","prototype":"exact listed prototype","instance":"exact listed instance",
+                "bottom_offset_mm":[0,0],"bottom_size_mm":["X mm","Y mm"],"top_offset_mm":[0,0],"top_size_mm":["X mm","Y mm"],"deform_owned_voids":true
+            }));
+        }
+    }
+    encode(&packet)
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +284,15 @@ struct Part {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Decision {
+    TaperTier {
+        prototype: String,
+        instance: String,
+        bottom_offset_mm: [i64; 2],
+        bottom_size_mm: [i64; 2],
+        top_offset_mm: [i64; 2],
+        top_size_mm: [i64; 2],
+        deform_owned_voids: bool,
+    },
     SplitRectMember {
         prototype: String,
         part: String,
@@ -323,6 +363,34 @@ pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
         Decision::Stop {
             reason: StopReason::AmbiguousOrUnsupported,
         } => Ok(None),
+        Decision::TaperTier {
+            prototype,
+            instance,
+            bottom_offset_mm,
+            bottom_size_mm,
+            top_offset_mm,
+            top_size_mm,
+            deform_owned_voids,
+        } => {
+            let tier = rows(&controls["tier_taper_controls"])?
+                .iter()
+                .find(|t| t["prototype"] == prototype && t["instance"] == instance)
+                .ok_or_else(|| bad("selected exact tier not offered"))?;
+            if !deform_owned_voids || bottom_size_mm.iter().chain(&top_size_mm).any(|v| *v <= 0) {
+                return Err(bad(
+                    "positive tier profile and explicit owned void transport required",
+                ));
+            }
+            Ok(Some(encode(
+                &json!({"schema":"tomoai.component-tier-taper/1",
+                    "receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],
+                    "revision":controls["revision"],"prototype":prototype,"instance":instance,
+                    "source_extent_mm":tier["source_extent_mm"],
+                    "bottom_offset_mm":bottom_offset_mm,"bottom_size_mm":bottom_size_mm,
+                    "top_offset_mm":top_offset_mm,"top_size_mm":top_size_mm,"deform_owned_voids":true
+                }),
+            )?))
+        }
         Decision::ResizeMember {
             prototype,
             part,
@@ -1127,6 +1195,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tier_decision_binds_only_offered_current_instance_and_host_pins() {
+        let mut controls = json!({"receipt_sha256":"host-receipt","checkpoint_sha256":"host-checkpoint","revision":15,
+            "controls":[],"palette_public":[],
+            "tier_taper_controls":[{"prototype":"module","instance":"left","source_extent_mm":[4000,4000,3000],
+                "world_bounds_mm":{"min_mm":[0,0,0],"max_mm":[4000,4000,3000]},
+                "member_count":6,"owned_void_count":1}]});
+        let mut decision = json!({"type":"taper_tier","prototype":"module","instance":"left",
+            "bottom_offset_mm":[0,0],"bottom_size_mm":[4000,4000],
+            "top_offset_mm":[1000,1000],"top_size_mm":[2000,2000],"deform_owned_voids":true});
+        let bound: Value = serde_json::from_slice(
+            &bind(&encode(&decision).unwrap(), &controls)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bound["schema"], "tomoai.component-tier-taper/1");
+        assert_eq!(bound["source_extent_mm"], json!([4000, 4000, 3000]));
+        assert_eq!(bound["receipt_sha256"], "host-receipt");
+        assert_eq!(bound["checkpoint_sha256"], "host-checkpoint");
+        assert_eq!(bound["revision"], 15);
+        decision["instance"] = json!("not-offered");
+        assert!(bind(&encode(&decision).unwrap(), &controls).is_err());
+        decision["instance"] = json!("left");
+        decision["deform_owned_voids"] = json!(false);
+        assert!(bind(&encode(&decision).unwrap(), &controls).is_err());
+        decision["deform_owned_voids"] = json!(true);
+        controls
+            .as_object_mut()
+            .unwrap()
+            .remove("tier_taper_controls");
+        assert!(bind(&encode(&decision).unwrap(), &controls).is_err());
+        let public: Value =
+            serde_json::from_slice(&frame("Taper the tier", &controls).unwrap()).unwrap();
+        assert!(public["current_tier_controls"].is_null());
+        assert!(!public["offers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("taper_tier")));
+    }
     #[test]
     #[ignore = "requires actual previously generated public flat draft; read-only"]
     fn actual_legacy_draft_controls_and_model_projection() {
