@@ -29,6 +29,14 @@ const MAX_TOTAL: u64 = 1_000_000;
 const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
+fn resolved_provider_stream(r: &Value) -> bool {
+    r["state"] == "valid_reply"
+        || (r["request_kind"] == "public_image_vision"
+            && r["state"] == "qualitative_reply_invalid_no_replay"
+            && r["http_status"] == 200
+            && r["response"].is_object())
+}
+
 #[derive(Clone, Copy)]
 pub enum CompatibleProvider {
     OpenAi,
@@ -787,7 +795,7 @@ impl CompatibleHost {
     fn budget_used(&self) -> u64 {
         self.receipts
             .iter()
-            .filter(|r| r["state"] == "valid_reply" && !r["reported_usage"].is_object())
+            .filter(|r| resolved_provider_stream(r) && !r["reported_usage"].is_object())
             .filter_map(|r| r["unreported_token_reservation"].as_u64())
             .fold(self.total_tokens, u64::saturating_add)
     }
@@ -942,7 +950,7 @@ impl CompatibleHost {
         let total_boundary_attempts = usize::from(j.provider_attempts) + visual_attempts;
         let complete_streams = valid
             && self.receipts.len() == total_boundary_attempts
-            && self.receipts.iter().all(|r| r["state"] == "valid_reply");
+            && self.receipts.iter().all(resolved_provider_stream);
         let native_draft = match (
             isolated,
             outcome["receipt_id"]
@@ -1003,7 +1011,7 @@ impl CompatibleHost {
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
             "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
             "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,
-            "provider_streams_complete":complete_streams,
+            "provider_streams_complete":complete_streams,"all_provider_responses_admitted":self.receipts.iter().all(|r| r["state"]=="valid_reply"),
             "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
             "actual_remote_model_calls":if self.config.provider.is_local() {json!(0)} else {Value::Null},
             "total_reported_tokens":self.receipts.iter().any(|r| r["reported_usage"].is_object()).then_some(self.total_tokens),
@@ -1096,7 +1104,7 @@ impl LoopHost for CompatibleHost {
             && self.receipts.len() < MAX_PROVIDER_BOUNDARY_ATTEMPTS
             && !self.cancel.is_cancelled()
             && exact.len() <= MAX_FRAME
-            && !self.receipts.iter().any(|r| r["state"] != "valid_reply")
+            && self.receipts.iter().all(resolved_provider_stream)
     }
     fn infer(&mut self, exact: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>> {
         if !self.allow_provider_payload(exact) || max_reply == 0 || max_reply > MAX_REPLY {

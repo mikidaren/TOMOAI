@@ -1667,6 +1667,22 @@ pub fn run_loop(
         } else {
             offered
         };
+        let mut offered = offered;
+        if research_eligible && !building_candidate_available {
+            if let Some(research) = offered
+                .iter_mut()
+                .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+            {
+                if let Some(operations) = research["inputSchema"]["oneOf"].as_array_mut() {
+                    operations.retain(|s| {
+                        !matches!(
+                            s["properties"]["operation"]["const"].as_str(),
+                            Some("describe_building" | "identity_media" | "verify_registry")
+                        )
+                    });
+                }
+            }
+        }
         let workflow_rule = if family_only {
             "Select the indexed family; supply its parameters only. Choose unspecified host dimensions to fit the requested opening."
         } else if assumption_preview {

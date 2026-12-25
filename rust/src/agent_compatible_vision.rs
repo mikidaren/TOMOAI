@@ -160,7 +160,7 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
                 .host
                 .receipts
                 .iter()
-                .any(|r| r["state"] != "valid_reply")
+                .any(|r| !resolved_provider_stream(r))
             || verify_carrier(&self.host.curl, &self.host.curl_pin).is_err()
         {
             return TransportOutcome::Refused;
