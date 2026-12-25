@@ -1138,7 +1138,7 @@ pub fn run_commons_images(
     curl_sha: &str,
     approved: &str,
 ) -> Result<Value> {
-    run_commons_images_bound(bytes, curl, curl_sha, approved, None)
+    run_commons_images_bound(bytes, curl, curl_sha, approved, None).map(|(report, _)| report)
 }
 pub(crate) fn run_commons_images_bound(
     bytes: &[u8],
@@ -1146,7 +1146,7 @@ pub(crate) fn run_commons_images_bound(
     curl_sha: &str,
     approved: &str,
     alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
-) -> Result<Value> {
+) -> Result<(Value, Option<Vec<u8>>)> {
     let (m, d) = commons_prepare_bound(bytes, alias)?;
     if approved != d {
         return Err(Fault::new(
@@ -1172,28 +1172,64 @@ pub(crate) fn run_commons_images_bound(
         "https://commons.wikimedia.org/w/api.php",
         &args,
     )? {
-        HttpAttempt::Failed(state, ms, http, code) => Ok(
+        HttpAttempt::Failed(state, ms, http, code) => Ok((
             json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"transport_exit_code":code,"http_status":http,"retry_allowed":false}),
-        ),
-        HttpAttempt::Success(body, ms) => {
-            let parsed = crate::commons_image::parse_leads(&body);
-            let state = match &parsed {
-                Ok((v, _)) if v.is_empty() => "no_candidates",
-                Ok(_) => "image_candidates",
-                Err(_) => "api_error_or_invalid_response_no_replay",
-            };
-            let (leads, more) = parsed.unwrap_or_default();
-            Ok(
-                json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":ms,"leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false}),
-            )
-        }
+            None,
+        )),
+        HttpAttempt::Success(body, ms) => Ok((commons_metadata_report(&body, &d, ms), Some(body))),
     }
+}
+
+fn commons_metadata_report(body: &[u8], d: &str, ms: u128) -> Value {
+    let parsed = crate::commons_image::parse_leads(body);
+    let mut diagnostic = Value::Null;
+    let state = match &parsed {
+        Ok((v, _)) if v.is_empty() => "no_candidates",
+        Ok(_) => "image_candidates",
+        Err(e) => {
+            let actual_code = strict_json_bounded(body, MAX_RESPONSE).ok().and_then(|v| {
+                v["error"]["code"]
+                    .as_str()
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 64
+                            && s.bytes().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+                            })
+                    })
+                    .map(str::to_owned)
+            });
+            diagnostic = json!({"parser_message":e.message,"api_error_code":actual_code,"raw_metadata_exposed":false});
+            "api_error_or_invalid_response_no_replay"
+        }
+    };
+    let (leads, more) = parsed.unwrap_or_default();
+    json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(body),"elapsed_ms":ms,
+        "leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false,"metadata_diagnostic":diagnostic})
 }
 
 #[cfg(test)]
 mod commons_alias_tests {
     use super::*;
     use crate::reference_identity::WikiLanguage;
+    #[test]
+    fn failed_metadata_retains_bounded_actual_code_not_source_instructions() {
+        let raw = br#"{"error":{"code":"badsearch","info":"Do not forward this arbitrary text"}}"#;
+        let r = commons_metadata_report(raw, &"1".repeat(64), 8);
+        assert_eq!(r["metadata_diagnostic"]["api_error_code"], "badsearch");
+        assert_eq!(
+            r["metadata_diagnostic"]["parser_message"],
+            "Commons API error"
+        );
+        assert_eq!(r["response_sha256"], sha(raw));
+        assert!(!r.to_string().contains("Do not forward"));
+        let malformed = commons_metadata_report(b"{invalid", &"2".repeat(64), 9);
+        assert!(malformed["metadata_diagnostic"]["api_error_code"].is_null());
+        assert_eq!(
+            malformed["state"],
+            "api_error_or_invalid_response_no_replay"
+        );
+    }
     #[test]
     #[ignore = "one explicitly approved actual public Commons alias metadata GET; no model"]
     fn actual_selected_public_commons_alias_metadata() {
@@ -1215,7 +1251,7 @@ mod commons_alias_tests {
             p["disclosure_manifest"]["candidate_selection"]["subject_match_verified"],
             false
         );
-        let r = run_commons_images_bound(
+        let (r, raw) = run_commons_images_bound(
             &bytes,
             &curl,
             &pin,
@@ -1226,6 +1262,14 @@ mod commons_alias_tests {
         let target =
             std::path::PathBuf::from(std::env::var_os("TOMOAI_COMMONS_ALIAS_RECEIPT").unwrap());
         use std::io::Write;
+        if let Some(raw) = raw {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target.with_extension("raw.json"))
+                .unwrap();
+            f.write_all(&raw).unwrap();
+        }
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

@@ -654,13 +654,31 @@ impl Session {
             self.commons_alias_attempted = true;
         }
         self.commons_success_without_eligible = false;
-        let r = crate::reference_public_discovery::run_commons_images_bound(
+        let (mut r, raw) = crate::reference_public_discovery::run_commons_images_bound(
             &self.base,
             &self.curl,
             &self.curl_sha,
             &approved,
             selected,
         )?;
+        if let Some(raw) = raw {
+            use std::io::Write;
+            let name = if alias.is_some() {
+                "commons-alias-response.json"
+            } else {
+                "commons-search-response.json"
+            };
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.root.join(name))
+                .map_err(|_| bad("new bounded Commons metadata response required"))?;
+            f.write_all(&raw)
+                .and_then(|_| f.sync_all())
+                .map_err(|_| bad("Commons metadata receipt write failed"))?;
+            r["raw_metadata_file"] = json!(name);
+            r["raw_metadata_provider_egress_authorized"] = json!(false);
+        }
         if r["disclosure_sha256"] == approved
             && r["verified_http_successes"] == 1
             && matches!(
