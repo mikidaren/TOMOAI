@@ -92,7 +92,10 @@ fn vision_body(
     let m = p.manifest();
     if !capability.matches(config)
         || &m.backend != capability.backend()
-        || m.protocol != "tomoai.qualitative-image-disclosure/1"
+        || !matches!(
+            m.protocol,
+            "tomoai.qualitative-image-disclosure/1" | "tomoai.qualitative-image-disclosure/2"
+        )
         || p.assets().len() != 1
         || m.assets.len() != 1
     {
@@ -189,6 +192,25 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
                 .send_compatible_body(body, deadline, p.manifest().budget.max_reply_bytes);
         if let Some(r) = self.host.receipts.get_mut(before) {
             r["request_kind"] = json!("public_image_vision");
+            if let Ok(raw) = &result {
+                let issue = crate::reference_perception_host::qualitative_reply_issue(p, raw);
+                r["qualitative_reply_issue"] = json!(issue);
+                r["qualitative_protocol"] = json!(p.manifest().protocol);
+                if issue.is_some() && raw.len() <= 8192 {
+                    let digest = hash(raw);
+                    r["qualitative_raw_reply_sha256"] = json!(digest);
+                    if let Some(root) = self.host.research_root.as_ref() {
+                        let path = root.join(format!("public-vision-invalid-{digest}.json"));
+                        let kept = std::fs::OpenOptions::new()
+                            .create_new(true)
+                            .write(true)
+                            .open(path)
+                            .and_then(|mut f| f.write_all(raw).and_then(|_| f.sync_all()))
+                            .is_ok();
+                        r["qualitative_raw_reply_retained_locally"] = json!(kept);
+                    }
+                }
+            }
         }
         let receipt = self.host.receipts.get(before);
         match result {
@@ -342,7 +364,7 @@ impl CompatibleHost {
         let mut vision_boundary_entered = false;
         let result = (|| -> Result<Value> {
             use crate::reference_perception_host::{
-                approve_host_perception, prepare_qualitative_public_image, DisclosureClass,
+                approve_host_perception, prepare_qualitative_public_image_v2, DisclosureClass,
                 HostAsset, InferenceBudget, QualitativePublicImage,
             };
             if self.cancel.is_cancelled() {
@@ -365,7 +387,7 @@ impl CompatibleHost {
                 {
                     return Err(err(ErrorCode::Stale, "public image scope changed"));
                 }
-                prepare_qualitative_public_image(
+                prepare_qualitative_public_image_v2(
                     QualitativePublicImage {
                         goal_sha256: &goal,
                         source: &asset.source,
@@ -382,7 +404,8 @@ impl CompatibleHost {
                 )?
             } else {
                 use crate::reference_perception_host::{
-                    prepare_qualitative_public_browser_screenshot, ReviewedPublicBrowserScreenshot,
+                    prepare_qualitative_public_browser_screenshot_v2,
+                    ReviewedPublicBrowserScreenshot,
                 };
                 use crate::source_receipt::SourceLocation;
                 let lead = u16::try_from(v["lead_id"].as_u64().unwrap_or(0))
@@ -407,7 +430,7 @@ impl CompatibleHost {
                     .saturating_duration_since(Instant::now())
                     .as_millis()
                     .min(300_000) as u64;
-                prepare_qualitative_public_browser_screenshot(
+                prepare_qualitative_public_browser_screenshot_v2(
                     ReviewedPublicBrowserScreenshot {
                         goal_sha256: &goal,
                         page_source: &source,
@@ -731,6 +754,74 @@ mod tests {
                 output_tokens: Some(20),
             }
         }
+    }
+    #[test]
+    fn qualitative_v2_observation_uses_host_owned_correlation() {
+        use crate::reference_perception_host::{
+            prepare_qualitative_public_image_v2, qualitative_reply_issue,
+        };
+        let cfg = config();
+        let cap =
+            DocumentedVisionCapability::review(&cfg, 1, "https://example.com/docs", |_, _, _| true)
+                .unwrap();
+        let (source, bytes, rgb) = fixture();
+        let p = prepare_qualitative_public_image_v2(
+            QualitativePublicImage {
+                goal_sha256: &"a".repeat(64),
+                source: &source,
+                rgb_sha256: &rgb,
+                asset: HostAsset {
+                    image_id: "selected-image".into(),
+                    encoded_bytes: bytes,
+                    disclosure_class: DisclosureClass::PublicApprovedByHost,
+                },
+            },
+            cap.backend().clone(),
+            1,
+            InferenceBudget {
+                timeout_ms: 300_000,
+                max_reply_bytes: 8192,
+                max_output_tokens: 16_384,
+            },
+        )
+        .unwrap();
+        let body: Value = serde_json::from_slice(&vision_body(&cfg, &cap, &p).unwrap()).unwrap();
+        assert_eq!(body["max_completion_tokens"], 16_384);
+        let payload: Value = serde_json::from_slice(p.payload()).unwrap();
+        assert!(payload.get("packet_sha256").is_none());
+        let reply = payload["example"].clone();
+        let raw = serde_json::to_vec(&reply).unwrap();
+        assert_eq!(qualitative_reply_issue(&p, &raw), None);
+        let mut invalid = reply.clone();
+        invalid["view"] = json!(["oblique"]);
+        assert_eq!(
+            qualitative_reply_issue(&p, &serde_json::to_vec(&invalid).unwrap()),
+            Some("invalid_view_type")
+        );
+        invalid = reply.clone();
+        invalid["verified"] = json!(true);
+        assert_eq!(
+            qualitative_reply_issue(&p, &serde_json::to_vec(&invalid).unwrap()),
+            Some("invalid_key_set")
+        );
+        let pin = p.manifest().packet_sha256.clone();
+        let mut approval = approve_host_perception(p, |_| true).unwrap();
+        let mut fixture = LocalReplyFixture {
+            identity: cap.backend().clone(),
+            reply,
+            calls: 0,
+        };
+        let observed = call_host_perception(&mut approval, 1, &mut fixture).unwrap();
+        assert_eq!(observed.receipt().state, HostAttemptState::ReplyReceived);
+        assert_eq!(observed.receipt().packet_sha256, pin);
+        assert_eq!(
+            observed.receipt().reply_sha256.as_deref(),
+            Some(hash(&raw).as_str())
+        );
+        assert_eq!(fixture.calls, 1);
+        assert!(observed
+            .qualitative_observation_for_goal(&"a".repeat(64), 1)
+            .is_ok());
     }
     #[test]
     fn qualitative_reply_is_bounded_cues_not_measurement_or_commands() {

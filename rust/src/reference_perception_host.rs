@@ -16,6 +16,18 @@ pub use qualitative::{
     BrowserCaptureBinding, QualitativeImageBinding, QualitativePublicImage,
     ReviewedPublicBrowserScreenshot,
 };
+pub(crate) use qualitative::{
+    prepare_qualitative_public_browser_screenshot_v2, prepare_qualitative_public_image_v2,
+};
+pub(crate) fn qualitative_reply_issue(
+    prepared: &PreparedHostPerception,
+    raw: &[u8],
+) -> Option<&'static str> {
+    match strict_json_bounded(raw, prepared.manifest().budget.max_reply_bytes) {
+        Ok(v) => qualitative::reply_issue(prepared, &v),
+        Err(_) => Some("invalid_json_or_size"),
+    }
+}
 const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES: usize = 32 * 1024;
 const APPROVAL_TTL: Duration = Duration::from_secs(120);
@@ -372,7 +384,7 @@ pub fn call_host_perception(
                     if output_tokens.is_none_or(|n| n <= m.budget.max_output_tokens)
                         && strict_json_bounded(&reply_bytes, m.budget.max_reply_bytes).is_ok_and(
                             |v| {
-                                if m.protocol == qualitative::PROTOCOL {
+                                if qualitative::is_protocol(m.protocol) {
                                     qualitative::valid_reply(&prepared, &v)
                                 } else {
                                     v.is_object()
