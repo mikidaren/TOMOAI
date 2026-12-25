@@ -166,10 +166,17 @@ impl BrowserCaptureConfig {
                     "ordinary fresh page not established",
                 ));
             }
-            let observed=self.command(&dir,&session,&["eval",r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,ordinary:!!document.querySelector("main, article, #content"),blocked:/verify you are human|access denied|too many requests|just a moment|captcha challenge/i.test(document.title+" "+document.body.innerText.slice(0,1000)),visibleImage:Array.from(document.images).some(i=>{const r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=120&&r.height>=80&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth})})"#],deadline,cancel)?;
+            let observed=self.command(&dir,&session,&["eval",r#"(()=>{const images=Array.from(document.images).filter(i=>{const r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=120&&r.height>=80&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth});const best=images.filter(i=>Boolean(i.closest("main, article, #content"))).sort((a,b)=>{const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();return br.width*br.height-ar.width*ar.height})[0];let selected=null;if(best){let chain=[],e=best;while(e){let n=1,p=e;while(p.previousElementSibling){n++;p=p.previousElementSibling}chain.unshift(e.tagName.toLowerCase()+":nth-child("+n+")");e=e.parentElement}const r=best.getBoundingClientRect();selected={selector:chain.join(">"),rect:[r.x,r.y,r.width,r.height],natural:[best.naturalWidth,best.naturalHeight]}}return {url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,ordinary:!!document.querySelector("main, article, #content"),blocked:/verify you are human|access denied|too many requests|just a moment|captcha challenge/i.test(document.title+" "+document.body.innerText.slice(0,1000)),visibleImage:images.length>0,viewport:[innerWidth,innerHeight],selected}})()"#],deadline,cancel)?;
             let v = &observed["result"];
             let reason = observed_page_problem(v, url);
-            let metadata = json!({"schema":"tomoai.public-browser-preflight/1","url_sha256":hash(url.as_bytes()),"same_url":v["url"]==*url,"navigation_http_status":v["status"].as_u64(),"ordinary":v["ordinary"].as_bool(),"blocked":v["blocked"].as_bool(),"visible_image":v["visibleImage"].as_bool(),"reason":reason});
+            let selector = v["selected"]["selector"].as_str().filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 1024
+                    && s.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"-:>()".contains(&b)
+                    })
+            });
+            let metadata = json!({"schema":"tomoai.public-browser-preflight/1","url_sha256":hash(url.as_bytes()),"same_url":v["url"]==*url,"navigation_http_status":v["status"].as_u64(),"ordinary":v["ordinary"].as_bool(),"blocked":v["blocked"].as_bool(),"visible_image":v["visibleImage"].as_bool(),"capture_kind":if selector.is_some(){"visible_article_image_region"}else{"page_viewport"},"viewport_px":v["viewport"],"selected_display_rect_px":v["selected"]["rect"],"selected_natural_px":v["selected"]["natural"],"reason":reason});
             std::fs::write(
                 dir.join("preflight.json"),
                 serde_json::to_vec(&metadata)
@@ -183,7 +190,17 @@ impl BrowserCaptureConfig {
             let p = path
                 .to_str()
                 .ok_or_else(|| err(ErrorCode::IncompatibleHost, "browser capture path encoding"))?;
-            self.command(&dir, &session, &["screenshot", p], deadline, cancel)?;
+            if let Some(selector) = selector {
+                self.command(
+                    &dir,
+                    &session,
+                    &["screenshot", selector, p],
+                    deadline,
+                    cancel,
+                )?;
+            } else {
+                self.command(&dir, &session, &["screenshot", p], deadline, cancel)?;
+            }
             let metadata = std::fs::symlink_metadata(&path)
                 .map_err(|_| err(ErrorCode::Unknown, "public browser screenshot unavailable"))?;
             if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 4 * 1024 * 1024 {
