@@ -1,0 +1,242 @@
+{
+  "schema": "tomoai.component-layout/2",
+  "destination": "new_isolated_checkpoint",
+  "units": "mm",
+  "building_key": "moving-corner",
+  "evidence": {
+    "kind": "explicit_concept"
+  },
+  "materials": [
+    {
+      "key": "glass-blue",
+      "rgb": [
+        175,
+        205,
+        225
+      ]
+    },
+    {
+      "key": "deck-silver",
+      "rgb": [
+        215,
+        218,
+        222
+      ]
+    }
+  ],
+  "prototypes": [
+    {
+      "key": "enclosure",
+      "extent_mm": [
+        6000,
+        6000,
+        6250
+      ],
+      "parts": [
+        {
+          "key": "arc",
+          "role": "glazing",
+          "material": "glass-blue",
+          "basis": "explicit_concept_assumption",
+          "photo_region_note": "Generic curved corner enclosure; nominal editable concept, not measured.",
+          "shape": {
+            "kind": "rounded_corner_band_loft",
+            "center_mm": [
+              4000,
+              4000
+            ],
+            "base_mm": 250,
+            "height_mm": 6000,
+            "inner_radius_mm": 1500,
+            "outer_radius_mm": 2000,
+            "top_inner_radius_mm": 750,
+            "top_outer_radius_mm": 1000,
+            "quadrant": 0,
+            "scale_datum_mm": [
+              0,
+              0
+            ]
+          },
+          "repeats": []
+        },
+        {
+          "key": "west-flat",
+          "role": "glazing",
+          "material": "glass-blue",
+          "basis": "explicit_concept_assumption",
+          "photo_region_note": "Generic curved corner enclosure; nominal editable concept, not measured.",
+          "shape": {
+            "kind": "rectangular_loft",
+            "origin_mm": [
+              2000,
+              5500,
+              250
+            ],
+            "bottom_size_mm": [
+              2000,
+              500
+            ],
+            "top_offset_mm": [
+              -1000,
+              -2750
+            ],
+            "top_size_mm": [
+              1000,
+              250
+            ],
+            "height_mm": 6000
+          },
+          "repeats": []
+        },
+        {
+          "key": "south-flat",
+          "role": "glazing",
+          "material": "glass-blue",
+          "basis": "explicit_concept_assumption",
+          "photo_region_note": "Generic curved corner enclosure; nominal editable concept, not measured.",
+          "shape": {
+            "kind": "rectangular_loft",
+            "origin_mm": [
+              5500,
+              2000,
+              250
+            ],
+            "bottom_size_mm": [
+              500,
+              2000
+            ],
+            "top_offset_mm": [
+              -2750,
+              -1000
+            ],
+            "top_size_mm": [
+              250,
+              1000
+            ],
+            "height_mm": 6000
+          },
+          "repeats": []
+        }
+      ],
+      "protected_voids": [
+        {
+          "kind": "rectangular_loft",
+          "origin_mm": [
+            1000,
+            1000,
+            250
+          ],
+          "bottom_size_mm": [
+            3000,
+            3000
+          ],
+          "top_offset_mm": [
+            -500,
+            -500
+          ],
+          "top_size_mm": [
+            1500,
+            1500
+          ],
+          "height_mm": 6000
+        }
+      ]
+    },
+    {
+      "key": "deck",
+      "extent_mm": [
+        6000,
+        6000,
+        250
+      ],
+      "parts": [
+        {
+          "key": "slab",
+          "role": "floor",
+          "material": "deck-silver",
+          "basis": "explicit_concept_assumption",
+          "photo_region_note": "Generic curved corner enclosure; nominal editable concept, not measured.",
+          "shape": {
+            "kind": "rect_prism",
+            "origin_mm": [
+              0,
+              0,
+              0
+            ],
+            "size_mm": [
+              6000,
+              6000,
+              250
+            ]
+          },
+          "repeats": []
+        }
+      ],
+      "protected_voids": []
+    },
+    {
+      "key": "deck-top",
+      "extent_mm": [
+        3000,
+        3000,
+        250
+      ],
+      "parts": [
+        {
+          "key": "slab",
+          "role": "floor",
+          "material": "deck-silver",
+          "basis": "explicit_concept_assumption",
+          "photo_region_note": "Generic curved corner enclosure; nominal editable concept, not measured.",
+          "shape": {
+            "kind": "rect_prism",
+            "origin_mm": [
+              0,
+              0,
+              0
+            ],
+            "size_mm": [
+              3000,
+              3000,
+              250
+            ]
+          },
+          "repeats": []
+        }
+      ],
+      "protected_voids": []
+    }
+  ],
+  "instances": [
+    {
+      "key": "corner",
+      "prototype": "enclosure",
+      "group": "envelope",
+      "origin_mm": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "key": "floor-low",
+      "prototype": "deck",
+      "group": "floor-00",
+      "origin_mm": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "key": "floor-high",
+      "prototype": "deck-top",
+      "group": "floor-01",
+      "origin_mm": [
+        0,
+        0,
+        6250
+      ]
+    }
+  ]
+}

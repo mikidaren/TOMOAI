@@ -407,7 +407,7 @@ impl CompatibleHost {
             let budget = InferenceBudget {
                 timeout_ms: remaining,
                 max_reply_bytes: 8192,
-                max_output_tokens: 16_384,
+                max_output_tokens: self.config.output_limit().min(16_384) as u32,
             };
             let p = if let Some(asset) = asset {
                 if asset.goal_sha256 != goal
@@ -1170,7 +1170,7 @@ fn draft_review_body_with_view(
     }
     content.push(json!({"type":"text","text":view_label.unwrap_or("Fresh native generated draft preview (compare against preceding references)")}));
     content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",base64(preview))}}));
-    serde_json::to_vec(&json!({"model":config.model,"n":1,"stream":true,"stream_options":{"include_usage":true},"max_tokens":16384,"reasoning_effort":"low","messages":[{"role":"system","content":"You are reviewing the visible architectural concept. Give concise advisory comparisons, not measurements or actions."},{"role":"user","content":content}],"response_format":{"type":"json_object"}}))
+    serde_json::to_vec(&json!({"model":config.model,"n":1,"stream":true,"stream_options":{"include_usage":true},"max_tokens":config.output_limit().min(16_384),"reasoning_effort":"low","messages":[{"role":"system","content":"You are reviewing the visible architectural concept. Give concise advisory comparisons, not measurements or actions."},{"role":"user","content":content}],"response_format":{"type":"json_object"}}))
         .map_err(|_|err(ErrorCode::Unknown,"visual comparison encoding"))
 }
 
@@ -1247,7 +1247,8 @@ impl CompatibleHost {
             && !self.cancel.is_cancelled()
             && self.receipts.iter().all(resolved_provider_stream)
             && self.receipts.len() <= MAX_PROVIDER_BOUNDARY_ATTEMPTS
-            && self.config.total_limit().saturating_sub(self.budget_used()) > 16384
+            && self.config.total_limit().saturating_sub(self.budget_used())
+                > self.config.output_limit().min(16_384)
             && verify_carrier(&self.curl, &self.curl_pin).is_ok();
         if ready {
             let bytes = std::fs::symlink_metadata(preview)
@@ -1363,3 +1364,5 @@ mod draft_review_tests {
 
 #[path = "agent_compatible_cold_review.rs"]
 mod cold_review;
+#[path = "agent_compatible_reference_reuse.rs"]
+pub(super) mod reference_reuse;

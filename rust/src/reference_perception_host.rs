@@ -28,6 +28,9 @@ pub(crate) fn qualitative_reply_issue(
         Err(_) => Some("invalid_json_or_size"),
     }
 }
+pub(crate) fn retained_qualitative_observation_v2(v: &serde_json::Value) -> bool {
+    qualitative::retained_v2_observation_issue(v).is_none() && v["status"] == "observations"
+}
 const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES: usize = 32 * 1024;
 const APPROVAL_TTL: Duration = Duration::from_secs(120);

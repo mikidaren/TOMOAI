@@ -127,6 +127,9 @@ fn request(s: &TcpStream) -> Value {
     request_with_schema(s, "tomoai.agent-turn/1")
 }
 fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
+    request_body_with_schema(s, schema).0
+}
+fn request_body_with_schema(s: &TcpStream, schema: &str) -> (Value, Value, usize) {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut r = BufReader::new(s);
     let mut line = String::new();
@@ -155,7 +158,7 @@ fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
     let frame: Value =
         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(frame["schema"], schema);
-    frame
+    (frame, req, n)
 }
 fn chunk(content: &str, finish: Value) -> String {
     format!(
@@ -4076,4 +4079,335 @@ fn actual_cli_profile_material_feedback_frame_stops_without_native_write() {
     assert_eq!(r["actual_native_document_edited"], false);
     assert!(!out.exists());
     assert_eq!(fs::read(&current_path).unwrap(), current);
+}
+
+#[test]
+#[ignore = "actual pinned rounded-corner carrier, local SSE then MCP and native preview"]
+fn actual_cli_rounded_corner_analytic_composition() {
+    run_rounded_corner_composition(false);
+}
+#[test]
+#[ignore = "actual pinned moving-datum rounded-corner composition, native preview"]
+fn actual_cli_moving_datum_rounded_corner_composition() {
+    run_rounded_corner_composition(true);
+}
+fn run_rounded_corner_composition(moving: bool) {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let root = PathBuf::from(std::env::var_os("TOMOAI_ROUNDED_CLI_OUTPUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let out = root.join("draft");
+    let preview = root.join("preview");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    let t = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[t + 1] = "180".into();
+    a.extend([
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let prompt = if moving {
+        "Create an editable architectural concept model of a uniformly tapered rounded corner enclosure about a common footprint datum, with two adjacent tapered flat facades, independent floor slabs and protected open interior."
+    } else {
+        "Create an editable architectural concept model of a rounded corner enclosure with two adjacent tapered flat facades, separate floor slabs and protected open interior."
+    };
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing actual rounded corner fixture transport: {e}"),
+            }
+        };
+        let f = request(&s);
+        assert_eq!(f["original"], prompt);
+        let tool = f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tool"] == "analytic_component_layout")
+            .expect("actual offered analytic planner");
+        assert!(
+            tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
+                ["items"]["properties"]["shape"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+        );
+        let arguments: Value = serde_json::from_str(if moving {
+            include_str!("fixtures/rounded-corner-moving-component.json")
+        } else {
+            include_str!("fixtures/rounded-corner-component.json")
+        })
+        .unwrap();
+        let decision = json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":80,"total_tokens":200}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["total_reported_tokens"], 200);
+    assert_eq!(r["actual_geometry_generated"], true, "{r}");
+    assert_eq!(
+        r["native_draft"]["binding"]["tool"],
+        "analytic_component_layout"
+    );
+    let n = &r["native_draft"];
+    assert_eq!(n["actual_occurrence_bounds_checked"], 5);
+    assert_eq!(n["protected_voids_checked"], 1);
+    let proof = &n["analytic_occurrence_proof"];
+    assert_eq!(
+        proof["footprint_method"],
+        if moving {
+            "exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"
+        } else {
+            "exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"
+        }
+    );
+    assert_eq!(
+        proof["native_graph"]["native_definition_count"],
+        if moving { 3 } else { 2 }
+    );
+    assert_eq!(proof["native_graph"]["native_instance_count"], 3);
+    let world = proof["actual_world_components"].as_array().unwrap();
+    let corner = &world
+        .iter()
+        .find(|x| x["shape"]["kind"] == "rounded_corner_band_loft")
+        .unwrap()["shape"];
+    let [cx, cy]: [i64; 2] = serde_json::from_value(corner["center_mm"].clone()).unwrap();
+    let [outer, inner, top_outer, top_inner] = [
+        "outer_radius_mm",
+        "inner_radius_mm",
+        "top_outer_radius_mm",
+        "top_inner_radius_mm",
+    ]
+    .map(|k| corner[k].as_i64().unwrap());
+    let [tx, ty] = if moving {
+        let [dx, dy]: [i64; 2] = serde_json::from_value(corner["scale_datum_mm"].clone()).unwrap();
+        let tc = [
+            dx + (cx - dx) * top_outer / outer,
+            dy + (cy - dy) * top_outer / outer,
+        ];
+        assert_ne!(tc, [cx, cy]);
+        tc
+    } else {
+        [cx, cy]
+    };
+    let z = corner["base_mm"].as_i64().unwrap();
+    let h = corner["height_mm"].as_i64().unwrap();
+    for (axis, center, along, top_center, top_along) in [(0, cx, cy, tx, ty), (1, cy, cx, ty, tx)] {
+        let other = 1 - axis;
+        let flat = world
+            .iter()
+            .filter(|x| x["shape"]["kind"] == "rectangular_loft")
+            .map(|x| &x["shape"])
+            .find(|s| {
+                s["origin_mm"][axis].as_i64().unwrap() + s["bottom_size_mm"][axis].as_i64().unwrap()
+                    == center
+            })
+            .unwrap();
+        let o: [i64; 3] = serde_json::from_value(flat["origin_mm"].clone()).unwrap();
+        let b: [i64; 2] = serde_json::from_value(flat["bottom_size_mm"].clone()).unwrap();
+        let off: [i64; 2] = serde_json::from_value(flat["top_offset_mm"].clone()).unwrap();
+        let size: [i64; 2] = serde_json::from_value(flat["top_size_mm"].clone()).unwrap();
+        // Both endpoint intervals agree on the actual same coordinate plane.
+        // Because both seams vary linearly in Z, this proves continuous
+        // conceptual seam alignment, not structural bearing.
+        assert_eq!(o[axis] + off[axis] + size[axis], top_center);
+        assert_eq!(
+            [o[other], o[other] + b[other]],
+            [along + inner, along + outer]
+        );
+        assert_eq!(
+            [o[other] + off[other], o[other] + off[other] + size[other]],
+            [top_along + top_inner, top_along + top_outer]
+        );
+        assert_eq!(o[2], z);
+        assert_eq!(flat["height_mm"], h);
+    }
+    let solids = n["geometry"]["actual_solids"].as_array().unwrap();
+    let band = solids
+        .iter()
+        .find(|b| b["shape"]["kind"] == "rounded_corner_band_loft")
+        .unwrap();
+    assert_eq!(band["faces"], 6);
+    assert_eq!(
+        band["material_proof"],
+        if moving {
+            "exact_common_datum_homothetic_quarter_annulus_rational_control_and_trim_boundary"
+        } else {
+            "exact_fixed_center_homothetic_quarter_annulus_rational_control_and_trim_boundary"
+        }
+    );
+    assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+    assert!(preview.join("preview.png").is_file());
+    assert!(out.join("document/master.checkpoint.json").is_file());
+}
+
+#[test]
+#[ignore = "actual retained public reference run, local fresh analytic planning offer; no remote or native edit"]
+fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let prior = path("TOMOAI_REUSE_PRIOR_RUN");
+    let root = path("TOMOAI_REUSE_TEST_OUT");
+    fs::create_dir(&root).unwrap();
+    let research = root.join("research");
+    fs::create_dir(&research).unwrap();
+    let out = root.join("fresh-draft");
+    let old_prompt = fs::read_to_string(prior.join("prompt.txt")).unwrap();
+    let prompt=format!("{}\nPrepare a separate fresh independently editable alternative; use genuine native analytic curved exterior geometry when useful.",old_prompt);
+    let prior_raw = fs::read(prior.join("receipt.json")).unwrap();
+    let prior_receipt: Value = serde_json::from_slice(&prior_raw).unwrap();
+    let original_observation =
+        prior_receipt["public_image_vision_receipts"][0]["qualitative_candidate"].clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(listener.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    let t = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[t + 1] = "180".into();
+    a.extend([
+        "--max-output-tokens".into(),
+        "24576".into(),
+        "--native-cli".into(),
+        path("TOMOAI_ANALYTIC_NATIVE").into_os_string(),
+        "--native-sha256".into(),
+        std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256")
+            .unwrap()
+            .into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-research".into(),
+        "--research-root".into(),
+        research.clone().into_os_string(),
+        "--allow-researched-assumption-draft".into(),
+        "--reuse-public-reference-run".into(),
+        prior.clone().into_os_string(),
+    ]);
+    let frame_path = root.join("fresh-analytic-frame.json");
+    let expected_prompt = prompt.clone();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut s = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing reused reference fresh plan: {e}"),
+            }
+        };
+        let (f, request, request_bytes) = request_body_with_schema(&s, "tomoai.agent-turn/1");
+        assert_eq!(request["max_tokens"], 24_576);
+        assert!(request["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("max output per call is 24576"));
+        fs::write(
+            frame_path.with_file_name("request-byte-count.txt"),
+            request_bytes.to_string(),
+        )
+        .unwrap();
+        assert_eq!(f["original"], expected_prompt);
+        let offers = f["offers"].as_array().unwrap();
+        assert!(!offers.iter().any(|o| o["tool"] == "public_research"));
+        let tool = offers
+            .iter()
+            .find(|o| o["tool"] == "analytic_component_layout")
+            .expect("actual fresh analytic offer");
+        assert!(
+            tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
+                ["items"]["properties"]["shape"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+        );
+        let v = &f["admitted_visual_context"];
+        assert_eq!(v["binding"], original_observation["binding"]);
+        assert_eq!(v["observation"], original_observation["observation"]);
+        assert_eq!(
+            v["retained_reference_scope"]["state"],
+            "reused_prior_public_observation"
+        );
+        assert_eq!(
+            v["retained_reference_scope"]["new_visual_observation"],
+            false
+        );
+        assert_ne!(
+            v["retained_reference_scope"]["current_goal_sha256"],
+            v["binding"]["goal_sha256"]
+        );
+        assert!(!f.to_string().contains("agent-candidate.json"));
+        fs::write(frame_path, serde_json::to_vec(&f).unwrap()).unwrap();
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
+        let decision = json!({"type":"stop","reason":"need_user_choice"});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), &prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response", "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(
+        r["provider_http_receipts"][0]["requested_output_token_ceiling"],
+        24_576
+    );
+    let observed: usize = fs::read_to_string(root.join("request-byte-count.txt"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(r["provider_http_receipts"][0]["request_bytes"], observed);
+    assert_eq!(r["provider_http_receipts"][0]["task_token_ceiling"], 80_000);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["visual_provider_boundary_attempts"], 0);
+    assert_eq!(
+        r["retained_public_reference"]["reused_visual_observation_count"],
+        1
+    );
+    assert_eq!(
+        r["retained_public_reference"]["old_model_geometry_reused"],
+        false
+    );
+    assert_eq!(r["actual_geometry_generated"], false);
+    assert!(!out.exists());
+    assert_eq!(fs::read_dir(&research).unwrap().count(), 0);
+    assert_eq!(fs::read(prior.join("receipt.json")).unwrap(), prior_raw);
 }

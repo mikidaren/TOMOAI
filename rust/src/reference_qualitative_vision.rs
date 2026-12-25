@@ -447,6 +447,12 @@ pub(super) fn reply_issue(p: &PreparedHostPerception, v: &Value) -> Option<&'sta
             Some("invalid_legacy_schema_or_binding")
         };
     }
+    retained_v2_observation_issue(v)
+}
+
+/// Validate the exact previously admitted v2 qualitative observation shape;
+/// no packet or provider authority is created by this pure check.
+pub(super) fn retained_v2_observation_issue(v: &Value) -> Option<&'static str> {
     let keys = [
         "schema",
         "status",

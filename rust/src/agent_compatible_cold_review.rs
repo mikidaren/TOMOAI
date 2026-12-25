@@ -8,7 +8,7 @@ use crate::source_receipt::{
 fn bad(s: &str) -> crate::types::Fault {
     err(ErrorCode::Stale, s)
 }
-fn read_bounded(path: &Path, cap: usize) -> Result<Vec<u8>> {
+pub(super) fn read_bounded(path: &Path, cap: usize) -> Result<Vec<u8>> {
     let m = std::fs::symlink_metadata(path).map_err(|_| bad("cold review artifact unavailable"))?;
     if !m.is_file()
         || m.len() == 0
@@ -48,7 +48,7 @@ fn verify_pixels(source: &SourceReceipt, bytes: &[u8], binding: &Value, media: &
     }
     Ok(())
 }
-fn read_reference(research: &Path, binding: &Value) -> Result<(String, Vec<u8>)> {
+pub(super) fn read_reference(research: &Path, binding: &Value) -> Result<(String, Vec<u8>)> {
     // Only recognized existing product-owned source directories and screenshot
     // receipts are considered; never scan arbitrary user file trees.
     let entries = std::fs::read_dir(research).map_err(|_| bad("retained research unavailable"))?;

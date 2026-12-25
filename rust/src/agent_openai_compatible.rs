@@ -99,6 +99,7 @@ pub struct CompatibleConfig {
     expected_model: String,
     key: Option<String>,
     timeout: Duration,
+    max_output_tokens: Option<u64>,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -140,6 +141,7 @@ impl CompatibleConfig {
             expected_model: model.to_owned(),
             key: credential,
             timeout: Duration::from_secs(timeout_seconds),
+            max_output_tokens: None,
         })
     }
 
@@ -182,12 +184,28 @@ impl CompatibleConfig {
             CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
         ) && self.model == "deepseek-v4.1-flash"
     }
-    fn output_limit(&self) -> u64 {
+    /// Lower the current per-request ceiling without changing the task-wide
+    /// budget or increasing the selected provider/model supported limit.
+    pub fn with_max_output_tokens(mut self, limit: u64) -> Result<Self> {
+        if limit == 0 || limit > self.provider_output_limit() {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "output token ceiling exceeds selected provider/model budget",
+            ));
+        }
+        self.max_output_tokens = Some(limit);
+        Ok(self)
+    }
+    fn provider_output_limit(&self) -> u64 {
         if self.large_deepseek() {
             MAX_TOKENS
         } else {
             32_768
         }
+    }
+    fn output_limit(&self) -> u64 {
+        self.max_output_tokens
+            .unwrap_or_else(|| self.provider_output_limit())
     }
     fn total_limit(&self) -> u64 {
         if self.large_deepseek() {
@@ -223,7 +241,9 @@ fn turn_output_limit(config: &CompatibleConfig, exact: &[u8], remaining: u64) ->
             });
     let input_reserve = exact.len() as u64 + 1024;
     if source_only {
-        16_384u64.min(remaining.saturating_sub(input_reserve + config.output_limit()))
+        16_384u64
+            .min(config.output_limit())
+            .min(remaining.saturating_sub(input_reserve + config.output_limit()))
     } else {
         config
             .output_limit()
@@ -727,6 +747,7 @@ pub struct CompatibleHost {
     research_goal_sha: Option<String>,
     research_root: Option<PathBuf>,
     research_isolated: bool,
+    retained_public_reference: Option<vision::reference_reuse::RetainedPublicReference>,
     public_image_vision: Option<DocumentedVisionCapability>,
     public_image_vision_enabled: bool,
     public_browser_capture: Option<browser_capture::BrowserCaptureConfig>,
@@ -772,6 +793,7 @@ impl CompatibleHost {
             research_goal_sha: None,
             research_root: None,
             research_isolated: false,
+            retained_public_reference: None,
             public_image_vision: None,
             public_image_vision_enabled: false,
             public_browser_capture: None,
@@ -1241,6 +1263,13 @@ impl CompatibleHost {
             }
             self.research_isolated = true;
         }
+        if self
+            .retained_public_reference
+            .as_ref()
+            .is_some_and(|r| r.candidate(&hash(prompt.as_bytes())).is_none())
+        {
+            return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"retained_public_reference_stale","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"execution_authorized":false,"automatic_replay_authorized":false});
+        }
         let mut j = Journal::default();
         let allowed = if self.research_goal_sha.is_some() {
             &PrepareTool::WITH_PUBLIC_RESEARCH[..]
@@ -1322,7 +1351,7 @@ impl CompatibleHost {
         } else {
             "provider_attempt_unverified"
         };
-        json!({
+        let mut result = json!({
             "schema":"tomoai.compatible-agent-plan-run/1","mode":mode,
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
             "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
@@ -1334,7 +1363,11 @@ impl CompatibleHost {
             "token_usage_complete":complete_streams && self.receipts.iter().all(|r| r["usage_complete"] == true),
             "native_draft":native_draft,"mcp_journal":j,"actual_geometry_generated":actual_geometry_generated,"execution_authorized":false,
             "automatic_replay_authorized":false
-        })
+        });
+        if let Some(retained) = &self.retained_public_reference {
+            result["retained_public_reference"] = retained.receipt().clone();
+        }
+        result
     }
 }
 
@@ -1374,6 +1407,9 @@ impl LoopHost for CompatibleHost {
         if !self.allows_researched_assumption_draft(prompt_sha) {
             return None;
         }
+        if let Some(retained) = &self.retained_public_reference {
+            return retained.candidate(prompt_sha);
+        }
         let mut candidates = self
             .public_image_vision_receipts
             .iter()
@@ -1408,7 +1444,8 @@ impl LoopHost for CompatibleHost {
         Some(primary)
     }
     fn remaining_public_visual_views(&self) -> usize {
-        if !self.public_image_vision_enabled
+        if self.retained_public_reference.is_some()
+            || !self.public_image_vision_enabled
             || self.public_image_vision.is_none()
             || self.cancel.is_cancelled()
         {
@@ -1460,6 +1497,16 @@ impl LoopHost for CompatibleHost {
                 "compatible operation cancelled before MCP dispatch",
             ));
         }
+        if self.retained_public_reference.is_some() {
+            if let Ok(v) = strict_json_bounded(frame, MAX_FRAME) {
+                if v["method"] == "tools/call" && v["params"]["name"] == "tomoai_public_research" {
+                    return Err(err(
+                        ErrorCode::WriteNotAuthorized,
+                        "retained source run is read-only; new public research was not requested",
+                    ));
+                }
+            }
+        }
         let reply = self.mcp.exchange(frame, deadline)?;
         self.after_research_image(frame, reply, deadline)
     }
@@ -1470,6 +1517,11 @@ impl LoopHost for CompatibleHost {
             && self.receipts.len() < MAX_PROVIDER_BOUNDARY_ATTEMPTS
             && !self.cancel.is_cancelled()
             && exact.len() <= MAX_FRAME
+            && self.retained_public_reference.as_ref().is_none_or(|r| {
+                self.research_goal_sha
+                    .as_ref()
+                    .is_some_and(|sha| r.candidate(sha).is_some())
+            })
             && self.receipts.iter().all(resolved_provider_stream)
     }
     fn infer(&mut self, exact: &[u8], deadline: Instant, max_reply: usize) -> Result<Vec<u8>> {
@@ -1542,7 +1594,7 @@ impl CompatibleHost {
         }
 
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
-            "requested_model":self.config.model,"request_sha256":hash(&body),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
+            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
         let mut command = Command::new(&self.curl);
         // Selected credential travels through stdin only; preserve only host transport/system environment.
@@ -2039,6 +2091,18 @@ mod tests {
             .contains("1000000"));
         let last: Value = serde_json::from_slice(&body(&go, b"{}", 50_000).unwrap()).unwrap();
         assert!(last["max_tokens"].as_u64().unwrap() < 50_000);
+        let capped = go.with_max_output_tokens(80_000).unwrap();
+        let capped_body: Value =
+            serde_json::from_slice(&body(&capped, b"{}", capped.total_limit()).unwrap()).unwrap();
+        assert_eq!(capped_body["max_tokens"], 80_000);
+        assert_eq!(capped.total_limit(), 1_000_000);
+        assert!(capped_body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("max output per call is 80000"));
+        let smaller: Value =
+            serde_json::from_slice(&body(&capped, b"{}", 50_000).unwrap()).unwrap();
+        assert!(smaller["max_tokens"].as_u64().unwrap() < 50_000);
         assert_eq!(req["stream"], true);
         assert_eq!(req["stream_options"]["include_usage"], true);
         assert_eq!(
