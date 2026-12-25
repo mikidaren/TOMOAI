@@ -1661,7 +1661,7 @@ pub fn run_loop(
         } else if concept_draft && !public_required {
             "Prepare a reversible editable concept with explicit assumptions; never claim unavailable evidence."
         } else {
-            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts."
+            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct eligible Commons or Openverse image using the returned subject alias/ID before modeling where available; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
         };
         let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if family_only {"Assumption-based isolated family placement. Use only the four named fields of family-layout/1; the host supplies concept evidence and expands the family. No project writes or measured claims."} else if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
         if public_required
@@ -1803,7 +1803,7 @@ pub fn run_loop(
                     } else if photo_required && !research_operations.contains("commons_images") {
                         Some((
                             "commons_search",
-                            "The named physical building still needs a photograph. Try the unattempted Commons image search.",
+                            "The named physical building still needs a photograph. Try the unattempted Commons image search, preferably a returned exact subject language alias where offered.",
                         ))
                     } else if openverse_candidates
                         && !research_operations.contains("acquire_openverse_image")
@@ -2156,7 +2156,7 @@ pub fn run_loop(
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["state"] == "metadata_eligible"));
                     }
-                    if op == "commons_images" {
+                    if matches!(op, "commons_images" | "commons_images_for_alias") {
                         image_candidates = observation["image_candidates"]
                             .as_array()
                             .is_some_and(|a| a.iter().any(|x| x["acquisition_eligible"] == true));
