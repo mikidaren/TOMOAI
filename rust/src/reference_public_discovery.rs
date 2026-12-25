@@ -351,21 +351,72 @@ pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
 fn host_literal_name(name: &str) -> bool {
     public_label(name)
         && !generic_public_name(name)
-        && !["建筑","住宅","公寓","大楼","大厦","博物馆","图书馆","音乐厅","歌剧院","塔","桥","模型","项目","场馆"]
-            .contains(&name)
-        && !["某","任意","一个","一所","一座","一栋","这个","这座","这栋","这所","那座","那栋","那所","另一座","附近","参考","示例","达到","满足","符合","包含","具备","体现","按照","根据","高质量","完整","初步设计"]
-            .iter().any(|p|name.starts_with(p))
-        && !["同时","分别","另一个","另一栋","并且"].iter().any(|p|name.contains(p))
-        && name.chars().all(|c|c.is_alphanumeric()||c.is_whitespace()||matches!(c,'·'|'-'|'—'|'_'|'.'|'’'|'\''))
+        && ![
+            "建筑",
+            "住宅",
+            "公寓",
+            "大楼",
+            "大厦",
+            "博物馆",
+            "图书馆",
+            "音乐厅",
+            "歌剧院",
+            "塔",
+            "桥",
+            "模型",
+            "项目",
+            "场馆",
+        ]
+        .contains(&name)
+        && ![
+            "某",
+            "任意",
+            "一个",
+            "一所",
+            "一座",
+            "一栋",
+            "这个",
+            "这座",
+            "这栋",
+            "这所",
+            "那座",
+            "那栋",
+            "那所",
+            "另一座",
+            "附近",
+            "参考",
+            "示例",
+            "达到",
+            "满足",
+            "符合",
+            "包含",
+            "具备",
+            "体现",
+            "按照",
+            "根据",
+            "高质量",
+            "完整",
+            "初步设计",
+        ]
+        .iter()
+        .any(|p| name.starts_with(p))
+        && !["同时", "分别", "另一个", "另一栋", "并且"]
+            .iter()
+            .any(|p| name.contains(p))
+        && name.chars().all(|c| {
+            c.is_alphanumeric()
+                || c.is_whitespace()
+                || matches!(c, '·' | '-' | '—' | '_' | '.' | '’' | '\'')
+        })
 }
-fn host_alias_parts(name: &str) -> Option<(&str,&str)> {
-    let (primary,alias)=name.split_once('(')?;
-    let alias=alias.strip_suffix(')')?.trim();
-    let primary=primary.trim();
-    (host_literal_name(primary)&&host_literal_name(alias)).then_some((primary,alias))
+fn host_alias_parts(name: &str) -> Option<(&str, &str)> {
+    let (primary, alias) = name.split_once('(')?;
+    let alias = alias.strip_suffix(')')?.trim();
+    let primary = primary.trim();
+    (host_literal_name(primary) && host_literal_name(alias)).then_some((primary, alias))
 }
-fn host_literal_subject(name:&str)->bool {
-    valid_named_subject(name)||host_literal_name(name)||host_alias_parts(name).is_some()
+fn host_literal_subject(name: &str) -> bool {
+    valid_named_subject(name) || host_literal_name(name) || host_alias_parts(name).is_some()
 }
 /// Flexible subject hypothesis only for host-authorized public concept research.
 /// Separate the literal named search subject from free-form architectural wishes;
@@ -474,9 +525,15 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
     }
     // A repeated primary or alias may refer to the single explicitly paired
     // subject. Distinct labels without that pairing remain separate targets.
-    let paired=names.iter().filter_map(|n|host_alias_parts(n).map(|p|(n,p))).collect::<Vec<_>>();
-    if let [(whole,(primary,alias))]=paired.as_slice() {
-        if names.iter().all(|n|n==*whole||n.as_str()==*primary||n.as_str()==*alias) {
+    let paired = names
+        .iter()
+        .filter_map(|n| host_alias_parts(n).map(|p| (n, p)))
+        .collect::<Vec<_>>();
+    if let [(whole, (primary, alias))] = paired.as_slice() {
+        if names
+            .iter()
+            .all(|n| n == *whole || n.as_str() == *primary || n.as_str() == *alias)
+        {
             return Some((*whole).clone());
         }
     }
