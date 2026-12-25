@@ -217,3 +217,83 @@ fn actual_native_analytic_graph_world_witness_and_tamper_refusals() {
     assert!(verify_analytic_occurrences(&graph_cp, &stage_cp, &bad_plan).is_err());
     println!("actual analytic graph output: {}", root.display());
 }
+
+#[test]
+#[ignore = "actual pinned rounded-corner native body carriers, all quadrants and trim negatives"]
+fn actual_native_rounded_corner_all_signed_quadrants() {
+    let native = std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap();
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_ROUNDED_QUADRANT_OUTPUT").unwrap());
+    let bodies = (0..4)
+        .map(|q| AnalyticBody {
+            id: format!("arc-{q}"),
+            shape: AnalyticShape::RoundedCornerBandLoft {
+                center_mm: [(q as i64) * 6000, -2500],
+                base_mm: 125,
+                height_mm: 4000,
+                inner_radius_mm: 1000,
+                outer_radius_mm: 1500,
+                top_inner_radius_mm: if q % 2 == 0 { 500 } else { 2000 },
+                top_outer_radius_mm: if q % 2 == 0 { 750 } else { 3000 },
+                quadrant: q,
+            },
+        })
+        .collect::<Vec<_>>();
+    let result = run_analytic_native(&bodies, Path::new(&native), &pin, &out).unwrap();
+    let raw = fs::read(out.join("master.checkpoint.json")).unwrap();
+    let certificates = verify_analytic_checkpoint(&raw, &bodies).unwrap();
+    assert_eq!(certificates.len(), 4);
+    assert_eq!(json!(certificates), result["actual_solids"]);
+    for c in &certificates {
+        assert_eq!(c["vertices"], 8);
+        assert_eq!(c["edges"], 12);
+        assert_eq!(c["faces"], 6);
+        assert_eq!(c["volume_m3"]["times_pi"], true);
+    }
+    let cp: Value = serde_json::from_slice(&raw).unwrap();
+    let a: Value = serde_json::from_str(
+        cp["snapshots"][cp["current"][0].as_u64().unwrap() as usize]["archive"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let b = bodies.iter().find(|b| a["id"] == b.id).unwrap();
+    for (path, change) in [
+        (
+            [
+                "edges",
+                "0",
+                "curve",
+                "curve",
+                "control_points",
+                "1",
+                "weight",
+            ]
+            .as_slice(),
+            json!(1.5),
+        ),
+        (
+            [
+                "faces",
+                "0",
+                "surface",
+                "surface",
+                "control_points",
+                "1",
+                "pos",
+                "x",
+            ]
+            .as_slice(),
+            json!(0.125),
+        ),
+        (
+            ["coedges", "19", "pcurve", "control_points", "0", "weight"].as_slice(),
+            json!(1.5),
+        ),
+    ] {
+        let mut bad = a.clone();
+        let pointer = format!("/{}", path.join("/"));
+        *bad.pointer_mut(&pointer).unwrap() = change;
+        assert!(certify_analytic_body(&serde_json::to_vec(&bad).unwrap(), b).is_err());
+    }
+}

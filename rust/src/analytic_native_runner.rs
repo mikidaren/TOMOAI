@@ -103,7 +103,9 @@ fn m3(mm: [i64; 3]) -> Result<V3> {
 }
 fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     let (o, d, r) = match s {
-        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+        AnalyticShape::RoundedCornerBandLoft { .. }
+        | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::RectangularLoft { .. } => {
             return Err(fail("profile has separate native compiler"));
         }
         AnalyticShape::RectPrism { origin_mm, size_mm } => (m3(origin_mm)?, m3(size_mm)?, [0., 0.]),
@@ -130,7 +132,9 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         ),
     };
     let ok = match s {
-        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => false,
+        AnalyticShape::RoundedCornerBandLoft { .. }
+        | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::RectangularLoft { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
         AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
         AnalyticShape::RingPrism { .. } => d[2] > 0. && 0. < r[0] && r[0] < r[1],
@@ -140,6 +144,10 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
 }
 pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     need(id_ok(&b.id), "invalid analytic body ID")?;
+    if crate::component_layout_analytic::rounded_band(b.shape) {
+        return Ok(vec![corner_band::command(b)?]);
+    }
+
     if let AnalyticShape::RectangularLoft {
         origin_mm,
         bottom_size_mm,
@@ -171,7 +179,9 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     let arc =
         |rad| json!([{"kind":"arc","center":[0,0],"radius":rad,"start_angle":0,"sweep_angle":TAU}]);
     let mut out = vec![match b.shape {
-        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+        AnalyticShape::RoundedCornerBandLoft { .. }
+        | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
         AnalyticShape::RectPrism { .. } => {
@@ -835,6 +845,9 @@ fn prove_rect(t: &Topo<'_>, d: V3) -> Result<()> {
 pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Value> {
     let b = strict_json_bounded_depth(bytes, 1024 * 1024, 24)
         .map_err(|_| fail("invalid native BRep archive"))?;
+    if crate::component_layout_analytic::rounded_band(expected.shape) {
+        return corner_band::certify(bytes, &b, expected);
+    }
     if let AnalyticShape::RectangularLoft {
         origin_mm,
         bottom_size_mm,
@@ -871,7 +884,9 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         "native BRep identity/placement differs",
     )?;
     let counts = match expected.shape {
-        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+        AnalyticShape::RoundedCornerBandLoft { .. }
+        | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
         AnalyticShape::RectPrism { .. } => [8, 12, 6, 6, 24],
@@ -886,7 +901,9 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     }
     // All solid measures are exact rational coefficients; π is symbolic.
     let (numerator, pi) = match expected.shape {
-        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+        AnalyticShape::RoundedCornerBandLoft { .. }
+        | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
         AnalyticShape::RectPrism {
@@ -1171,7 +1188,7 @@ pub fn verify_analytic_occurrences(
         "native_graph":structural,"actual_world_components":rows,
         "verified_world_component_count":world.len(),"verified_clear_declared_void_count":voids.len(),
         "positive_material_overlap_count":0,"protected_void_intrusion_count":0,
-        "footprint_method":"exact_integer_positive_volume",
+        "footprint_method":if world.iter().copied().any(crate::component_layout_analytic::rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft") {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},
         "native_occurrence_takeoff_supported":false,
         "project_write_authorized":false,"survey_verified":false
     }))
@@ -1362,3 +1379,6 @@ mod portal_geometry_cold;
 pub(crate) use portal_geometry_cold::{
     verify_portal_geometry, verify_portal_geometry_with_applied_thickness,
 };
+
+#[path = "analytic_rounded_corner_band.rs"]
+mod corner_band;
