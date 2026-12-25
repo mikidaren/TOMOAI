@@ -64,8 +64,7 @@ impl CompatibleHost {
             let mut manifest=Vec::new();
             File::open(recovered.join("seed-manifest.json")).map_err(|_|err(ErrorCode::InvalidIntent,"retained profile manifest unavailable"))?.take(1024*1024+1).read_to_end(&mut manifest).map_err(|_|err(ErrorCode::InvalidIntent,"retained profile manifest read failed"))?;
             if manifest.len()>1024*1024||hash(&manifest)!=manifest_sha{return Err(err(ErrorCode::Stale,"retained profile manifest pin differs"));}
-            if !previous_profile_edits.is_empty(){return Err(err(ErrorCode::InvalidIntent,"post-profile cold replay not yet available in this build"));}
-            let h=profile::load_world_profile_successor(draft,previous,attempt,recovered,&manifest,manifest_sha)?;
+            let h=profile::load_profile_storey_head(draft,previous,attempt,recovered,&manifest,manifest_sha,previous_profile_edits)?;
             let controls=profile::profile_storey_agent_controls(&h)?;
             if controls["admitted"]!=true{return Ok(json!({"state":"need_user_choice","reason":"no eligible existing floor pair and continuous solid core in the selected profiled definition"}));}
             let packet=serde_json::to_vec(&json!({

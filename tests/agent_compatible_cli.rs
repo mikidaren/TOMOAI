@@ -3648,3 +3648,115 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
         original
     );
 }
+#[test]
+#[ignore = "actual retained public concept profile and exact previous facade supplied locally"]
+fn actual_cli_profile_storey_cold_facade_selector() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let draft = path("TOMOAI_PROFILE_SELECTOR_DRAFT");
+    let attempt = path("TOMOAI_PROFILE_SELECTOR_ATTEMPT");
+    let recovered = path("TOMOAI_PROFILE_SELECTOR_RECOVERED");
+    let preprofile = path("TOMOAI_PROFILE_SELECTOR_PREPROFILE");
+    let facade = path("TOMOAI_PROFILE_SELECTOR_FACADE");
+    let root = path("TOMOAI_PROFILE_SELECTOR_OUT");
+    let native = path("TOMOAI_ANALYTIC_NATIVE");
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    fs::create_dir(&root).unwrap();
+    let out = root.join("not-created");
+    let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+    use sha2::{Digest, Sha256};
+    let hex = |raw: &[u8]| {
+        Sha256::digest(raw)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let manifest_pin = hex(&manifest);
+    let current_path = facade.join("successor.checkpoint.json");
+    let current = fs::read(&current_path).unwrap();
+    let current_sha = hex(&current);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "480".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--previous-split".into(),
+        preprofile.into_os_string(),
+        "--profile-attempt".into(),
+        attempt.into_os_string(),
+        "--world-profile".into(),
+        recovered.into_os_string(),
+        "--seed-manifest-sha256".into(),
+        manifest_pin.into(),
+        "--previous-profile-edit".into(),
+        facade.into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-storey-core-revision".into(),
+    ]);
+    let prompt="Choose a representative existing floor pair and solid core for a conceptual connected deck, continuous shaft and portal. Do not assume as-built interiors.";
+    let frame_path = root.join("actual-model-frame.json");
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(480);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(30))
+                }
+                Err(e) => panic!("missing profile selector transport: {e}"),
+            }
+        };
+        let f = request_with_schema(&s, "tomoai.profile-storey-core-revision-turn/1");
+        assert_eq!(f["goal"], prompt);
+        for k in [
+            "receipt_sha256",
+            "checkpoint_sha256",
+            "body_id",
+            "object_id",
+            "definition_id",
+            "staged_origin_mm",
+        ] {
+            assert!(!f.to_string().contains(k));
+        }
+        let opts = &f["current_selection_options"];
+        let groups = opts["groups"].as_array().unwrap();
+        let count = groups
+            .iter()
+            .map(|g| g["floor_pairs"].as_array().unwrap().len())
+            .sum::<usize>();
+        assert!(count > 0);
+        assert_eq!(opts["floor_pair_count"], count);
+        fs::write(frame_path, serde_json::to_vec(&f).unwrap()).unwrap();
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
+        let decision = json!({"type":"stop","reason":"ambiguous_or_unsupported"});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    fs::write(root.join("agent.json"), r.to_string()).unwrap();
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["outcome"]["state"], "need_user_choice", "{r}");
+    assert_eq!(r["actual_native_document_edited"], false);
+    assert!(!out.exists());
+    assert_eq!(hex(&fs::read(&current_path).unwrap()), current_sha);
+}
