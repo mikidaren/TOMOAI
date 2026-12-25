@@ -2598,6 +2598,19 @@ fn actual_cli_split_corrects_one_known_prewriting_geometry_failure() {
                     !server_out.exists(),
                     "no output/native seeds before correction decision"
                 );
+                // This existing screen is a shared exact-lattice prototype.
+                // The ordinary split correction must keep its augmented
+                // current descriptor, not accidentally compare a legacy-only
+                // control listing and refuse the second local decision.
+                assert!(f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("taper_tier")));
+                let tier_controls = f["current_tier_controls"].as_array().unwrap();
+                assert_eq!(tier_controls.len(), 2);
+                assert!(tier_controls
+                    .iter()
+                    .all(|tier| tier["prototype"] == "screen"));
                 let target = f["current_controls"]
                     .as_array()
                     .unwrap()

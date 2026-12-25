@@ -962,7 +962,7 @@ impl CompatibleHost {
                         // Only this known pure geometry rejection can trigger
                         // a new provider decision. No retry after native launch,
                         // unknown outcome, malformed reply, stale source or denied grant.
-                        if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_chain(draft,previous)?!=controls {
+                        if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_agent_controls(draft,previous)?!=controls {
                             return Err(err(ErrorCode::Stale,"split controls, native pin, output or deadline changed; no correction"));
                         }
                         let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"split frame encoding"))?;
