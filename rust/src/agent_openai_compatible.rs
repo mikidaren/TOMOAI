@@ -1783,6 +1783,8 @@ impl CompatibleHost {
 
 #[path = "agent_public_browser_capture.rs"]
 mod browser_capture;
+#[path = "agent_compatible_profile_material.rs"]
+mod profile_material;
 #[path = "agent_compatible_vision.rs"]
 mod vision;
 pub use vision::DocumentedVisionCapability;

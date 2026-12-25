@@ -41,7 +41,7 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 
 - Tower live edit: 13,749 tokens, 821→855; 4096px detail. Live profile 13,492 tokens; retained 834 seeds, 442 raw overlaps <2e-11 mm (concept 1nm), one actual native rev833→834, cold Undo/Redo exact, visibly continuous waist/crown; no extra model call. Interior/crown/facade fidelity pending.
 
-- Live facade: 34,632 tokens, 855 to 1019 native, one undo; real visual review 3,217 tokens flags dark facade and weak crown/bands. Semantic shaft/portal removed redundant coordinate inputs; real model 12,378 tokens, rev835 to 836, 1031 native, 4124 strict air checks and cold Undo/Redo. One representative floor only. 128MiB/2048 actual capacity proven; exterior still below initial-design.
+- Live facade 34,632 tokens, 855 to 1019 native. Real visual review 3,217 tokens: dark facade, weak crown/bands. Semantic storey 12,378 tokens: 1031 native/4124 strict air/one Undo, cold redo. Palette 3,821 tokens:208 material refs, geometry unchanged, actual visual advice bound to native history. Exterior not initial-design.
 
 ## 下一步
 

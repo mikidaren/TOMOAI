@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub mod facade_pattern;
 #[path = "component_split/material.rs"]
 mod material;
+#[path = "component_split/material_groups.rs"]
+pub mod material_groups;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
 pub(crate) use nominal_taper::{
@@ -49,6 +51,7 @@ pub(crate) fn load_profile_storey_head(
             4 * 1024 * 1024,
         )
         .map_err(|_| bad("previous profile edit receipt JSON"))?;
+        let ancestor = h.current_feedback_checkpoint()?;
         h = match r["schema"].as_str() {
             Some("tomoai.tapered-facade-grid-result/1") => {
                 facade_pattern::tapered::replay_verified_successor(h, &path)?
@@ -56,8 +59,12 @@ pub(crate) fn load_profile_storey_head(
             Some("tomoai.profile-storey-core-revision-result/1") => {
                 nominal_taper::replay_profile_storey_successor(h, &path)?
             }
+            Some("tomoai.existing-palette-groups-result/1") => {
+                material_groups::replay_profile_groups(h, &path)?
+            }
             _ => return Err(bad("unsupported previous profile edit receipt")),
         };
+        h.feedback_ancestors.push(ancestor);
     }
     Ok(h)
 }
@@ -118,6 +125,7 @@ struct Head {
     binding: Value,
     receipt_sha: String,
     cp_sha: String,
+    original_checkpoint_sha256: String,
     controls: Vec<Value>,
     placed: usize,
     previous_split_count: usize,
@@ -324,6 +332,7 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
         cp_raw,
         binding,
         receipt_sha: digest(&receipt_raw),
+        original_checkpoint_sha256: cp_sha.clone(),
         cp_sha,
         controls,
         placed,

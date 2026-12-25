@@ -154,6 +154,7 @@ pub mod associated_wall;
 pub mod wall_ui_session;
 
 pub mod agent_provider;
+pub mod visual_feedback;
 
 pub mod public_research_mcp;
 

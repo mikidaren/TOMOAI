@@ -8,11 +8,25 @@ pub(crate) struct VerifiedWorldProfile {
     pub(crate) receipt_sha256: String,
     pub(crate) checkpoint_sha256: String,
     pub(crate) controls: Value,
+    pub(crate) feedback_origin_checkpoint_sha256: String,
+    pub(crate) feedback_origin_goal_sha256: Option<String>,
+    pub(crate) feedback_ancestors: Vec<(String, u64, u64)>,
     pub(crate) protected_voids: Vec<RawLoft>,
     source_pins: Vec<InputPin>,
     retained_pins: Vec<SeedPin>,
 }
 impl VerifiedWorldProfile {
+    pub(crate) fn current_feedback_checkpoint(&self) -> Result<(String, u64, u64)> {
+        Ok((
+            self.checkpoint_sha256.clone(),
+            self.controls["revision"]
+                .as_u64()
+                .ok_or_else(|| bad("profile revision"))?,
+            self.controls["world_occurrences_checked"]
+                .as_u64()
+                .ok_or_else(|| bad("profile occurrence count"))?,
+        ))
+    }
     pub(crate) fn profile_raw_stations(body: &Value, root: [f64; 3]) -> Result<Value> {
         raw_stations(body, root)
     }
@@ -223,6 +237,11 @@ pub(crate) fn load_world_profile_successor(
         receipt_sha256: receipt_sha,
         checkpoint_sha256: cp_sha,
         controls,
+        feedback_origin_checkpoint_sha256: h.original_checkpoint_sha256.clone(),
+        feedback_origin_goal_sha256: h.binding["original_prompt_sha256"]
+            .as_str()
+            .map(str::to_owned),
+        feedback_ancestors: Vec::new(),
         protected_voids: voids,
         source_pins: h.pins,
         retained_pins: pins,

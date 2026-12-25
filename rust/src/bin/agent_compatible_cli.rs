@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -180,6 +180,8 @@ struct Parsed {
     split: bool,
     allow_facade_pattern: bool,
     allow_storey_core_revision: bool,
+    allow_material_groups: bool,
+    visual_feedback: Option<(PathBuf, PathBuf)>,
     tapered_profile: Option<TaperedProfileArgs>,
     previous_splits: Vec<PathBuf>,
     previous_profile_edits: Vec<PathBuf>,
@@ -244,7 +246,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--allow-local-render"
             | "--allow-public-component-controls"
             | "--allow-facade-pattern"
-            | "--allow-storey-core-revision" => {
+            | "--allow-storey-core-revision"
+            | "--allow-material-groups" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -269,7 +272,9 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--draft"
             | "--world-profile"
             | "--profile-attempt"
-            | "--seed-manifest-sha256" => {
+            | "--seed-manifest-sha256"
+            | "--visual-feedback-review"
+            | "--visual-feedback-prepared" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -558,6 +563,14 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         .filter(|k| values.contains_key(**k))
         .count();
     let allow_storey_core_revision = switches.contains("--allow-storey-core-revision");
+    let allow_material_groups = switches.contains("--allow-material-groups");
+    if allow_material_groups
+        && (!split || profile_n != 3 || allow_facade_pattern || allow_storey_core_revision)
+    {
+        return Err(invalid(
+            "material group edit requires exclusive recovered profile scope",
+        ));
+    }
     if allow_storey_core_revision
         && (!split || allow_facade_pattern || (profile_n == 0 && !previous_splits.is_empty()))
     {
@@ -565,15 +578,49 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "storey revision requires initial flat split or recovered profile scope",
         ));
     }
-    if !previous_profile_edits.is_empty() && (!allow_storey_core_revision || profile_n != 3) {
+    if !previous_profile_edits.is_empty()
+        && (!(allow_storey_core_revision || allow_material_groups) || profile_n != 3)
+    {
         return Err(invalid(
-            "post-profile edits only for recovered storey revision",
+            "post-profile edits require an admitted recovered profile edit mode",
         ));
     }
+    let feedback_review = values.contains_key("--visual-feedback-review");
+    let feedback_prepared = values.contains_key("--visual-feedback-prepared");
+    let visual_feedback = if feedback_review || feedback_prepared {
+        if !allow_material_groups || !feedback_review || !feedback_prepared {
+            return Err(invalid(
+                "paired visual feedback files only for selected material edit",
+            ));
+        }
+        let verified_file = |key: &str| -> Result<PathBuf> {
+            let supplied = PathBuf::from(required(&values, key)?);
+            if !supplied.is_absolute() {
+                return Err(invalid("absolute visual feedback receipt required"));
+            }
+            let actual = fs::canonicalize(&supplied)
+                .map_err(|_| invalid("visual feedback receipt unavailable"))?;
+            if !same_canonical_path(&supplied, &actual)
+                || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_file())
+            {
+                return Err(invalid("canonical visual feedback receipt required"));
+            }
+            Ok(actual)
+        };
+        Some((
+            verified_file("--visual-feedback-review")?,
+            verified_file("--visual-feedback-prepared")?,
+        ))
+    } else {
+        None
+    };
     let tapered_profile = if profile_n == 0 {
         None
     } else {
-        if profile_n != 3 || !split || !(allow_facade_pattern || allow_storey_core_revision) {
+        if profile_n != 3
+            || !split
+            || !(allow_facade_pattern || allow_storey_core_revision || allow_material_groups)
+        {
             return Err(invalid("recovered profile edit needs all three provenance arguments and explicit selected edit capability"));
         }
         let canonical = |key: &str| -> Result<PathBuf> {
@@ -634,6 +681,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         split,
         allow_facade_pattern,
         allow_storey_core_revision,
+        allow_material_groups,
+        visual_feedback,
         tapered_profile,
         previous_splits,
         previous_profile_edits,
@@ -725,6 +774,25 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.allow_material_groups => {
+            let profile = p.tapered_profile.as_ref().unwrap();
+            host.run_profile_material_groups_with_feedback(
+                text,
+                p.refinement_draft.as_ref().unwrap(),
+                &p.previous_splits,
+                &profile.attempt,
+                &profile.recovered,
+                &profile.manifest_sha,
+                &p.previous_profile_edits,
+                &b.native,
+                &b.native_pin,
+                &b.output,
+                true,
+                p.visual_feedback
+                    .as_ref()
+                    .map(|(review, prepared)| (review.as_path(), prepared.as_path())),
+            )
+        }
         Some(b) if p.allow_storey_core_revision && p.tapered_profile.is_some() => {
             let profile = p.tapered_profile.as_ref().unwrap();
             host.run_profile_storey_revision(

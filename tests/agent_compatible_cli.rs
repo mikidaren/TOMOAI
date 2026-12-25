@@ -3810,3 +3810,270 @@ fn actual_cli_profile_storey_cold_facade_selector() {
     assert!(!out.exists());
     assert_eq!(hex(&fs::read(&current_path).unwrap()), current_sha);
 }
+
+#[test]
+#[ignore = "requires pinned local curl/native, actual two-palette recovered generic profile"]
+fn actual_cli_profile_material_groups_uses_current_palette() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let fixture = path("TOMOAI_PROFILE_MATERIAL_FIXTURE");
+    let native = path("TOMOAI_ANALYTIC_NATIVE");
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let root = path("TOMOAI_PROFILE_MATERIAL_CLI_OUTPUT");
+    fs::create_dir(&root).unwrap();
+    let recovered = fixture.join("recovered");
+    let manifest = std::env::var("TOMOAI_PROFILE_MATERIAL_MANIFEST_SHA").unwrap();
+    let before = fs::read(recovered.join("successor.checkpoint.json")).unwrap();
+    let out = root.join("edited");
+    let preview = root.join("preview");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "180".into();
+    a.extend([
+        "--draft".into(),
+        fixture.join("original").into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-material-groups".into(),
+        "--world-profile".into(),
+        recovered.clone().into_os_string(),
+        "--profile-attempt".into(),
+        fixture.join("retained").into_os_string(),
+        "--seed-manifest-sha256".into(),
+        manifest.into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let prompt="Change the existing upper tapered glazing to a warmer existing palette, preserving every geometry and unrelated member.";
+    let mut denied = a.clone();
+    let i = denied
+        .iter()
+        .position(|v| v == "--seed-manifest-sha256")
+        .unwrap();
+    denied[i + 1] = "0".repeat(64).into();
+    let (_, r) = invoke(child(&denied), prompt);
+    assert_eq!(r["provider_boundary_attempts"], 0);
+    assert!(!out.exists());
+    assert!(matches!(l.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing actual material fixture transport: {e}"),
+            }
+        };
+        let f = request_with_schema(&s, "tomoai.profile-material-turn/1");
+        assert_eq!(f["user_prompt"], prompt);
+        for key in [
+            "object_id",
+            "body_id",
+            "definition_id",
+            "checkpoint_sha256",
+            "source_receipt_sha256",
+            "native_archive_sha256",
+            "raw_world_stations",
+        ] {
+            assert!(!f.to_string().contains(key));
+        }
+        let controls = &f["current_controls"];
+        let palette = controls["palette"].as_array().unwrap();
+        assert_eq!(palette.len(), 2);
+        let g = controls["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["prototype"] == "upper" && g["role"] == "glazing")
+            .unwrap();
+        assert_eq!(g["member_count"], 1);
+        assert_eq!(g["from_material"], "blue");
+        let to = palette
+            .iter()
+            .find(|p| p["name"] != g["from_material"])
+            .unwrap();
+        let decision = json!({"type":"refine_material_groups","assignments":[{"targets":[{"prototype":g["prototype"],"role":g["role"],"from_material":g["from_material"]}],"to_material":to["name"]}]});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["total_reported_tokens"], 46);
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    assert_eq!(r["actual_native_document_edited"], true);
+    assert_eq!(r["actual_geometry_generated"], false);
+    let n = &r["outcome"]["native_successor"];
+    assert_eq!(n["schema"], "tomoai.existing-palette-groups-result/1");
+    assert_eq!(n["changed_definition_members"], 1);
+    assert_eq!(n["world_occurrences_checked"], 7);
+    assert_eq!(n["geometry_unchanged"], true);
+    assert_eq!(n["native_undo_steps"], 1);
+    assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+    assert!(preview.join("preview.png").is_file());
+    assert_eq!(
+        fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+        before
+    );
+}
+
+#[test]
+#[ignore = "actual operator-selected public concept and prior visual review; local fixture stop, no native edit"]
+fn actual_cli_profile_material_feedback_frame_stops_without_native_write() {
+    use sha2::{Digest, Sha256};
+    let hash = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let root = path("TOMOAI_FEEDBACK_CLI_OUTPUT");
+    fs::create_dir(&root).unwrap();
+    let draft = path("TOMOAI_FEEDBACK_DRAFT");
+    let attempt = path("TOMOAI_FEEDBACK_ATTEMPT");
+    let recovered = path("TOMOAI_FEEDBACK_PROFILE");
+    let previous = path("TOMOAI_FEEDBACK_PREVIOUS");
+    let facade = path("TOMOAI_FEEDBACK_FACADE");
+    let review_path = path("TOMOAI_FEEDBACK_REVIEW");
+    let prepared_path = path("TOMOAI_FEEDBACK_PREPARED");
+    let review_raw = fs::read(&review_path).unwrap();
+    let prior: Value = serde_json::from_slice(&review_raw).unwrap();
+    let current_path = facade.join("successor.checkpoint.json");
+    let current = fs::read(&current_path).unwrap();
+    let current_sha = hash(&current);
+    assert_eq!(prior["checkpoint_sha256"], current_sha);
+    let out = root.join("never-created");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "480".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--native-cli".into(),
+        path("TOMOAI_ANALYTIC_NATIVE").into_os_string(),
+        "--native-sha256".into(),
+        std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256")
+            .unwrap()
+            .into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-material-groups".into(),
+        "--world-profile".into(),
+        recovered.clone().into_os_string(),
+        "--profile-attempt".into(),
+        attempt.into_os_string(),
+        "--seed-manifest-sha256".into(),
+        hash(&fs::read(recovered.join("seed-manifest.json")).unwrap()).into(),
+        "--previous-split".into(),
+        previous.into_os_string(),
+        "--previous-profile-edit".into(),
+        facade.into_os_string(),
+        "--visual-feedback-review".into(),
+        review_path.into_os_string(),
+        "--visual-feedback-prepared".into(),
+        prepared_path.into_os_string(),
+    ]);
+    let prompt="Use the prior visual review to evaluate a suitable existing facade palette; preserve all geometry and stop if existing controls are unsuitable.";
+    let frame_path = root.join("actual-material-frame.json");
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(480);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing actual material feedback fixture transport: {e}"),
+            }
+        };
+        let frame = request_with_schema(&s, "tomoai.profile-material-turn/1");
+        assert_eq!(frame["user_prompt"], prompt);
+        assert!(
+            frame["current_controls"]["palette"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 1
+        );
+        assert!(!frame["current_controls"]["groups"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let feedback = &frame["prior_visual_feedback"];
+        assert_eq!(feedback["status"], "observed_current_checkpoint");
+        assert_eq!(feedback["assessment"], prior["observation"]["assessment"]);
+        assert_eq!(
+            feedback["discrepancies"],
+            prior["observation"]["discrepancies"]
+        );
+        assert_eq!(
+            feedback["uncertainties"],
+            prior["observation"]["uncertainties"]
+        );
+        for key in [
+            "checkpoint_sha256",
+            "native_archive_sha256",
+            "source_receipt_sha256",
+            "object_id",
+        ] {
+            assert!(!frame.to_string().contains(key));
+        }
+        fs::write(frame_path, serde_json::to_vec(&frame).unwrap()).unwrap();
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
+        let decision = json!({"type":"stop","reason":"ambiguous_or_unsupported"});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["outcome"]["state"], "need_user_choice", "{r}");
+    assert_eq!(r["visual_feedback"]["review_sha256"], hash(&review_raw));
+    assert_eq!(
+        r["visual_feedback"]["current_checkpoint_sha256"],
+        current_sha
+    );
+    assert_eq!(r["actual_native_document_edited"], false);
+    assert!(!out.exists());
+    assert_eq!(fs::read(&current_path).unwrap(), current);
+}
