@@ -9,6 +9,8 @@ mod material;
 mod resize;
 #[path = "component_split/resize_world.rs"]
 mod resize_world;
+#[path = "component_split/taper.rs"]
+mod taper;
 type Mm = [i64; 3];
 struct Head {
     pins: Vec<InputPin>,
@@ -826,6 +828,9 @@ pub fn run_chain_local(
         || value["schema"] == "tomoai.component-resize-world/1"
     {
         return resize::run(value, draft, previous, native, pin, out);
+    }
+    if value["schema"] == "tomoai.component-tier-taper/1" {
+        return taper::run(value, draft, previous, native, pin, out);
     }
     if value["schema"] == "tomoai.component-material/1" {
         return material::run(value, draft, previous, native, pin, out);
