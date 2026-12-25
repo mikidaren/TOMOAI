@@ -998,7 +998,9 @@ impl CompatibleHost {
             if self.cancel.is_cancelled() || self.receipts.is_empty() || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            let selected = if request["schema"]=="tomoai.component-tier-taper/1" {
+            let selected = if request["schema"]=="tomoai.component-tier-world-profile/1" {
+                json!({"type":"taper_world_profile","instances":request["instances"],"stations":request["stations"],"deform_owned_voids":request["deform_owned_voids"],"selected_nominal_concept_reconstruction":true})
+            } else if request["schema"]=="tomoai.component-tier-taper/1" {
                 json!({"type":"taper_tier","prototype":request["prototype"],"instance":request["instance"],"source_extent_mm":request["source_extent_mm"],"bottom_offset_mm":request["bottom_offset_mm"],"bottom_size_mm":request["bottom_size_mm"],"top_offset_mm":request["top_offset_mm"],"top_size_mm":request["top_size_mm"],"deform_owned_voids":request["deform_owned_voids"]})
             } else {
                 json!({"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]})
