@@ -344,6 +344,29 @@ pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
     FALLBACK.get_or_init(||Regex::new(r"^(?:若|如果)?(?:(?:公开|实景)?(?:照片|图片)(?:不足|不齐|不全|缺失|不完整|难以获得|没有找到)|(?:没有|缺少|找不到)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片))(?:时)?(?:也|仍)?(?:可以|允许|可)(?:先)?(?:按|依据|根据)(?:实际(?:取得|获得|找到)的?|已(?:取得|获得|找到)的?)公开(?:资料|文献|来源|证据)(?:先)?(?:完成|制作|生成|做|建立)(?:一个|一份|一套)?(?:可调|可编辑|可调整)(?:的)?(?:概念)?(?:建筑)?(?:草案|模型)$").unwrap()).is_match(clause.trim())
 }
 
+// A named reference can be a proper name without a building-category suffix.
+// This is a query hypothesis under an explicit public/editable modeling wish,
+// never an independently verified identity. Parentheses are an alias only
+// when explicitly supplied in the same literal label.
+fn host_literal_name(name: &str) -> bool {
+    public_label(name)
+        && !generic_public_name(name)
+        && !["建筑","住宅","公寓","大楼","大厦","博物馆","图书馆","音乐厅","歌剧院","塔","桥","模型","项目","场馆"]
+            .contains(&name)
+        && !["某","任意","一个","一所","一座","一栋","这个","这座","这栋","这所","那座","那栋","那所","另一座","附近","参考","示例","达到","满足","符合","包含","具备","体现","按照","根据","高质量","完整","初步设计"]
+            .iter().any(|p|name.starts_with(p))
+        && !["同时","分别","另一个","另一栋","并且"].iter().any(|p|name.contains(p))
+        && name.chars().all(|c|c.is_alphanumeric()||c.is_whitespace()||matches!(c,'·'|'-'|'—'|'_'|'.'|'’'|'\''))
+}
+fn host_alias_parts(name: &str) -> Option<(&str,&str)> {
+    let (primary,alias)=name.split_once('(')?;
+    let alias=alias.strip_suffix(')')?.trim();
+    let primary=primary.trim();
+    (host_literal_name(primary)&&host_literal_name(alias)).then_some((primary,alias))
+}
+fn host_literal_subject(name:&str)->bool {
+    valid_named_subject(name)||host_literal_name(name)||host_alias_parts(name).is_some()
+}
 /// Flexible subject hypothesis only for host-authorized public concept research.
 /// Separate the literal named search subject from free-form architectural wishes;
 /// no photo, registry, survey, identity or execution authority is inferred.
@@ -427,13 +450,13 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
                 r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:以|把|将)(?P<name>[^，。；！？,;]{2,48}?)(?:为|作为|当作)(?:建模|研究|参考)?对象$"
             ).unwrap()).captures(&target_clause) {
                 let n=c.name("name")?.as_str().trim();
-                if !valid_named_subject(n) { return None; }
+                if !host_literal_subject(n) { return None; }
                 names.push(n.to_owned());
             }
         }
         if let Some(c) = target.captures(&target_clause) {
             let n = c.name("name")?.as_str().trim();
-            if valid_named_subject(n) {
+            if valid_named_subject(n) || (explicit_editable_output && host_literal_subject(n)) {
                 names.push(n.to_owned());
             }
         }
@@ -441,15 +464,23 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
     if names.is_empty() {
         return None;
     }
-    if names.iter().any(|n| !valid_named_subject(n)) {
+    if names.iter().any(|n| !host_literal_subject(n)) {
         return None;
     }
     names.sort();
     names.dedup();
-    if names.len() != 1 {
-        return None;
+    if names.len() == 1 {
+        return names.pop();
     }
-    names.pop()
+    // A repeated primary or alias may refer to the single explicitly paired
+    // subject. Distinct labels without that pairing remain separate targets.
+    let paired=names.iter().filter_map(|n|host_alias_parts(n).map(|p|(n,p))).collect::<Vec<_>>();
+    if let [(whole,(primary,alias))]=paired.as_slice() {
+        if names.iter().all(|n|n==*whole||n.as_str()==*primary||n.as_str()==*alias) {
+            return Some((*whole).clone());
+        }
+    }
+    None
 }
 /// Public photos/drawings are requested reference material, not local CAD inputs.
 /// This route only admits the named search subject; visual evidence is still

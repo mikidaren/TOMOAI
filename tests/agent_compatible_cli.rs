@@ -2495,3 +2495,23 @@ fn preliminary_public_named_object_and_missing_dimensions_do_not_require_magic_c
         }
     }
 }
+
+#[test]
+fn explicit_public_reference_names_need_no_category_suffix_and_optional_alias_is_one_subject() {
+    let rest="做达到建筑初步设计深度的可编辑原生精确模型。资料没有精确尺寸时使用明确可调的合理假设，不要求测绘级1:1。";
+    for (target,query) in [("银湾之眼","银湾之眼"),("东港海贝（滨海展览馆）","东港海贝(滨海展览馆)")] {
+        let prompt=format!("请自主搜集公开建筑资料和真实照片，以{target}为对象，{rest}");
+        let req=json!({"schema":"tomoai.reference-public-discovery/1","prompt":prompt,"allow_named_public_fallback":true});
+        let (rc,p)=invoke(child(&["prepare-public-reference-discovery".into()]),&req.to_string());
+        assert_eq!(rc,0,"{p}");
+        assert_eq!(p["disclosure_manifest"]["public_query"],query);
+        assert_eq!(p["actual_network_calls"],0);
+        assert_eq!(p["actual_model_calls"],0);
+        assert_eq!(p["execution_authorized"],false);
+        for tail in ["同时制作松林之塔的可编辑原生模型。","以松林之塔为对象。","不允许假设。","禁止联网。","使用我上传的私人图纸。"] {
+            let req=json!({"schema":"tomoai.reference-public-discovery/1","prompt":format!("{prompt}{tail}"),"allow_named_public_fallback":true});
+            let (rc,p)=invoke(child(&["prepare-public-reference-discovery".into()]),&req.to_string());
+            assert_eq!(rc,2,"{tail}: {p}");
+        }
+    }
+}
