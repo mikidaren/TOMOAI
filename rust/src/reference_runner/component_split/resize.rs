@@ -2,6 +2,8 @@
 use super::*;
 const REQUEST: &str = "tomoai.component-resize/1";
 const RECEIPT: &str = "tomoai.component-resize-result/1";
+const WORLD_REQUEST: &str = "tomoai.component-resize-world/1";
+const WORLD_RECEIPT: &str = "tomoai.component-resize-world-result/1";
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -23,6 +25,13 @@ fn contained(old: Mm, offset: Mm, size: Mm) -> Result<Mm> {
     }
     Ok(end)
 }
+fn general_end(old: Mm, offset: Mm, size: Mm) -> Result<Mm> {
+    let end = add(offset, size)?;
+    if size.iter().any(|v| *v <= 0) || offset == [0; 3] && size == old {
+        return Err(bad("resize needs positive lengths and a changed box"));
+    }
+    Ok(end)
+}
 pub(super) fn bind(
     controls: &Value,
     prototype: &str,
@@ -34,9 +43,15 @@ pub(super) fn bind(
         .iter()
         .find(|c| c["prototype"] == prototype && c["part"] == part)
         .ok_or_else(|| bad("selected current resize target absent"))?;
-    contained(mm(&c["size_mm"])?, offset, size)?;
+    let old = mm(&c["size_mm"])?;
+    general_end(old, offset, size)?;
+    let schema = if contained(old, offset, size).is_ok() {
+        REQUEST
+    } else {
+        WORLD_REQUEST
+    };
     encode(
-        &json!({"schema":REQUEST,"receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"prototype":prototype,"part":part,"offset_mm":offset,"size_mm":size}),
+        &json!({"schema":schema,"receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"prototype":prototype,"part":part,"offset_mm":offset,"size_mm":size}),
     )
 }
 struct Prepared {
@@ -44,9 +59,10 @@ struct Prepared {
     bounds: (Mm, Mm),
     limits: ([(f64, f64); 3], [(f64, f64); 3]),
     seed_command: Value,
+    world: Option<Value>,
 }
 fn prepare(h: &Head, r: &Request) -> Result<Prepared> {
-    if r.schema != REQUEST
+    if (r.schema != REQUEST && r.schema != WORLD_REQUEST)
         || r.receipt_sha256 != h.receipt_sha
         || r.checkpoint_sha256 != h.cp_sha
         || h.cp["revision"] != r.revision
@@ -59,7 +75,11 @@ fn prepare(h: &Head, r: &Request) -> Result<Prepared> {
         .find(|c| c["prototype"] == r.prototype && c["part"] == r.part)
         .ok_or_else(|| bad("selected current resize target absent"))?
         .clone();
-    let end = contained(mm(&c["size_mm"])?, r.offset_mm, r.size_mm)?;
+    let end = if r.schema == REQUEST {
+        contained(mm(&c["size_mm"])?, r.offset_mm, r.size_mm)?
+    } else {
+        general_end(mm(&c["size_mm"])?, r.offset_mm, r.size_mm)?
+    };
     let origin = mm(&c["staged_origin_mm"])?;
     let lo = add(origin, r.offset_mm)?;
     let hi = add(origin, end)?;
@@ -79,20 +99,28 @@ fn prepare(h: &Head, r: &Request) -> Result<Prepared> {
     let limits = old_bounds(&old)?;
     // A preflight using the exact representation the endpoint constructor is
     // required to produce; prove again from actual generated archive.
-    if !contains_exact(
-        &limits,
-        (lo.map(|x| x as f64 / 1000.), hi.map(|x| x as f64 / 1000.)),
-    ) {
+    if r.schema == REQUEST
+        && !contains_exact(
+            &limits,
+            (lo.map(|x| x as f64 / 1000.), hi.map(|x| x as f64 / 1000.)),
+        )
+    {
         return Err(bad(
             "requested nominal endpoints exceed actual current material; choose a genuinely contained resize",
         ));
     }
+    let world = if r.schema == WORLD_REQUEST {
+        Some(super::resize_world::prove(h, &c, (lo, hi))?)
+    } else {
+        None
+    };
     let seed_command = json!({"type":"box_bounds_mm","id":c["body_id"],"min_mm":lo,"max_mm":hi});
     Ok(Prepared {
         c,
         bounds: (lo, hi),
         limits,
         seed_command,
+        world,
     })
 }
 fn seed_batch(p: &Prepared) -> Value {
@@ -112,7 +140,7 @@ fn prove(h: &Head, p: &Prepared, path: &Path, raw: &[u8]) -> Result<(Value, Valu
         || bounds.len() != 1
         || (0..3)
             .any(|k| actual.0[k] != lo[k] as f64 / 1000. || actual.1[k] != hi[k] as f64 / 1000.)
-        || !contains_exact(&p.limits, *actual)
+        || (p.world.is_none() && !contains_exact(&p.limits, *actual))
     {
         return Err(bad("native resize seed endpoint/containment differs"));
     }
@@ -156,9 +184,18 @@ fn verify(
         return Err(bad("resize successor native graph differs"));
     }
     super::super::verify_transition(&h.cp, &next, std::slice::from_ref(command))?;
-    Ok(
-        json!({"schema":RECEIPT,"state":"isolated_same_history_component_resize_verified","request":r,"source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":revision,"successor_checkpoint_sha256":digest(raw),"selected_seed_checkpoint_sha256":seed_sha,"source_object":p.c["object_id"],"source_body_id":p.c["body_id"],"source_definition_id":p.c["definition_id"],"affected_block_occurrences":p.c["occurrence_count"],"world_occurrences_checked":h.placed,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"native_undo_steps":1,"single_undo":true,"selected_seed_count":1,"new_full_document_generated":false,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"support_contacts_verified":false}),
-    )
+    let mut receipt = json!({"schema":RECEIPT,"state":"isolated_same_history_component_resize_verified","request":r,"source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":revision,"successor_checkpoint_sha256":digest(raw),"selected_seed_checkpoint_sha256":seed_sha,"source_object":p.c["object_id"],"source_body_id":p.c["body_id"],"source_definition_id":p.c["definition_id"],"affected_block_occurrences":p.c["occurrence_count"],"world_occurrences_checked":h.placed,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"native_undo_steps":1,"single_undo":true,"selected_seed_count":1,"new_full_document_generated":false,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"support_contacts_verified":false});
+    if let Some(world) = &p.world {
+        receipt["schema"] = json!(WORLD_RECEIPT);
+        receipt["state"] = json!("isolated_same_history_component_world_resize_verified");
+        let fields = receipt
+            .as_object_mut()
+            .ok_or_else(|| bad("resize receipt object"))?;
+        fields.remove("original_material_subset_verified");
+        fields.remove("protected_voids_preserved_by_subset");
+        receipt["exact_world_relations"] = world.clone();
+    }
+    Ok(receipt)
 }
 pub(super) fn run(
     value: Value,
