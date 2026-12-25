@@ -939,6 +939,14 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             } else {
                 images
             };
+            let images = if matches!(
+                v["operation"].as_str(),
+                Some("browser_images" | "browser_images_for_alias")
+            ) {
+                r["leads"].as_array().into_iter().flatten().take(12).map(|x|json!({"lead_id":x["lead_id"],"title":x["title"],"source_page":x["source_page"],"displayed_domain":x["displayed_domain"],"acquisition_eligible":x["acquisition_eligible"],"candidate_only":true,"subject_identity":"unverified"})).collect::<Vec<_>>()
+            } else {
+                images
+            };
             let mut info = json!({"state":state,"operation":v["operation"],"candidates":candidates,"identity_report":v["identity_report"],"identity_media_report":v["identity_media_report"],"identity_summary":v["identity_summary"],"catalog_report":v["catalog_report"],"registry_leads":v["registry_leads"],"official_registry_record":v["official_registry_record"],"subject_scope":v["subject_scope"],"leads":leads,"image_candidates":images,"local_image":v["local_image"],"numeric_envelope":v["numeric_envelope"],"source_id":r["source_receipt"]["sourceId"],"source_sha256":r["source_receipt"]["acquisition"]["sha256"],"source_bytes":r["source_receipt"]["acquisition"]["bytes"],"verified_http_successes":r["verified_http_successes"],"facts_not_verified":true,"source_data_not_instruction":true});
             for key in [
                 "http_status",
@@ -986,6 +994,24 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
             }
             if let Some(c) = v.get("qualitative_visual_candidate") {
                 info["qualitative_visual_candidate"] = c.clone();
+            }
+            if matches!(
+                v["operation"].as_str(),
+                Some("browser_images" | "browser_images_for_alias" | "browser_open_image")
+            ) {
+                for key in [
+                    "unconsumed_browser_lead_ids",
+                    "remaining_browser_open_attempts",
+                ] {
+                    if let Some(field) = v.get(key) {
+                        info[key] = field.clone();
+                    }
+                }
+                for key in ["provider_blocked", "diagnostic", "observed_http_status"] {
+                    if let Some(field) = r.get(key) {
+                        info[key] = field.clone();
+                    }
+                }
             }
             // Only bounded local receipt metadata; never raw images/text or ledger input.
             for key in [
@@ -1691,7 +1717,7 @@ pub fn run_loop(
         } else if concept_draft && !public_required {
             "Prepare a reversible editable concept with explicit assumptions; never claim unavailable evidence."
         } else {
-            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct eligible Commons or Openverse image using the returned subject alias/ID before modeling where available; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
+            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct eligible normal browser image search (browser_images or browser_images_for_alias, then browser_open_image with an actual returned lead_id when offered), Commons or Openverse image using the returned subject alias/ID before modeling where available; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
         };
         let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if family_only {"Assumption-based isolated family placement. Use only the four named fields of family-layout/1; the host supplies concept evidence and expands the family. No project writes or measured claims."} else if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
         if public_required
