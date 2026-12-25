@@ -101,6 +101,26 @@ pub(crate) struct RawLoft {
     rect: [[[E; 2]; 2]; 2],
 }
 impl RawLoft {
+    /// Compare actual factorized world Z extrema without flattening.
+    pub(crate) fn z_cmp(&self, b: &Self, upper: bool) -> Ordering {
+        let i = usize::from(upper);
+        self.z[i].cmp(&b.z[i])
+    }
+    pub(crate) fn z_station_relation(
+        &self,
+        station: i64,
+        upper: bool,
+    ) -> Result<(&'static str, f64)> {
+        let i = usize::from(upper);
+        let station = E::factor(station as f64 / 1000.)?;
+        let delta = self.z[i].sub(&station);
+        let relation = match delta.sign() {
+            Ordering::Less => "below",
+            Ordering::Equal => "equal",
+            Ordering::Greater => "above",
+        };
+        Ok((relation, magnitude_upper(&delta.mul(&E::factor(1000.)?))))
+    }
     pub(crate) fn new(z: [Factors; 2], rect: [[[Factors; 2]; 2]; 2]) -> Result<Self> {
         let z = [E::sum_factors(&z[0])?, E::sum_factors(&z[1])?];
         if z[0].cmp(&z[1]) != Ordering::Less {
