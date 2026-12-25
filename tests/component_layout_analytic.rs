@@ -1043,7 +1043,7 @@ fn rounded_corner_analytic_plan_admits_adjacent_facades_and_separate_floors() {
     );
     assert_eq!(
         plan["footprint_method"],
-        "exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"
+        "exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs"
     );
     tomoai_core::analytic_native_runner::preflight_analytic_plan(&plan).unwrap();
     let mut overlap = input.clone();
@@ -1080,7 +1080,7 @@ fn moving_datum_corner_band_uses_exact_affine_separation_not_static_aabb() {
     let plan = prepare_analytic_component_layout(&serde_json::to_vec(&input).unwrap()).unwrap();
     assert_eq!(
         plan["footprint_method"],
-        "exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"
+        "exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs"
     );
     assert_eq!(plan["native_bodies"].as_array().unwrap().len(), 5);
     assert_eq!(plan["world_components"].as_array().unwrap().len(), 5);
@@ -1116,4 +1116,60 @@ fn moving_datum_corner_band_uses_exact_affine_separation_not_static_aabb() {
     let mut bad = input.clone();
     bad["prototypes"][0]["protected_voids"][0]["top_size_mm"] = json!([1625, 1625]); // intersects moving band's envelope; no false void claim
     assert!(prepare_analytic_component_layout(&serde_json::to_vec(&bad).unwrap()).is_err());
+}
+
+#[test]
+fn fixed_corner_taper_and_concentric_radial_pairs_are_exactly_classified() {
+    let band = |inner, outer, ti, to, q| json!({"kind":"rounded_corner_band_loft","center_mm":[0,0],"base_mm":0,"height_mm":2000,"inner_radius_mm":inner,"outer_radius_mm":outer,"top_inner_radius_mm":ti,"top_outer_radius_mm":to,"quadrant":q});
+    let outer = band(1500, 2000, 750, 1000, 0);
+    let flat = json!({"kind":"rectangular_loft","origin_mm":[2000,0,0],"bottom_size_mm":[500,500],"top_offset_mm":[-1000,0],"top_size_mm":[500,500],"height_mm":2000});
+    touches(outer.clone(), flat.clone()); // static XY envelopes overlap; every station separated.
+    let mut crossed = flat.clone();
+    crossed["top_offset_mm"][0] = json!(-1125);
+    let fault = plan(&req(
+        vec![part("curved", outer.clone()), part("flat", crossed)],
+        vec![],
+    ))
+    .unwrap_err();
+    assert_eq!(fault.code, ErrorCode::Unsupported);
+    assert!(
+        fault.message.contains("curved")
+            && fault.message.contains("flat")
+            && fault.message.contains("radii [1500,2000]->[750,1000]")
+            && fault.message.contains("endpoint_xy=")
+    );
+    touches(outer.clone(), band(1250, 1500, 625, 750, 0)); // identical radial boundary both stations.
+    let mut east = outer.clone();
+    east["center_mm"] = json!([1000, 0]);
+    let mut west = band(1500, 2000, 750, 1000, 1);
+    west["center_mm"] = json!([1000, 0]);
+    touches(east, west); // adjacent quadrant, no positive material intersection.
+    no_way(
+        &req(
+            vec![
+                part("outer", outer.clone()),
+                part("inner", band(1250, 1750, 625, 875, 0)),
+            ],
+            vec![],
+        ),
+        "positive volume overlap",
+    );
+    // Two radial intervals touch at bottom, overlap at upper interior as the inner band grows.
+    no_way(
+        &req(
+            vec![
+                part("outer", outer.clone()),
+                part("inner", band(1000, 1500, 750, 1125, 0)),
+            ],
+            vec![],
+        ),
+        "positive volume overlap",
+    );
+    let bad = band(1500, 2000, 1200, 1600, 0);
+    let e = plan(&req(vec![part("fixed-scale", bad)], vec![])).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Unsupported);
+    assert!(
+        e.message.contains("fixed-scale")
+            && e.message.contains("bottom [1500,2000] top [1200,1600]")
+    );
 }

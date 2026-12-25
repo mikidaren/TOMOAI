@@ -15,6 +15,7 @@ const LIMIT: i64 = 1_000_000_000;
 const CAP: usize = 1024;
 type V3 = [i64; 3];
 const AXES: [&str; 3] = ["x", "y", "z"];
+pub(crate) const ROUNDED_FOOTPRINT_METHOD:&str="exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -325,7 +326,7 @@ impl AnalyticShape {
                     top_inner_radius_mm,
                     top_outer_radius_mm,
                     quadrant,
-                )?;
+                ).map_err(|e|Fault::new(e.code,format!("{label}: requested radii bottom [{inner_radius_mm},{outer_radius_mm}] top [{top_inner_radius_mm},{top_outer_radius_mm}] mm; {}",e.message)))?;
                 let top = rounded_band_top_center(
                     center_mm,
                     scale_datum_mm,
@@ -562,10 +563,11 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         // A moving corner and a tangent planar member can overlap static world
         // envelopes while separated by a single plane sloping in Z. Compare
         // exact affine station boundaries at both overlap endpoints.
-        if (moving_rounded_band(a) || moving_rounded_band(b))
-            && linear_station_separated(a, x, b, y)?
-        {
+        if linear_station_separated(a, x, b, y)? {
             return Ok(false);
+        }
+        if let Some(overlap) = concentric_band_overlap(a, b)? {
+            return Ok(overlap);
         }
         return Err(Fault::new(ErrorCode::Unsupported,"rounded corner band pair lacks a certified separating coordinate plane; no curved boolean inferred"));
     }
@@ -687,6 +689,78 @@ fn linear_station_separated(
     Ok(false)
 }
 
+/// Same two affine center stations, same positive height, arbitrary admitted
+/// radii. Different quadrants have disjoint interior. In one quadrant their
+/// radial material intervals must overlap at some interior Z; no sampling.
+fn concentric_band_overlap(a: AnalyticShape, b: AnalyticShape) -> Result<Option<bool>> {
+    let unpack = |s| -> Result<Option<([i64; 2], [i64; 2], i64, i64, [i64; 2], [i64; 2], u8)>> {
+        let AnalyticShape::RoundedCornerBandLoft {
+            center_mm,
+            scale_datum_mm,
+            base_mm,
+            height_mm,
+            inner_radius_mm,
+            outer_radius_mm,
+            top_inner_radius_mm,
+            top_outer_radius_mm,
+            quadrant,
+        } = s
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            center_mm,
+            rounded_band_top_center(
+                center_mm,
+                scale_datum_mm,
+                outer_radius_mm,
+                top_outer_radius_mm,
+            )?,
+            base_mm,
+            height_mm,
+            [inner_radius_mm, top_inner_radius_mm],
+            [outer_radius_mm, top_outer_radius_mm],
+            quadrant,
+        )))
+    };
+    let (Some((ac, at, az, ah, ai, ao, aq)), Some((bc, bt, bz, bh, bi, bo, bq))) =
+        (unpack(a)?, unpack(b)?)
+    else {
+        return Ok(None);
+    };
+    if (ac, at, az, ah) != (bc, bt, bz, bh) {
+        return Ok(None);
+    };
+    if aq != bq {
+        return Ok(Some(false));
+    }
+    // Intersection of the open solution intervals of two linear inequalities.
+    // Fractions are nonnegative and bounded by 2e9: cross products fit i128.
+    let mut lower = (0i128, 1i128);
+    let mut upper = (1i128, 1i128);
+    let lt = |a: (i128, i128), b: (i128, i128)| a.0 * b.1 < b.0 * a.1;
+    for (p, q) in [(ao, bi), (bo, ai)] {
+        let [u, v] = std::array::from_fn::<_, 2, _>(|j| p[j] as i128 - q[j] as i128);
+        match (u > 0, v > 0) {
+            (false, false) => return Ok(Some(false)),
+            (true, true) => {}
+            (false, true) => {
+                let bound = (-u, v - u);
+                if lt(lower, bound) {
+                    lower = bound;
+                }
+            }
+            (true, false) => {
+                let bound = (u, u - v);
+                if lt(bound, upper) {
+                    upper = bound;
+                }
+            }
+        }
+    }
+    Ok(Some(lt(lower, upper)))
+}
+
 fn circle_bounds(
     c: [i64; 2],
     base: i64,
@@ -767,7 +841,16 @@ struct Placed {
 }
 impl Placed {
     fn overlaps(&self, other: &Self) -> Result<bool> {
-        overlap_checked(self.shape, self.bounds, other.shape, other.bounds)
+        overlap_checked(self.shape,self.bounds,other.shape,other.bounds).map_err(|e| {
+            let describe=|p:&Placed| {
+                let station=endpoint_xy(p.shape,p.bounds).ok();
+                match p.shape {
+                    AnalyticShape::RoundedCornerBandLoft{inner_radius_mm,outer_radius_mm,top_inner_radius_mm,top_outer_radius_mm,quadrant,center_mm,scale_datum_mm,..}=>format!("{} center {:?} datum {:?} quadrant {} radii [{},{}]->[{},{}] mm z={:?} endpoint_xy={:?}",p.label,center_mm,scale_datum_mm,quadrant,inner_radius_mm,outer_radius_mm,top_inner_radius_mm,top_outer_radius_mm,[p.bounds.low[2],p.bounds.high[2]],station),
+                    _=>format!("{} z={:?} endpoint_xy={:?}",p.label,[p.bounds.low[2],p.bounds.high[2]],station)
+                }
+            };
+            Fault::new(e.code,format!("{}; pair: {} with {}",e.message,describe(self),describe(other)))
+        })
     }
 }
 
@@ -1077,10 +1160,6 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .iter()
         .chain(protected.iter())
         .any(|p| rounded_band(p.shape));
-    let has_moving_band = world
-        .iter()
-        .chain(protected.iter())
-        .any(|p| moving_rounded_band(p.shape));
     let group_rows = groups
         .into_iter()
         .map(|(key, members)| json!({"key":key,"members":members}))
@@ -1097,7 +1176,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .collect::<Vec<_>>();
     Ok(
         json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_rounded_band {"rounded_corner_band_component_concept"} else if has_loft {"two_station_rectangular_loft_component_concept"} else if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
-        "footprint_method":if has_moving_band {"exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"} else if has_rounded_band {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
+        "footprint_method":if has_rounded_band {ROUNDED_FOOTPRINT_METHOD} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
         "document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},
         "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false}),
     )
@@ -1125,7 +1204,7 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
         obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
-        obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed; both radii share exact positive binary top scale. Curved-solid pairs require separated coordinate envelopes."}})),
+        obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed unless scale_datum_mm supplied; both radii share exact positive binary top scale. Curved pairs require exact affine station separation or same-center/same-height concentric radial proof."}})),
         obj(json!({"kind":{"const":"ring_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s}))
     ]});
     let shape = {
