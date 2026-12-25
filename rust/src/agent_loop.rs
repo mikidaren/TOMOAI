@@ -1525,6 +1525,16 @@ pub fn run_loop(
     let mut unconsumed_after_acquire_failure: Vec<u64> = Vec::new();
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
+    // Long architect tasks reserve three quarters of their wall-clock time
+    // for the reference-informed model and its corrections. Short local
+    // workflows retain their previous deadlines.
+    let source_time_limit_seconds = if public_required && task_time_limit_seconds >= 1200 {
+        (task_time_limit_seconds / 4).min(900)
+    } else {
+        task_time_limit_seconds
+    };
+    let source_deadline =
+        deadline - Duration::from_secs(task_time_limit_seconds - source_time_limit_seconds);
     let turn_budget = if public_required {
         MAX_RESEARCH_TURNS + RESEARCH_BUILD_RESERVE
     } else {
@@ -1568,7 +1578,8 @@ pub fn run_loop(
             || !needs_independent_binding
                 && (primary_source_bytes_acquired
                     || (explicit_concept_request && secondary_concept_context && !photo_required));
-        let reserved_build_turn = public_required && turn_index >= MAX_RESEARCH_TURNS;
+        let reserved_build_turn = public_required
+            && (turn_index >= MAX_RESEARCH_TURNS || Instant::now() >= source_deadline);
         if reserved_build_turn && (!source_ready || photo_required) {
             return Ok(End::BudgetExhausted);
         }
@@ -1689,6 +1700,16 @@ pub fn run_loop(
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
         frame_value["task_time_limit_seconds"] = json!(task_time_limit_seconds);
+        if public_required {
+            frame_value["reference_collection_time_limit_seconds"] =
+                json!(source_time_limit_seconds);
+            frame_value["minimum_modeling_time_reserved_seconds"] =
+                json!(task_time_limit_seconds - source_time_limit_seconds);
+            frame_value["reference_collection_remaining_seconds"] = json!(source_deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs());
+            frame_value["phase_budget_instruction"] = json!("Use the reference collection time for useful sources and image observation. Once relevant retained context exists, prioritize complete reference-informed component modeling and corrections; do not keep searching for perfect evidence at the expense of the editable concept.");
+        }
         frame_value["remaining_task_seconds"] =
             json!(deadline.saturating_duration_since(Instant::now()).as_secs());
         let frame = bytes(&frame_value);
@@ -1706,7 +1727,14 @@ pub fn run_loop(
         j.provider_attempts += 1;
         j.events
             .push(json!({"event":"provider_attempt","input_sha256":hash(&frame)}));
-        let answer = h.infer(&frame, deadline, REPLY)?;
+        let collection_turn = public_required && !source_ready;
+        let decision_deadline = if collection_turn {
+            source_deadline
+        } else {
+            deadline
+        };
+        let decision_started = Instant::now();
+        let answer = h.infer(&frame, decision_deadline, REPLY)?;
         provider_bytes += answer.len();
         if answer.len() > REPLY
             || provider_bytes > TOTAL_PROVIDER_BYTES
@@ -1715,7 +1743,7 @@ pub fn run_loop(
             return Err(fault(ErrorCode::LimitExceeded, "provider response budget"));
         }
         j.events
-            .push(json!({"event":"provider_reply","sha256":hash(&answer)}));
+            .push(json!({"event":"provider_reply","sha256":hash(&answer),"phase":if collection_turn {"reference_collection"} else {"modeling_or_correction"},"elapsed_ms":decision_started.elapsed().as_millis()}));
         let v = strict_json_bounded(&answer, REPLY)
             .map_err(|_| invalid("strict bounded agent reply required"))?;
         if !v.is_object() {
@@ -1978,6 +2006,7 @@ pub fn run_loop(
                     }
                     return Err(invalid("identical tool repetition"));
                 }
+                let tool_started = Instant::now();
                 let mut source_binding = None;
                 let before_rpc = rpc_id;
                 let invoked=t.validate(&a,input).and_then(|()|{
@@ -1998,7 +2027,7 @@ pub fn run_loop(
                             else{source_binding=Some(json!({"state":"reported_nominal_envelope","reported_envelope":n}));}
                         }
                     }
-                    if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,deadline)});
+                    if t==PrepareTool::PublicResearch{if let Some(op)=a["operation"].as_str(){research_operations.insert(op.to_owned());}}rpc_id+=1;j.mcp_tool_attempts+=1;j.events.push(json!({"event":"mcp_tool_attempt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha}));tool(h,rpc_id,t.name(),&a,if t==PrepareTool::PublicResearch {source_deadline} else {deadline})});
                 if let Err(ref e) = invoked {
                     let mut rejection = json!({"event":"tool_request_not_admitted","tool":t,"args_sha256":args_sha,"receipt_id":(rpc_id>before_rpc).then_some(rpc_id),"dispatch_boundary_entered":rpc_id>before_rpc,"code":e.code});
                     if t == PrepareTool::PublicResearch {
@@ -2245,7 +2274,7 @@ pub fn run_loop(
                         .push((rpc_id, t, a.clone(), source_binding));
                 }
                 let digest = hash(&bytes(&result));
-                j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha,"sha256":digest,"candidate_ready":candidate,"inline_requested":inline_requested,"result_schema":result["schema"],"native_geometry_generated":false}));
+                j.events.push(json!({"event":"mcp_tool_receipt","receipt_id":rpc_id,"tool":t,"args_sha256":args_sha,"sha256":digest,"candidate_ready":candidate,"inline_requested":inline_requested,"elapsed_ms":tool_started.elapsed().as_millis(),"result_schema":result["schema"],"native_geometry_generated":false}));
                 j.local_results.push((rpc_id, result));
                 if inline_selection {
                     j.prepared_receipt = Some(rpc_id);
