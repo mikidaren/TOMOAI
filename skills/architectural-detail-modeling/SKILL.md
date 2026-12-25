@@ -30,6 +30,17 @@ role and descriptive member names; do not invent unavailable geometry or claim
 structural analysis. A sparse visible source may justify a limited concept,
 not a fabricated surveyed interior.
 
+For a conceptual storey with a shaft or core, do not fill the core with a
+solid merely to suggest circulation. In component_layout, compose the deck
+around an intentional shaft using adjoining, non-overlapping slab parts; model
+core walls separately and leave the portal between jambs and header. Declare
+shaft and door clearances as protected_voids (air, not solids), and repeat the
+storey Block with indexed floor Groups at the chosen explicit nominal pitch.
+Use different Blocks for genuine level exceptions. Check the connected deck
+and protected clearances against native geometry; a shaft and open portal do
+not establish stairs, lift equipment, usable circulation, egress or safety.
+Without interior evidence, label the layout as adjustable concept assumptions
+and do not imply the actual building's internal plan.
 Before finishing a proposal, check the largest missing meaningful component or
 relationship against the request and size of the admitted scope. Improve it
 within the available exact tools; otherwise explicitly limit the concept. An
