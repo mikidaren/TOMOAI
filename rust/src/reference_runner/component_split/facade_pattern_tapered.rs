@@ -247,6 +247,7 @@ fn child_commands(t: &Target, id: &str, part: &Part) -> Result<Vec<Value>> {
     }
     Ok(commands)
 }
+#[cfg(test)]
 fn seed_member(
     t: &Target,
     native: &Path,
@@ -301,6 +302,151 @@ fn seed_member(
     Ok((
         archives,
         json!({"checkpoint_sha256":digest(&raw),"native_revision":rev,"native_invocations":batches.len(),"replacement_count":t.ids.len()}),
+    ))
+}
+const NATIVE_SEED_COMMAND_CAP: usize = 256;
+const NATIVE_SEED_BATCH_BYTES: usize = 16 * 1024 * 1024;
+struct SeedGroup {
+    commands: Vec<Value>,
+    children: Vec<(usize, String)>,
+}
+// Group whole child authoring sequences, never a half-built body. Start each
+// group at revision zero to bound native scratch history, regardless of the
+// total number of selected original members. IDs keep their original source
+// binding; batching changes neither the commands nor the authored geometry.
+fn grouped_seed_plan(targets: &[Target]) -> Result<Vec<SeedGroup>> {
+    let mut groups = Vec::new();
+    let mut pending = SeedGroup {
+        commands: Vec::new(),
+        children: Vec::new(),
+    };
+    let mut bytes = 128usize;
+    let mut global = BTreeSet::new();
+    for (i, t) in targets.iter().enumerate() {
+        if t.ids.len() != t.parts.len() || t.ids.is_empty() {
+            return Err(bad("tapered seed target identity inventory"));
+        }
+        for (id, part) in t.ids.iter().zip(&t.parts) {
+            let bid = format!("replace-{id}");
+            if !global.insert(bid.clone()) {
+                return Err(bad("duplicate grouped tapered seed identity"));
+            }
+            let cs = child_commands(t, &bid, part)?;
+            let cost = cs.iter().try_fold(0usize, |n, c| {
+                n.checked_add(encode(c)?.len() + 1)
+                    .ok_or_else(|| bad("tapered seed batch byte overflow"))
+            })?;
+            if cs.len() > NATIVE_SEED_COMMAND_CAP || cost + 128 > NATIVE_SEED_BATCH_BYTES {
+                return Err(bad("one tapered child exceeds native seed carrier"));
+            }
+            if pending.commands.len() + cs.len() > NATIVE_SEED_COMMAND_CAP
+                || bytes + cost > NATIVE_SEED_BATCH_BYTES
+            {
+                groups.push(pending);
+                pending = SeedGroup {
+                    commands: Vec::new(),
+                    children: Vec::new(),
+                };
+                bytes = 128;
+            }
+            pending.commands.extend(cs);
+            pending.children.push((i, bid));
+            bytes += cost;
+        }
+    }
+    if !pending.commands.is_empty() {
+        groups.push(pending);
+    }
+    if groups.is_empty() {
+        return Err(bad("empty grouped tapered seed plan"));
+    }
+    Ok(groups)
+}
+fn seed_grouped(
+    targets: &[Target],
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<(Vec<(BTreeMap<String, String>, Value)>, Value)> {
+    let groups = grouped_seed_plan(targets)?;
+    fs::create_dir(out).map_err(|_| bad("fresh grouped tapered seed directory"))?;
+    let mut archives = (0..targets.len())
+        .map(|_| BTreeMap::<String, String>::new())
+        .collect::<Vec<_>>();
+    let mut group_for_target = (0..targets.len())
+        .map(|_| BTreeSet::<usize>::new())
+        .collect::<Vec<_>>();
+    let mut receipts = Vec::new();
+    let mut commands = 0usize;
+    for (i, g) in groups.iter().enumerate() {
+        if digest_file(native, 256 * 1024 * 1024)? != pin {
+            return Err(bad("tapered grouped native carrier changed"));
+        }
+        let batch = out.join(format!("group-{i:03}.batch.json"));
+        let bytes = encode(
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":g.commands}),
+        )?;
+        if bytes.len() > NATIVE_SEED_BATCH_BYTES || g.commands.len() > NATIVE_SEED_COMMAND_CAP {
+            return Err(bad("tapered grouped seed exceeds actual native limits"));
+        }
+        write_new(&batch, &bytes)?;
+        let next = out.join(format!("group-{i:03}.checkpoint.json"));
+        let report = execute_stage(native, out, &batch, None, &next, i)?;
+        if report["ok"] != true
+            || report["base_revision"] != 0
+            || report["revision"] != g.commands.len()
+            || report["command_count"] != g.commands.len()
+        {
+            return Err(bad("grouped tapered native seed incomplete"));
+        }
+        let raw = read_bounded(&next, MAX_CP)?;
+        let cp: Value =
+            serde_json::from_slice(&raw).map_err(|_| bad("grouped tapered seed checkpoint"))?;
+        let mut a = raw_archives(&cp)?;
+        if cp["schema"] != "tomo.session-history/1"
+            || cp["revision"] != g.commands.len()
+            || a.keys().cloned().collect::<BTreeSet<_>>()
+                != g.children
+                    .iter()
+                    .map(|(_, id)| id.clone())
+                    .collect::<BTreeSet<_>>()
+        {
+            return Err(bad("grouped tapered native seed inventory differs"));
+        }
+        for (target, id) in &g.children {
+            let text = a
+                .remove(id)
+                .ok_or_else(|| bad("grouped tapered child missing"))?;
+            if archives[*target].insert(id.clone(), text).is_some() {
+                return Err(bad("grouped tapered child assigned twice"));
+            }
+            group_for_target[*target].insert(i);
+        }
+        if !a.is_empty() {
+            return Err(bad("grouped tapered seed contains unassigned body"));
+        }
+        commands += g.commands.len();
+        receipts.push(json!({"group":i,"batch_sha256":digest(&bytes),"checkpoint_sha256":digest(&raw),"native_revision":g.commands.len(),"actual_body_count":g.children.len()}));
+    }
+    let mut result = Vec::new();
+    for (i, a) in archives.into_iter().enumerate() {
+        if a.keys().cloned().collect::<BTreeSet<_>>()
+            != targets[i]
+                .ids
+                .iter()
+                .map(|id| format!("replace-{id}"))
+                .collect::<BTreeSet<_>>()
+        {
+            return Err(bad("grouped tapered per-target seed inventory differs"));
+        }
+        result.push((
+            a,
+            json!({"group_indices":group_for_target[i],"replacement_count":targets[i].ids.len()}),
+        ));
+    }
+    Ok((
+        result,
+        json!({"strategy":"fresh_bounded_multi_target_seed_groups","native_invocations":groups.len(),"native_command_count":commands,"groups":receipts}),
     ))
 }
 fn verify_child_parameter_mapping(t: &Target, part: &Part, child: &Value) -> Result<f64> {
@@ -534,8 +680,8 @@ pub(crate) fn run_verified(
     let mut edits = Vec::new();
     let mut all_shapes = Vec::new();
     let mut member_proofs = Vec::new();
-    for (i, t) in targets.iter().enumerate() {
-        let (archives, seed) = seed_member(t, native, pin, &dir.join(format!("member-{i:03}")))?;
+    let (grouped, group_receipt) = seed_grouped(&targets, native, pin, &dir.join("seed-groups"))?;
+    for (t, (archives, seed)) in targets.iter().zip(grouped) {
         let (objects, edit, shapes, proof) = prove_member(t, &archives)?;
         merge_replacement_rows(&mut expected, &t.object, &t.definition, &t.ids, objects)?;
         edits.push(edit);
@@ -555,7 +701,7 @@ pub(crate) fn run_verified(
             .as_array()
             .is_some_and(|a| a.iter().all(|v| v["strict_raw_containment"] == true))
     });
-    let proof = json!({"schema":"tomoai.tapered-facade-grid-seed-proof/1","source_checkpoint_sha256":head.checkpoint_sha256,"source_receipt_sha256":head.receipt_sha256,"request_sha256":digest(raw),"coordinate_basis":"original_nominal_member_parameter_mm_with_verified_existing_profile","member_proofs":member_proofs,"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"expected_graph_sha256":digest(&encode(&expected)?),"native_successor_written":false});
+    let proof = json!({"schema":"tomoai.tapered-facade-grid-seed-proof/1","source_checkpoint_sha256":head.checkpoint_sha256,"source_receipt_sha256":head.receipt_sha256,"request_sha256":digest(raw),"coordinate_basis":"original_nominal_member_parameter_mm_with_verified_existing_profile","member_proofs":member_proofs,"grouped_seed_receipt":group_receipt,"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"expected_graph_sha256":digest(&encode(&expected)?),"native_successor_written":false});
     json_new(&dir.join("seed-proof.json"), &proof)?;
     head.verify_pins()?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
@@ -589,13 +735,131 @@ pub(crate) fn run_verified(
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native carrier changed after tapered facade commit"));
     }
-    let report = json!({"schema":"tomoai.tapered-facade-grid-result/1","state":"isolated_same_history_tapered_facade_verified","source_receipt_sha256":head.receipt_sha256,"source_checkpoint_sha256":head.checkpoint_sha256,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&raw_after),"request_sha256":digest(raw),"seed_proof_sha256":digest(&encode(&proof)?),"target_count":targets.len(),"replacement_count":all_ids.len(),"old_occurrences":expected_count,"world_occurrences_checked":others.len()+all_shapes.len(),"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"original_profile_mapping_retained":true,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false});
+    let report = json!({"schema":"tomoai.tapered-facade-grid-result/1","state":"isolated_same_history_tapered_facade_verified","source_receipt_sha256":head.receipt_sha256,"source_checkpoint_sha256":head.checkpoint_sha256,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&raw_after),"request_sha256":digest(raw),"seed_proof_sha256":digest(&encode(&proof)?),"target_count":targets.len(),"replacement_count":all_ids.len(),"seed_native_invocations":group_receipt["native_invocations"],"old_occurrences":expected_count,"world_occurrences_checked":others.len()+all_shapes.len(),"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"original_profile_mapping_retained":true,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false});
     json_new(&dir.join("result.json"), &report)?;
     Ok(report)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn benchmark_targets(parents: &BTreeMap<String, String>, sections: &Sections) -> Vec<Target> {
+        (0..6).map(|i|{
+            let body_id=format!("parent-{i}");let text=&parents[&body_id];let parent=serde_json::from_str(text).unwrap();let logical=json!({"prototype":"generic-screen","part":format!("panel-{i}"),"role":"glazing"});
+            let nominal_lo=[i*3000,0,0];let nominal_hi=[i*3000+2000,200,4000];
+            Target{logical,object:format!("object-{i}"),definition:"generic-screen".into(),body_id,parent,parent_row:json!({"id":format!("object-{i}"),"geometry":{"entity":{"kind":"body","archive":text}}}),root:[0.;3],nominal_lo,nominal_hi,sections:sections.clone(),parts:vec![Part{key:"left".into(),origin_mm:[100,10,0],size_mm:[800,180,4000]},Part{key:"right".into(),origin_mm:[1100,10,0],size_mm:[800,180,4000]}],ids:vec![format!("generic-{i}-a"),format!("generic-{i}-b")]}
+        }).collect()
+    }
+    #[test]
+    #[ignore = "actual pinned native subprocess comparison: per-member versus bounded multi-member groups"]
+    fn actual_grouped_tapered_seeds_identical_and_faster() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_GROUPED_SEED_BENCH_OUTPUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        assert_eq!(digest_file(&native, 256 * 1024 * 1024).unwrap(), pin);
+        let sections = Sections {
+            datum_mm: [0; 3],
+            source_extent_mm: [20000, 3000, 4000],
+            bottom_offset_mm: [0, 0],
+            bottom_size_mm: [20000, 3000],
+            top_offset_mm: [500, 250],
+            top_size_mm: [16000, 2500],
+        };
+        let mut commands = Vec::new();
+        for i in 0..6 {
+            commands.extend(
+                sections
+                    .commands(
+                        &format!("parent-{i}"),
+                        [i * 3000, 0, 0],
+                        [i * 3000 + 2000, 200, 4000],
+                    )
+                    .unwrap(),
+            );
+        }
+        let b = root.join("parents.batch.json");
+        json_new(
+            &b,
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands}),
+        )
+        .unwrap();
+        let cp = root.join("parents.checkpoint.json");
+        assert_eq!(
+            execute_stage(&native, &root, &b, None, &cp, 0).unwrap()["ok"],
+            true
+        );
+        let parent_raw = fs::read(&cp).unwrap();
+        let parents = raw_archives(&serde_json::from_slice(&parent_raw).unwrap()).unwrap();
+        assert_eq!(parents.len(), 6);
+        let targets = benchmark_targets(&parents, &sections);
+        let mut large = benchmark_targets(&parents, &sections);
+        for (i, t) in large.iter_mut().enumerate() {
+            t.parts = (0..16)
+                .map(|j| Part {
+                    key: format!("b{j}"),
+                    origin_mm: [10 + j * 120, 10, 0],
+                    size_mm: [100, 180, 4000],
+                })
+                .collect();
+            t.ids = (0..16).map(|j| format!("large-{i}-{j}")).collect();
+        }
+        let bounded = grouped_seed_plan(&large).unwrap();
+        assert!(bounded.len() > 1);
+        assert!(bounded
+            .iter()
+            .all(|g| g.commands.len() <= NATIVE_SEED_COMMAND_CAP));
+        assert_eq!(bounded.iter().map(|g| g.children.len()).sum::<usize>(), 96);
+        for g in &bounded {
+            assert_eq!(
+                g.commands
+                    .iter()
+                    .filter(|c| c["type"] == "box_bounds_mm")
+                    .count(),
+                g.children.len()
+            );
+        }
+
+        let baseline = root.join("baseline");
+        fs::create_dir(&baseline).unwrap();
+        let start = Instant::now();
+        let mut old = Vec::new();
+        let mut old_n = 0u64;
+        for (i, t) in targets.iter().enumerate() {
+            let (a, r) =
+                seed_member(t, &native, &pin, &baseline.join(format!("target-{i:03}"))).unwrap();
+            old_n += r["native_invocations"].as_u64().unwrap();
+            old.push(a);
+        }
+        let baseline_ms = start.elapsed().as_millis();
+        let start = Instant::now();
+        let (new, report) = seed_grouped(&targets, &native, &pin, &root.join("grouped")).unwrap();
+        let grouped_ms = start.elapsed().as_millis();
+        let new_n = report["native_invocations"].as_u64().unwrap();
+        assert_eq!(old_n, 6);
+        assert_eq!(new_n, 1);
+        let mut all_shapes = Vec::new();
+        for ((t, a), (b, _)) in targets.iter().zip(old.iter()).zip(new.iter()) {
+            assert_eq!(a, b, "actual raw BRep archive bytes changed by batching");
+            let (_, _, shapes, proof) = prove_member(t, b).unwrap();
+            assert_eq!(proof["child_shape_count"], 2);
+            assert!(proof["actual_child_containment"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["strict_raw_containment"] == true));
+            all_shapes.extend(shapes);
+        }
+        let material = prove_changed_material(&all_shapes, &[], &[]).unwrap();
+        assert_eq!(material["raw_positive_overlap_pair_count_involving_new"], 0);
+        assert_eq!(fs::read(&cp).unwrap(), parent_raw);
+        let receipt = json!({"schema":"tomoai.grouped-tapered-seed-benchmark/1","scope":"six independently authored native tapered rectangular parents, identical 12 native child seeds; scratch only","native_cli_sha256":pin,"baseline_native_invocations":old_n,"grouped_native_invocations":new_n,"baseline_elapsed_ms":baseline_ms as u64,"grouped_elapsed_ms":grouped_ms as u64,"actual_child_archives_byte_identical":true,"actual_parent_source_unchanged":true,"raw_material_proof":material,"grouped_seed_receipt":report});
+        json_new(&root.join("benchmark.json"), &receipt).unwrap();
+        println!("actual grouped tapered seed baseline {old_n} processes {baseline_ms} ms; grouped {new_n} process {grouped_ms} ms; 12 archives byte-identical");
+        assert!(
+            grouped_ms < baseline_ms,
+            "measured grouped run was not faster"
+        );
+    }
     #[test]
     #[ignore = "read-only actual recovered profile model frame, explicit original/retained paths and manifest pin"]
     fn actual_tapered_model_frame_fits_current_recovered_inventory() {
