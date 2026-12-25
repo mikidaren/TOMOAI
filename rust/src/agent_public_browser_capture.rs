@@ -568,6 +568,30 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "actual previously observed public Bing card transport only; no subject relevance claim or model"]
+    fn actual_previously_observed_browser_card_selector_transport() {
+        use crate::public_research_mcp::{BrowserImageLead, BrowserResearchCarrier};
+        let exe = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_BROWSER_EXE").unwrap());
+        let pin = std::env::var("TOMOAI_PUBLIC_BROWSER_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_BROWSER_OUTPUT").unwrap());
+        let lead = BrowserImageLead {
+            title: std::env::var("TOMOAI_PUBLIC_BROWSER_CARD_TITLE").unwrap(),
+            page_url: std::env::var("TOMOAI_PUBLIC_BROWSER_CARD_PAGE_URL").unwrap(),
+            preview_url: std::env::var("TOMOAI_PUBLIC_BROWSER_CARD_PREVIEW_URL").unwrap(),
+            displayed_domain: None,
+        };
+        let mut browser = BrowserImageSearch::new(exe, pin, root, CancelToken::default()).unwrap();
+        let image = browser
+            .open(&lead, Instant::now() + Duration::from_secs(90))
+            .unwrap();
+        assert_eq!(image.navigation_http_status, 200);
+        assert_eq!(image.observed_page_url, lead.preview_url);
+        crate::source_receipt::validate_source_receipt(&image.page_source).unwrap();
+        let (w, h, _) = crate::reference_input::decode(&image.screenshot_bytes).unwrap();
+        assert!(w >= 160 && h >= 100);
+        println!("actual previously observed card preview selector screenshot bytes={} sha256={} dimensions={}x{}; transport-only, no subject relevance claim; provider_calls=0",image.screenshot_bytes.len(),hash(&image.screenshot_bytes),w,h);
+    }
+    #[test]
     #[ignore = "explicit actual public Bing search and selected preview screenshot; no remote model"]
     fn actual_browser_image_search_selected_preview() {
         use crate::public_research_mcp::BrowserResearchCarrier;
