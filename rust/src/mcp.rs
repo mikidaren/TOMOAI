@@ -426,7 +426,7 @@ impl Server {
         };
         if method == "tools/list" && self.research.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
-                tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
+                tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema_for_browser(self.research.as_ref().is_some_and(|s|s.browser_research_enabled())),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
             }
         }
         Some(result)
@@ -592,6 +592,29 @@ impl LocalAgentMcp {
                 )
             })?
             .local_secondary_page_receipt(lead_id)
+    }
+    pub(crate) fn bind_browser_research(
+        &mut self,
+        carrier: Box<dyn crate::public_research_mcp::BrowserResearchCarrier>,
+    ) -> crate::types::Result<()> {
+        self.0
+            .research
+            .as_mut()
+            .ok_or_else(|| {
+                crate::types::Fault::new(
+                    crate::types::ErrorCode::InvalidIntent,
+                    "no active public research scope",
+                )
+            })?
+            .bind_browser_research(carrier)
+    }
+    pub(crate) fn take_browser_candidate_image(
+        &mut self,
+    ) -> Option<crate::public_research_mcp::AcquiredBrowserReferenceAsset> {
+        self.0
+            .research
+            .as_mut()
+            .and_then(|s| s.take_browser_candidate_image())
     }
     pub fn exchange(
         &mut self,
