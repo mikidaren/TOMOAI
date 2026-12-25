@@ -1,0 +1,633 @@
+//! Native facade detail in a verified tapered parent's original nominal
+//! parameter chart. Never reinterpret the current tapered shape as an AABB box.
+use super::*;
+use crate::raw_rect_loft::{from_native_archive, ConceptInterference, RawLoft};
+use crate::tier_nominal::Sections;
+
+struct Target {
+    logical: Value,
+    object: String,
+    definition: String,
+    body_id: String,
+    parent: Value,
+    parent_row: Value,
+    root: [f64; 3],
+    nominal_lo: Mm,
+    nominal_hi: Mm,
+    sections: Sections,
+    parts: Vec<Part>,
+    ids: Vec<String>,
+}
+fn size(lo: Mm, hi: Mm) -> Result<Mm> {
+    let mut out = [0; 3];
+    for k in 0..3 {
+        out[k] = hi[k]
+            .checked_sub(lo[k])
+            .filter(|n| *n > 0)
+            .ok_or_else(|| bad("tapered facade nominal source interval"))?;
+    }
+    Ok(out)
+}
+fn root_translation(row: &Value) -> Result<[f64; 3]> {
+    let t: [f64; 3] = serde_json::from_value(row["root_translation_m"].clone())
+        .map_err(|_| bad("tapered facade root factor"))?;
+    if t.iter().any(|v| !v.is_finite()) {
+        return Err(bad("nonfinite tapered facade root factor"));
+    }
+    Ok(t)
+}
+fn direct_translation(i: &Value) -> Result<[f64; 3]> {
+    if i["owner"]["kind"] != "model"
+        || i["mode"] != "normal"
+        || i["native_transform"] != i["metre_transform"]
+    {
+        return Err(bad("tapered direct metric root required"));
+    }
+    let m = rows(&i["metre_transform"])?;
+    if m.len() != 4
+        || m.iter()
+            .any(|r| !r.as_array().is_some_and(|v| v.len() == 4))
+        || (0..4).any(|r| {
+            (0..4).any(|c| {
+                (c < 3 || r == 3) && m[r][c].as_f64() != Some(if r == c { 1. } else { 0. })
+            })
+        })
+    {
+        return Err(bad("tapered root must be translation only"));
+    }
+    let q: [f64; 3] = std::array::from_fn(|k| m[k][3].as_f64().unwrap_or(f64::NAN));
+    if q.iter().any(|v| !v.is_finite()) {
+        return Err(bad("invalid tapered root factor"));
+    }
+    Ok(q)
+}
+fn member_roles(v: &Value) -> bool {
+    matches!(v["role"].as_str(), Some("facade_frame" | "glazing"))
+}
+fn adapted_controls(controls: &Value) -> Result<Value> {
+    if controls["schema"] != "tomoai.world-profile-successor-controls/1" {
+        return Err(bad("verified tapered profile controls required"));
+    }
+    let members = rows(&controls["members"])?;
+    let mut c = Vec::new();
+    for m in members.iter().filter(|v| member_roles(v)) {
+        let lo = mm(&m["source_world_nominal_bounds_mm"]["min_mm"])?;
+        let hi = mm(&m["source_world_nominal_bounds_mm"]["max_mm"])?;
+        c.push(json!({"prototype":m["prototype"],"part":m["part"],"role":m["role"],"size_mm":size(lo,hi)?,"object_id":m["object_id"],"occurrence_count":1}));
+    }
+    Ok(
+        json!({"controls":c,"receipt_sha256":controls["source_receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"]}),
+    )
+}
+/// Public logical inventory derived from the actual verified tapered current
+/// head; parameter sizes are explicitly NOT current physical AABB dimensions.
+/// No body archives, native IDs, raw factors, paths or hashes leave the host.
+pub fn model_controls(controls: &Value) -> Result<Value> {
+    let _ = adapted_controls(controls)?;
+    let mut result = Vec::new();
+    for m in rows(&controls["members"])?
+        .iter()
+        .filter(|v| member_roles(v))
+    {
+        let lo = mm(&m["source_world_nominal_bounds_mm"]["min_mm"])?;
+        let hi = mm(&m["source_world_nominal_bounds_mm"]["max_mm"])?;
+        result.push(json!({"prototype":m["prototype"],"part":m["part"],"role":m["role"],"source_parameter_size_mm":size(lo,hi)?,"source_parameter_world_origin_mm":lo,"current_instance":m["instance"]}));
+    }
+    Ok(
+        json!({"schema":"tomoai.tapered-facade-grid-controls/1","coordinate_basis":"original_member_nominal_parameter_mm_not_current_world_aabb","current_controls":result,"world_occurrences_checked":controls["world_occurrences_checked"],"scope":"Explicit listed tapered members only. Reuse integer-mm box-relative compact repeats; both caps follow existing profile, including its nonconstant XY section. Material subset or concept-only tiny numerical classification, not measurement or structural proof. Do not request a new tower profile or revert to boxes."}),
+    )
+}
+fn lookup<'a>(table: &'a Value, key: &str, id: &str) -> Result<&'a Value> {
+    let mut v = rows(table)?.iter().filter(|x| x[key] == id);
+    let first = v
+        .next()
+        .ok_or_else(|| bad("current tapered identity absent"))?;
+    if v.next().is_some() {
+        return Err(bad("current tapered identity ambiguous"));
+    }
+    Ok(first)
+}
+fn select_targets(
+    raw: &[u8],
+    cp: &Value,
+    controls: &Value,
+) -> Result<(Value, Vec<Target>, BTreeSet<String>)> {
+    let adapted = adapted_controls(controls)?;
+    let n = controls["world_occurrences_checked"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("current tapered occurrence inventory"))?;
+    let nominal = crate::facade_pattern::prepare_facade_pattern(raw, &adapted, n)?;
+    let g = graph(cp)?;
+    if cp["revision"] != controls["revision"] {
+        return Err(bad("current tapered revision differs"));
+    }
+    let cp_sha = str_key(controls, "checkpoint_sha256")?;
+    let mut targets = Vec::new();
+    let mut all_ids = BTreeSet::new();
+    for selected in rows(&nominal["targets"])? {
+        let mut found = rows(&controls["members"])?.iter().filter(|m| {
+            m["prototype"] == selected["prototype"]
+                && m["part"] == selected["part"]
+                && m["role"] == selected["role"]
+        });
+        let m = found
+            .next()
+            .ok_or_else(|| bad("tapered selected member absent"))?;
+        if found.next().is_some() {
+            return Err(bad("tapered selected member ambiguous"));
+        }
+        let object = str_key(m, "object_id")?.to_owned();
+        let definition = str_key(m, "definition_id")?.to_owned();
+        let body_id = str_key(m, "body_id")?.to_owned();
+        let o = lookup(&g["objects"], "id", &object)?;
+        if o["owner"]["id"] != definition || o["mode"] != "definition_member" {
+            return Err(bad("tapered member owner differs"));
+        }
+        let text = str_key(&o["geometry"]["entity"], "archive")?;
+        let parent: Value =
+            serde_json::from_str(text).map_err(|_| bad("tapered parent archive"))?;
+        if parent["id"] != body_id || m["native_archive_sha256"] != digest(text.as_bytes()) {
+            return Err(bad("actual tapered parent archive pin differs"));
+        }
+        let instance = lookup(&g["instances"], "name", str_key(m, "instance")?)?;
+        if instance["definition"] != definition
+            || instance["owner"]["kind"] != "model"
+            || rows(&g["instances"])?
+                .iter()
+                .filter(|i| i["definition"] == definition)
+                .count()
+                != 1
+        {
+            return Err(bad("tapered member requires unique actual direct root"));
+        }
+        let root = root_translation(m)?;
+        let actual = direct_translation(instance)?;
+        if actual != root {
+            return Err(bad("tapered actual root factor differs"));
+        }
+        from_native_archive(&parent, root)?;
+        let nominal_lo = mm(&m["source_world_nominal_bounds_mm"]["min_mm"])?;
+        let nominal_hi = mm(&m["source_world_nominal_bounds_mm"]["max_mm"])?;
+        let sections: Sections = serde_json::from_value(m["profile_station_mapping"].clone())
+            .map_err(|_| bad("tapered parent source parameter mapping"))?;
+        sections.validate()?;
+        let parts: Vec<Part> = serde_json::from_value(selected["parts"].clone())
+            .map_err(|_| bad("tapered facade replacement parts"))?;
+        boxes(&parts, size(nominal_lo, nominal_hi)?)?;
+        let mut ids = Vec::new();
+        for part in &parts {
+            let id = fresh(cp_sha, &object, part)?;
+            if rows(&cp["allocated_document"])?.iter().any(|v| v == &id)
+                || !all_ids.insert(id.clone())
+            {
+                return Err(bad("tapered child identity collision"));
+            }
+            ids.push(id);
+        }
+        targets.push(Target{logical:json!({"prototype":m["prototype"],"part":m["part"],"role":m["role"],"instance":m["instance"]}),object,definition,body_id,parent,parent_row:o.clone(),root,nominal_lo,nominal_hi,sections,parts,ids});
+    }
+    Ok((nominal, targets, all_ids))
+}
+fn child_commands(t: &Target, id: &str, part: &Part) -> Result<Vec<Value>> {
+    let lo = add(t.nominal_lo, part.origin_mm)?;
+    let hi = add(lo, part.size_mm)?;
+    if (0..3).any(|k| lo[k] < t.nominal_lo[k] || hi[k] > t.nominal_hi[k]) {
+        return Err(bad("tapered child outside nominal parameter domain"));
+    }
+    let mut commands = t.sections.commands(id, lo, hi)?;
+    if t.root != [0.; 3] {
+        let [x, y, z] = t.root.map(|x| -x);
+        commands.push(json!({"type":"move","body":id,"world_displacement":{"x":x,"y":y,"z":z}}));
+    }
+    Ok(commands)
+}
+fn seed_member(
+    t: &Target,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<(BTreeMap<String, String>, Value)> {
+    fs::create_dir(out).map_err(|_| bad("fresh tapered facade seed directory"))?;
+    let mut batches = Vec::<Vec<Value>>::new();
+    let mut pending = Vec::new();
+    for (id, part) in t.ids.iter().zip(&t.parts) {
+        let c = child_commands(t, &format!("replace-{id}"), part)?;
+        if pending.len() + c.len() > 256 {
+            batches.push(std::mem::take(&mut pending));
+        }
+        pending.extend(c);
+    }
+    if !pending.is_empty() {
+        batches.push(pending);
+    }
+    let mut prev = None::<PathBuf>;
+    let mut rev = 0usize;
+    for (i, c) in batches.iter().enumerate() {
+        if digest_file(native, 256 * 1024 * 1024)? != pin {
+            return Err(bad("tapered native carrier changed"));
+        }
+        let batch = out.join(format!("stage-{i:03}.batch.json"));
+        json_new(
+            &batch,
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":c}),
+        )?;
+        let next = out.join(format!("stage-{i:03}.checkpoint.json"));
+        let report = execute_stage(native, out, &batch, prev.as_deref(), &next, i)?;
+        rev += c.len();
+        if report["ok"] != true || report["revision"] != rev {
+            return Err(bad("tapered native seed stage incomplete"));
+        }
+        prev = Some(next);
+    }
+    let path = prev.ok_or_else(|| bad("empty tapered seed plan"))?;
+    let raw = read_bounded(&path, MAX_CP)?;
+    let cp: Value = serde_json::from_slice(&raw).map_err(|_| bad("tapered seed checkpoint"))?;
+    let archives = raw_archives(&cp)?;
+    if cp["revision"] != rev
+        || archives.keys().cloned().collect::<BTreeSet<_>>()
+            != t.ids
+                .iter()
+                .map(|id| format!("replace-{id}"))
+                .collect::<BTreeSet<_>>()
+    {
+        return Err(bad("tapered native seed inventory differs"));
+    }
+    Ok((
+        archives,
+        json!({"checkpoint_sha256":digest(&raw),"native_revision":rev,"native_invocations":batches.len(),"replacement_count":t.ids.len()}),
+    ))
+}
+fn verify_child_parameter_mapping(t: &Target, part: &Part, child: &Value) -> Result<f64> {
+    let lo = add(t.nominal_lo, part.origin_mm)?;
+    let hi = add(lo, part.size_mm)?;
+    let mut max = 0f64;
+    for z in [lo[2], hi[2]] {
+        let ring = rows(&child["vertices"])?
+            .iter()
+            .filter(|p| p["position"]["z"].as_f64() == Some(z as f64 / 1000.))
+            .collect::<Vec<_>>();
+        if ring.len() != 4 {
+            return Err(bad(
+                "tapered child Z station differs from nominal parameter",
+            ));
+        }
+        for axis in 0..2 {
+            let nums = ring
+                .iter()
+                .map(|p| {
+                    p["position"][if axis == 0 { "x" } else { "y" }]
+                        .as_f64()
+                        .ok_or_else(|| bad("tapered child endpoint"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let low = nums.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let a = &t.sections;
+            for (x, raw) in [(lo[axis], low), (hi[axis], high)] {
+                max = max.max(crate::raw_rect_loft::mapped_mm_error_upper(
+                    [raw, 0., 0.],
+                    a.datum_mm[axis],
+                    x,
+                    a.source_extent_mm[axis],
+                    a.source_extent_mm[2],
+                    z - a.datum_mm[2],
+                    [a.bottom_offset_mm[axis], a.top_offset_mm[axis]],
+                    [a.bottom_size_mm[axis], a.top_size_mm[axis]],
+                )?);
+            }
+        }
+    }
+    if max > 0.000001 {
+        return Err(bad(
+            "tapered child nominal endpoint deviation above concept threshold",
+        ));
+    }
+    Ok(max)
+}
+
+// This verifies actual native child containment and sibling raw contact using
+// the A2 shared exact expansion kernel. Any tolerated raw material protrusion
+// stays explicitly classified; protected voids are never relaxed here.
+fn prove_member(
+    t: &Target,
+    archives: &BTreeMap<String, String>,
+) -> Result<(Vec<Value>, Value, Vec<RawLoft>, Value)> {
+    let mut objects = Vec::new();
+    let mut replacements = Vec::new();
+    let mut shapes = Vec::<RawLoft>::new();
+    let mut subset = Vec::new();
+    let mut mapping_error = 0f64;
+    let mut numerical_contacts = 0usize;
+    let mut contact_upper = 0f64;
+    for (id, part) in t.ids.iter().zip(&t.parts) {
+        let bid = format!("replace-{id}");
+        let text = archives
+            .get(&bid)
+            .ok_or_else(|| bad("tapered child native archive missing"))?;
+        let child: Value = serde_json::from_str(text).map_err(|_| bad("tapered child archive"))?;
+        if child["id"] != bid {
+            return Err(bad("tapered child identity differs"));
+        }
+        let placement = xyz(&child["placement"]["origin"])?;
+        if placement != t.root.map(|v| -v) {
+            return Err(bad("tapered child did not preserve cancelling root chart"));
+        }
+        mapping_error = mapping_error.max(verify_child_parameter_mapping(t, part, &child)?);
+        let proof = crate::raw_rect_loft::verify_raw_profile_child(&t.parent, &child, t.root)?;
+        subset.push(proof);
+        let shape = from_native_archive(&child, t.root)?;
+        for other in &shapes {
+            match shape.concept_interference(other) {
+                ConceptInterference::Disjoint => {}
+                ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                    numerical_contacts += 1;
+                    contact_upper = contact_upper.max(thickness_upper_mm);
+                }
+                ConceptInterference::Penetration => {
+                    return Err(bad("tapered facade sibling positive material penetration"))
+                }
+            }
+        }
+        shapes.push(shape);
+        let entity = json!({"kind":"body","archive":text});
+        let mut row = t.parent_row.clone();
+        row["id"] = json!(id);
+        row["name"] = json!(part.key);
+        row["geometry"]["entity"] = entity.clone();
+        objects.push(row);
+        replacements.push(json!({"new_object":id,"name":part.key,"replacement":entity}));
+    }
+    let edit = json!({"definition":t.definition,"source_object":t.object,"expected_entity":t.body_id,"replacements":replacements});
+    let proof = json!({"target":t.logical,"actual_child_containment":subset,"sibling_numerical_contact_pairs":numerical_contacts,"sibling_contact_thickness_upper_mm":contact_upper,"child_shape_count":shapes.len(),"maximum_parameter_endpoint_deviation_mm_upper_bound":mapping_error,"nominal_reencoding_exact_claimed":false});
+    Ok((objects, edit, shapes, proof))
+}
+fn current_other_shapes(
+    cp: &Value,
+    selected: &BTreeSet<String>,
+    expected_count: usize,
+) -> Result<Vec<RawLoft>> {
+    let g = graph(cp)?;
+    let mut objects = BTreeMap::new();
+    for o in rows(&g["objects"])? {
+        if objects.insert(str_key(o, "id")?, o).is_some() {
+            return Err(bad("duplicate current tapered object"));
+        }
+    }
+    let mut defs = BTreeMap::new();
+    for d in rows(&g["definitions"])? {
+        if defs.insert(str_key(d, "id")?, d).is_some() {
+            return Err(bad("duplicate current tapered definition"));
+        }
+    }
+    let mut others = Vec::new();
+    let mut total = 0usize;
+    let mut selected_count = 0usize;
+    for i in rows(&g["instances"])? {
+        let root = direct_translation(i)?;
+        let def = str_key(i, "definition")?;
+        let d = defs
+            .get(def)
+            .ok_or_else(|| bad("current tapered definition absent"))?;
+        for m in rows(&d["members"])? {
+            let id = m.as_str().ok_or_else(|| bad("current tapered member ID"))?;
+            let o = objects
+                .get(id)
+                .ok_or_else(|| bad("current tapered member absent"))?;
+            if o["owner"]["id"] != def || o["mode"] != "definition_member" {
+                return Err(bad("current tapered membership differs"));
+            }
+            total += 1;
+            if selected.contains(id) {
+                selected_count += 1;
+                continue;
+            }
+            let b: Value = serde_json::from_str(str_key(&o["geometry"]["entity"], "archive")?)
+                .map_err(|_| bad("current tapered native body"))?;
+            others.push(from_native_archive(&b, root)?);
+        }
+    }
+    if total != expected_count || selected_count != selected.len() {
+        return Err(bad(
+            "current tapered actual world occurrence inventory differs",
+        ));
+    }
+    Ok(others)
+}
+fn prove_changed_material(new: &[RawLoft], others: &[RawLoft], voids: &[RawLoft]) -> Result<Value> {
+    let mut contacts = 0usize;
+    let mut max = 0f64;
+    let mut compared = 0usize;
+    for (i, s) in new.iter().enumerate() {
+        for b in new[..i].iter().chain(others) {
+            compared += 1;
+            match s.concept_interference(b) {
+                ConceptInterference::Disjoint => {}
+                ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                    contacts += 1;
+                    max = max.max(thickness_upper_mm);
+                }
+                ConceptInterference::Penetration => {
+                    return Err(bad(
+                        "tapered facade material penetration above concept threshold",
+                    ))
+                }
+            }
+        }
+        for v in voids {
+            if s.overlaps(v) {
+                return Err(bad("tapered facade child intrudes strict protected void"));
+            }
+        }
+    }
+    Ok(
+        json!({"actual_changed_material_pair_checks":compared,"raw_positive_overlap_pair_count_involving_new":contacts,"strict_exact_zero_raw_overlap_involving_new":contacts==0,"material_overlap_above_concept_threshold_count":0,"max_proven_interference_thickness_mm_upper_bound":max,"concept_contact_threshold_mm":0.000001,"protected_void_count":voids.len(),"strict_protected_void_checks":new.len()*voids.len(),"protected_void_raw_overlap_strict":true,"unchanged_unselected_pairs_not_recertified":true}),
+    )
+}
+
+// Only the private A2 verifier can construct the current profile holder; the
+// caller cannot provide a nominal JSON inventory and thereby authorize edits.
+pub(crate) fn run_verified(
+    raw: &[u8],
+    head: crate::reference_runner::component_split::VerifiedWorldProfile,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    if !allowed
+        || !native.is_absolute()
+        || !out.is_absolute()
+        || out.exists()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad(
+            "explicit fresh tapered facade output and compatible pinned native carrier required",
+        ));
+    }
+    head.verify_pins()?;
+    if digest(&head.current_cp_raw) != head.checkpoint_sha256
+        || head.controls["checkpoint_sha256"] != head.checkpoint_sha256
+        || head.controls["source_receipt_sha256"] != head.receipt_sha256
+    {
+        return Err(bad("verified profile current pin differs"));
+    }
+    let (nominal, targets, all_ids) = select_targets(raw, &head.current_cp, &head.controls)?;
+    let mut expected = graph(&head.current_cp)?.clone();
+    let selected = targets
+        .iter()
+        .map(|t| t.object.clone())
+        .collect::<BTreeSet<_>>();
+    let expected_count = head.controls["world_occurrences_checked"]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or_else(|| bad("current tapered occurrence count"))?;
+    let others = current_other_shapes(&head.current_cp, &selected, expected_count)?;
+    fs::create_dir(out).map_err(|_| bad("fresh tapered facade output"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("tapered facade canonical output"))?;
+    write_new(&dir.join("request.json"), raw)?;
+    let mut edits = Vec::new();
+    let mut all_shapes = Vec::new();
+    let mut member_proofs = Vec::new();
+    for (i, t) in targets.iter().enumerate() {
+        let (archives, seed) = seed_member(t, native, pin, &dir.join(format!("member-{i:03}")))?;
+        let (objects, edit, shapes, proof) = prove_member(t, &archives)?;
+        merge_replacement_rows(&mut expected, &t.object, &t.definition, &t.ids, objects)?;
+        edits.push(edit);
+        all_shapes.extend(shapes);
+        member_proofs.push(json!({"seed":seed,"proof":proof}));
+    }
+    let material = prove_changed_material(&all_shapes, &others, &head.protected_voids)?;
+    if others.len() + all_shapes.len()
+        != nominal["nominal_result_occurrences"].as_u64().unwrap_or(0) as usize
+    {
+        return Err(bad(
+            "tapered facade expected world occurrence total differs",
+        ));
+    }
+    let strict_all = member_proofs.iter().all(|p| {
+        p["proof"]["actual_child_containment"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| v["strict_raw_containment"] == true))
+    });
+    let proof = json!({"schema":"tomoai.tapered-facade-grid-seed-proof/1","source_checkpoint_sha256":head.checkpoint_sha256,"source_receipt_sha256":head.receipt_sha256,"request_sha256":digest(raw),"coordinate_basis":"original_nominal_member_parameter_mm_with_verified_existing_profile","member_proofs":member_proofs,"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"expected_graph_sha256":digest(&encode(&expected)?),"native_successor_written":false});
+    json_new(&dir.join("seed-proof.json"), &proof)?;
+    head.verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed before tapered facade commit"));
+    }
+    let command = atomic_command_rows(graph(&head.current_cp)?, &edits)?;
+    let rev = head.current_cp["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("tapered facade revision"))?;
+    let frozen = dir.join("source.checkpoint.json");
+    write_new(&frozen, &head.current_cp_raw)?;
+    let batch = dir.join("atomic.batch.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":[command]}),
+    )?;
+    let successor = dir.join("successor.checkpoint.json");
+    let receipt = execute_stage(native, &dir, &batch, Some(&frozen), &successor, 0)?;
+    let raw_after = read_bounded(&successor, MAX_CP)?;
+    let after: Value =
+        serde_json::from_slice(&raw_after).map_err(|_| bad("tapered facade native successor"))?;
+    if receipt["ok"] != true
+        || receipt["base_revision"] != rev
+        || receipt["command_count"] != 1
+        || receipt["revision"] != after["revision"]
+    {
+        return Err(bad("tapered facade native receipt differs"));
+    }
+    verify_batch_successor(&head.current_cp, &expected, &all_ids, &after)?;
+    head.verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("native carrier changed after tapered facade commit"));
+    }
+    let report = json!({"schema":"tomoai.tapered-facade-grid-result/1","state":"isolated_same_history_tapered_facade_verified","source_receipt_sha256":head.receipt_sha256,"source_checkpoint_sha256":head.checkpoint_sha256,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&raw_after),"request_sha256":digest(raw),"seed_proof_sha256":digest(&encode(&proof)?),"target_count":targets.len(),"replacement_count":all_ids.len(),"old_occurrences":expected_count,"world_occurrences_checked":others.len()+all_shapes.len(),"strict_material_subset":strict_all,"concept_only_containment_classification":!strict_all,"raw_material_proof":material,"original_profile_mapping_retained":true,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false});
+    json_new(&dir.join("result.json"), &report)?;
+    Ok(report)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires actual retained generic profile recovery package and pinned native atomic carrier"]
+    fn actual_tapered_parameter_grid_preserves_profile_and_strict_voids() {
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap());
+        let draft = path("TOMOAI_TAPERED_FACADE_DRAFT");
+        let attempt = path("TOMOAI_TAPERED_FACADE_ATTEMPT");
+        let recovered = path("TOMOAI_TAPERED_FACADE_RECOVERED");
+        let native = path("TOMOAI_ANALYTIC_NATIVE");
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let manifest_sha = std::env::var("TOMOAI_TAPERED_FACADE_MANIFEST_SHA").unwrap();
+        let root = path("TOMOAI_TAPERED_FACADE_OUTPUT");
+        fs::create_dir(&root).unwrap();
+        let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+        let h = crate::reference_runner::component_split::load_world_profile_successor(
+            &draft,
+            &[],
+            &attempt,
+            &recovered,
+            &manifest,
+            &manifest_sha,
+        )
+        .unwrap();
+        let source = h.current_cp_raw.clone();
+        let source_cp = h.current_cp.clone();
+        let controls = model_controls(&h.controls).unwrap();
+        let c = rows(&controls["current_controls"]).unwrap();
+        assert_eq!(c.len(), 1);
+        let g = &c[0];
+        assert_eq!(g["role"], "glazing");
+        assert_eq!(g["source_parameter_size_mm"], json!([3520, 240, 3760]));
+        let request = json!({"type":"refine_facade_pattern","patterns":[{"targets":[{"prototype":g["prototype"],"part":g["part"],"role":g["role"]}],"series":[{"key_prefix":"panel","origin_mm":[100,10,0],"size_mm":[1000,220,3760],"repeat":[{"axis":"x","count":2,"step_mm":2200}]}]}]});
+        let out = root.join("edited");
+        let r = run_verified(&encode(&request).unwrap(), h, &native, &pin, &out, true).unwrap();
+        assert_eq!(r["target_count"], 1);
+        assert_eq!(r["replacement_count"], 2);
+        assert_eq!(r["world_occurrences_checked"], 8);
+        assert_eq!(r["native_undo_steps"], 1);
+        assert_eq!(r["raw_material_proof"]["protected_void_count"], 2);
+        assert_eq!(r["raw_material_proof"]["strict_protected_void_checks"], 4);
+        assert_eq!(
+            r["raw_material_proof"]["protected_void_raw_overlap_strict"],
+            true
+        );
+        let after: Value =
+            serde_json::from_slice(&fs::read(out.join("successor.checkpoint.json")).unwrap())
+                .unwrap();
+        let hdir = root.join("history-proof");
+        fs::create_dir(&hdir).unwrap();
+        let b = hdir.join("undo.batch.json");
+        let u = hdir.join("undo.checkpoint.json");
+        json_new(&b,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":after["revision"],"commands":[{"type":"undo"}]})).unwrap();
+        assert_eq!(
+            execute_stage(
+                &native,
+                &hdir,
+                &b,
+                Some(&out.join("successor.checkpoint.json")),
+                &u,
+                0
+            )
+            .unwrap()["ok"],
+            true
+        );
+        let undo: Value = serde_json::from_slice(&fs::read(&u).unwrap()).unwrap();
+        assert_eq!(graph(&undo).unwrap(), graph(&source_cp).unwrap());
+        let b = hdir.join("redo.batch.json");
+        let re = hdir.join("redo.checkpoint.json");
+        json_new(&b,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":undo["revision"],"commands":[{"type":"redo"}]})).unwrap();
+        assert_eq!(
+            execute_stage(&native, &hdir, &b, Some(&u), &re, 1).unwrap()["ok"],
+            true
+        );
+        let redo: Value = serde_json::from_slice(&fs::read(&re).unwrap()).unwrap();
+        assert_eq!(graph(&redo).unwrap(), graph(&after).unwrap());
+        assert_eq!(
+            fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+            source
+        );
+    }
+}

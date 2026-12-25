@@ -2,6 +2,8 @@
 //! bound to the SAME cold head. Native scratch work creates only replacement
 //! seeds; no edit to the head is performed until an atomic batch is available.
 use super::*;
+#[path = "facade_pattern_tapered.rs"]
+pub mod tapered;
 
 struct PlannedTarget {
     prep: PreparedSplit,
@@ -56,26 +58,35 @@ fn merge_proved(expected: &mut Value, single: &Value, p: &PreparedSplit) -> Resu
                 .ok_or_else(|| bad("proved replacement missing"))
         })
         .collect::<Result<Vec<_>>>()?;
+    merge_replacement_rows(expected, &p.source, &p.def, &p.ids, new_rows)
+}
+fn merge_replacement_rows(
+    expected: &mut Value,
+    source: &str,
+    definition: &str,
+    ids: &[String],
+    new_rows: Vec<Value>,
+) -> Result<()> {
     let objects = expected["objects"]
         .as_array_mut()
         .ok_or_else(|| bad("objects"))?;
     let i = objects
         .iter()
-        .position(|o| o["id"] == p.source)
+        .position(|o| o["id"] == source)
         .ok_or_else(|| bad("combined source object missing"))?;
     objects.splice(i..=i, new_rows);
     let d = expected["definitions"]
         .as_array_mut()
-        .and_then(|a| a.iter_mut().find(|d| d["id"] == p.def))
+        .and_then(|a| a.iter_mut().find(|d| d["id"] == definition))
         .ok_or_else(|| bad("combined source definition missing"))?;
     let m = d["members"]
         .as_array_mut()
         .ok_or_else(|| bad("definition members"))?;
     let i = m
         .iter()
-        .position(|v| v == &p.source)
+        .position(|v| v.as_str() == Some(source))
         .ok_or_else(|| bad("combined definition membership missing"))?;
-    m.splice(i..=i, p.ids.iter().map(|id| json!(id)));
+    m.splice(i..=i, ids.iter().map(|id| json!(id)));
     for group in expected["groups"]
         .as_array_mut()
         .ok_or_else(|| bad("groups"))?
@@ -83,8 +94,8 @@ fn merge_proved(expected: &mut Value, single: &Value, p: &PreparedSplit) -> Resu
         let m = group["members"]
             .as_array_mut()
             .ok_or_else(|| bad("group members"))?;
-        if let Some(i) = m.iter().position(|v| v == &p.source) {
-            m.splice(i..=i, p.ids.iter().map(|id| json!(id)));
+        if let Some(i) = m.iter().position(|v| v.as_str() == Some(source)) {
+            m.splice(i..=i, ids.iter().map(|id| json!(id)));
         }
     }
     Ok(())
@@ -310,12 +321,14 @@ pub(super) fn run_bound(
 // The existing verified flat-layout reader is the scope boundary: no guessed
 // nested root ownership or implicit fork is introduced here.
 fn atomic_command(p: &Prepared) -> Result<Value> {
-    let g = graph(&p.head.cp)?;
+    atomic_command_rows(graph(&p.head.cp)?, &p.edit_rows)
+}
+fn atomic_command_rows(g: &Value, edit_rows: &[Value]) -> Result<Value> {
     let mut definitions = Vec::new();
     for d in rows(&g["definitions"])? {
         let id = str_key(d, "id")?;
         let mut edits = Vec::new();
-        for e in &p.edit_rows {
+        for e in edit_rows {
             if e["definition"] != id {
                 continue;
             }
@@ -351,7 +364,7 @@ fn atomic_command(p: &Prepared) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .sum::<usize>();
-    if count != p.edit_rows.len() || count == 0 {
+    if count != edit_rows.len() || count == 0 {
         return Err(bad("facade atomic definition inventory differs"));
     }
     Ok(
@@ -360,12 +373,19 @@ fn atomic_command(p: &Prepared) -> Result<Value> {
 }
 
 fn verify_successor(p: &Prepared, after: &Value) -> Result<()> {
-    let old = &p.head.cp;
+    verify_batch_successor(&p.head.cp, &p.expected, &p.all_ids, after)
+}
+fn verify_batch_successor(
+    old: &Value,
+    expected: &Value,
+    all_ids: &BTreeSet<String>,
+    after: &Value,
+) -> Result<()> {
     let rev = old["revision"]
         .as_u64()
         .and_then(|n| n.checked_add(1))
         .ok_or_else(|| bad("facade revision overflow"))?;
-    if after["revision"] != rev || graph(after)? != &p.expected {
+    if after["revision"] != rev || graph(after)? != expected {
         return Err(bad("atomic facade successor graph differs"));
     }
     let mut expected_history = old.clone();
@@ -379,16 +399,12 @@ fn verify_successor(p: &Prepared, after: &Value) -> Result<()> {
         })
         .collect::<Result<BTreeSet<_>>>()?;
     if allocated.len() != old_allocated.len()
-        || p.all_ids.iter().any(|id| !allocated.insert(id.clone()))
+        || all_ids.iter().any(|id| !allocated.insert(id.clone()))
     {
         return Err(bad("facade allocated identity differs"));
     }
     expected_history["allocated_document"] = json!(allocated);
-    super::super::component_refinement::verify_atomic_transition(
-        &expected_history,
-        after,
-        &p.expected,
-    )
+    super::super::component_refinement::verify_atomic_transition(&expected_history, after, expected)
 }
 fn result_report(
     p: &Prepared,
