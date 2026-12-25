@@ -5,6 +5,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 #[path = "component_split/material.rs"]
 mod material;
+#[path = "component_split/resize.rs"]
+mod resize;
 type Mm = [i64; 3];
 struct Head {
     pins: Vec<InputPin>,
@@ -232,7 +234,7 @@ pub fn inspect_current(draft: &Path) -> Result<Value> {
 pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
     let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"],"material":v["material"]})).collect::<Vec<_>>();
     encode(
-        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
+        &json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","resize_member","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. resize_member trims or repositions one rectangular member while staying inside its current material volume, preserving the same object/body and all shared instances. Give offset_mm relative to current minimum and size_mm; all values integer mm. No expansion or translation outside old volume. Existing physical contacts may change, so do not claim bearing or structural safety. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"resize_member","prototype":"exact current prototype","part":"exact current part","offset_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}}),
     )
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -249,6 +251,12 @@ enum Decision {
         prototype: String,
         part: String,
         parts: Vec<Part>,
+    },
+    ResizeMember {
+        prototype: String,
+        part: String,
+        offset_mm: Mm,
+        size_mm: Mm,
     },
     SetMaterial {
         prototype: String,
@@ -309,6 +317,12 @@ pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
         Decision::Stop {
             reason: StopReason::AmbiguousOrUnsupported,
         } => Ok(None),
+        Decision::ResizeMember {
+            prototype,
+            part,
+            offset_mm,
+            size_mm,
+        } => resize::bind(controls, &prototype, &part, offset_mm, size_mm).map(Some),
         Decision::SetMaterial {
             prototype,
             part,
@@ -633,6 +647,10 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
         )?;
         let prior: Value =
             serde_json::from_slice(&raw).map_err(|_| bad("prior split receipt JSON"))?;
+        if prior["schema"] == "tomoai.component-resize-result/1" {
+            resize::replay(&mut h, &selected, &raw, &prior)?;
+            continue;
+        }
         if prior["schema"] == "tomoai.component-material-result/1" {
             material::replay(&mut h, &selected, &raw, &prior)?;
             continue;
@@ -800,6 +818,9 @@ pub fn run_chain_local(
     }
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict component edit request"))?;
+    if value["schema"] == "tomoai.component-resize/1" {
+        return resize::run(value, draft, previous, native, pin, out);
+    }
     if value["schema"] == "tomoai.component-material/1" {
         return material::run(value, draft, previous, native, pin, out);
     }
