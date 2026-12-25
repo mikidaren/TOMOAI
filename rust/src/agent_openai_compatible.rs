@@ -99,6 +99,7 @@ pub struct CompatibleConfig {
     expected_model: String,
     key: Option<String>,
     timeout: Duration,
+    max_output_tokens: Option<u64>,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -140,6 +141,7 @@ impl CompatibleConfig {
             expected_model: model.to_owned(),
             key: credential,
             timeout: Duration::from_secs(timeout_seconds),
+            max_output_tokens: None,
         })
     }
 
@@ -182,12 +184,28 @@ impl CompatibleConfig {
             CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
         ) && self.model == "deepseek-v4.1-flash"
     }
-    fn output_limit(&self) -> u64 {
+    /// Lower the current per-request ceiling without changing the task-wide
+    /// budget or increasing the selected provider/model supported limit.
+    pub fn with_max_output_tokens(mut self, limit: u64) -> Result<Self> {
+        if limit == 0 || limit > self.provider_output_limit() {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "output token ceiling exceeds selected provider/model budget",
+            ));
+        }
+        self.max_output_tokens = Some(limit);
+        Ok(self)
+    }
+    fn provider_output_limit(&self) -> u64 {
         if self.large_deepseek() {
             MAX_TOKENS
         } else {
             32_768
         }
+    }
+    fn output_limit(&self) -> u64 {
+        self.max_output_tokens
+            .unwrap_or_else(|| self.provider_output_limit())
     }
     fn total_limit(&self) -> u64 {
         if self.large_deepseek() {
@@ -223,7 +241,9 @@ fn turn_output_limit(config: &CompatibleConfig, exact: &[u8], remaining: u64) ->
             });
     let input_reserve = exact.len() as u64 + 1024;
     if source_only {
-        16_384u64.min(remaining.saturating_sub(input_reserve + config.output_limit()))
+        16_384u64
+            .min(config.output_limit())
+            .min(remaining.saturating_sub(input_reserve + config.output_limit()))
     } else {
         config
             .output_limit()
@@ -1574,7 +1594,7 @@ impl CompatibleHost {
         }
 
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
-            "requested_model":self.config.model,"request_sha256":hash(&body),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
+            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
         let mut command = Command::new(&self.curl);
         // Selected credential travels through stdin only; preserve only host transport/system environment.
@@ -2071,6 +2091,18 @@ mod tests {
             .contains("1000000"));
         let last: Value = serde_json::from_slice(&body(&go, b"{}", 50_000).unwrap()).unwrap();
         assert!(last["max_tokens"].as_u64().unwrap() < 50_000);
+        let capped = go.with_max_output_tokens(80_000).unwrap();
+        let capped_body: Value =
+            serde_json::from_slice(&body(&capped, b"{}", capped.total_limit()).unwrap()).unwrap();
+        assert_eq!(capped_body["max_tokens"], 80_000);
+        assert_eq!(capped.total_limit(), 1_000_000);
+        assert!(capped_body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("max output per call is 80000"));
+        let smaller: Value =
+            serde_json::from_slice(&body(&capped, b"{}", 50_000).unwrap()).unwrap();
+        assert!(smaller["max_tokens"].as_u64().unwrap() < 50_000);
         assert_eq!(req["stream"], true);
         assert_eq!(req["stream_options"]["include_usage"], true);
         assert_eq!(

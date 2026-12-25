@@ -127,6 +127,9 @@ fn request(s: &TcpStream) -> Value {
     request_with_schema(s, "tomoai.agent-turn/1")
 }
 fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
+    request_body_with_schema(s, schema).0
+}
+fn request_body_with_schema(s: &TcpStream, schema: &str) -> (Value, Value, usize) {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut r = BufReader::new(s);
     let mut line = String::new();
@@ -155,7 +158,7 @@ fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
     let frame: Value =
         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(frame["schema"], schema);
-    frame
+    (frame, req, n)
 }
 fn chunk(content: &str, finish: Value) -> String {
     format!(
@@ -4291,6 +4294,8 @@ fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
     let t = a.iter().position(|v| v == "--timeout-seconds").unwrap();
     a[t + 1] = "180".into();
     a.extend([
+        "--max-output-tokens".into(),
+        "24576".into(),
         "--native-cli".into(),
         path("TOMOAI_ANALYTIC_NATIVE").into_os_string(),
         "--native-sha256".into(),
@@ -4323,7 +4328,17 @@ fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
                 Err(e) => panic!("missing reused reference fresh plan: {e}"),
             }
         };
-        let f = request(&s);
+        let (f, request, request_bytes) = request_body_with_schema(&s, "tomoai.agent-turn/1");
+        assert_eq!(request["max_tokens"], 24_576);
+        assert!(request["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("max output per call is 24576"));
+        fs::write(
+            frame_path.with_file_name("request-byte-count.txt"),
+            request_bytes.to_string(),
+        )
+        .unwrap();
         assert_eq!(f["original"], expected_prompt);
         let offers = f["offers"].as_array().unwrap();
         assert!(!offers.iter().any(|o| o["tool"] == "public_research"));
@@ -4371,6 +4386,16 @@ fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["mode"], "loopback_response", "{r}");
     assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(
+        r["provider_http_receipts"][0]["requested_output_token_ceiling"],
+        24_576
+    );
+    let observed: usize = fs::read_to_string(root.join("request-byte-count.txt"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(r["provider_http_receipts"][0]["request_bytes"], observed);
+    assert_eq!(r["provider_http_receipts"][0]["task_token_ceiling"], 80_000);
     assert_eq!(r["actual_remote_model_calls"], 0);
     assert_eq!(r["visual_provider_boundary_attempts"], 0);
     assert_eq!(
