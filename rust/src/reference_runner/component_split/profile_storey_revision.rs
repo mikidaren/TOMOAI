@@ -847,8 +847,91 @@ struct Choice {
     floor_parts: [String; 2],
     core_part: String,
     shaft: Air,
-    portal: Air,
+    portal: PortalChoice,
     allow_additive_material: bool,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PortalChoice {
+    Semantic(PortalIntent),
+    Legacy(Air),
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PortalSide {
+    NegativeX,
+    PositiveX,
+    NegativeY,
+    PositiveY,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortalIntent {
+    side: PortalSide,
+    width_mm: u64,
+    height_mm: u64,
+    center_mm: Option<i64>,
+}
+fn resolve_portal(
+    choice: PortalChoice,
+    core: Cell,
+    deck: Cell,
+    shaft: Cell,
+) -> Result<(Air, Cell)> {
+    let air = match choice {
+        PortalChoice::Legacy(air) => air,
+        PortalChoice::Semantic(p) => {
+            let (axis, positive) = match p.side {
+                PortalSide::NegativeX => (0, false),
+                PortalSide::PositiveX => (0, true),
+                PortalSide::NegativeY => (1, false),
+                PortalSide::PositiveY => (1, true),
+            };
+            let j = 1 - axis;
+            let width = i128::from(p.width_mm);
+            let height = i128::from(p.height_mm);
+            let twice_center = p
+                .center_mm
+                .map_or(i128::from(shaft.lo[j]) + i128::from(shaft.hi[j]), |c| {
+                    2 * (i128::from(core.lo[j]) + i128::from(c))
+                });
+            let twice_lo = twice_center - width;
+            let twice_hi = twice_center + width;
+            // No grid snapping: even a half-mm jamb is not silently rounded.
+            if width == 0 || height == 0 || twice_lo % 2 != 0 || twice_hi % 2 != 0 {
+                return Err(bad(
+                    "portal width/height must be positive and center/width yield integer-mm jambs",
+                ));
+            }
+            let z_hi = i128::from(deck.hi[2]) + height;
+            if twice_lo < 2 * i128::from(shaft.lo[j])
+                || twice_hi > 2 * i128::from(shaft.hi[j])
+                || z_hi >= i128::from(core.hi[2])
+            {
+                return Err(bad(
+                    "portal clear width must fit the shaft face and height below the core top",
+                ));
+            }
+            let mut lo = core.lo;
+            let mut hi = core.hi;
+            if positive {
+                lo[axis] = shaft.hi[axis];
+            } else {
+                hi[axis] = shaft.lo[axis];
+            }
+            lo[j] = i64::try_from(twice_lo / 2).map_err(|_| bad("portal jamb range"))?;
+            hi[j] = i64::try_from(twice_hi / 2).map_err(|_| bad("portal jamb range"))?;
+            lo[2] = deck.hi[2];
+            hi[2] = i64::try_from(z_hi).map_err(|_| bad("portal height range"))?;
+            let cell = from_bounds((lo, hi))?;
+            Air {
+                origin_mm: diff(cell.lo, core.lo),
+                size_mm: diff(cell.hi, cell.lo),
+            }
+        }
+    };
+    let cell = box_cell(add(core.lo, air.origin_mm)?, air.size_mm)?;
+    Ok((air, cell))
 }
 fn set_interval(c: Cell, axis: usize, lo: i64, hi: i64) -> Result<Cell> {
     let mut a = c.lo;
@@ -1000,7 +1083,7 @@ pub(crate) fn bind_profile_storey_choice(
         (b, a, bc, ac)
     };
     let shaft = box_cell(add(core.lo, c.shaft.origin_mm)?, c.shaft.size_mm)?;
-    let portal = box_cell(add(core.lo, c.portal.origin_mm)?, c.portal.size_mm)?;
+    let (portal_air, portal) = resolve_portal(c.portal, core, deck, shaft)?;
     let [left, right] = deck_parts(deck, shaft, axis)?;
     let core_cells = ring_parts(core, deck, shaft, portal)?;
     let r = RequestProfile {
@@ -1030,7 +1113,7 @@ pub(crate) fn bind_profile_storey_choice(
             },
         ],
         shaft: c.shaft,
-        portal: c.portal,
+        portal: portal_air,
     };
     prepare_storey(h, &r)?;
     encode(&json!(r))
@@ -1211,7 +1294,18 @@ mod tests {
         let mut wrong = choice.clone();
         wrong["portal"]["origin_mm"][2] = json!(1000);
         assert!(bind_profile_storey_choice(wrong, &head).is_err());
-        let request = bind_profile_storey_choice(choice, &head).unwrap();
+        let legacy = bind_profile_storey_choice(choice.clone(), &head).unwrap();
+        let mut semantic = choice;
+        semantic["portal"] = json!({"side":"negative_y","width_mm":1250,"height_mm":2250});
+        let request = bind_profile_storey_choice(semantic.clone(), &head).unwrap();
+        assert_eq!(request, legacy);
+        semantic["portal"]["center_mm"] = json!(1250);
+        assert_eq!(
+            bind_profile_storey_choice(semantic.clone(), &head).unwrap(),
+            legacy
+        );
+        semantic["portal"]["width_mm"] = json!(2500);
+        assert!(bind_profile_storey_choice(semantic, &head).is_err());
         let result =
             run_profile_storey_verified(&request, &head, &native, &pin, &out, true).unwrap();
         assert_eq!(result["world_occurrences_checked"], 21);
