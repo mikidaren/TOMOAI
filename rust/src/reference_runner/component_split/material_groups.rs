@@ -483,4 +483,114 @@ mod tests {
             h.cp_raw
         );
     }
+    #[test]
+    #[ignore = "actual native generic recovered profile, existing palette edit and cold replay"]
+    fn actual_recovered_profile_material_groups_cold() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_MATERIAL_OUTPUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let part = |key: &str, role: &str, o: Mm, s: Mm, material: &str| json!({"key":key,"role":role,"rect":{"origin_mm":o,"size_mm":s},"material":material,"basis":"explicit_concept_assumption","photo_region_note":"Generic nominal tier fixture, not measured.","repeats":[]});
+        let tier = |key: &str| json!({"key":key,"extent_mm":[4000,3000,4000],"parts":[part("deck","floor",[0,0,0],[4000,3000,240],"stone"),part("col","pilotis",[0,0,240],[240,240,3760],"stone"),part("glass","glazing",[240,0,240],[3520,240,3760],"blue")],"protected_voids":[{"origin_mm":[240,240,240],"size_mm":[3520,2520,3760]}]});
+        let fixture = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"palette-profile","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[180,180,170]},{"key":"blue","rgb":[105,155,205]}],"prototypes":[tier("tier"),tier("upper"),{"key":"other","extent_mm":[1000,1000,1000],"parts":[part("body","wall",[0,0,0],[1000,1000,1000],"stone")],"protected_voids":[]}],"instances":[{"key":"tier-a","prototype":"tier","group":"tier-group","origin_mm":[0,0,0]},{"key":"other-a","prototype":"other","group":"other-group","origin_mm":[6000,0,0]},{"key":"tier-b","prototype":"upper","group":"upper-group","origin_mm":[0,0,4000]}]});
+        let raw = encode(&fixture).unwrap();
+        let plan = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&plan).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::component_refinement::run_accepted_layout(
+            &raw, &plan, &binding, &native, &pin, &draft,
+        )
+        .unwrap();
+        let old = load_chain(&draft, &[]).unwrap();
+        let req=encode(&json!({"schema":"tomoai.component-tier-world-profile/1","receipt_sha256":old.receipt_sha,"checkpoint_sha256":old.cp_sha,"revision":old.cp["revision"],"instances":["tier-a","tier-b"],"stations":[{"z_mm":0,"origin_xy_mm":[0,0],"size_xy_mm":[4000,3000]},{"z_mm":4000,"origin_xy_mm":[0,0],"size_xy_mm":[4000,3000]},{"z_mm":8000,"origin_xy_mm":[250,125],"size_xy_mm":[3500,2750]}],"deform_owned_voids":true,"selected_nominal_concept_reconstruction":true})).unwrap();
+        let direct = root.join("direct-profile");
+        super::super::run_chain_local(&req, &draft, &[], &native, &pin, &direct, true).unwrap();
+        let retained = root.join("retained");
+        fs::create_dir(&retained).unwrap();
+        fs::create_dir(retained.join("seed-00")).unwrap();
+        let original_req = fs::read(direct.join("request.json")).unwrap();
+        assert_eq!(req, original_req);
+        write_new(&retained.join("request.json"), &req).unwrap();
+        let mut seed_files = Vec::new();
+        for file in [
+            "nominal-000.batch.json",
+            "nominal-000.checkpoint.json",
+            "stage-000.stdout.json",
+            "master.checkpoint.json",
+        ] {
+            let rel = format!("seed-00/{file}");
+            let bytes = read_bounded(&direct.join(&rel), MAX_CP).unwrap();
+            write_new(&retained.join(&rel), &bytes).unwrap();
+            seed_files.push(json!({"path":rel,"sha256":digest(&bytes)}));
+        }
+        let manifest=encode(&json!({"schema":"tomoai.world-profile-seed-recovery/1","request_sha256":digest(&req),"seed_files":seed_files})).unwrap();
+        let recovered = root.join("recovered");
+        super::super::recover_world_profile(
+            &draft,
+            &[],
+            &retained,
+            &manifest,
+            &digest(&manifest),
+            &native,
+            &pin,
+            &recovered,
+            true,
+        )
+        .unwrap();
+        let h = super::super::load_world_profile_successor(
+            &draft,
+            &[],
+            &retained,
+            &recovered,
+            &manifest,
+            &digest(&manifest),
+        )
+        .unwrap();
+        let cp_before = h.current_cp_raw.clone();
+        let controls = profile_controls(&h).unwrap();
+        assert_eq!(controls["palette"].as_array().unwrap().len(), 2);
+        assert!(rows(&controls["groups"])
+            .unwrap()
+            .iter()
+            .any(|g| g["prototype"] == "upper"
+                && g["role"] == "glazing"
+                && g["from_material"] == "blue"));
+        let chosen=encode(&json!({"type":"refine_material_groups","assignments":[{"targets":[{"prototype":"upper","role":"glazing","from_material":"blue"}],"to_material":"stone"}]})).unwrap();
+        let out = root.join("edited");
+        let r = run_profile_groups(&chosen, h, &native, &pin, &out, true).unwrap();
+        assert_eq!(r["world_occurrences_checked"], 7);
+        assert_eq!(r["changed_definition_members"], 1);
+        let before = super::super::load_world_profile_successor(
+            &draft,
+            &[],
+            &retained,
+            &recovered,
+            &manifest,
+            &digest(&manifest),
+        )
+        .unwrap();
+        let cold = replay_profile_groups(before, &out).unwrap();
+        assert_eq!(
+            cold.current_cp_raw,
+            fs::read(out.join("successor.checkpoint.json")).unwrap()
+        );
+        assert_eq!(cold.current_cp["revision"], r["successor_revision"]);
+        assert_eq!(cold.protected_voids.len(), 2);
+        let fresh = profile_controls(&cold).unwrap();
+        assert!(rows(&fresh["groups"])
+            .unwrap()
+            .iter()
+            .any(|g| g["prototype"] == "upper"
+                && g["role"] == "glazing"
+                && g["from_material"] == "stone"));
+        assert!(replay_profile_groups(cold, &out).is_err());
+        assert_eq!(
+            fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+            cp_before
+        );
+        assert_eq!(
+            fs::read(draft.join("document/master.checkpoint.json")).unwrap(),
+            old.cp_raw
+        );
+    }
 }
