@@ -2880,6 +2880,8 @@ fn actual_cli_world_profile_selects_current_contiguous_tiers_then_native() {
         preview.clone().into_os_string(),
     ]);
     let prompt="Give the two contiguous occupied tiers a single editable nominal concept profile. Keep their bottom footprint, set the shared middle section to 75% of its width and 80% of its depth with a centered inset; make the top width 87.5% and depth about 91.67% (250mm less than existing), centered. Keep existing height and transform owned openings with the same profile; leave the adjacent small object unchanged.";
+    let attempt_root = root.clone();
+    let server_out = out.clone();
     let server = thread::spawn(move || {
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         let mut s = loop {
@@ -2939,6 +2941,51 @@ fn actual_cli_world_profile_selects_current_contiguous_tiers_then_native() {
             {"z_mm":z2,"origin_xy_mm":[x+(w-top[0])/2,y+(d-top[1])/2],"size_xy_mm":top}],
             "deform_owned_voids":true});
         let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":14,"total_tokens":34}});
+        let initial = json!({"type":"taper_world_profile","instances":decision["instances"],
+            "stations":[{"z_mm":z0,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]},
+            {"z_mm":z1,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]},
+            {"z_mm":z2,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]}],
+            "deform_owned_voids":true});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&initial.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        drop(s);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing profile no-op correction: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let next = request_with_schema(&s, "tomoai.component-split-turn/1");
+        assert_eq!(next["original"], prompt);
+        let correction = &next["geometry_correction"];
+        assert_eq!(correction["state"], "known_local_prewrite_profile_noop");
+        assert_eq!(correction["instances"], initial["instances"]);
+        assert_eq!(correction["stations"], initial["stations"]);
+        assert_eq!(correction["native_started"], false);
+        assert!(
+            !server_out.exists(),
+            "no native output reserved before correction"
+        );
+        let saved: Value = serde_json::from_slice(
+            &fs::read(attempt_root.join("edited.profile-attempt-01.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["request"]["stations"], initial["stations"]);
+        assert_eq!(saved["native_started_at_binding"], false);
+        assert!(!next.to_string().contains("receipt_sha256"));
+        assert!(!next.to_string().contains("checkpoint_sha256"));
+        assert!(!next.to_string().contains("profile-attempt-01"));
         let data = format!(
             "{}data: {}\n\ndata: [DONE]\n\n",
             chunk(&decision.to_string(), json!("stop")),
@@ -2952,7 +2999,13 @@ fn actual_cli_world_profile_selects_current_contiguous_tiers_then_native() {
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["mode"], "loopback_response");
     assert_eq!(r["actual_remote_model_calls"], 0);
-    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(r["proposal_reviews"][0]["state"], "profile_request_bound");
+    assert_eq!(
+        r["proposal_reviews"][1]["state"],
+        "profile_prewrite_all_noop"
+    );
+    assert_eq!(r["proposal_reviews"][2]["state"], "profile_request_bound");
     assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
     let result = &r["outcome"]["native_successor"];
     assert_eq!(
@@ -2963,6 +3016,10 @@ fn actual_cli_world_profile_selects_current_contiguous_tiers_then_native() {
         result["schema"],
         "tomoai.component-tier-world-profile-result/1"
     );
+    let final_attempt: Value =
+        serde_json::from_slice(&fs::read(root.join("edited.profile-attempt-02.json")).unwrap())
+            .unwrap();
+    assert_eq!(final_attempt["request"], result["request"]);
     assert_eq!(result["world_occurrences_checked"], 7);
     assert_eq!(result["raw_material_proof"]["selected_member_count"], 6);
     assert_eq!(result["raw_material_proof"]["protected_void_count"], 2);
