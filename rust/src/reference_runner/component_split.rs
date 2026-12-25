@@ -960,12 +960,10 @@ mod tests {
             .iter()
             .find(|v| v["object_id"] == prior["source_object"])
             .unwrap();
-        assert!(
-            !rows(&next["controls"])
-                .unwrap()
-                .iter()
-                .any(|v| v["object_id"] == old["object_id"])
-        );
+        assert!(!rows(&next["controls"])
+            .unwrap()
+            .iter()
+            .any(|v| v["object_id"] == old["object_id"]));
         for (id, part) in rows(&prior["new_objects"])
             .unwrap()
             .iter()

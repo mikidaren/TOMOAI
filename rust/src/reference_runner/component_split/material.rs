@@ -269,11 +269,9 @@ mod tests {
             &controls,
         )
         .unwrap();
-        assert!(
-            !String::from_utf8(packet)
-                .unwrap()
-                .contains(target["object_id"].as_str().unwrap())
-        );
+        assert!(!String::from_utf8(packet)
+            .unwrap()
+            .contains(target["object_id"].as_str().unwrap()));
         let result =
             run_chain_local(&raw, &original, &previous, &native, &pin, &out, true).unwrap();
         assert_eq!(result["geometry_unchanged"], true);

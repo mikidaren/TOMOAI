@@ -385,7 +385,9 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
     let dimension_fallback = DIMENSION_FALLBACK.get_or_init(||Regex::new(
         r"^(?:若|如果)?(?:(?:公开)?(?:资料|图纸)(?:中)?(?:没有|缺少|缺乏|不含|未提供)(?:准确|明确|精确|实测)?尺寸|(?:缺少|缺乏|没有|未取得)(?:准确|明确|精确|实测)?尺寸|(?:准确|明确|精确)?尺寸(?:缺失|不足|不全|不完整))(?:时)?(?:可|可以|允许)?(?:采用|使用|作出|做出)(?:(?:明确|合理|有依据|可调|可调整|概念)(?:的)?){1,6}假设$"
     ).unwrap());
-    let explicit_assumptions = clauses.iter().any(|c| dimension_fallback.is_match(c) || public_dimension_assumption_clause(c));
+    let explicit_assumptions = clauses
+        .iter()
+        .any(|c| dimension_fallback.is_match(c) || public_dimension_assumption_clause(c));
     let explicit_editable_output = clauses.iter().any(|c| EDITABLE_MODEL.get_or_init(|| Regex::new(
         r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|创建|制作|建立|生成|搭建|设计|建模|重建|还原)[^，。；！？,;]{0,64}(?:可编辑|可调|可调整)(?:的)?(?:(?:原生|精确|建筑|三维|完整|参数化|概念)(?:的)?){0,5}(?:模型|草案)$"
     ).unwrap()).is_match(c));
@@ -402,7 +404,12 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
     if PRIVATE.get_or_init(||Regex::new(r"(?i)[/\\@#%]|私人|私有|私密|非公开|未公开|内部资料|保密|涉密|自己家|我家|朋友|客户|甲方|我司|附件|随附|上传|我发的|我给的|我的|我们的|本地文件|本地图|现有(?:工程|项目|模型|设计|方案)|当前(?:工程|项目|模型|设计|方案)|覆盖|提交项目|门牌|住址|电话|密码|密钥|令牌|\d+\s*(?:号|室|单元)|\b(?:private|confidential|attachment|attached|upload|local file|offline|my|our|client|internal|existing project|current project|overwrite|commit)\b").unwrap()).is_match(&norm)
         || NEGATIVE.get_or_init(||Regex::new(r"(?i)(?:不要|不做|不接受|拒绝|不允许|禁止|不需要)[^，。；,;]{0,8}(?:概念|假设)|虚构|假想|未公开|拟建|\b(?:no concept|without assumptions|fictional|imaginary|proposed building)\b").unwrap()).is_match(&norm)
     {return None;}
-    let fidelity_scope=clauses.iter().copied().filter(|c| !dimension_fallback.is_match(c) && !public_dimension_assumption_clause(c)).collect::<Vec<_>>().join("。");
+    let fidelity_scope = clauses
+        .iter()
+        .copied()
+        .filter(|c| !dimension_fallback.is_match(c) && !public_dimension_assumption_clause(c))
+        .collect::<Vec<_>>()
+        .join("。");
     let remaining=RELAXED.get_or_init(||Regex::new(r"(?i)(?:不要求|不需要|无需)(?:测绘级)?(?:一比一|1\s*:\s*1|精确复原|精确还原|测绘级精度)|\b(?:no need for|not required)\s+(?:a\s+)?(?:survey[- ]grade|1:1|as-built)\b").unwrap()).replace_all(&fidelity_scope," ");
     if STRICT.get_or_init(||Regex::new(r"(?i)测绘级|一比一|1\s*:\s*1|精确(?:复原|还原|重建|尺寸)|严格(?:按|依据|还原|复原)|实测尺寸|真实尺寸|实际尺寸|必须[^，。；,;]{0,20}(?:原貌|现状)|完全一致|(?:没有|找不到|缺少)(?:足够的|可用的)?(?:公开|实景)?(?:照片|图片|图纸)[^，。；,;]{0,12}(?:先别|不要|不建|不得|不能)|(?:必须|须)[^，。；,;]{0,16}(?:照片|图片|图纸)[^，。；,;]{0,8}才|施工级|结构安全|保证合规|\b(?:as[- ]built|survey[- ]grade|exact reconstruction|actual dimensions|structural safety certified|code compliant)\b").unwrap()).is_match(&remaining){return None;}
     // Extract a literal public name independently of the wording of the requested
