@@ -2,6 +2,15 @@
 
 只保留可执行入口、验证与恢复条件；运行日志在对应 PR。远端最多一个开放 PR（含 Draft）。
 
+## Real-model checkpoint (2026-12-25)
+
+- Direct OpenCode Go DeepSeek V4.1 Flash HTTPS, not CLI or loopback: configurable request ceiling 200,000 tokens, task ceiling 1,000,000 tokens, 1,200 seconds per request and 3,600 seconds per task. Source phase prioritizes at most 15 minutes, reserving 45 minutes for modeling and correction; the model sees the remaining budget. Other providers retain their existing defaults.
+- Independent natural-language public-building control: 5 text and 1 actual visual HTTP 200 responses, 49,864 reported tokens, 217.818 s end-to-end. An Agent-selected ordinary public article was actually opened, its visible screenshot sent to the model, and accepted qualitative observations informed the generic component plan. TOMO3D generated 91 native closed B-Rep source bodies, four Block definitions/instances, four Groups, seven material bindings categories and four protected-void checks. Native revision 112; all 91 original archives retained byte-identically. Native four-view PNG is 1200×600, 3.536 s render. No measured survey, independent appearance match, or desktop write is claimed.
+- A separate named-building attempt generated 100 native bodies from actually retained public text in 314.148 s (87,642 reported tokens), but had no valid visual observation and conflicting reported dimensions. This remains a provisional editable concept, not an accurate original-building reconstruction.
+- The real workflow now accepts actual retained public text OR current host-accepted qualitative image observations for an explicitly adjustable isolated concept. Unknown dimensions are assumptions; conflicting reported values stay visible as distinct candidates. Do not force official-only sources or fail a valid concept on absent survey-grade evidence. Keep native geometry and user-document authorization strict; do not lower them to mesh or silent fallback.
+- A harder public-landmark blind test independently generated 35 occurrences from 32 exact native closed B-Rep archives, nine Block definitions, 12 instances, four Groups and six materials, in 245.521 s and 41,124 reported tokens (four text replies and one actual visual reply, five valid HTTP 200 responses). First layout submission passed. Raw archives and the native preview checkpoint verified byte-identically; seven protected voids checked. Coarse recognizable massing only, not a detailed visual reconstruction: bracket/lattice and interior geometry remain incomplete. The generic intake and consumed-research transition fixes are now included.
+- Next: autonomous ordinary image search and native building-detail refinement; then natural-language same-document local parameter edit, preview, confirmation and one undo through the desktop host. Do not publish named case assets as examples pending owner review.
+
 ## 当前 P0 实测（2026-12-25）
 
 - 已用用户配置的 OpenCode Go `deepseek-v4.1-flash` 真实 HTTPS API（非 CLI、非 loopback）驱动通用 `component_layout`。输出上限 32,768 tokens，整轮预算 80,000；端点及 Key 由宿主配置，不放入仓库。
