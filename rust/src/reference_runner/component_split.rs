@@ -422,7 +422,59 @@ fn contains_exact(old: &([(f64, f64); 3], [(f64, f64); 3]), new: ([f64; 3], [f64
     })
 }
 
+// The archive's placement and its local endpoint coordinates are separate
+// exact binary64 factors. Do not flatten them to one rounded endpoint when
+// that would place new material outside the original member.
+struct SplitChart {
+    placement: Value,
+    local_origin_mm: Mm,
+}
+fn local_box_bounds(body: &Value) -> Result<([f64; 3], [f64; 3])> {
+    old_bounds(body)?; // cardinal frame and actual rectangular incidence
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in rows(&body["vertices"])? {
+        let q = xyz(&v["position"])?;
+        for k in 0..3 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    Ok((lo, hi))
+}
+fn canonical_mm_factor(v: f64) -> Result<i64> {
+    // This is recognition, not rounding geometry: the original factor must
+    // equal the canonical re-encoding exactly.
+    let m = (v * 1000.).round();
+    if !m.is_finite() || m.abs() > (1_i64 << 26) as f64 || m / 1000. != v {
+        return Err(bad("source chart factor is not canonical integer mm"));
+    }
+    Ok(m as i64)
+}
+fn split_chart(body: &Value, origin: Mm, size: Mm) -> Result<SplitChart> {
+    let (lo, hi) = local_box_bounds(body)?;
+    let placement = body["placement"].clone();
+    let xyz = xyz(&placement["origin"])?;
+    let mut local = [0; 3];
+    let mut local_end = [0; 3];
+    let mut frame_mm = [0; 3];
+    for k in 0..3 {
+        local[k] = canonical_mm_factor(lo[k])?;
+        local_end[k] = canonical_mm_factor(hi[k])?;
+        frame_mm[k] = canonical_mm_factor(xyz[k])?;
+    }
+    if add(frame_mm, local)? != origin || add(local, size)? != local_end {
+        return Err(bad(
+            "source chart factors do not match accepted logical box",
+        ));
+    }
+    Ok(SplitChart {
+        placement,
+        local_origin_mm: local,
+    })
+}
 struct PreparedSplit {
+    chart: Option<SplitChart>,
     ids: Vec<String>,
     absolute: Vec<(Mm, Mm)>,
     commands: Vec<Value>,
@@ -434,7 +486,8 @@ struct PreparedSplit {
     next_count: usize,
 }
 fn prepare_split(h: &Head, c: &Value, parts: &[Part]) -> Result<PreparedSplit> {
-    let relative = boxes(parts, mm(&c["size_mm"])?)?;
+    let size = mm(&c["size_mm"])?;
+    let relative = boxes(parts, size)?;
     let origin = mm(&c["staged_origin_mm"])?;
     let occurrence_count = c["occurrence_count"]
         .as_u64()
@@ -461,6 +514,24 @@ fn prepare_split(h: &Head, c: &Value, parts: &[Part]) -> Result<PreparedSplit> {
         return Err(bad("source body identity differs"));
     }
     let limits = old_bounds(&old_body)?;
+    // Preserve the original canonical absolute path whenever it is already
+    // an exact material subset. Only otherwise inherit the source chart.
+    let mut needs_chart = false;
+    for &(lo, hi) in &relative {
+        let a = add(origin, lo)?;
+        let b = add(origin, hi)?;
+        if !contains_exact(
+            &limits,
+            (a.map(|v| v as f64 / 1000.), b.map(|v| v as f64 / 1000.)),
+        ) {
+            needs_chart = true;
+        }
+    }
+    let chart = if needs_chart {
+        Some(split_chart(&old_body, origin, size)?)
+    } else {
+        None
+    };
     let mut commands = Vec::new();
     let mut ids = Vec::new();
     let mut absolute = Vec::new();
@@ -485,14 +556,21 @@ fn prepare_split(h: &Head, c: &Value, parts: &[Part]) -> Result<PreparedSplit> {
         }
         let a = add(origin, lo)?;
         let b = add(origin, hi)?;
-        commands.push(
-            json!({"type":"box_bounds_mm","id":format!("replace-{id}"),"min_mm":a,"max_mm":b}),
-        );
+        let bid = format!("replace-{id}");
+        if let Some(chart) = &chart {
+            let ca = add(chart.local_origin_mm, lo)?;
+            let cb = add(chart.local_origin_mm, hi)?;
+            commands.push(json!({"type":"box_bounds_mm","id":bid,"min_mm":ca,"max_mm":cb}));
+            commands.push(json!({"type":"set_placement","entity":bid,"placement":chart.placement}));
+        } else {
+            commands.push(json!({"type":"box_bounds_mm","id":bid,"min_mm":a,"max_mm":b}));
+        }
         ids.push(id);
         absolute.push((a, b));
     }
 
     Ok(PreparedSplit {
+        chart,
         ids,
         absolute,
         commands,
@@ -521,7 +599,7 @@ fn prove_split(
         .iter()
         .find(|o| o["id"] == source)
         .ok_or_else(|| bad("source object absent"))?;
-    let (sha, _, bounds) = archive(seed, ids.len())?;
+    let (sha, _, bounds) = archive(seed, prep.commands.len())?;
     let seed_raw = seed_raw.to_vec();
     if digest(&seed_raw) != sha {
         return Err(bad("subpart checkpoint changed"));
@@ -542,21 +620,43 @@ fn prove_split(
     let mut observed = Vec::<([f64; 3], [f64; 3])>::new();
     for ((id, p), (a, b)) in ids.iter().zip(parts).zip(prep.absolute.iter().copied()) {
         let bid = format!("replace-{id}");
-        let actual = *bounds
-            .get(&bid)
-            .ok_or_else(|| bad("native subpart missing"))?;
-        if (0..3).any(|k| actual.0[k] != a[k] as f64 / 1000. || actual.1[k] != b[k] as f64 / 1000.)
-            || !contains_exact(&limits, actual)
-            || observed
-                .iter()
-                .any(|x| (0..3).all(|k| actual.0[k].max(x.0[k]) < actual.1[k].min(x.1[k])))
-        {
-            return Err(bad("native subpart endpoint containment or overlap"));
-        }
-        observed.push(actual);
         let text = raw_parts
             .get(&bid)
             .ok_or_else(|| bad("native subpart archive missing"))?;
+        let actual = if let Some(chart) = &prep.chart {
+            let body: Value =
+                serde_json::from_str(text).map_err(|_| bad("native child chart archive"))?;
+            if body["placement"] != chart.placement {
+                return Err(bad("native child does not inherit source chart"));
+            }
+            let actual = local_box_bounds(&body)?;
+            let ca = add(chart.local_origin_mm, p.origin_mm)?;
+            let cb = add(ca, p.size_mm)?;
+            if actual != (ca.map(|v| v as f64 / 1000.), cb.map(|v| v as f64 / 1000.)) {
+                return Err(bad("native child local endpoints differ"));
+            }
+            // Exact containment follows from same source placement plus
+            // literal child-local endpoint ordering within the certified box.
+            actual
+        } else {
+            let actual = *bounds
+                .get(&bid)
+                .ok_or_else(|| bad("native subpart missing"))?;
+            if (0..3)
+                .any(|k| actual.0[k] != a[k] as f64 / 1000. || actual.1[k] != b[k] as f64 / 1000.)
+                || !contains_exact(&limits, actual)
+            {
+                return Err(bad("native subpart endpoint containment"));
+            }
+            actual
+        };
+        if observed
+            .iter()
+            .any(|x| (0..3).all(|k| actual.0[k].max(x.0[k]) < actual.1[k].min(x.1[k])))
+        {
+            return Err(bad("native subpart positive overlap"));
+        }
+        observed.push(actual);
         let entity = json!({"kind":"body","archive":text});
         replacements.push(json!({"new_object":id,"name":p.key,"replacement":entity}));
         let mut row = old.clone();
@@ -871,6 +971,8 @@ pub fn run_chain_local(
     verify_all_pins(&h.pins)?;
     fs::create_dir(out).map_err(|_| bad("new isolated split directory"))?;
     let dir = fs::canonicalize(out).map_err(|_| bad("split output directory"))?;
+    // Freeze the exact admitted local decision before any native seed attempt.
+    write_new(&dir.join("request.json"), raw)?;
     let seed_batch = dir.join("subparts.batch.json");
     json_new(
         &seed_batch,
@@ -881,7 +983,7 @@ pub fn run_chain_local(
         return Err(bad("native carrier changed before seeds"));
     }
     let result = execute_stage(native, &dir, &seed_batch, None, &seed, 0)?;
-    if result["ok"] != true || result["revision"] != ids.len() {
+    if result["ok"] != true || result["revision"] != prep.commands.len() {
         return Err(bad("native subpart generation failed"));
     }
 
@@ -921,7 +1023,11 @@ pub fn run_chain_local(
         return Err(bad("native carrier changed after split"));
     }
     verify_all_pins(&h.pins)?;
-    let result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"verified_previous_splits":h.previous_split_count,"verified_previous_edits":previous.len()});
+    let mut result = json!({"schema":"tomoai.component-split-result/1","state":"isolated_same_history_component_split_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&after_raw),"source_object":source,"source_body_id":body_id,"new_objects":ids,"new_parts":r.parts,"old_occurrences":placed,"world_occurrences_checked":next_count,"world_count_basis":"exact_verified_flat_graph_and_subset_of_original_definition_bounds","flattened_world_occurrence_query_verified":false,"affected_block_occurrences":occurrence_count,"protected_voids_preserved_by_subset":rows(&h.candidate["world_protected_voids"])?.len(),"original_material_subset_verified":true,"new_full_document_generated":false,"native_undo_steps":1,"single_undo":true,"source_binding":h.binding,"project_write_authorized":false,"structural_verified":false,"source_fidelity_verified":false,"verified_previous_splits":h.previous_split_count,"verified_previous_edits":previous.len()});
+    if prep.chart.is_some() {
+        result["material_subset_coordinate_basis"] = json!("exact_inherited_source_local_chart");
+        result["seed_command_count"] = json!(prep.commands.len());
+    }
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
@@ -952,6 +1058,73 @@ mod tests {
             "rounded upward max may not grow original solid"
         );
     }
+    #[test]
+    #[ignore = "requires pinned actual native carrier and fresh isolated output; no provider"]
+    fn actual_split_inherits_nonflattenable_source_chart() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_SPLIT_CHART_OUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let p = |key: &str, o: Mm, s: Mm| {
+            json!({"key":key,"role":"wall","rect":{"origin_mm":o,"size_mm":s},
+            "repeats":[],"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Generic conceptual rectangle; not measured."})
+        };
+        let input = json!({"schema":"tomoai.component-layout/1","units":"mm","destination":"new_isolated_checkpoint",
+            "building_key":"chart-example","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[180,170,160]}],
+            "prototypes":[{"key":"module","extent_mm":[3200,1000,1000],"parts":[
+                p("beam",[200,0,0],[3000,1000,1000]),p("base",[0,0,0],[200,1000,1000])],
+                "protected_voids":[]}],
+            "instances":[{"key":"module-a","prototype":"module","group":"level-a","origin_mm":[0,0,0]}]});
+        let args = encode(&input).unwrap();
+        let candidate = crate::component_layout::prepare_component_layout(&args).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&args),
+            "plan_sha256":digest(&encode(&candidate).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::run_agent_draft(&candidate, &binding, &native, &pin, &draft).unwrap();
+        let h = load_chain(&draft, &[]).unwrap();
+        let c = h.controls.iter().find(|c| c["part"] == "beam").unwrap();
+        let parts = vec![
+            Part {
+                key: "left".into(),
+                origin_mm: [0, 0, 0],
+                size_mm: [1000, 1000, 1000],
+            },
+            Part {
+                key: "right".into(),
+                origin_mm: [2000, 0, 0],
+                size_mm: [1000, 1000, 1000],
+            },
+        ];
+        let prep = prepare_split(&h, c, &parts).unwrap();
+        assert!(
+            prep.chart.is_some(),
+            "source factor regression must actually exercise chart"
+        );
+        assert_eq!(prep.commands.len(), 4);
+        let raw = encode(
+            &json!({"schema":"tomoai.component-split/1","receipt_sha256":h.receipt_sha,
+            "checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"prototype":c["prototype"],
+            "part":c["part"],"parts":parts}),
+        )
+        .unwrap();
+        let out = root.join("edited");
+        let result = run_chain_local(&raw, &draft, &[], &native, &pin, &out, true).unwrap();
+        assert_eq!(
+            result["material_subset_coordinate_basis"],
+            "exact_inherited_source_local_chart"
+        );
+        assert_eq!(result["native_undo_steps"], 1);
+        assert_eq!(result["world_occurrences_checked"], 3);
+        assert_eq!(fs::read(out.join("request.json")).unwrap(), raw);
+        let cp = read_bounded(&out.join("successor.checkpoint.json"), MAX_CP).unwrap();
+        let successor = load_chain(&draft, &[out]).unwrap();
+        assert_eq!(successor.cp_raw, cp);
+        assert_eq!(
+            read_bounded(&draft.join("document/master.checkpoint.json"), MAX_CP).unwrap(),
+            h.cp_raw
+        );
+    }
+
     #[test]
     #[ignore = "requires actual previously generated public flat draft; read-only"]
     fn actual_legacy_draft_controls_and_model_projection() {
