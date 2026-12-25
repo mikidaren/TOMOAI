@@ -1166,11 +1166,10 @@ pub fn run_loop(
         ));
     }
     j.original_prompt_sha256 = Some(hash(input.as_bytes()));
-    let deadline = Instant::now()
-        + Duration::from_secs(
-            h.deadline_seconds(allowed.contains(&PrepareTool::PublicResearch))
-                .clamp(15, 3600),
-        );
+    let task_time_limit_seconds = h
+        .deadline_seconds(allowed.contains(&PrepareTool::PublicResearch))
+        .clamp(15, 3600);
+    let deadline = Instant::now() + Duration::from_secs(task_time_limit_seconds);
     let d = rpc(
         h,
         1,
@@ -1689,6 +1688,7 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        frame_value["task_time_limit_seconds"] = json!(task_time_limit_seconds);
         frame_value["remaining_task_seconds"] =
             json!(deadline.saturating_duration_since(Instant::now()).as_secs());
         let frame = bytes(&frame_value);
