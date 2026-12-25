@@ -106,18 +106,55 @@ fn cross(a: P, b: P) -> P {
 fn dot(a: P, b: P) -> i128 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
+// Ordered corresponding planar section rings. Include every rail and both
+// rims: unlike a constant prism, a tapered solid's rails are not parallel.
 fn directions(v: &[P]) -> (Vec<P>, Vec<P>) {
     let n = v.len() / 2;
-    let rail = sub(v[n], v[0]);
-    let mut edges = vec![rail];
+    let mut edges = Vec::new();
     let mut normals = Vec::new();
     for i in 0..n {
-        let d = sub(v[(i + 1) % n], v[i]);
-        edges.push(d);
+        let j = (i + 1) % n;
+        let d = sub(v[j], v[i]);
+        let rail = sub(v[n + i], v[i]);
+        edges.extend([d, sub(v[n + j], v[n + i]), rail]);
         normals.push(cross(d, rail));
     }
-    normals.push(cross(edges[1], edges[2]));
+    normals.push(cross(sub(v[1], v[0]), sub(v[2], v[1])));
     (edges, normals)
+}
+/// Positive axis-aligned rectangles on parallel XY planes, connected by
+/// corresponding edges; the four side faces are planar, the solid convex.
+pub fn rectangular_loft(
+    origin: [i64; 3],
+    bottom: [i64; 2],
+    top_offset: [i64; 2],
+    top: [i64; 2],
+    height: i64,
+) -> Result<Vec<P>> {
+    if bottom
+        .into_iter()
+        .chain(top)
+        .chain([height])
+        .any(|n| !(1..=1_000_000_000).contains(&n))
+        || top_offset.iter().any(|n| n.unsigned_abs() > 1_000_000_000)
+    {
+        return Err(Fault::new(ErrorCode::InvalidIntent,"rectangular loft needs two positive bounded rectangles, bounded top offset and positive height"));
+    }
+    let [x, y, z] = origin.map(i128::from);
+    let [w, d] = bottom.map(i128::from);
+    let [a, b] = top_offset.map(i128::from);
+    let [tw, td] = top.map(i128::from);
+    let h = height as i128;
+    Ok(vec![
+        [x, y, z],
+        [x + w, y, z],
+        [x + w, y + d, z],
+        [x, y + d, z],
+        [x + a, y + b, z + h],
+        [x + a + tw, y + b, z + h],
+        [x + a + tw, y + b + td, z + h],
+        [x + a, y + b + td, z + h],
+    ])
 }
 pub fn rect(lo: [i64; 3], hi: [i64; 3]) -> Vec<P> {
     let [x, y, z] = lo.map(i128::from);

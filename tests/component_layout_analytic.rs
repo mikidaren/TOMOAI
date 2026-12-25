@@ -293,6 +293,7 @@ mod transport {
         stdout: BufReader<ChildStdout>,
         offset: i64,
         profile: bool,
+        loft: bool,
         turns: usize,
         last_receipt: Option<u32>,
     }
@@ -312,6 +313,7 @@ mod transport {
                 stdout,
                 offset,
                 profile: false,
+                loft: false,
                 turns: 0,
                 last_receipt: None,
             }
@@ -352,7 +354,9 @@ mod transport {
             let turn: Value = serde_json::from_slice(raw).unwrap();
             assert_eq!(
                 turn["original"],
-                if self.profile {
+                if self.loft {
+                    "设计一个可编辑的建筑概念模型，主体为矩形连续收分构件，顶部独立楼板，允许可调概念假设，不是效果图。"
+                } else if self.profile {
                     "Make two repeated sloped bracket modules."
                 } else {
                     PROMPT
@@ -366,7 +370,7 @@ mod transport {
             self.turns += 1;
             let answer = match self.turns {
                 1 => {
-                    json!({"type":"call","tool":"analytic_component_layout","arguments":if self.profile {super::sloped_fixture()} else {mixed(self.offset)}})
+                    json!({"type":"call","tool":"analytic_component_layout","arguments":if self.loft {super::loft_fixture()} else if self.profile {super::sloped_fixture()} else {mixed(self.offset)}})
                 }
                 2 => {
                     let last = turn["observations"].as_array().unwrap().last().unwrap();
@@ -698,6 +702,50 @@ mod transport {
             4
         );
     }
+
+    #[test]
+    #[ignore = "actual pinned native CLI; simulated planning only"]
+    fn actual_rectangular_loft_keeps_single_closed_body_and_independent_floor() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_LOFT_PROOF_OUT").unwrap());
+        let mut h = Harness::new(0);
+        h.loft = true;
+        let mut journal = Journal::default();
+        let End::PreparedDraft{receipt_id}=run_loop(&mut h,"设计一个可编辑的建筑概念模型，主体为矩形连续收分构件，顶部独立楼板，允许可调概念假设，不是效果图。",&[PrepareTool::AnalyticComponentLayout],&mut journal).unwrap() else {panic!("loft proposal not prepared")};
+        let r = journal
+            .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+            .unwrap();
+        assert_eq!(r["state"], "isolated_native_document_verified");
+        assert_eq!(r["actual_occurrence_bounds_checked"], 2);
+        assert_eq!(r["protected_voids_checked"], 1);
+        assert_eq!(
+            r["analytic_occurrence_proof"]["positive_material_overlap_count"],
+            0
+        );
+        let solids = r["geometry"]["actual_solids"].as_array().unwrap();
+        let a = solids
+            .iter()
+            .find(|s| s["shape"]["kind"] == "rectangular_loft")
+            .unwrap();
+        assert_eq!(a["vertices"], 8);
+        assert_eq!(a["edges"], 12);
+        assert_eq!(a["faces"], 6);
+        assert_eq!(a["volume_m3"]["numerator"], "96000000000");
+        assert_eq!(a["volume_m3"]["denominator"], "6000000000");
+        assert_eq!(
+            r["analytic_occurrence_proof"]["native_graph"]["native_definition_count"],
+            2
+        );
+        assert_eq!(
+            r["analytic_occurrence_proof"]["native_graph"]["native_group_count"],
+            2
+        );
+        assert_eq!(
+            r["preliminary_design_review"]["distinct_floor_bands_mm"],
+            json!([[3000, 3250]])
+        );
+    }
 }
 
 fn bracket(o: [i64; 3], axis: usize, outline: Value, depth: i64) -> Value {
@@ -749,5 +797,32 @@ fn convex_profile_material_not_aabb_and_invalid_ring_rejected() {
     let mut q = r.clone();
     q["prototypes"][0]["parts"][0]["shape"]["outline_mm"] =
         json!([[0, 0], [2000, 0], [0, 2000], [0, 0]]);
+    assert!(plan(&q).is_err());
+}
+
+fn loft_shape() -> Value {
+    json!({"kind":"rectangular_loft","origin_mm":[0,0,0],"bottom_size_mm":[4000,2000],"top_offset_mm":[1000,250],"top_size_mm":[2000,1500],"height_mm":3000})
+}
+fn loft_fixture() -> Value {
+    let mut deck = part("floor", rect([0, 0, 0], [2000, 1500, 250]));
+    deck["role"] = json!("floor");
+    json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"tapered-section","evidence":{"kind":"explicit_concept"},"materials":[{"key":"brick","rgb":[150,160,180]}],
+        "prototypes":[{"key":"taper","extent_mm":[4000,2000,3000],"parts":[part("body",loft_shape())],"protected_voids":[rect([0,0,2500],[500,500,500])]},
+        {"key":"deck","extent_mm":[2000,1500,250],"parts":[deck],"protected_voids":[]}],
+        "instances":[{"key":"base","prototype":"taper","group":"base-group","origin_mm":[0,0,0]},{"key":"upper","prototype":"deck","group":"floor-group","origin_mm":[1000,250,3000]}]})
+}
+#[test]
+fn rectangular_loft_positive_geometry_not_aabb_and_floor_contact() {
+    let r = loft_fixture();
+    let p = plan(&r).unwrap();
+    assert_eq!(p["world_components"].as_array().unwrap().len(), 2);
+    let mut q = r.clone();
+    q["prototypes"][0]["protected_voids"][0] = rect([500, 250, 2500], [500, 250, 250]);
+    no_way(&q, "protected void intrusion");
+    let mut q = r.clone();
+    q["instances"][1]["origin_mm"][2] = json!(2999);
+    no_way(&q, "positive volume overlap");
+    let mut q = r.clone();
+    q["prototypes"][0]["parts"][0]["shape"]["top_size_mm"] = json!([0, 1500]);
     assert!(plan(&q).is_err());
 }
