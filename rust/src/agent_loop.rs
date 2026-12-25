@@ -1022,6 +1022,8 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "derived_text_sha256",
                 "secondary_concept_source",
                 "secondary_text_excerpt",
+                "numeric_cross_source_review",
+                "unconsumed_acquire_candidates",
             ] {
                 if let Some(field) = v.get(key) {
                     info[key] = field.clone();
