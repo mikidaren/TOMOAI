@@ -185,9 +185,79 @@ fn read_reference(research: &Path, binding: &Value) -> Result<(String, Vec<u8>)>
     }
     Err(bad("no exact retained public pixels for observed image"))
 }
-// Keep the renderer's raw PNG unchanged on disk. Transport can use a
-// losslessly re-encoded RGB8 PNG when native uncompressed bytes exceed the
-// existing model image budget; never resize or silently crop the raster.
+// Keep original PNG bytes and source receipts unchanged. Only transport may
+// use a smaller lossless RGB8 representation; never resize or crop.
+fn compact_rgb_png(raw: Vec<u8>, w: usize, h: usize, rgb: &[u8]) -> Result<(Vec<u8>, bool)> {
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Balanced);
+        let mut writer = e.write_header().map_err(|_| bad("review PNG encoding"))?;
+        writer
+            .write_image_data(rgb)
+            .map_err(|_| bad("review PNG re-encoding"))?;
+        writer.finish().map_err(|_| bad("review PNG completion"))?;
+    }
+    if out.len() >= raw.len() {
+        return Ok((raw, false));
+    }
+    let (ow, oh, orgb) = crate::reference_input::decode(&out)?;
+    if (ow, oh) != (w, h) || orgb != rgb {
+        return Err(bad("review PNG transport changed decoded pixels"));
+    }
+    Ok((out, true))
+}
+
+// A public source PNG may carry color-space metadata or other meaningful
+// information; do not strip it. Compact only plain, decoded RGB8 PNGs.
+fn plain_png(raw: &[u8]) -> bool {
+    if !raw.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return false;
+    }
+    let mut pos = 8usize;
+    while let Some(header) = raw.get(pos..pos.saturating_add(8)) {
+        let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let Some(end) = pos.checked_add(12).and_then(|x| x.checked_add(len)) else {
+            return false;
+        };
+        if end > raw.len() {
+            return false;
+        }
+        match &header[4..8] {
+            b"IHDR" | b"IDAT" => pos = end,
+            b"IEND" => return len == 0 && end == raw.len(),
+            _ => return false,
+        }
+    }
+    false
+}
+fn review_reference_transport(
+    media: &str,
+    raw: Vec<u8>,
+    binding: &Value,
+) -> Result<(Vec<u8>, Value)> {
+    let raw_sha = hash(&raw);
+    let raw_bytes = raw.len();
+    let (transport, reencoded) = if media == "image/png" && plain_png(&raw) {
+        let (w, h, rgb) = crate::reference_input::decode(&raw)?;
+        // read_reference verified the original receipt; independently retain
+        // the exact decoded RGB and dimensions through the transport change.
+        if binding["rgb_sha256"] != hash(&rgb) || binding["dimensions_px"] != json!([w, h]) {
+            return Err(bad("public reference changed before transport"));
+        }
+        compact_rgb_png(raw, w, h, &rgb)?
+    } else {
+        (raw, false)
+    };
+    let meta = json!({"source_image_sha256":raw_sha,"source_image_bytes":raw_bytes,
+        "media_type":media,"dimensions_px":binding["dimensions_px"],"decoded_rgb_sha256":binding["rgb_sha256"],
+        "transport_image_sha256":hash(&transport),"transport_image_bytes":transport.len(),
+        "lossless_reencoded":reencoded,"decoded_pixels_identical":true,"resampled":false});
+    Ok((transport, meta))
+}
+
 fn review_preview_transport(
     raw: Vec<u8>,
     capture: &Value,
@@ -218,38 +288,13 @@ fn review_preview_transport(
     }
     let raw_sha = hash(&raw);
     let rgb_sha = hash(&rgb);
-    let reencoded = raw.len() > 4 * 1024 * 1024;
-    let transport = if reencoded {
-        let mut out = Vec::new();
-        {
-            let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
-            e.set_color(png::ColorType::Rgb);
-            e.set_depth(png::BitDepth::Eight);
-            e.set_compression(png::Compression::Balanced);
-            let mut writer = e
-                .write_header()
-                .map_err(|_| bad("native review PNG encoding"))?;
-            writer
-                .write_image_data(&rgb)
-                .map_err(|_| bad("native review PNG re-encoding"))?;
-            writer
-                .finish()
-                .map_err(|_| bad("native review PNG completion"))?;
-        }
-        if out.len() > 4 * 1024 * 1024 {
-            return Err(err(
-                ErrorCode::LimitExceeded,
-                "lossless native preview exceeds provider image limit; choose fewer native pixels",
-            ));
-        }
-        let (ow, oh, orgb) = crate::reference_input::decode(&out)?;
-        if (ow, oh) != (w, h) || orgb != rgb {
-            return Err(bad("native preview transport changed decoded pixels"));
-        }
-        out
-    } else {
-        raw
-    };
+    let (transport, reencoded) = compact_rgb_png(raw, w, h, &rgb)?;
+    if transport.len() > 4 * 1024 * 1024 {
+        return Err(err(
+            ErrorCode::LimitExceeded,
+            "lossless native preview exceeds provider image limit; choose fewer native pixels",
+        ));
+    }
     let meta = json!({"view":view,"width":w,"height":h,"native_png_sha256":raw_sha,
         "decoded_rgb_sha256":rgb_sha,"transport_png_sha256":hash(&transport),"transport_png_bytes":transport.len(),
         "lossless_reencoded":reencoded,"decoded_pixels_identical":true,"resampled":false});
@@ -478,6 +523,7 @@ fn load(
         .unwrap_or_else(|| vec![r["public_image_vision_receipt"].clone()]);
     let mut refs = Vec::new();
     let mut bindings = Vec::new();
+    let mut reference_transport = Vec::new();
     let mut unavailable = Vec::new();
     for observed in receipts {
         let candidate = &observed["qualitative_candidate"];
@@ -499,8 +545,10 @@ fn load(
         {
             continue;
         }
-        if let Ok(reference) = read_reference(&run.join("research"), binding) {
-            refs.push(reference);
+        if let Ok((media, raw)) = read_reference(&run.join("research"), binding) {
+            let (transport, meta) = review_reference_transport(&media, raw, binding)?;
+            refs.push((media, transport));
+            reference_transport.push(meta);
             bindings.push(binding.clone());
         } else {
             unavailable.push(binding["image_sha256"].clone());
@@ -511,7 +559,7 @@ fn load(
             "no actual retained public reference image could be rechecked",
         ));
     }
-    let mut receipt = json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"native_preview_transport":preview_transport,"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false});
+    let mut receipt = json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"reference_image_transport":reference_transport,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"native_preview_transport":preview_transport,"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false});
     if let Some(profile_receipt) = profile_receipt {
         receipt["verified_world_profile_successor"] = profile_receipt;
         receipt["verified_previous_chain_entries"] = json!(previous.len());
