@@ -9,7 +9,7 @@ pub mod facade_pattern;
 mod material;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
-pub(crate) use nominal_taper::run_profile_storey_verified;
+pub(crate) use nominal_taper::{run_profile_storey_verified,profile_storey_agent_controls,bind_profile_storey_choice};
 #[path = "component_split/storey_core_revision.rs"]
 pub mod storey_core_revision;
 pub(crate) use nominal_taper::{load_world_profile_successor, VerifiedWorldProfile};

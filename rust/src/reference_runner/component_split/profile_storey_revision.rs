@@ -390,28 +390,33 @@ fn verify_air(
         .as_u64()
         .ok_or_else(|| bad("current world count"))? as usize;
     if used.len() != rows(&g["objects"])?.len()
-        || world.len() != expected - 3 + new_ids.len()
+        || Some(world.len())
+            != expected
+                .checked_sub(3)
+                .and_then(|n| n.checked_add(new_ids.len()))
         || world.iter().filter(|x| x.0).count() != new_ids.len()
-        || world.len() > 1024
+        || world.len() > 2048
     {
         return Err(bad("profile storey full actual world coverage differs"));
     }
     let mut pair_count = 0usize;
     let mut contacts = 0usize;
     let mut upper = 0f64;
-    for (i, a) in world.iter().enumerate() {
-        for b in &world[..i] {
-            if a.0 || b.0 {
-                pair_count += 1;
-                match a.1.concept_interference(&b.1) {
-                    ConceptInterference::Disjoint => {}
-                    ConceptInterference::NumericalContact { thickness_upper_mm } => {
-                        contacts += 1;
-                        upper = upper.max(thickness_upper_mm);
-                    }
-                    ConceptInterference::Penetration => {
-                        return Err(bad("profile storey actual material penetration"))
-                    }
+    // Visit only changed-vs-current pairs; do not scan all untouched pairs.
+    for (i, a) in world.iter().enumerate().filter(|(_, a)| a.0) {
+        for (j, b) in world.iter().enumerate() {
+            if i == j || (b.0 && j > i) {
+                continue;
+            }
+            pair_count += 1;
+            match a.1.concept_interference(&b.1) {
+                ConceptInterference::Disjoint => {}
+                ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                    contacts += 1;
+                    upper = upper.max(thickness_upper_mm);
+                }
+                ConceptInterference::Penetration => {
+                    return Err(bad("profile storey actual material penetration"))
                 }
             }
         }
@@ -542,6 +547,280 @@ pub(crate) fn run_profile_storey_verified(
     Ok(result)
 }
 
+/// Model-visible candidates: two real original floor panels and an actual
+/// through-storey core in one current unique profile definition. Source
+/// parameter coordinates are exposed; UUIDs, paths, raw geometry and hashes
+/// are not.
+fn floor_axis(a: Cell, b: Cell) -> Option<usize> {
+    (0..2).find(|&k| {
+        let j = 1 - k;
+        (a.hi[k] <= b.lo[k] || b.hi[k] <= a.lo[k])
+            && a.lo[j] == b.lo[j]
+            && a.hi[j] == b.hi[j]
+            && a.lo[2] == b.lo[2]
+            && a.hi[2] == b.hi[2]
+    })
+}
+fn eligible_floor_pair(a: Cell, b: Cell, core: Cell) -> Result<Option<(usize, Cell)>> {
+    let Some(axis) = floor_axis(a, b) else {
+        return Ok(None);
+    };
+    let deck = envelope(&[a, b])?;
+    if core.lo[2] > deck.lo[2]
+        || core.hi[2] <= deck.hi[2]
+        || (0..2).any(|k| core.lo[k] < deck.lo[k] || core.hi[k] > deck.hi[k])
+    {
+        return Ok(None);
+    }
+    Ok(Some((axis, deck)))
+}
+fn public_member(row: &Value, c: Cell) -> Value {
+    json!({"part":row["part"],"origin_mm":c.lo,"size_mm":diff(c.hi,c.lo)})
+}
+pub(crate) fn profile_storey_agent_controls(h: &VerifiedWorldProfile) -> Result<Value> {
+    let members = rows(&h.controls["members"])?;
+    let mut groups = Vec::new();
+    for core in members.iter().filter(|m| m["role"] == "core") {
+        let co = preimage(core)?;
+        let floors = members
+            .iter()
+            .filter(|m| {
+                m["role"] == "floor"
+                    && m["instance"] == core["instance"]
+                    && m["prototype"] == core["prototype"]
+            })
+            .collect::<Vec<_>>();
+        let mut pairs = Vec::new();
+        for (i, a) in floors.iter().enumerate() {
+            let ac = preimage(a)?;
+            for b in &floors[..i] {
+                let bc = preimage(b)?;
+                if let Some((axis, deck)) = eligible_floor_pair(ac, bc, co)? {
+                    let (low, hi, lc, hc) = if ac.lo[axis] < bc.lo[axis] {
+                        (*a, *b, ac, bc)
+                    } else {
+                        (*b, *a, bc, ac)
+                    };
+                    pairs.push(json!({"parts":[public_member(low,lc),public_member(hi,hc)],"deck_origin_mm":deck.lo,"deck_size_mm":diff(deck.hi,deck.lo)}));
+                }
+            }
+        }
+        if !pairs.is_empty() {
+            groups.push(json!({"prototype":core["prototype"],"instance":core["instance"],"core":public_member(core,co),"floor_pairs":pairs}));
+        }
+    }
+    let count = groups
+        .iter()
+        .map(|g| rows(&g["floor_pairs"]).map(|v| v.len()))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .sum::<usize>();
+    let v = json!({"schema":"tomoai.profile-storey-controls/1","admitted":count>0,"floor_pair_count":count,"groups":groups,
+         "coordinate_basis":"original_member_world_nominal_parameter_mm_before_existing_profile","scope":"selected_unique_profiled_definition_only_explicit_additive_concept"});
+    if encode(&v)?.len() > 64 * 1024 {
+        return Err(bad(
+            "profile storey candidate frame exceeds bounded provider input",
+        ));
+    }
+    Ok(v)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    #[serde(rename = "type")]
+    kind: String,
+    prototype: String,
+    instance: String,
+    floor_parts: [String; 2],
+    core_part: String,
+    shaft: Air,
+    portal: Air,
+    allow_additive_material: bool,
+}
+fn set_interval(c: Cell, axis: usize, lo: i64, hi: i64) -> Result<Cell> {
+    let mut a = c.lo;
+    let mut b = c.hi;
+    a[axis] = lo;
+    b[axis] = hi;
+    from_bounds((a, b))
+}
+fn to_parts(cells: Vec<(String, Cell)>, old: Cell) -> Vec<Part> {
+    cells
+        .into_iter()
+        .map(|(key, c)| Part {
+            key,
+            origin_mm: diff(c.lo, old.lo),
+            size_mm: diff(c.hi, c.lo),
+        })
+        .collect()
+}
+/// Generic orthogonal arrangement compiler: caller chooses the existing
+/// members and explicit air rectangles, not prewritten wall/floor pieces.
+fn deck_parts(deck: Cell, shaft: Cell, axis: usize) -> Result<[Vec<(String, Cell)>; 2]> {
+    let j = 1 - axis;
+    let mid = shaft.lo[axis] + (shaft.hi[axis] - shaft.lo[axis]) / 2;
+    if mid <= shaft.lo[axis] || mid >= shaft.hi[axis] {
+        return Err(bad("shaft must allow two positive bridge halves"));
+    }
+    let left = set_interval(deck, axis, deck.lo[axis], shaft.lo[axis])?;
+    let right = set_interval(deck, axis, shaft.hi[axis], deck.hi[axis])?;
+    let lmid = set_interval(deck, axis, shaft.lo[axis], mid)?;
+    let rmid = set_interval(deck, axis, mid, shaft.hi[axis])?;
+    Ok([
+        vec![
+            ("deck-main".into(), left),
+            (
+                "deck-join-a".into(),
+                set_interval(lmid, j, deck.lo[j], shaft.lo[j])?,
+            ),
+            (
+                "deck-join-b".into(),
+                set_interval(lmid, j, shaft.hi[j], deck.hi[j])?,
+            ),
+        ],
+        vec![
+            ("deck-main".into(), right),
+            (
+                "deck-join-a".into(),
+                set_interval(rmid, j, deck.lo[j], shaft.lo[j])?,
+            ),
+            (
+                "deck-join-b".into(),
+                set_interval(rmid, j, shaft.hi[j], deck.hi[j])?,
+            ),
+        ],
+    ])
+}
+fn ring_parts(core: Cell, deck: Cell, shaft: Cell, portal: Cell) -> Result<Vec<(String, Cell)>> {
+    let mut side = None;
+    for k in 0..2 {
+        let j = 1 - k;
+        if portal.lo[j] >= shaft.lo[j] && portal.hi[j] <= shaft.hi[j] {
+            if portal.lo[k] == core.lo[k] && portal.hi[k] == shaft.lo[k] {
+                side = Some((k, 0));
+                break;
+            }
+            if portal.lo[k] == shaft.hi[k] && portal.hi[k] == core.hi[k] {
+                side = Some((k, 1));
+                break;
+            }
+        }
+    }
+    let (axis, index) = side.ok_or_else(|| {
+        bad("profile portal must be fully within one exterior reach to the shaft")
+    })?;
+    let j = 1 - axis;
+    let middle = set_interval(core, axis, shaft.lo[axis], shaft.hi[axis])?;
+    let walls = [
+        set_interval(core, axis, core.lo[axis], shaft.lo[axis])?,
+        set_interval(core, axis, shaft.hi[axis], core.hi[axis])?,
+        set_interval(middle, j, core.lo[j], shaft.lo[j])?,
+        set_interval(middle, j, shaft.hi[j], core.hi[j])?,
+    ];
+    let mut cells = Vec::new();
+    for (i, wall) in walls.into_iter().enumerate() {
+        if core.lo[2] < deck.lo[2] {
+            cells.push((
+                format!("lower-{i}"),
+                set_interval(wall, 2, core.lo[2], deck.lo[2])?,
+            ));
+        }
+        let upper = set_interval(wall, 2, deck.hi[2], core.hi[2])?;
+        if i != index {
+            cells.push((format!("upper-{i}"), upper));
+            continue;
+        }
+        let span = set_interval(upper, 2, deck.hi[2], portal.hi[2])?;
+        cells.push((
+            "portal-left".into(),
+            set_interval(span, j, upper.lo[j], portal.lo[j])?,
+        ));
+        cells.push((
+            "portal-right".into(),
+            set_interval(span, j, portal.hi[j], upper.hi[j])?,
+        ));
+        cells.push((
+            "portal-head".into(),
+            set_interval(upper, 2, portal.hi[2], upper.hi[2])?,
+        ));
+    }
+    Ok(cells)
+}
+pub(crate) fn bind_profile_storey_choice(
+    value: Value,
+    h: &VerifiedWorldProfile,
+) -> Result<Vec<u8>> {
+    let c: Choice = serde_json::from_value(value).map_err(|_| {
+        bad("invalid profile storey choice; choose two floor parts, core part, shaft and portal")
+    })?;
+    if c.kind != "storey_core_revision"
+        || !c.allow_additive_material
+        || c.floor_parts[0] == c.floor_parts[1]
+    {
+        return Err(bad("explicit through-core concept choice required"));
+    }
+    let get = |part: &str, role: &str| -> Result<(&Value, Cell)> {
+        let mut it = rows(&h.controls["members"])?.iter().filter(|v| {
+            v["prototype"] == c.prototype
+                && v["instance"] == c.instance
+                && v["role"] == role
+                && v["part"] == part
+        });
+        let v = it
+            .next()
+            .ok_or_else(|| bad("selected current profile logical part absent"))?;
+        if it.next().is_some() {
+            return Err(bad("ambiguous current profile logical part"));
+        }
+        Ok((v, preimage(v)?))
+    };
+    let (a, ac) = get(&c.floor_parts[0], "floor")?;
+    let (b, bc) = get(&c.floor_parts[1], "floor")?;
+    let (_, core) = get(&c.core_part, "core")?;
+    let (axis, deck) = eligible_floor_pair(ac, bc, core)?.ok_or_else(|| {
+        bad("selected floor pair and core do not form a supported through-core deck")
+    })?;
+    let (low, hi, lc, hc) = if ac.lo[axis] < bc.lo[axis] {
+        (a, b, ac, bc)
+    } else {
+        (b, a, bc, ac)
+    };
+    let shaft = box_cell(add(core.lo, c.shaft.origin_mm)?, c.shaft.size_mm)?;
+    let portal = box_cell(add(core.lo, c.portal.origin_mm)?, c.portal.size_mm)?;
+    let [left, right] = deck_parts(deck, shaft, axis)?;
+    let core_cells = ring_parts(core, deck, shaft, portal)?;
+    let r = RequestProfile {
+        schema: "tomoai.profile-storey-core-revision/1".into(),
+        receipt_sha256: h.receipt_sha256.clone(),
+        checkpoint_sha256: h.checkpoint_sha256.clone(),
+        revision: h.current_cp["revision"]
+            .as_u64()
+            .ok_or_else(|| bad("current profile revision"))?,
+        prototype: c.prototype,
+        instance: c.instance,
+        basis: "explicit_adjustable_concept".into(),
+        scope: "selected_unique_profiled_definition".into(),
+        allow_additive_material: true,
+        targets: vec![
+            Target {
+                part: str_key(low, "part")?.into(),
+                parts: to_parts(left, lc),
+            },
+            Target {
+                part: str_key(hi, "part")?.into(),
+                parts: to_parts(right, hc),
+            },
+            Target {
+                part: c.core_part,
+                parts: to_parts(core_cells, core),
+            },
+        ],
+        shaft: c.shaft,
+        portal: c.portal,
+    };
+    prepare_storey(h, &r)?;
+    encode(&json!(r))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,6 +949,69 @@ mod tests {
         println!(
             "{}",
             json!({"source_revision":result["source_revision"],"successor_revision":result["successor_revision"],"world_occurrences":result["world_occurrences_checked"],"raw_world_proof":result["raw_world_proof"]})
+        );
+    }
+
+    #[test]
+    #[ignore = "actual local compact model choice from existing native profile; no provider"]
+    fn actual_profile_storey_compact_choice_native() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_SOURCE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_COMPACT_OUT").unwrap());
+        let manifest = fs::read(prior.join("profile/seed-manifest.json")).unwrap();
+        let head = load_world_profile_successor(
+            &prior.join("original"),
+            &[],
+            &prior.join("retained"),
+            &prior.join("profile"),
+            &manifest,
+            &digest(&manifest),
+        )
+        .unwrap();
+        let public = profile_storey_agent_controls(&head).unwrap();
+        assert_eq!(public["floor_pair_count"], 1);
+        let text = serde_json::to_string(&public).unwrap();
+        for key in [
+            "object_id",
+            "body_id",
+            "definition_id",
+            "raw_world_stations",
+            "checkpoint_sha256",
+            "source_receipt_sha256",
+            "native_archive_sha256",
+            "root_translation_m",
+        ] {
+            assert!(!text.contains(key));
+        }
+        let choice = json!({"type":"storey_core_revision","prototype":"storey","instance":"storey-a","floor_parts":["west","east"],"core_part":"core","shaft":{"origin_mm":[250,250,0],"size_mm":[2000,2000,4000]},"portal":{"origin_mm":[625,0,1250],"size_mm":[1250,250,2250]},"allow_additive_material":true});
+        let mut invalid = choice.clone();
+        invalid["checkpoint_sha256"] = json!("not model authority");
+        assert!(bind_profile_storey_choice(invalid, &head).is_err());
+        let mut denied = choice.clone();
+        denied["allow_additive_material"] = json!(false);
+        assert!(bind_profile_storey_choice(denied, &head).is_err());
+        let mut wrong = choice.clone();
+        wrong["portal"]["origin_mm"][2] = json!(1000);
+        assert!(bind_profile_storey_choice(wrong, &head).is_err());
+        let request = bind_profile_storey_choice(choice, &head).unwrap();
+        let result =
+            run_profile_storey_verified(&request, &head, &native, &pin, &out, true).unwrap();
+        assert_eq!(result["world_occurrences_checked"], 21);
+        assert_eq!(result["native_undo_steps"], 1);
+        assert_eq!(result["raw_world_proof"]["strict_protected_air"], true);
+        assert_eq!(
+            result["raw_world_proof"]["protected_air_pairs_checked"],
+            105
+        );
+        assert_eq!(
+            result["raw_world_proof"]["raw_material_numerical_contact_count"],
+            0
+        );
+        head.verify_pins().unwrap();
+        println!(
+            "{}",
+            json!({"model_control_bytes":text.len(),"current_profile_receipt":head.receipt_sha256,"successor_sha":result["successor_checkpoint_sha256"],"raw_proof":result["raw_world_proof"]})
         );
     }
 }
