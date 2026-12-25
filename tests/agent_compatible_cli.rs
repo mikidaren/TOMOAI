@@ -1699,6 +1699,7 @@ fn actual_cli_public_photo_preference_with_explicit_concept_grant() {
     run_researched_pdf_fixture_scoped(7, "-photo");
     run_researched_pdf_fixture_scoped(8, "-photo");
     run_researched_pdf_fixture_scoped(4, "-photo");
+    run_researched_pdf_fixture_scoped(7, "-photo-inline");
 }
 #[cfg(unix)]
 #[test]
@@ -1867,7 +1868,8 @@ esac
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     l.set_nonblocking(true).unwrap();
-    let photo_preference = scope == "-photo";
+    let inline_researched = scope == "-photo-inline";
+    let photo_preference = scope == "-photo" || inline_researched;
     let prompt = if photo_preference {
         "上网找资料，帮我做蓝河市立图书馆的可调概念模型。以公开照片为参考，允许有依据的可调概念假设，不要求测绘级一比一。"
     } else if mode >= 12 {
@@ -1890,7 +1892,7 @@ esac
             2
         } else if mode == 1 {
             6
-        } else if mode == 8 {
+        } else if mode == 8 || inline_researched {
             4
         } else if mode >= 3 {
             5
@@ -1987,7 +1989,12 @@ esac
                             .iter()
                             .any(|r| r["tool"] == "component_layout"));
                         // Explicit fixture assumptions, not derived source measurements.
-                        call("component_layout", scoped_from_observations(5000, 2))
+                        let mut decision =
+                            call("component_layout", scoped_from_observations(5000, 2));
+                        if inline_researched {
+                            decision["finish_if_prepared"] = json!(true);
+                        }
+                        decision
                     } else {
                         call(
                             "public_research",
@@ -2136,7 +2143,7 @@ esac
             2
         } else if mode == 1 {
             6
-        } else if mode == 8 {
+        } else if mode == 8 || inline_researched {
             4
         } else if mode >= 3 {
             5
@@ -2201,7 +2208,9 @@ esac
     }
     assert_eq!(
         r["total_reported_tokens"],
-        if matches!(mode, 3 | 5 | 6 | 7 | 12) {
+        if inline_researched {
+            80
+        } else if matches!(mode, 3 | 5 | 6 | 7 | 12) {
             100
         } else {
             160

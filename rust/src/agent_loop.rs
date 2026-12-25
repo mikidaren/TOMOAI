@@ -1501,7 +1501,7 @@ pub fn run_loop(
     // Concept permission never proves the photo or removes the actual source gate.
     let photo_required = photo_requested && !provisional_concept_grant;
     let mut research_pins = std::collections::BTreeMap::<u16, Value>::new();
-    let inline_finish_route = (concept_draft || assumption_preview)
+    let pure_inline_finish_route = (concept_draft || assumption_preview)
         && !needs_independent_binding
         && !public_required
         && !photo_required;
@@ -1545,6 +1545,7 @@ pub fn run_loop(
             && !photo_required
             && !research_pins.is_empty()
             && h.allows_researched_assumption_draft(&requested_sha);
+        let inline_finish_route = pure_inline_finish_route || research_ready;
         let skill_for_turn = if research_eligible {
             if research_ready {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
@@ -1861,10 +1862,9 @@ pub fn run_loop(
                     && t == PrepareTool::ComponentLayout
                     && (a["evidence"] != json!({"kind":"explicit_concept"})
                         || !a["spatial_scope"].is_object()
-                        || reported_envelope.is_some()
-                        || finish_if_prepared.is_some())
+                        || reported_envelope.is_some())
                 {
-                    return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope, photo or inline finish"));
+                    return Err(invalid("researched layout requires explicit concept spatial scope, no reported envelope or photo"));
                 }
                 if t == PrepareTool::FamilyLayout
                     && (reported_envelope.is_some()
@@ -2187,7 +2187,23 @@ pub fn run_loop(
                 }
                 let inline_selection = inline_requested && candidate;
                 if inline_selection {
-                    if source_binding != preview_binding {
+                    if research_ready {
+                        let binding = source_binding.as_ref().ok_or_else(|| {
+                            invalid("researched inline finish requires retained source binding")
+                        })?;
+                        if binding["state"] != "research_context_assumption_isolated"
+                            || binding["original_prompt_sha256"] != requested_sha
+                            || !researched_geometry(t)
+                            || !h.allows_researched_assumption_draft(&requested_sha)
+                        {
+                            return Err(invalid("researched inline finish requires current scoped concept permission"));
+                        }
+                        h.recheck_researched_assumption_sources(
+                            binding["source_pins"]
+                                .as_array()
+                                .ok_or_else(|| invalid("researched source pins absent"))?,
+                        )?;
+                    } else if source_binding != preview_binding {
                         return Err(invalid("inline finish cannot select a source-bound plan"));
                     }
                     if compile_prepared(t, &bytes(&a))? != result {
