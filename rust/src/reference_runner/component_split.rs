@@ -5,6 +5,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 #[path = "component_split/material.rs"]
 mod material;
+#[path = "component_split/prewrite.rs"]
+pub(crate) mod prewrite;
 #[path = "component_split/resize.rs"]
 mod resize;
 #[path = "component_split/resize_world.rs"]

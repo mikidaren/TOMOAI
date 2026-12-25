@@ -946,22 +946,62 @@ impl CompatibleHost {
             return json!({"state":"already_used","automatic_replay_authorized":false});
         }
         self.run_started = true;
+        let mut proposal_reviews: Vec<Value> = Vec::new();
         let local=(||->Result<Value>{
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
             let controls=if split {component_split::inspect_chain(draft,previous)?}else{inspect_current(draft)?};
             let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
             let deadline=Instant::now()+self.config.timeout;
-            let decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
+            let mut decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
+            if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
+            if split {
+                if let Some(first)=component_split::prewrite::review(&decision,&controls)? {
+                    proposal_reviews.push(json!({"decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":if first.fault.is_some(){"prewrite_geometry_rejected"}else{"prewrite_geometry_admitted"},"review":first.public}));
+                    if let Some(fault)=first.fault {
+                        // Only this known pure geometry rejection can trigger
+                        // a new provider decision. No retry after native launch,
+                        // unknown outcome, malformed reply, stale source or denied grant.
+                        if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_chain(draft,previous)?!=controls {
+                            return Err(err(ErrorCode::Stale,"split controls, native pin, output or deadline changed; no correction"));
+                        }
+                        let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"split frame encoding"))?;
+                        corrected_frame["geometry_correction"]=json!({"state":"known_local_prewrite_geometry_rejection","review":first.public,"instruction":"The previous split failed local geometry review before any native process or write. Return one distinct corrected split of the same selected prototype/part, using the actual current size and box-relative mm coordinates; no overlaps, no out-of-bounds parts, no rounding or scope change. Alternatively stop. This is the single correction opportunity.","remaining_corrections":1});
+                        let prior=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::Unknown,"admitted split decision encoding"))?;
+                        let corrected=self.infer(&serde_json::to_vec(&corrected_frame).map_err(|_|err(ErrorCode::Unknown,"split correction frame encoding"))?,deadline,32768)?;
+                        if self.cancel.is_cancelled() || self.receipts.len()!=2 || self.receipts.iter().any(|r|r["state"]!="valid_reply") {
+                            return Err(err(ErrorCode::WriteNotAuthorized,"split correction reply unavailable or cancelled"));
+                        }
+                        let corrected_value=crate::request::strict_json_bounded(&corrected,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict split correction decision required"))?;
+                        if corrected_value==prior {
+                            proposal_reviews.push(json!({"decision_sha256":hash(&corrected),"exact_model_reply":std::str::from_utf8(&corrected).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":"identical_correction_rejected","native_started":false}));
+                            return Err(fault);
+                        }
+                        let next=component_split::prewrite::review(&corrected,&controls)?;
+                        if let Some(next)=next {
+                            if next.public["prototype"]!=first.public["prototype"] || next.public["part"]!=first.public["part"] {
+                                return Err(err(ErrorCode::InvalidIntent,"split correction changed selected logical member"));
+                            }
+                            proposal_reviews.push(json!({"decision_sha256":hash(&corrected),"exact_model_reply":std::str::from_utf8(&corrected).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":if next.fault.is_some(){"correction_geometry_rejected"}else{"correction_geometry_admitted"},"review":next.public}));
+                            if let Some(fault)=next.fault {return Err(fault);}
+                        } else if corrected_value["type"]=="stop" {
+                            proposal_reviews.push(json!({"decision_sha256":hash(&corrected),"exact_model_reply":std::str::from_utf8(&corrected).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":"correction_stopped","native_started":false}));
+                        } else {
+                            return Err(err(ErrorCode::InvalidIntent,"split correction requires the same split or stop"));
+                        }
+                        decision=corrected;
+                    }
+                }
+            }
             let bound=if split {component_split::bind(&decision,&controls)?}else{bind_refinement_decision(&decision,&controls)?};
             let Some(request)=bound else {return Ok(state("need_user_choice",None));};
-            if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
+            if self.cancel.is_cancelled() || self.receipts.is_empty() || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
             Ok(json!({"state":"verified_native_refinement","selected_control":{"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]},"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"provider_streams_complete":valid&&self.receipts.len()==1,"token_usage_complete":valid&&self.receipts.iter().all(|r|r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":proposal_reviews,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
     }
     fn verify_researched_target(
         &self,

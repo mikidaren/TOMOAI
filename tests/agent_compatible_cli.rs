@@ -2530,3 +2530,190 @@ fn explicit_public_reference_names_need_no_category_suffix_and_optional_alias_is
         }
     }
 }
+
+#[test]
+#[ignore = "requires pinned local curl/native and existing generic public synthetic screen draft; no external model"]
+fn actual_cli_split_corrects_one_known_prewriting_geometry_failure() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_COMPONENT_REFINEMENT_DRAFT").unwrap());
+    let root = PathBuf::from(std::env::var_os("TOMOAI_SPLIT_CORRECTION_ROOT").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let source = draft.join("document/master.checkpoint.json");
+    let source_before = std::fs::read(&source).unwrap();
+    let original: Value = serde_json::from_slice(&source_before).unwrap();
+    let prompt="Split the selected screen base into two separate rectangular pieces, preserving its material and leaving a central gap.";
+    for repeat in [false, true] {
+        let out = root.join(if repeat {
+            "rejected-repeat"
+        } else {
+            "corrected"
+        });
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let mut a = loopback_args(l.local_addr().unwrap().port());
+        a[0] = "agent-compatible-split".into();
+        let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+        a[timeout + 1] = "60".into();
+        a.extend([
+            "--draft".into(),
+            draft.clone().into_os_string(),
+            "--allow-public-component-controls".into(),
+            "--allow-isolated-draft".into(),
+            "--native-cli".into(),
+            native.clone().into_os_string(),
+            "--native-sha256".into(),
+            pin.clone().into(),
+            "--out".into(),
+            out.clone().into_os_string(),
+        ]);
+        let server_out = out.clone();
+        let t = thread::spawn(move || {
+            let mut previous = None;
+            for round in 0..2 {
+                let wait = std::time::Instant::now() + Duration::from_secs(60);
+                let mut s = loop {
+                    match l.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < wait =>
+                        {
+                            thread::sleep(Duration::from_millis(15))
+                        }
+                        Err(e) => panic!("expected correction carrier round {round}: {e}"),
+                    }
+                };
+                let f = request_with_schema(&s, "tomoai.component-split-turn/1");
+                assert_eq!(f["original"], prompt);
+                for k in [
+                    "checkpoint_sha256",
+                    "receipt_sha256",
+                    "object_id",
+                    "definition_id",
+                ] {
+                    assert!(!f.to_string().contains(k));
+                }
+                assert!(
+                    !server_out.exists(),
+                    "no output/native seeds before correction decision"
+                );
+                let target = f["current_controls"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["prototype"] == "screen" && v["part"] == "base")
+                    .unwrap();
+                assert_eq!(target["size_mm"], json!([3000, 500, 250]));
+                let invalid = json!({"type":"split_rect_member","prototype":target["prototype"],"part":target["part"],"parts":[{"key":"left","origin_mm":[0,0,0],"size_mm":[2000,500,250]},{"key":"right","origin_mm":[1000,0,0],"size_mm":[2000,500,250]}]});
+                let decision = if round == 0 {
+                    assert!(f.get("geometry_correction").is_none());
+                    previous = Some(invalid.clone());
+                    invalid
+                } else {
+                    let c = &f["geometry_correction"];
+                    assert_eq!(c["state"], "known_local_prewrite_geometry_rejection");
+                    assert_eq!(c["remaining_corrections"], 1);
+                    assert_eq!(c["review"]["current_size_mm"], json!([3000, 500, 250]));
+                    assert_eq!(
+                        c["review"]["submitted_parts"],
+                        previous.as_ref().unwrap()["parts"]
+                    );
+                    assert_eq!(
+                        c["review"]["geometry_error"]["message"],
+                        "subparts have positive overlap"
+                    );
+                    assert_eq!(c["review"]["native_started"], false);
+                    if repeat {
+                        previous.clone().unwrap()
+                    } else {
+                        json!({"type":"split_rect_member","prototype":target["prototype"],"part":target["part"],"parts":[{"key":"left","origin_mm":[0,0,0],"size_mm":[1250,500,250]},{"key":"right","origin_mm":[1750,0,0],"size_mm":[1250,500,250]}]})
+                    }
+                };
+                let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+                let data = format!(
+                    "{}data: {}\n\ndata: [DONE]\n\n",
+                    chunk(&decision.to_string(), json!("stop")),
+                    usage
+                );
+                write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+            }
+        });
+        let (rc, r) = invoke(child(&a), prompt);
+        t.join().unwrap();
+        assert_eq!(r["mode"], "loopback_response", "{r}");
+        assert_eq!(r["actual_remote_model_calls"], 0);
+        assert_eq!(r["provider_boundary_attempts"], 2);
+        assert_eq!(r["provider_streams_complete"], true);
+        assert_eq!(r["token_usage_complete"], true);
+        assert_eq!(r["total_reported_tokens"], 260);
+        assert_eq!(
+            r["proposal_reviews"][0]["state"],
+            "prewrite_geometry_rejected"
+        );
+        assert_eq!(r["proposal_reviews"].as_array().unwrap().len(), 2);
+        if repeat {
+            assert_eq!(
+                r["proposal_reviews"][1]["state"],
+                "identical_correction_rejected"
+            );
+            assert_eq!(r["outcome"]["state"], "refinement_refused_or_failed");
+            assert_eq!(r["actual_native_document_edited"], false);
+            assert!(!out.exists());
+        } else {
+            assert_eq!(rc, 0, "{r}");
+            assert_eq!(
+                r["proposal_reviews"][1]["state"],
+                "correction_geometry_admitted"
+            );
+            assert_ne!(
+                r["proposal_reviews"][0]["decision_sha256"],
+                r["proposal_reviews"][1]["decision_sha256"]
+            );
+            assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+            assert_eq!(r["outcome"]["native_successor"]["single_undo"], true);
+            assert_eq!(
+                r["outcome"]["native_successor"]["new_parts"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            let successor = out.join("successor.checkpoint.json");
+            let after: Value = serde_json::from_slice(&std::fs::read(&successor).unwrap()).unwrap();
+            assert_eq!(
+                after["revision"].as_u64().unwrap(),
+                original["revision"].as_u64().unwrap() + 1
+            );
+            let batch = root.join("undo.batch.json");
+            let undone = root.join("undo.checkpoint.json");
+            std::fs::write(&batch,json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":after["revision"],"commands":[{"type":"undo"}]}).to_string()).unwrap();
+            let res = Command::new(&native)
+                .args(["kernel", "apply", "--commands"])
+                .arg(&batch)
+                .arg("--checkpoint-in")
+                .arg(&successor)
+                .arg("--checkpoint-out")
+                .arg(&undone)
+                .output()
+                .unwrap();
+            assert!(
+                res.status.success(),
+                "{}",
+                String::from_utf8_lossy(&res.stderr)
+            );
+            let undone: Value = serde_json::from_slice(&std::fs::read(undone).unwrap()).unwrap();
+            let n = undone["cursor"].as_u64().unwrap() as usize;
+            let m = original["cursor"].as_u64().unwrap() as usize;
+            assert_eq!(
+                undone["edits"][n - 1]["document"],
+                original["edits"][m - 1]["document"]
+            );
+            println!(
+                "actual local SSE correction then one native edit/Undo, rev {} -> {} -> {}",
+                original["revision"], after["revision"], undone["revision"]
+            );
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), source_before);
+    }
+}
