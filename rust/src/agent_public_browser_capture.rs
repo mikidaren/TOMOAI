@@ -565,6 +565,55 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "explicit actual public Bing search and selected preview screenshot; no remote model"]
+    fn actual_browser_image_search_selected_preview() {
+        use crate::public_research_mcp::BrowserResearchCarrier;
+        let exe = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_BROWSER_EXE").unwrap());
+        let pin = std::env::var("TOMOAI_PUBLIC_BROWSER_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_BROWSER_OUTPUT").unwrap());
+        let query = std::env::var("TOMOAI_PUBLIC_BROWSER_QUERY").unwrap();
+        let title_marker = std::env::var("TOMOAI_PUBLIC_BROWSER_TITLE_MARKER")
+            .unwrap()
+            .to_lowercase();
+        let mut browser = BrowserImageSearch::new(exe, pin, root, CancelToken::default()).unwrap();
+        let result = browser
+            .search(&query, Instant::now() + Duration::from_secs(90))
+            .unwrap();
+        assert_eq!(result.observed_http_status, Some(200));
+        assert!(result.fresh_unauthenticated_browser && !result.blocked_or_challenge);
+        println!(
+            "actual Bing search query_sha={} candidates={}",
+            hash(query.as_bytes()),
+            result.leads.len()
+        );
+        for lead in &result.leads {
+            println!(
+                "candidate title={} publisher={}",
+                lead.title,
+                lead.displayed_domain.as_deref().unwrap_or("unknown")
+            );
+        }
+        let selected = result
+            .leads
+            .iter()
+            .find(|l| l.title.to_lowercase().contains(&title_marker))
+            .expect("actual matching visible title required; no substituted result");
+        let image = browser
+            .open(selected, Instant::now() + Duration::from_secs(90))
+            .unwrap();
+        assert_eq!(image.navigation_http_status, 200);
+        assert_eq!(image.observed_page_url, selected.preview_url);
+        let (w, h, _) = crate::reference_input::decode(&image.screenshot_bytes).unwrap();
+        assert!(w >= 160 && h >= 100);
+        println!(
+            "actual selected preview screenshot {} path digest={} dimension={}x{} provider_calls=0",
+            image.screenshot_bytes.len(),
+            hash(&image.screenshot_bytes),
+            w,
+            h
+        );
+    }
+    #[test]
     #[ignore = "explicit ordinary public browser navigation; no provider call"]
     fn actual_selected_secondary_page_screenshot() {
         let exe = PathBuf::from(
