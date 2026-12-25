@@ -205,6 +205,45 @@ fn main() {
             Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         });
     }
+    if args.first().and_then(|s| s.to_str()) == Some("recover-world-profile-local") {
+        let c = if args.len() >= 14
+            && args[1] == "--draft"
+            && args[3] == "--attempt"
+            && args[5] == "--seed-manifest-sha256"
+            && args[7] == "--native-cli"
+            && args[9] == "--native-sha256"
+            && args[11] == "--out"
+            && args[13] == "--allow-isolated-draft"
+            && (args.len() - 14) % 2 == 0
+            && args[14..]
+                .chunks_exact(2)
+                .all(|p| p[0] == "--previous-split")
+        {
+            let previous = args[14..]
+                .chunks_exact(2)
+                .map(|p| std::path::PathBuf::from(&p[1]))
+                .collect::<Vec<_>>();
+            raw_mode(256 * 1024, |manifest_raw| {
+                tomoai_core::reference_runner::component_split::recover_world_profile(
+                    std::path::Path::new(&args[2]),
+                    &previous,
+                    std::path::Path::new(&args[4]),
+                    manifest_raw,
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                    args[10].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[12]),
+                    true,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"recover-world-profile-local --draft ABS --attempt ABS --seed-manifest-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--previous-split ABS ...]; pinned seed manifest via stdin, no model replay"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("split-component-layout-local") {
         let c = if args.len() >= 10
             && args[1] == "--draft"
