@@ -409,6 +409,25 @@ impl LoopHost for Harness {
             };
             return Ok(decision.to_string().into_bytes());
         }
+        if self.mode == 52 {
+            assert_eq!(turn["original"], MULTIVIEW_PUBLIC_WISH);
+            assert!(turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["tool"] == "public_research"));
+            assert_eq!(
+                turn["provisional_reference_scope"]["editable_concept_only"],
+                true
+            );
+            assert_eq!(
+                turn["provisional_reference_scope"]["public_text_context_retained"],
+                false
+            );
+            return Ok(json!({"type":"stop","reason":"need_evidence"})
+                .to_string()
+                .into_bytes());
+        }
         if self.mode == 48 {
             assert_eq!(turn["original"], PHOTO_FALLBACK_WISH);
             assert!(turn["offers"]
@@ -2394,4 +2413,34 @@ fn failed_source_guides_distinct_returned_lead_without_replay_or_geometry() {
         .iter()
         .any(|e| e["event"] == "evidence_capability_reminder"
             && e["next_route"] == "distinct_source"));
+}
+
+const MULTIVIEW_PUBLIC_WISH:&str="请帮我搜集柯布西耶设计的马赛公寓的公开可信建筑照片和资料，做一个完整可编辑的建筑概念模型。请以真实建筑照片为主要参考，优先寻找能够看清整体比例和完整立面的照片，并尽量对照不同视角（例如整体正立面和侧立面、局部细节）来理解构件节奏，不要只凭屋顶或局部特写推测整栋比例。能取得平立剖资料也可用作参考。缺少尺寸时可作明确合理可调整的概念假设，不要求测绘级一比一。请自主资料检索、观察、建模，尽可能还原实体建筑外观，包括楼层、立面凹凸和重复构件、栏杆、色彩、屋顶及底层架空；使用Block和Group组织原生精确几何，输出实际可编辑模型和四视图。";
+#[test]
+fn flexible_public_wish_enters_real_mcp_only_under_host_concept_grant() {
+    use sha2::{Digest, Sha256};
+    let pin = Sha256::digest(MULTIVIEW_PUBLIC_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 52);
+    h.research_sha = Some(pin);
+    let mut j = Journal::default();
+    let end = run_loop(
+        &mut h,
+        MULTIVIEW_PUBLIC_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(end).unwrap(),
+        json!({"state":"stopped","reason":"need_evidence"})
+    );
+    assert_eq!(j.provider_attempts, 1);
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "host_public_concept_intent_admitted"));
+    assert_eq!(h.local_cad_calls, 0);
 }

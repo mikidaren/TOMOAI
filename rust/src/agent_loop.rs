@@ -1299,7 +1299,24 @@ pub fn run_loop(
     j.events
         .push(json!({"event":"local_route","result_sha256":hash(&bytes(&a)),"route":route}));
     j.local_results.push((0, a.clone()));
-    let local_cad = route == "goal_intake"
+    // A narrow local CAD/reference grammar is not the authority for a free-form
+    // public concept wish. The owning host must have explicitly enabled public
+    // research and isolated concept execution for this exact original text.
+    let requested_sha = hash(input.as_bytes());
+    let host_public_concept_grant = !provisional_reference_concept(input)
+        && !explicit_researched_assumption_goal(input)
+        && allowed.contains(&PrepareTool::PublicResearch)
+        && h.allows_researched_assumption_draft(&requested_sha)
+        && crate::reference_public_discovery::host_public_concept_subject(input).is_some()
+        && matches!(
+            route,
+            "goal_intake" | "goal_clarify" | "concept_draft_intake" | "unrecognized"
+        );
+    if host_public_concept_grant {
+        j.events.push(json!({"event":"host_public_concept_intent_admitted","original_prompt_sha256":requested_sha,"local_route":route,"identity_verified":false,"measurement_verified":false,"project_write_authorized":false}));
+    }
+    let local_cad = !host_public_concept_grant
+        && route == "goal_intake"
         && a["outcome"]["goal"]["goalKind"] == "cad_reconstruction"
         && a["outcome"]["goal"]["source"] == "local_cad";
     if local_cad {
@@ -1327,24 +1344,25 @@ pub fn run_loop(
 
     let reference_goal =
         route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
-    let requested_sha = hash(input.as_bytes());
-    let natural_subject = if explicitly_offline {
+    let natural_subject = if explicitly_offline || host_public_concept_grant {
         None
     } else {
         crate::reference_public_discovery::natural_adjustable_subject(input)?
     };
     let media_subject = !explicitly_offline
         && crate::reference_public_discovery::public_media_reference_subject(input).is_some();
-    let natural_public_intent = (natural_subject.is_some() || media_subject)
-        && ((reference_goal && a["outcome"]["goal"]["source"] == "public_research")
-            || matches!(route, "concept_draft_intake" | "unrecognized")
-            || (route == "goal_clarify"
-                && a["outcome"]["fields"] == json!(["goal_kind"])
-                && a["outcome"]["candidate"].is_null()));
-    let provisional_concept_grant = !explicitly_offline
-        && provisional_reference_concept(input)
-        && allowed.contains(&PrepareTool::PublicResearch)
-        && h.allows_researched_assumption_draft(&requested_sha);
+    let natural_public_intent = host_public_concept_grant
+        || (natural_subject.is_some() || media_subject)
+            && ((reference_goal && a["outcome"]["goal"]["source"] == "public_research")
+                || matches!(route, "concept_draft_intake" | "unrecognized")
+                || (route == "goal_clarify"
+                    && a["outcome"]["fields"] == json!(["goal_kind"])
+                    && a["outcome"]["candidate"].is_null()));
+    let provisional_concept_grant = host_public_concept_grant
+        || !explicitly_offline
+            && provisional_reference_concept(input)
+            && allowed.contains(&PrepareTool::PublicResearch)
+            && h.allows_researched_assumption_draft(&requested_sha);
     let natural_concept_grant = natural_public_intent
         && allowed.contains(&PrepareTool::PublicResearch)
         && h.allows_researched_assumption_draft(&requested_sha)
