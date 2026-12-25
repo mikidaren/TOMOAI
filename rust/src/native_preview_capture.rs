@@ -15,6 +15,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+/// Matches the native renderer display-only occurrence budget (not geometry edit limits).
+pub const MAX_NATIVE_RENDER_OCCURRENCES: u64 = 1024;
 const MAX_CP: u64 = 64 * 1024 * 1024;
 const MAX_EXE: u64 = 256 * 1024 * 1024;
 const MAX_REPORT: u64 = 16 * 1024;
@@ -250,7 +252,7 @@ pub fn capture_local_preview(
     }
     if !valid_sha(checkpoint_pin)
         || !valid_sha(renderer_pin)
-        || !(1..=512).contains(&expected_visible)
+        || !(1..=MAX_NATIVE_RENDER_OCCURRENCES).contains(&expected_visible)
     {
         return Err(bad("capture pins or occurrence boundary"));
     }
@@ -408,7 +410,7 @@ pub fn capture_local_preview(
         || r["assembly"]["model_body_count"] != 0
         || !r["assembly"]["model_instance_count"]
             .as_u64()
-            .is_some_and(|n| (1..=512).contains(&n))
+            .is_some_and(|n| (1..=MAX_NATIVE_RENDER_OCCURRENCES).contains(&n))
         || r["chord_tolerance_m"].as_f64() != Some(0.001)
     {
         return Err(unknown("renderer output disagrees with host expectation"));

@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 use tomoai_core::{
-    native_preview_capture::capture_local_preview,
+    native_preview_capture::{capture_local_preview, MAX_NATIVE_RENDER_OCCURRENCES},
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
 };
@@ -77,7 +77,7 @@ fn capture(result: &Value, root: &Path, native: &Path, pin: &str, out: &Path) ->
         .ok_or_else(|| bad("native revision missing"))?;
     let n = leaf["actual_occurrence_bounds_checked"]
         .as_u64()
-        .filter(|x| (1..=512).contains(x))
+        .filter(|x| (1..=MAX_NATIVE_RENDER_OCCURRENCES).contains(x))
         .ok_or_else(|| bad("native occurrence count outside capture boundary"))?;
     if d["native_nested_paths_graph_verified"] == true
         && (d["native_occurrence_query_verified"] != true
