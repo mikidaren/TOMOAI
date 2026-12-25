@@ -7,9 +7,23 @@ use serde::{Deserialize, Serialize};
 mod material;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
-pub(crate) use nominal_taper::{VerifiedWorldProfile,load_world_profile_successor};
-pub fn inspect_world_profile_successor(draft:&Path,previous:&[PathBuf],attempt:&Path,recovered:&Path,manifest_raw:&[u8],manifest_sha:&str)->Result<Value> {
-    nominal_taper::inspect_world_profile_successor(draft,previous,attempt,recovered,manifest_raw,manifest_sha)
+pub(crate) use nominal_taper::{load_world_profile_successor, VerifiedWorldProfile};
+pub fn inspect_world_profile_successor(
+    draft: &Path,
+    previous: &[PathBuf],
+    attempt: &Path,
+    recovered: &Path,
+    manifest_raw: &[u8],
+    manifest_sha: &str,
+) -> Result<Value> {
+    nominal_taper::inspect_world_profile_successor(
+        draft,
+        previous,
+        attempt,
+        recovered,
+        manifest_raw,
+        manifest_sha,
+    )
 }
 #[path = "component_split/prewrite.rs"]
 pub(crate) mod prewrite;
