@@ -29,8 +29,8 @@ const FRAME: usize = 64 * 1024;
 const MCP_REPLY: usize = 2 * 1024 * 1024;
 pub(crate) const REPLY: usize = 512 * 1024;
 const MAX_TURNS: usize = 12;
-const MAX_RESEARCH_TURNS: usize = 24;
-const RESEARCH_BUILD_RESERVE: usize = 3;
+const MAX_RESEARCH_TURNS: usize = 16;
+const RESEARCH_BUILD_RESERVE: usize = 11;
 const TOTAL_PROVIDER_BYTES: usize = 8 * 1024 * 1024;
 fn fault(c: ErrorCode, m: impl Into<String>) -> Fault {
     Fault::new(c, m)
@@ -944,6 +944,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "transport_exit_code",
                 "response_media_type",
                 "transport_diagnostic",
+                "metadata_diagnostic",
             ] {
                 if let Some(field) = r.get(key) {
                     info[key] = field.clone();
@@ -1525,6 +1526,7 @@ pub fn run_loop(
     let mut unconsumed_after_acquire_failure: Vec<u64> = Vec::new();
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
+    let mut building_corrections_started = false;
     // Long architect tasks reserve three quarters of their wall-clock time
     // for the reference-informed model and its corrections. Short local
     // workflows retain their previous deadlines.
@@ -1578,6 +1580,17 @@ pub fn run_loop(
             || !needs_independent_binding
                 && (primary_source_bytes_acquired
                     || (explicit_concept_request && secondary_concept_context && !photo_required));
+        let modeling_turn = !public_required || source_ready;
+        if task_time_limit_seconds >= 1200 && modeling_turn && !building_corrections_started {
+            // Research misfires must not exhaust the architectural correction budget.
+            corrections_used = 0;
+            building_corrections_started = true;
+        }
+        let correction_limit = if task_time_limit_seconds >= 1200 && modeling_turn {
+            8u8
+        } else {
+            3u8
+        };
         let reserved_build_turn = public_required
             && (turn_index >= MAX_RESEARCH_TURNS || Instant::now() >= source_deadline);
         if reserved_build_turn && (!source_ready || photo_required) {
@@ -1699,6 +1712,8 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        frame_value["remaining_corrections"] =
+            json!(correction_limit.saturating_sub(corrections_used));
         frame_value["task_time_limit_seconds"] = json!(task_time_limit_seconds);
         if public_required {
             frame_value["reference_collection_time_limit_seconds"] =
@@ -1751,9 +1766,9 @@ pub fn run_loop(
         }
         let decision = match parse_decision(v) {
             Ok(d) => d,
-            Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < 3 => {
+            Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < correction_limit => {
                 corrections_used += 1;
-                observations.push(json!({"status":"rejected_decision_shape","message":"Return one object using exactly one action tag and only the current offered tool schema fields; omit unrelated explanation.","remaining_corrections":3-corrections_used}));
+                observations.push(json!({"status":"rejected_decision_shape","message":"Return one object using exactly one action tag and only the current offered tool schema fields; omit unrelated explanation.","remaining_corrections":correction_limit-corrections_used}));
                 j.events
                     .push(json!({"event":"decision_shape_correction_requested","code":e.code}));
                 continue;
@@ -1998,9 +2013,9 @@ pub fn run_loop(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
                 ));
                 if !tried.insert((t, request_sha)) {
-                    if corrections_used < 3 {
+                    if corrections_used < correction_limit {
                         corrections_used += 1;
-                        observations.push(json!({"status":"identical_tool_repetition_not_executed","tool":t,"message":"This exact request already has an observed receipt or refusal. Use its observations and select a different available action; no replay.","remaining_corrections":3-corrections_used}));
+                        observations.push(json!({"status":"identical_tool_repetition_not_executed","tool":t,"message":"This exact request already has an observed receipt or refusal. Use its observations and select a different available action; no replay.","remaining_corrections":correction_limit-corrections_used}));
                         j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
                         continue;
                     }
@@ -2062,7 +2077,10 @@ pub fn run_loop(
                 }
                 let result = match invoked {
                     Ok(r) => r,
-                    Err(e) if e.code == ErrorCode::InvalidIntent && corrections_used < 3 => {
+                    Err(e)
+                        if e.code == ErrorCode::InvalidIntent
+                            && corrections_used < correction_limit =>
+                    {
                         corrections_used += 1;
                         awaiting_correction = Some(t);
                         let msg: String = e
@@ -2071,7 +2089,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":3-corrections_used,"previous_arguments":if concept_draft {correction_arguments(&a,&args_sha)} else {a}}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":if concept_draft {correction_arguments(&a,&args_sha)} else {a}}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -2195,6 +2213,7 @@ pub fn run_loop(
                             "http_status",
                             "transport_exit_code",
                             "transport_diagnostic",
+                            "metadata_diagnostic",
                             "response_media_type",
                         ] {
                             if let Some(field) = observation.get(key) {
@@ -2208,6 +2227,7 @@ pub fn run_loop(
                             "transport_exit_code",
                             "response_media_type",
                             "transport_diagnostic",
+                            "metadata_diagnostic",
                             "unconsumed_acquire_lead_ids",
                             "remaining_acquire_attempts",
                         ] {
