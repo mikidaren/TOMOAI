@@ -19,6 +19,7 @@ struct Request {
 enum Change {
     Size { size_mm: [i64; 3] },
     RepeatPitch { repeat_index: usize, pitch_mm: i64 },
+    AtomicRepeatPitch { repeat_index: usize, pitch_mm: i64 },
 }
 struct Delta {
     next_recipe: Value,
@@ -53,6 +54,10 @@ fn delta(raw: &[u8], old: &Value, r: &Request) -> Result<Delta> {
     match r.change {
         Change::Size { size_mm } => part["rect"]["size_mm"] = json!(size_mm),
         Change::RepeatPitch {
+            repeat_index,
+            pitch_mm,
+        }
+        | Change::AtomicRepeatPitch {
             repeat_index,
             pitch_mm,
         } => {
@@ -145,6 +150,206 @@ pub(crate) fn run_accepted_layout(
     Ok(result)
 }
 
+fn atomic_station_command(recipe: &[u8], r: &Request, graph: &Value) -> Result<Value> {
+    let Change::AtomicRepeatPitch {
+        repeat_index,
+        pitch_mm,
+    } = r.change
+    else {
+        return Err(bad("not atomic pitch"));
+    };
+    let input: Value = serde_json::from_slice(recipe).map_err(|_| bad("recipe JSON"))?;
+    let proto = rows(&input["prototypes"])?
+        .iter()
+        .find(|p| p["key"] == r.prototype)
+        .ok_or_else(|| bad("prototype"))?;
+    let part = rows(&proto["parts"])?
+        .iter()
+        .find(|p| p["key"] == r.part)
+        .ok_or_else(|| bad("part"))?;
+    let reps = rows(&part["repeats"])?;
+    if reps.len() != 1 || repeat_index != 0 {
+        return Err(bad("atomic station requires one actual repeat axis"));
+    }
+    let rep = &reps[0];
+    let count = rep["count"]
+        .as_u64()
+        .filter(|n| (2..=64).contains(n))
+        .ok_or_else(|| bad("station count"))?;
+    let old_pitch = rep["pitch_mm"]
+        .as_i64()
+        .filter(|p| *p > 0 && *p % 125 == 0)
+        .ok_or_else(|| bad("atomic original pitch must already be exact 125mm-grid"))?;
+    if pitch_mm <= 0 || pitch_mm % 125 != 0 {
+        return Err(bad(
+            "atomic native station path requires exact 125mm pitch; no rounding",
+        ));
+    }
+    let axis = match rep["axis"].as_u64() {
+        Some(0) => "x",
+        Some(1) => "y",
+        Some(2) => "z",
+        _ => return Err(bad("station axis")),
+    };
+    let prefix = format!("p{}-{}-{}-", r.prototype.len(), r.prototype, r.part);
+    let mut ids = Vec::new();
+    let mut definition = None;
+    for ordinal in 0..count {
+        let wanted = format!("{prefix}{ordinal:03}-000-000");
+        let mut found = None;
+        for obj in rows(&graph["objects"])? {
+            let body: Value = serde_json::from_str(str_key(&obj["geometry"]["entity"], "archive")?)
+                .map_err(|_| bad("station body"))?;
+            if body["id"] == wanted {
+                if found.is_some()
+                    || definition
+                        .as_ref()
+                        .is_some_and(|d| d != &obj["owner"]["id"])
+                {
+                    return Err(bad("station identity differs"));
+                }
+                definition = Some(obj["owner"]["id"].clone());
+                found = Some(str_key(obj, "id")?.to_owned());
+            }
+        }
+        ids.push(found.ok_or_else(|| bad("station object absent"))?);
+    }
+    Ok(
+        json!({"type":"document_edit","edit":{"kind":"block","edit":{"operation":"respace_body_stations","definition":definition.ok_or_else(||bad("definition absent"))?,"ordered_objects":ids,"axis":axis,"expected_pitch_mm":old_pitch,"new_pitch_mm":pitch_mm}}}),
+    )
+}
+fn verify_atomic_transition(old: &Value, new: &Value, expected: &Value) -> Result<()> {
+    let (a, b) = (rows(&old["edits"])?, rows(&new["edits"])?);
+    if old["cursor"] != a.len()
+        || new["cursor"] != b.len()
+        || b.len() != a.len() + 1
+        || b.get(..a.len()) != Some(a.as_slice())
+        || b.last()
+            != Some(
+                &json!({"records":[],"evolution":null,"document_mutation":true,"document":expected}),
+            )
+    {
+        return Err(bad("atomic station history differs"));
+    }
+    let (mut x, mut y) = (old.clone(), new.clone());
+    for k in ["revision", "cursor", "edits"] {
+        x.as_object_mut()
+            .ok_or_else(|| bad("history object"))?
+            .remove(k);
+        y.as_object_mut()
+            .ok_or_else(|| bad("history object"))?
+            .remove(k);
+    }
+    if x != y {
+        return Err(bad("atomic station changed checkpoint metadata"));
+    }
+    Ok(())
+}
+/// Host-local discovery for an already reviewed isolated draft. Only compact
+/// editable geometry parameters and native IDs are shown, never source text or paths.
+pub fn inspect_local(draft: &Path, receipt_sha: &str, checkpoint_sha: &str) -> Result<Value> {
+    let draft = fs::canonicalize(draft).map_err(|_| bad("source draft"))?;
+    let mut pins = Vec::new();
+    let recipe = pin_read(
+        &mut pins,
+        draft.join("accepted-layout-recipe.json"),
+        crate::component_layout::MAX_INPUT,
+        None,
+    )?;
+    let candidate_raw = pin_read(
+        &mut pins,
+        draft.join("agent-candidate.json"),
+        8 * 1024 * 1024,
+        None,
+    )?;
+    let receipt_raw = pin_read(
+        &mut pins,
+        draft.join("agent-draft-result.json"),
+        4 * 1024 * 1024,
+        Some(receipt_sha),
+    )?;
+    let receipt: Value = serde_json::from_slice(&receipt_raw).map_err(|_| bad("receipt JSON"))?;
+    let old = crate::component_layout::prepare_component_layout(&recipe)?;
+    if encode(&old)? != candidate_raw
+        || receipt["candidate_sha256"] != digest(&candidate_raw)
+        || receipt["binding"]["arguments_sha256"] != digest(&recipe)
+        || receipt["native_document"]["native_checkpoint_sha256"] != checkpoint_sha
+        || receipt["state"] != "isolated_native_document_verified"
+        || receipt["project_write_authorized"] != false
+        || old["evidence"]["state"] != "explicit_concept"
+        || old.get("declared_support").is_some()
+        || old.get("fixed_window_families").is_some()
+        || old["document_manifest_template"]["schema"] != "tomoai.reference-document-assembly/1"
+        || receipt["binding"]["source_evidence"]
+            .get("reported_envelope")
+            .is_some()
+    {
+        return Err(bad(
+            "no editable component refinement controls for this receipt",
+        ));
+    }
+    let seed = pin_read(
+        &mut pins,
+        draft.join("geometry/master.checkpoint.json"),
+        MAX_CP,
+        receipt["geometry"]["checkpoint_sha256"].as_str(),
+    )?;
+    let cp = pin_read(
+        &mut pins,
+        draft.join("document/master.checkpoint.json"),
+        MAX_CP,
+        Some(checkpoint_sha),
+    )?;
+    let mut manifest = old["document_manifest_template"].clone();
+    manifest["checkpoint_sha256"] = json!(digest(&seed));
+    let proof = crate::reference_document_assembly::verify(
+        &crate::reference_document_assembly::prepare(&encode(&manifest)?, &seed)?,
+        &seed,
+        &cp,
+    )?;
+    if proof["native_graph_verified"] != true || proof["native_checkpoint_sha256"] != checkpoint_sha
+    {
+        return Err(bad("current native graph differs"));
+    }
+    let cp: Value = serde_json::from_slice(&cp).map_err(|_| bad("native checkpoint"))?;
+    let g = graph(&cp)?;
+    let mut ids = BTreeMap::new();
+    for o in rows(&g["objects"])? {
+        let body: Value = serde_json::from_str(str_key(&o["geometry"]["entity"], "archive")?)
+            .map_err(|_| bad("native body archive"))?;
+        ids.insert(
+            str_key(&body, "id")?.to_owned(),
+            json!({"body_id":body["id"],"object_id":o["id"],"definition_id":o["owner"]["id"]}),
+        );
+    }
+    let r: Value = serde_json::from_slice(&recipe).map_err(|_| bad("layout recipe"))?;
+    let mut controls = Vec::new();
+    for p in rows(&r["prototypes"])? {
+        for part in rows(&p["parts"])? {
+            let pk = str_key(p, "key")?;
+            let key = str_key(part, "key")?;
+            let prefix = format!("p{}-{}-{}-", pk.len(), pk, key);
+            let members = ids
+                .iter()
+                .filter(|(id, _)| {
+                    id.starts_with(&prefix)
+                        && id[prefix.len()..]
+                            .split('-')
+                            .all(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
+                })
+                .map(|(_, v)| v.clone())
+                .collect::<Vec<_>>();
+            if members.is_empty() {
+                return Err(bad("control has no actual native member"));
+            }
+            controls.push(json!({"prototype":pk,"part":key,"role":part["role"],"size_mm":part["rect"]["size_mm"],"origin_mm":part["rect"]["origin_mm"],"repeats":part["repeats"],"members":members}));
+        }
+    }
+    verify_all_pins(&pins)?;
+    Ok(
+        json!({"schema":"tomoai.component-refinement-controls/1","receipt_sha256":receipt_sha,"checkpoint_sha256":checkpoint_sha,"revision":cp["revision"],"controls":controls,"operations":[{"kind":"size","size_mm":"positive integer-mm triple"},{"kind":"repeat_pitch","repeat_index":"existing index","pitch_mm":"positive integer mm; multiple native undo steps"},{"kind":"atomic_repeat_pitch","repeat_index":0,"pitch_mm":"existing one-axis certified 125mm-grid; no rounding; native may refuse"}],"execution_authorized":false,"changes_existing_project":false,"native_members_verified":true}),
+    )
+}
 /// Trusted local host only; never advertised as a model tool. One explicit
 /// edit to the selected original draft, output always a new isolated folder.
 pub fn run_local(
@@ -285,8 +490,15 @@ pub fn run_local(
         serde_json::from_slice(&partial_raw).map_err(|_| bad("selected checkpoint JSON"))?;
     bounds.extend(new_bounds);
     let (world, voids) = verify_world(&d.next, &bounds)?;
-    let (expected, commands) =
+    let (expected, replacements) =
         replacement_edits(graph(&cp)?, &raw_archives(&seed_cp)?, &d.selected)?;
+    let atomic = matches!(request.change, Change::AtomicRepeatPitch { .. });
+    let commands = if atomic {
+        vec![atomic_station_command(&recipe, &request, graph(&cp)?)?]
+    } else {
+        replacements
+    };
+    let edits = commands.len();
     verify_all_pins(&pins)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native binary changed"));
@@ -305,7 +517,7 @@ pub fn run_local(
         serde_json::from_slice(&next_raw).map_err(|_| bad("successor checkpoint JSON"))?;
     let rev = request
         .revision
-        .checked_add(n as u64)
+        .checked_add(edits as u64)
         .ok_or_else(|| bad("revision overflow"))?;
     if response["ok"] != true
         || response["base_revision"] != request.revision
@@ -315,12 +527,16 @@ pub fn run_local(
     {
         return Err(bad("successor native graph differs"));
     }
-    verify_transition(&cp, &next, &commands)?;
+    if atomic {
+        verify_atomic_transition(&cp, &next, &expected)?;
+    } else {
+        verify_transition(&cp, &next, &commands)?;
+    }
     verify_all_pins(&pins)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native binary changed"));
     }
-    let report = json!({"schema":"tomoai.component-refinement-result/1","state":"isolated_same_history_component_successor_verified","source_checkpoint_sha256":request.checkpoint_sha256,"source_revision":request.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&next_raw),"source_receipt_sha256":request.receipt_sha256,"selected_body_ids":d.selected,"selected_seed_count":n,"retained_seed_count":old_bodies.len()-n,"native_undo_steps":n,"single_undo":n==1,"world_occurrences_checked":world,"protected_voids_checked":voids,"binding":binding,"new_full_document_generated":false,"project_write_authorized":false});
+    let report = json!({"schema":"tomoai.component-refinement-result/1","state":"isolated_same_history_component_successor_verified","source_checkpoint_sha256":request.checkpoint_sha256,"source_revision":request.revision,"successor_revision":rev,"successor_checkpoint_sha256":digest(&next_raw),"source_receipt_sha256":request.receipt_sha256,"selected_body_ids":d.selected,"selected_seed_count":n,"retained_seed_count":old_bodies.len()-n,"native_undo_steps":edits,"single_undo":edits==1,"world_occurrences_checked":world,"protected_voids_checked":voids,"binding":binding,"new_full_document_generated":false,"project_write_authorized":false});
     json_new(&dir.join("result.json"), &report)?;
     Ok(report)
 }

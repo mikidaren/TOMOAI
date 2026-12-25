@@ -161,6 +161,25 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("inspect-component-layout-local") {
+        let r = if args.len() == 7
+            && args[1] == "--draft"
+            && args[3] == "--receipt-sha256"
+            && args[5] == "--checkpoint-sha256"
+        {
+            tomoai_core::reference_runner::component_refinement::inspect_local(
+                std::path::Path::new(&args[2]),
+                args[4].to_str().unwrap_or(""),
+                args[6].to_str().unwrap_or(""),
+            )
+        } else {
+            Err(Fault::new(ErrorCode::InvalidIntent,"inspect-component-layout-local --draft ABS --receipt-sha256 SHA --checkpoint-sha256 SHA"))
+        };
+        std::process::exit(match r {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
     if args.first().and_then(|s| s.to_str()) == Some("refine-component-layout-local") {
         let c = if args.len() == 10
             && args[1] == "--draft"
