@@ -10,6 +10,7 @@ const SCHEMA: &str = "tomoai.component-tier-nominal-reconstruct/1";
 const PROFILE_SCHEMA: &str = "tomoai.component-tier-world-profile/1";
 #[path = "nominal_profile.rs"]
 mod nominal_profile;
+pub(crate) use nominal_profile::recover_world_profile;
 pub(super) use nominal_profile::run_profile;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,12 +268,7 @@ fn prepare(h: &Head, r: &Request) -> Result<Prepared> {
         root_nominal_error_upper: root_error,
     })
 }
-fn seed_report(
-    p: &Prepared,
-    native: &Path,
-    pin: &str,
-    out: &Path,
-) -> Result<(BTreeMap<String, String>, Value)> {
+fn planned_seed_batches(p: &Prepared) -> Result<Vec<(Vec<Value>, usize)>> {
     let mut batches = Vec::<(Vec<Value>, usize)>::new();
     let mut cmds = Vec::new();
     let mut count = 0;
@@ -294,6 +290,15 @@ fn seed_report(
     if !cmds.is_empty() {
         batches.push((cmds, count));
     }
+    Ok(batches)
+}
+fn seed_report(
+    p: &Prepared,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<(BTreeMap<String, String>, Value)> {
+    let batches = planned_seed_batches(p)?;
     fs::create_dir(out).map_err(|_| bad("fresh nominal tier seed directory"))?;
     let mut prev = None::<PathBuf>;
     let mut rev = 0usize;
@@ -402,12 +407,13 @@ fn prove(
     p: &Prepared,
     raw: &BTreeMap<String, String>,
 ) -> Result<(Value, Value, Value)> {
-    prove_many(h, &[(r, p, raw)], false)
+    prove_many(h, &[(r, p, raw)], false, false)
 }
 fn prove_many(
     h: &Head,
     selected: &[(&Request, &Prepared, &BTreeMap<String, String>)],
     multi: bool,
+    concept_contact: bool,
 ) -> Result<(Value, Value, Value)> {
     let mut new_shapes = BTreeMap::<String, RawLoft>::new();
     let mut voids = Vec::new();
@@ -503,17 +509,33 @@ fn prove_many(
             }
         }
     }
+    let mut raw_positive_count = 0usize;
+    let mut numerical_thickness_upper = 0f64;
+    let mut classify = |a: &RawLoft, b: &RawLoft| -> bool {
+        if !concept_contact {
+            return a.overlaps(b);
+        }
+        match a.concept_interference(b) {
+            crate::raw_rect_loft::ConceptInterference::Disjoint => false,
+            crate::raw_rect_loft::ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                raw_positive_count += 1;
+                numerical_thickness_upper = numerical_thickness_upper.max(thickness_upper_mm);
+                false
+            }
+            crate::raw_rect_loft::ConceptInterference::Penetration => true,
+        }
+    };
     for i in 0..new.len() {
         let (_, s) = new[i];
         for (_, b) in &new[..i] {
-            if s.overlaps(b) {
+            if classify(s, b) {
                 return Err(bad(
                     "nominal selected native material overlaps another selected member",
                 ));
             }
         }
         for (name, _, b) in &others {
-            if s.overlaps(b) {
+            if classify(s, b) {
                 return Err(bad(&format!(
                     "nominal selected native material overlaps untouched logical root {name}"
                 )));
@@ -546,7 +568,7 @@ fn prove_many(
         row
     };
     let command = json!({"type":"document_edit","edit":{"kind":"block","edit":operation}});
-    let proof = json!({"scope":"all actual selected materials and affected voids against actual current unselected rectangular leaves","method":"exact_binary64_expansion_open_z_interval","selected_member_count":new.len(),"untouched_occurrences":others.len(),"world_occurrences_checked":new.len()+others.len(),"selected_root_count":selected.len(),"protected_void_count":void_count,"positive_intersection_involving_selected":0,"unchanged_unselected_pairs_not_recertified":true,"source_definition_nominal_endpoint_deviation_mm_upper_bound":old_error,"original_root_translation_nominal_deviation_mm_upper_bound":root_error,"new_world_nominal_endpoint_deviation_mm_upper_bound":error,"world_factorization":"native_local_world_station_vertices_plus_negative_root_placement_plus_original_root","nominal_reencoding_exact_claimed":false,"untouched_root_placement_unchanged":true});
+    let proof = json!({"scope":"all actual selected materials and affected voids against actual current unselected rectangular leaves","method":"exact_binary64_expansion_open_z_interval","selected_member_count":new.len(),"untouched_occurrences":others.len(),"world_occurrences_checked":new.len()+others.len(),"selected_root_count":selected.len(),"protected_void_count":void_count,"positive_intersection_involving_selected":raw_positive_count,"concept_numerical_contact_enabled":concept_contact,"concept_numerical_contact_threshold_mm":if concept_contact {json!(0.000001)}else{Value::Null},"raw_positive_overlap_pair_count":raw_positive_count,"max_proven_interference_thickness_mm_upper_bound":numerical_thickness_upper,"material_overlap_above_concept_threshold_count":0,"strict_exact_zero_raw_overlap":raw_positive_count==0,"protected_void_raw_overlap_strict":true,"unchanged_unselected_pairs_not_recertified":true,"source_definition_nominal_endpoint_deviation_mm_upper_bound":old_error,"original_root_translation_nominal_deviation_mm_upper_bound":root_error,"new_world_nominal_endpoint_deviation_mm_upper_bound":error,"world_factorization":"native_local_world_station_vertices_plus_negative_root_placement_plus_original_root","nominal_reencoding_exact_claimed":false,"untouched_root_placement_unchanged":true});
     Ok((g, command, proof))
 }
 

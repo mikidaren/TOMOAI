@@ -1,6 +1,10 @@
 //! Multi-definition world station reconstruction; each source tier must be a
 //! current directly owned rectangular definition. One native history edit.
 use super::*;
+#[path = "nominal_recovery.rs"]
+mod nominal_recovery;
+pub(crate) use nominal_recovery::recover_world_profile;
+use nominal_recovery::{verify_seed_pins, SeedPin};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Station {
@@ -201,13 +205,38 @@ pub(crate) fn run_profile(
         archives.push(a);
         receipts.push(receipt);
     }
+    finish_profile(
+        &h,
+        &r,
+        &prepared,
+        &archives,
+        &receipts,
+        native,
+        pin,
+        &dir,
+        &[],
+        Value::Null,
+    )
+}
+fn finish_profile(
+    h: &Head,
+    r: &Profile,
+    prepared: &PreparedProfile,
+    archives: &[BTreeMap<String, String>],
+    receipts: &[Value],
+    native: &Path,
+    pin: &str,
+    dir: &Path,
+    recovery_pins: &[SeedPin],
+    recovery: Value,
+) -> Result<Value> {
     let selected = prepared
         .changed
         .iter()
         .zip(archives.iter())
         .map(|((r, p), a)| (r, p, a))
         .collect::<Vec<_>>();
-    let (expected, command, mut proof) = prove_many(&h, &selected, selected.len() > 1)?;
+    let (expected, command, mut proof) = prove_many(h, &selected, selected.len() > 1, true)?;
     proof["selected_profile_root_count"] = json!(r.instances.len());
     proof["stationary_anchor_root_count"] = json!(prepared.anchors.len());
     proof["stationary_anchors"] = json!(prepared.anchors);
@@ -215,7 +244,7 @@ pub(crate) fn run_profile(
         proof["positive_intersection_involving_selected"].clone();
     // Existing stationary-anchor/untouched pairs are deliberately not recertified.
     proof["positive_intersection_involving_selected"] = if prepared.anchors.is_empty() {
-        json!(0)
+        proof["raw_positive_overlap_pair_count"].clone()
     } else {
         Value::Null
     };
@@ -229,6 +258,7 @@ pub(crate) fn run_profile(
     }
     json_new(&batch, &batch_value)?;
     verify_all_pins(&h.pins)?;
+    verify_seed_pins(recovery_pins)?;
     if digest_file(native, 256 * 1024 * 1024)? != pin {
         return Err(bad("native world profile carrier changed"));
     }
@@ -248,6 +278,7 @@ pub(crate) fn run_profile(
         return Err(bad("world profile successor graph differs"));
     }
     verify_all_pins(&h.pins)?;
+    verify_seed_pins(recovery_pins)?;
     let raw_z_equal = prepared.anchors.iter().all(|a| {
         (a["lower_shared_z"] != true || a["lower_shared_z_verified"] == true)
             && (a["upper_shared_z"] != true || a["upper_shared_z_verified"] == true)
@@ -256,7 +287,7 @@ pub(crate) fn run_profile(
         "request":r,"source_binding":h.binding,"source_receipt_sha256":h.receipt_sha,
         "source_checkpoint_sha256":h.cp_sha,"successor_checkpoint_sha256":digest(&bytes),
         "source_revision":r.revision,"successor_revision":cp["revision"],"native_cli_sha256":pin,
-        "seed_receipts":receipts,"raw_material_proof":proof,"world_occurrences_checked":proof["world_occurrences_checked"],"selected_identity_preserved":true,
+        "seed_receipts":receipts,"recovery":recovery,"raw_material_proof":proof,"world_occurrences_checked":proof["world_occurrences_checked"],"selected_identity_preserved":true,
         "all_other_native_rows_preserved":true,"native_undo_steps":1,"single_undo":true,
         "shared_nominal_world_stations":true,"raw_z_station_equality_verified":raw_z_equal,"stationary_anchors":prepared.anchors,
         "raw_xy_seam_point_equality_claimed":false,"piecewise_planar_not_curved":true,

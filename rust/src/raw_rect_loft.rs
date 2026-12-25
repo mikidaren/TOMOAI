@@ -100,6 +100,19 @@ pub(crate) struct RawLoft {
     // [station][axis][low/high]
     rect: [[[E; 2]; 2]; 2],
 }
+#[derive(Debug)]
+pub(crate) enum ConceptInterference {
+    Disjoint,
+    NumericalContact { thickness_upper_mm: f64 },
+    Penetration,
+}
+struct OpenIntersection {
+    z_width: E,
+    low: (E, E),
+    high: (E, E),
+    deltas: Vec<(E, E)>,
+    side_denominator: E,
+}
 impl RawLoft {
     /// Compare actual factorized world Z extrema without flattening.
     pub(crate) fn z_cmp(&self, b: &Self, upper: bool) -> Ordering {
@@ -159,6 +172,9 @@ impl RawLoft {
     /// four strict linear inequalities (two opposed sides per XY axis).
     /// Equality/contact at any limiting endpoint is not material overlap.
     pub(crate) fn overlaps(&self, b: &Self) -> bool {
+        self.open_intersection(b).is_some()
+    }
+    fn open_intersection(&self, b: &Self) -> Option<OpenIntersection> {
         for axis in 0..2 {
             let ext = |s: &Self| -> (E, E) {
                 let lo = if s.rect[0][axis][0].cmp(&s.rect[1][axis][0]) == Ordering::Less {
@@ -176,7 +192,7 @@ impl RawLoft {
             let (al, ah) = ext(self);
             let (bl, bh) = ext(b);
             if ah.cmp(&bl) != Ordering::Greater || bh.cmp(&al) != Ordering::Greater {
-                return false;
+                return None;
             }
         }
         let zlo = if self.z[0].cmp(&b.z[0]) == Ordering::Greater {
@@ -190,7 +206,7 @@ impl RawLoft {
             &b.z[1]
         };
         if zlo.cmp(zhi) != Ordering::Less {
-            return false;
+            return None;
         }
         // Candidate roots t=-D0/(D1-D0) or D0/(D0-D1), exact positive denominators.
         // Compare roots by cross products, degree six, no floating division.
@@ -198,15 +214,17 @@ impl RawLoft {
         let mut low = (E::default(), one.clone());
         let mut high = (one.clone(), one);
         let cmp = |a: &(E, E), b: &(E, E)| a.0.mul(&b.1).cmp(&b.0.mul(&a.1));
+        let mut deltas = Vec::with_capacity(4);
         for axis in 0..2 {
             for (a, b) in [(self, b), (b, self)] {
                 let d0 = a.side_delta(b, axis, zlo);
                 let d1 = a.side_delta(b, axis, zhi);
+                deltas.push((d0.clone(), d1.clone()));
                 match (
                     d0.sign() == Ordering::Greater,
                     d1.sign() == Ordering::Greater,
                 ) {
-                    (false, false) => return false,
+                    (false, false) => return None,
                     (true, true) => (),
                     (false, true) => {
                         let p = (d0.neg(), d1.sub(&d0));
@@ -222,11 +240,65 @@ impl RawLoft {
                     }
                 }
                 if cmp(&low, &high) != Ordering::Less {
-                    return false;
+                    return None;
                 }
             }
         }
-        true
+        Some(OpenIntersection {
+            z_width: zhi.sub(zlo),
+            low,
+            high,
+            deltas,
+            side_denominator: self.height().mul(&b.height()),
+        })
+    }
+    /// Concept-only numerical contact: exact raw positive overlap is retained.
+    /// A fixed axis's thickness is bounded for ALL feasible heights, not a
+    /// sampled or AABB-only collision estimate. Check both linear extrema
+    /// exactly against 1nm = 1/1_000_000_000 metre.
+    pub(crate) fn concept_interference(&self, b: &Self) -> ConceptInterference {
+        let Some(overlap) = self.open_intersection(b) else {
+            return ConceptInterference::Disjoint;
+        };
+        let billion = E(vec![1_000_000_000.]);
+        let one = E(vec![1.]);
+        let within = |n: &E, d: &E| {
+            n.sign() != Ordering::Less
+                && d.sign() == Ordering::Greater
+                && n.mul(&billion).cmp(d) != Ordering::Greater
+        };
+        // Outward-rounded display bound only; the exact comparison above
+        // controls acceptance. Degree≤6 in raw factors plus exact integer
+        // scale, bounded expansion quantum unaffected.
+        let upper = |n: &E, d: &E| -> Option<f64> {
+            if !within(n, d) {
+                return None;
+            }
+            let lo = d.0.iter().fold(0., |v, &x| (v + x).next_down());
+            if lo <= 0. {
+                return None;
+            }
+            let u = ((magnitude_upper(n) / lo).next_up() * 1000.).next_up();
+            u.is_finite().then_some(u)
+        };
+        let mut best = upper(&overlap.z_width, &one);
+        for (d0, d1) in &overlap.deltas {
+            let eval = |t: &(E, E)| -> Option<f64> {
+                let n = d0.mul(&t.1).add(&d1.sub(d0).mul(&t.0));
+                let d = overlap.side_denominator.mul(&t.1);
+                upper(&n, &d)
+            };
+            if let (Some(a), Some(b)) = (eval(&overlap.low), eval(&overlap.high)) {
+                let u = a.max(b);
+                best = Some(best.map_or(u, |v| v.min(u)));
+            }
+        }
+        match best {
+            Some(thickness_upper_mm) => {
+                ConceptInterference::NumericalContact { thickness_upper_mm }
+            }
+            None => ConceptInterference::Penetration,
+        }
     }
 }
 #[cfg(test)]
@@ -275,6 +347,36 @@ mod tests {
         let e = loft([0., 1.], [[2., 3.], [0., 1.]], [[2., 3.], [0., 1.]]);
         let a = loft([0., 1.], [[0., 1.], [0., 1.]], [[2., 3.], [2., 3.]]);
         assert!(!a.overlaps(&e)); // X starts after half; Y ends at half
+    }
+    #[test]
+    fn concept_numerical_contact_retains_raw_positive_and_rejects_real_penetration() {
+        let left = loft([0., 1.], [[0., 1.], [0., 1.]], [[0., 1.], [0., 1.]]);
+        let near = loft(
+            [0., 1.],
+            [[(1f64).next_down(), 2.], [0., 1.]],
+            [[(1f64).next_down(), 2.], [0., 1.]],
+        );
+        assert!(left.overlaps(&near));
+        match left.concept_interference(&near) {
+            ConceptInterference::NumericalContact { thickness_upper_mm } => {
+                assert!(thickness_upper_mm > 0. && thickness_upper_mm < 1e-6)
+            }
+            x => panic!("expected real raw numerical contact {x:?}"),
+        }
+        let penetrating = loft(
+            [0., 1.],
+            [[0.99999, 2.], [0., 1.]],
+            [[0.99999, 2.], [0., 1.]],
+        );
+        assert!(matches!(
+            left.concept_interference(&penetrating),
+            ConceptInterference::Penetration
+        ));
+        let gap = loft([0., 1.], [[1., 2.], [0., 1.]], [[1., 2.], [0., 1.]]);
+        assert!(matches!(
+            left.concept_interference(&gap),
+            ConceptInterference::Disjoint
+        ));
     }
     #[test]
     fn mixed_height_fraction_and_large_datum() {

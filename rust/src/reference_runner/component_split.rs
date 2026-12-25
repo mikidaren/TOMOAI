@@ -9,6 +9,9 @@ mod material;
 mod nominal_taper;
 #[path = "component_split/prewrite.rs"]
 pub(crate) mod prewrite;
+pub fn recover_world_profile(draft:&Path,previous:&[PathBuf],attempt:&Path,manifest_raw:&[u8],manifest_sha:&str,native:&Path,pin:&str,out:&Path,allowed:bool)->Result<Value> {
+    nominal_taper::recover_world_profile(draft,previous,attempt,manifest_raw,manifest_sha,native,pin,out,allowed)
+}
 #[path = "component_split/resize.rs"]
 mod resize;
 #[path = "component_split/resize_world.rs"]
