@@ -665,7 +665,7 @@ impl Session {
             let title = if let Some(lang) = alias {
                 self.identity_report.as_ref().and_then(|r|r.candidates.iter().find(|c|c.page.page_id==id && c.title.as_deref()==Some(title.as_str())))
                     .and_then(|c|c.page_language_aliases.iter().find(|l|l.language==lang))
-                    .map(|l|l.title.clone()).ok_or_else(||bad("choose actual same-page language alias from the returned identity candidate"))?
+                    .map(|l|l.title.clone()).ok_or_else(||bad("Alias is not an actual returned page_id/language pair. Use an available original-subject image search (browser_images, openverse_images or commons_images) without IDs."))?
             } else {
                 title
             };
@@ -1202,7 +1202,63 @@ impl Session {
             .take(50)
             .collect()
     }
+    // Exact next search choices from the same session. This is a hint, not a
+    // grant, and never adds a caller-supplied query or invents an alias.
+    fn image_search_options(&self) -> Value {
+        let browser =
+            self.browser.is_some() && !self.browser_searched && !self.browser_provider_blocked;
+        let openverse = !self.openverse_attempted && !self.openverse_asset_provider_blocked;
+        let commons = !self.commons_attempted
+            && !self.commons_asset_provider_blocked
+            && self.commons_acquire_attempted.is_empty();
+        let commons_alias = !self.commons_alias_attempted
+            && !self.commons_asset_provider_blocked
+            && self.commons_acquire_attempted.is_empty()
+            && (!self.commons_attempted || self.commons_success_without_eligible);
+        let mut base_calls = Vec::new();
+        let mut alias_operations = Vec::new();
+        for (enabled, op) in [
+            (browser, "browser_images"),
+            (openverse, "openverse_images"),
+            (commons, "commons_images"),
+        ] {
+            if enabled {
+                base_calls.push(json!({"operation":op}));
+            }
+        }
+        for (enabled, op) in [
+            (browser, "browser_images_for_alias"),
+            (openverse, "openverse_images_for_alias"),
+            (commons_alias, "commons_images_for_alias"),
+        ] {
+            if enabled {
+                alias_operations.push(op);
+            }
+        }
+        let mut aliases = Vec::new();
+        if !alias_operations.is_empty() {
+            for row in self
+                .identity_report
+                .iter()
+                .flat_map(|r| r.candidates.iter())
+            {
+                for alias in &row.page_language_aliases {
+                    if let Ok(Some((page_id, title, Some(language)))) =
+                        self.selected_image_query(Some(row.page.page_id), Some(alias.language))
+                    {
+                        aliases.push(json!({"page_id":page_id,"language":language,"title":title}));
+                    }
+                }
+            }
+        }
+        json!({"original_subject_calls":base_calls,"alias_operations":if aliases.is_empty(){Vec::new()}else{alias_operations},"actual_page_aliases":aliases})
+    }
     pub fn call(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
+        let mut result = self.call_inner(b, deadline)?;
+        result["image_search_options"] = self.image_search_options();
+        Ok(result)
+    }
+    fn call_inner(&mut self, b: &[u8], deadline: Instant) -> Result<Value> {
         if !self.armed {
             return Err(denied("public research not bound to user goal"));
         }
@@ -4123,12 +4179,29 @@ mod research_chain_tests {
             );
             assert_eq!(forged["isError"], true);
             assert!(calls.lock().unwrap().is_empty());
+            let alias = exchange(
+                &mut mcp,
+                "tools/call",
+                json!({"name":TOOL,"arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"en"}}),
+            );
+            assert_eq!(alias["isError"], true);
+            assert!(calls.lock().unwrap().is_empty());
             let search = exchange(
                 &mut mcp,
                 "tools/call",
                 json!({"name":TOOL,"arguments":{"operation":"browser_images"}}),
             );
             assert_eq!(search["isError"], false);
+            let options = &search["structuredContent"]["image_search_options"];
+            assert!(options["actual_page_aliases"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert!(options["alias_operations"].as_array().unwrap().is_empty());
+            assert_eq!(
+                options["original_subject_calls"],
+                json!([{"operation":"openverse_images"},{"operation":"commons_images"}])
+            );
             let r = &search["structuredContent"]["receipt"];
             assert_eq!(r["returned_result_count"], 4);
             assert_eq!(r["admitted_candidate_count"], if blocked { 0 } else { 3 });

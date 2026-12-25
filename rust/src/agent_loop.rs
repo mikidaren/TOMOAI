@@ -1074,6 +1074,7 @@ fn summarize(t: PrepareTool, v: &Value, source_evidence: Option<&Value>) -> Resu
                 "secondary_text_excerpt",
                 "numeric_cross_source_review",
                 "unconsumed_acquire_candidates",
+                "image_search_options",
             ] {
                 if let Some(field) = v.get(key) {
                     info[key] = field.clone();
@@ -1797,6 +1798,37 @@ pub fn run_loop(
                 }
             }
         }
+        let image_search_options = observations
+            .iter()
+            .rev()
+            .find_map(|o| o["observation"].get("image_search_options"))
+            .cloned();
+        if let Some(options) = &image_search_options {
+            if let Some(research) = offered
+                .iter_mut()
+                .find(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+            {
+                if let Some(operations) = research["inputSchema"]["oneOf"].as_array_mut() {
+                    operations.retain(|schema| {
+                        let op = schema["properties"]["operation"]["const"]
+                            .as_str()
+                            .unwrap_or("");
+                        if matches!(
+                            op,
+                            "browser_images_for_alias"
+                                | "commons_images_for_alias"
+                                | "openverse_images_for_alias"
+                        ) {
+                            options["alias_operations"]
+                                .as_array()
+                                .is_some_and(|a| a.iter().any(|x| x == op))
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+        }
         let workflow_rule = if family_only {
             "Select the indexed family; supply its parameters only. Choose unspecified host dimensions to fit the requested opening."
         } else if assumption_preview {
@@ -1804,9 +1836,19 @@ pub fn run_loop(
         } else if concept_draft && !public_required {
             "Prepare a reversible editable concept with explicit assumptions; never claim unavailable evidence."
         } else {
-            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct eligible normal browser image search (browser_images or browser_images_for_alias, then browser_open_image with an actual returned lead_id when offered), Commons or Openverse image using the returned subject alias/ID before modeling where available; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
+            "When a named public building needs sources and public_research is offered, use its allowed search or commons_images operation before declaring evidence unavailable. Select only real returned IDs and recheck results; do not invent source facts. If the user asks to see public reference photographs, try a distinct available original-subject image search (browser_images, openverse_images or commons_images, with no page_id or language). Select an actual returned image/result ID. Only use *_for_alias if an exact page_id/language pair was actually returned; never guess a language or repeat an invalid request; an acquired text article without a visible photograph is not image evidence. Qualitative visual cues can inform an editable concept, not measured geometry. If no image is available, respect the existing concept authorization and disclose the missing photo."
         };
         let mut frame_value = json!({"schema":"tomoai.agent-turn/1","original":input,"localRoute":route,"builtinSkill":skill_for_turn,"offers":offered,"observations":observations,"reply_contract":{"exactly_one_json_object":[{"type":"call","tool":"choose an exact tool value from offers only","arguments":"use that offered inputSchema with a named object; no invented fields"},{"type":"finish","receipt_id":1},{"type":"stop","reason":"need_evidence"}],"no_outer_wrapper":true,"valid_stop_reasons":["need_evidence","need_user_choice","unsupported"],"finish_requires_actual_observed_receipt_id":true},"workflow_rule":workflow_rule, "scope":if family_only {"Assumption-based isolated family placement. Use only the four named fields of family-layout/1; the host supplies concept evidence and expands the family. No project writes or measured claims."} else if assumption_preview {"Use only explicit_concept component evidence and editable assumptions; never claim source use, real identity, fidelity, permission or measured accuracy."} else if concept_draft && !public_required {"Use explicit_concept evidence and reversible assumptions only. No photo, source, identity, measured accuracy or execution claims; no current project writes."} else {"Use explicit concept assumptions, or a declared_photo with exact host-approved attached image source_id and encoded_sha256; image estimates are not measurements. Public research offers unverified source leads and local receipts. If numeric_envelope is available, use component_layout with optional top-level reported_envelope {schema:tomoai.bind-reported-envelope/1,ledger_sha256,axis_convention:length_x_width_y_height_z_nominal,fact_ids:[1,2,3]}; actual world extents must match these nominal facts, not merely prototype extents. These are not proof of measured accuracy. No source/measurement assertions or execution permissions. Reference plan needs original prompt; do not fabricate proof."}});
+        if photo_requested
+            && visual_context.is_none()
+            && offered
+                .iter()
+                .any(|v| v["tool"] == json!(PrepareTool::PublicResearch))
+        {
+            if let Some(options) = &image_search_options {
+                frame_value["public_image_search_next"] = json!({"options":options,"instruction":"No usable photo has been observed yet. Prefer one available original_subject_calls object without IDs; use an alias only from actual_page_aliases and alias_operations. If no image search remains, continue the permitted concept and disclose the photo gap."});
+            }
+        }
         if public_required
             && offered
                 .iter()
@@ -2208,7 +2250,7 @@ pub fn run_loop(
                 if !tried.insert((t, request_sha)) {
                     if t == PrepareTool::PublicResearch {
                         awaiting_correction = None;
-                        observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This research request is already consumed. Use the observed result or choose a distinct available source; no replay."}));
+                        observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This exact request is already consumed. Do not repeat it. For missing photos, use a distinct available original_subject_calls object without IDs from public_image_search_next, or an actual returned image ID."}));
                         j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
                         continue;
                     }
@@ -2296,7 +2338,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"research_request_unavailable_no_replay","tool":t,"message":message,"next":"Use the actual earlier evidence or choose a distinct available source; do not repeat this request."}));
+                        observations.push(json!({"status":"research_request_unavailable_no_replay","tool":t,"message":message,"next":"Use the actual earlier evidence or choose a distinct available source. For missing photos use an available original-subject image search without IDs, or an exact returned alias pair; do not repeat this request."}));
                         continue;
                     }
                     Err(e)
