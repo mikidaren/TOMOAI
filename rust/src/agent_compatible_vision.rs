@@ -298,6 +298,19 @@ impl CompatibleHost {
                 "public image vision must be explicitly enabled before browser capture",
             ));
         }
+        let root = self.research_root.clone().ok_or_else(|| {
+            err(
+                ErrorCode::WriteNotAuthorized,
+                "public research root required",
+            )
+        })?;
+        self.mcp
+            .bind_browser_research(Box::new(browser_capture::BrowserImageSearch::new(
+                executable.clone(),
+                pin.clone(),
+                root,
+                self.cancel.clone(),
+            )?))?;
         self.public_browser_capture =
             Some(browser_capture::BrowserCaptureConfig::new(executable, pin)?);
         Ok(())
@@ -318,11 +331,13 @@ impl CompatibleHost {
             .map_err(|_| err(ErrorCode::InvalidIntent, "invalid local tool request"))?;
         let operation = q["params"]["arguments"]["operation"].as_str().unwrap_or("");
         let screenshot = operation == "acquire" && self.public_browser_capture.is_some();
+        let browser_image = operation == "browser_open_image";
         if q["params"]["name"] != crate::public_research_mcp::TOOL
             || (!matches!(
                 operation,
                 "acquire_openverse_image" | "acquire_commons_image"
-            ) && !screenshot)
+            ) && !screenshot
+                && !browser_image)
         {
             return Ok(Some(raw));
         }
@@ -348,12 +363,20 @@ impl CompatibleHost {
         {
             return Ok(Some(raw));
         }
-        let asset = if screenshot {
+        let browser_asset = if browser_image {
+            self.mcp.take_browser_candidate_image()
+        } else {
+            None
+        };
+        if browser_image && browser_asset.is_none() {
+            return Ok(Some(raw));
+        }
+        let asset = if screenshot || browser_image {
             None
         } else {
             self.mcp.take_local_candidate_image()
         };
-        if !screenshot && asset.is_none() {
+        if !screenshot && !browser_image && asset.is_none() {
             return Ok(Some(raw));
         }
         let cap = self.public_image_vision.take().expect("checked");
@@ -401,6 +424,37 @@ impl CompatibleHost {
                     cap.backend().clone(),
                     epoch,
                     budget,
+                )?
+            } else if let Some(asset) = browser_asset {
+                use crate::reference_perception_host::{
+                    prepare_qualitative_public_browser_screenshot, ReviewedPublicBrowserScreenshot,
+                };
+                if asset.goal_sha256 != goal
+                    || asset.encoded_sha256 != hash(&asset.screenshot_bytes)
+                    || v["local_image"]["encoded_sha256"] != asset.encoded_sha256
+                    || v["local_image"]["decoded_rgb_sha256"] != asset.rgb_sha256
+                {
+                    return Err(err(ErrorCode::Stale, "browser screenshot identity changed"));
+                }
+                prepare_qualitative_public_browser_screenshot(
+                    ReviewedPublicBrowserScreenshot {
+                        goal_sha256: &goal,
+                        page_source: &asset.page_source,
+                        observed_page_url: &asset.observed_page_url,
+                        navigation_http_status: asset.navigation_http_status,
+                        ordinary_public_page_visible: asset.ordinary_public_page_visible,
+                        fresh_unauthenticated_browser: asset.fresh_unauthenticated_browser,
+                        blocked_or_challenge: asset.blocked_or_challenge,
+                        screenshot: HostAsset {
+                            image_id: asset.page_source.source_id.clone(),
+                            encoded_bytes: asset.screenshot_bytes,
+                            disclosure_class: DisclosureClass::PublicApprovedByHost,
+                        },
+                    },
+                    cap.backend().clone(),
+                    epoch,
+                    budget,
+                    |_| self.public_image_vision_enabled && !self.cancel.is_cancelled(),
                 )?
             } else {
                 use crate::reference_perception_host::{

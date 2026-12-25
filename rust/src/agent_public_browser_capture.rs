@@ -212,6 +212,293 @@ impl BrowserCaptureConfig {
     }
 }
 
+pub(super) struct BrowserImageSearch {
+    config: BrowserCaptureConfig,
+    root: PathBuf,
+    cancel: CancelToken,
+}
+
+impl BrowserImageSearch {
+    pub(super) fn new(
+        executable: PathBuf,
+        pin: String,
+        root: PathBuf,
+        cancel: CancelToken,
+    ) -> Result<Self> {
+        Ok(Self {
+            config: BrowserCaptureConfig::new(executable, pin)?,
+            root,
+            cancel,
+        })
+    }
+    fn fresh_session(&self) -> Result<(PathBuf, String)> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| err(ErrorCode::Unknown, "browser clock unavailable"))?
+            .as_nanos();
+        let session = format!("tomoai-image-search-{}-{nonce}", std::process::id());
+        let dir = self.root.join(&session);
+        std::fs::create_dir(&dir).map_err(|_| {
+            err(
+                ErrorCode::Unknown,
+                "fresh browser search directory unavailable",
+            )
+        })?;
+        std::fs::write(dir.join("fresh-config.json"), b"{}")
+            .map_err(|_| err(ErrorCode::Unknown, "fresh browser search config failed"))?;
+        Ok((dir, session))
+    }
+    fn close(&self, dir: &Path, session: &str) {
+        let _ = self.config.command(
+            dir,
+            session,
+            &["close"],
+            Instant::now() + Duration::from_secs(5),
+            &CancelToken::default(),
+        );
+    }
+}
+fn percent_query(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+fn public_url(url: &str) -> bool {
+    if url.len() > 4096 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.contains('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && host.bytes().any(|b| b.is_ascii_alphabetic())
+        && !host.ends_with(".local")
+        && !host.ends_with(".localhost")
+        && !host.ends_with(".internal")
+}
+fn bing_preview(url: &str) -> bool {
+    public_url(url)
+        && url.starts_with("https://www.bing.com/images/search?")
+        && url
+            .split_once('?')
+            .is_some_and(|(_, q)| q.split('&').any(|p| p == "view=detailV2"))
+}
+const BROWSER_SEARCH_DOM: &str = r#"({url:location.href,q:new URL(location.href).searchParams.get("q"),status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),cards:Array.from(document.querySelectorAll("a.iusc")).filter(a=>{let r=a.getBoundingClientRect(),i=a.querySelector("img");return i&&i.complete&&i.naturalWidth>0&&r.width>=80&&r.height>=80&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,12).map(a=>{let m={};try{m=JSON.parse(a.getAttribute("m")||"{}")}catch{};return {title:m.t||a.querySelector("img")?.alt||"",source:m.purl||null,preview:a.href,domain:m.purl?(()=>{try{return new URL(m.purl).hostname}catch{return null}})():null}})})"#;
+const BROWSER_PREVIEW_DOM: &str = r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),visibleImages:Array.from(document.images).filter(i=>{let r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=160&&r.height>=100&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,24).map(i=>({alt:i.alt,width:i.naturalWidth,height:i.naturalHeight,selector:(()=>{let a=[],e=i;while(e){let n=1,p=e;while(p.previousElementSibling){n++;p=p.previousElementSibling}a.unshift(e.tagName.toLowerCase()+":nth-child("+n+")");e=e.parentElement}return a.join(">")})()})),links:Array.from(document.querySelectorAll("a[href]")).filter(a=>{let r=a.getBoundingClientRect();return r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,100).map(a=>a.href)})"#;
+impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
+    fn search(
+        &mut self,
+        query: &str,
+        deadline: Instant,
+    ) -> Result<crate::public_research_mcp::BrowserSearchResult> {
+        use crate::public_research_mcp::{BrowserImageLead, BrowserSearchResult};
+        if query.is_empty() || query.len() > 512 || query.chars().any(char::is_control) {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "bounded public browser subject required",
+            ));
+        }
+        let url = format!(
+            "https://www.bing.com/images/search?q={}",
+            percent_query(query)
+        );
+        let (dir, session) = self.fresh_session()?;
+        let result = (|| {
+            let open =
+                self.config
+                    .command(&dir, &session, &["open", &url], deadline, &self.cancel)?;
+            let fresh = open["lifecycle"]["launched"] == true
+                && open["lifecycle"]["reused"] == false
+                && open["lifecycle"]["restoreStatus"] == "not_configured";
+            let v = self.config.command(
+                &dir,
+                &session,
+                &["eval", BROWSER_SEARCH_DOM],
+                deadline,
+                &self.cancel,
+            )?;
+            let v = &v["result"];
+            let status = v["status"].as_u64().and_then(|n| u16::try_from(n).ok());
+            let blocked = v["blocked"] != false || matches!(status, Some(403 | 429));
+            let ordinary = fresh
+                && !blocked
+                && status == Some(200)
+                && v["q"] == query
+                && v["url"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("https://www.bing.com/images/search?"));
+            let mut leads = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            if ordinary {
+                for item in v["cards"].as_array().into_iter().flatten().take(12) {
+                    let (Some(title), Some(page), Some(preview)) = (
+                        item["title"].as_str(),
+                        item["source"].as_str(),
+                        item["preview"].as_str(),
+                    ) else {
+                        continue;
+                    };
+                    if title.trim().is_empty()
+                        || !public_url(page)
+                        || !bing_preview(preview)
+                        || !seen.insert(preview.to_owned())
+                    {
+                        continue;
+                    }
+                    leads.push(BrowserImageLead {
+                        title: title
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(256)
+                            .collect(),
+                        page_url: page.to_owned(),
+                        preview_url: preview.to_owned(),
+                        displayed_domain: item["domain"]
+                            .as_str()
+                            .map(|d| d.chars().take(200).collect()),
+                    });
+                }
+            }
+            let receipt = json!({"schema":"tomoai.browser-image-search-local/1","query_sha256":hash(query.as_bytes()),"observed_http_status":status,"fresh_unauthenticated_browser":fresh,"blocked_or_challenge":blocked,"query_matched":v["q"]==query,"visible_candidates":leads.len(),"original_file_downloaded":false});
+            std::fs::write(
+                dir.join("search-receipt.json"),
+                serde_json::to_vec(&receipt)
+                    .map_err(|_| err(ErrorCode::Unknown, "browser search receipt encoding"))?,
+            )
+            .map_err(|_| err(ErrorCode::Unknown, "browser search receipt write failed"))?;
+            Ok(BrowserSearchResult {
+                observed_http_status: status,
+                fresh_unauthenticated_browser: fresh,
+                blocked_or_challenge: blocked,
+                leads,
+            })
+        })();
+        self.close(&dir, &session);
+        result
+    }
+    fn open(
+        &mut self,
+        lead: &crate::public_research_mcp::BrowserImageLead,
+        deadline: Instant,
+    ) -> Result<crate::public_research_mcp::BrowserOpenedImage> {
+        use crate::public_research_mcp::BrowserOpenedImage;
+        use crate::source_receipt::{AcquisitionReceipt, RightsStatement};
+        let url = &lead.preview_url;
+        if !bing_preview(url)
+            || !public_url(&lead.page_url)
+            || !self.config.attempted_pages.insert(hash(url.as_bytes()))
+        {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "unselected or already-attempted public preview",
+            ));
+        }
+        let (dir, session) = self.fresh_session()?;
+        let result = (|| {
+            let opened =
+                self.config
+                    .command(&dir, &session, &["open", url], deadline, &self.cancel)?;
+            let fresh = opened["lifecycle"]["launched"] == true
+                && opened["lifecycle"]["reused"] == false
+                && opened["lifecycle"]["restoreStatus"] == "not_configured";
+            let v = self.config.command(
+                &dir,
+                &session,
+                &["eval", BROWSER_PREVIEW_DOM],
+                deadline,
+                &self.cancel,
+            )?;
+            let v = &v["result"];
+            // The result preview is tied to its exact DOM URL and visible publisher
+            // link. No arbitrary navigation to URLs suggested by the model.
+            let same = v["url"] == *url;
+            let source_link = v["links"]
+                .as_array()
+                .is_some_and(|links| links.iter().any(|l| l == &lead.page_url));
+            let status = v["status"].as_u64().and_then(|n| u16::try_from(n).ok());
+            let blocked = v["blocked"] != false || matches!(status, Some(403 | 429));
+            let selected = v["visibleImages"].as_array().and_then(|images| {
+                let mut matches = images.iter().filter(|i| {
+                    i["alt"]
+                        .as_str()
+                        .is_some_and(|alt| alt.trim() == lead.title.trim())
+                });
+                let first = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                first["selector"].as_str().filter(|s| {
+                    s.len() <= 1024
+                        && s.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b"-:>()".contains(&b)
+                        })
+                })
+            });
+            let selected_visible = selected.is_some();
+            let ordinary =
+                fresh && !blocked && status == Some(200) && same && source_link && selected_visible;
+            let receipt = json!({"schema":"tomoai.browser-image-preview-local/1","preview_url_sha256":hash(url.as_bytes()),"publisher_url_sha256":hash(lead.page_url.as_bytes()),"observed_http_status":status,"fresh":fresh,"blocked":blocked,"same_preview_url":same,"visible_publisher_link":source_link,"visible_preview_image":selected_visible,"original_file_downloaded":false});
+            std::fs::write(
+                dir.join("preview-receipt.json"),
+                serde_json::to_vec(&receipt)
+                    .map_err(|_| err(ErrorCode::Unknown, "browser preview receipt encoding"))?,
+            )
+            .map_err(|_| err(ErrorCode::Unknown, "browser preview receipt write failed"))?;
+            if !ordinary {
+                return Err(err(
+                    ErrorCode::WriteNotAuthorized,
+                    if blocked {
+                        "public_page_access_refused_no_replay"
+                    } else {
+                        "selected_public_preview_unverified"
+                    },
+                ));
+            }
+            let path = dir.join("public-page.png");
+            let p = path
+                .to_str()
+                .ok_or_else(|| err(ErrorCode::IncompatibleHost, "browser capture path encoding"))?;
+            self.config.command(
+                &dir,
+                &session,
+                &["screenshot", selected.expect("verified"), p],
+                deadline,
+                &self.cancel,
+            )?;
+            let m = std::fs::symlink_metadata(&path)
+                .map_err(|_| err(ErrorCode::Unknown, "screenshot missing"))?;
+            if !m.is_file() || m.len() == 0 || m.len() > 4 * 1024 * 1024 {
+                return Err(err(ErrorCode::LimitExceeded, "screenshot size"));
+            }
+            let screenshot_bytes = std::fs::read(&path)
+                .map_err(|_| err(ErrorCode::Unknown, "screenshot read failed"))?;
+            let source_id = format!("browser-preview-{}", &hash(url.as_bytes())[..32]);
+            let page_source=SourceReceipt{schema:crate::source_receipt::SOURCE_RECEIPT_SCHEMA.into(),source_id,publisher:"www.bing.com".into(),title:"Ordinary public search result preview (screenshot, not original image download)".into(),source:SourceLocation::PublicHttps{url:url.clone()},acquisition:AcquisitionReceipt::CitationOnly{consulted_date:crate::public_source_acquisition::utc_date(std::time::SystemTime::now())?},rights:RightsStatement::Unknown,claims:vec![]};
+            Ok(BrowserOpenedImage {
+                page_source,
+                observed_page_url: url.clone(),
+                navigation_http_status: 200,
+                ordinary_public_page_visible: true,
+                fresh_unauthenticated_browser: true,
+                blocked_or_challenge: false,
+                screenshot_bytes,
+            })
+        })();
+        self.close(&dir, &session);
+        result
+    }
+}
+
 fn observed_page_problem(v: &Value, url: &str) -> Option<&'static str> {
     if v["url"] != url {
         Some("public_page_url_changed")
