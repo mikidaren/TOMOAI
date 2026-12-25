@@ -205,6 +205,46 @@ pub(crate) fn named_public_subject_fallback(prompt: &str) -> Option<String> {
         .then(|| name.to_owned())
 }
 
+/// A slash between architecture terms in a natural descriptive phrase is not
+/// a file locator. Only these complete noun-pair + descriptor phrases are
+/// exempt from the slash check. Actual subject labels still reject slashes,
+/// all other privacy checks stay unchanged, and the original prompt is kept.
+fn has_path_like_slash(input: &str) -> bool {
+    if !input.contains('/') {
+        return false;
+    }
+    static PAIR: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let pairs = PAIR.get_or_init(|| Regex::new(concat!(
+        r"(?i)(?:^|[\s,;.!?])",
+        r"(?:window|door|panel|frame|wall|floor|slab|roof|facade|façade|column|beam|glass|glazing|core|cladding|balcony|screen|louver|canopy)s?",
+        r"[ ]*/[ ]*",
+        r"(?:window|door|panel|frame|wall|floor|slab|roof|facade|façade|column|beam|glass|glazing|core|cladding|balcony|screen|louver|canopy)s?",
+        r"[ ]+(?:proportions?|dimensions?|widths?|heights?|thickness(?:es)?|spacing|rhythm|patterns?|materials?|colou?rs?|details?|layout|alignment|joints?|connections?|openings?|profiles?|bands?|transitions?)\b"
+    )).expect("fixed architecture descriptor phrase"));
+    // Never rewrite actual source/prompt bytes. Count every slash; exempt
+    // only a complete phrase ending at natural punctuation or whitespace.
+    // A path-like extension immediately after its descriptor is not a phrase.
+    static FILE_HINT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    if FILE_HINT
+        .get_or_init(|| {
+            Regex::new(r"(?i)\b(?:file|folder|directory|path|filename|url)\b|文件|文件夹|目录|路径")
+                .unwrap()
+        })
+        .is_match(input)
+    {
+        return true;
+    }
+    let admitted: usize = pairs
+        .find_iter(input)
+        .filter(|m| {
+            let suffix = &input[m.end()..];
+            !suffix.starts_with('.') || suffix[1..].chars().next().is_none_or(char::is_whitespace)
+        })
+        .map(|m| m.as_str().bytes().filter(|b| *b == b'/').count())
+        .sum();
+    admitted != input.bytes().filter(|b| *b == b'/').count()
+}
+
 fn safe_named_prompt(normalized: &str, concept_route: bool) -> bool {
     let lower = normalized.to_lowercase();
     if crate::agent_loop::hard_field_measurement(&lower)
@@ -216,7 +256,7 @@ fn safe_named_prompt(normalized: &str, concept_route: bool) -> bool {
         return false;
     }
     let unsafe_input = Regex::new(concat!(
-        r"(?i)[/\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
+        r"(?i)[\\@#:%]|私人|私有|私密|非公开|保密|自己家|我家|朋友|客户|甲方|我司|",
         r"这[张幅套份个栋座]|附件|随附|上传|参考图|图[0-9一二三四]|我发的|我给的|本地|现有工程|我的|我们的|",
         r"图纸|不(?:要|得|允许|可|用)?(?:联网|上网|搜索|检索)|离线|仅本地|禁止联网|",
         r"(?-u:\b)(?:cad|dwg|dxf|ifc|pdf|bim|osm|private|confidential|attachment|attached|upload|local|offline|my|our|client|internal|existing project)(?-u:\b)|",
@@ -224,7 +264,7 @@ fn safe_named_prompt(normalized: &str, concept_route: bool) -> bool {
         r"(?:门牌|地址|电话|密码|密钥|令牌)|\d+\s*(?:号|室|单元)"
     ))
     .expect("fixed private-input guard");
-    if unsafe_input.is_match(&normalized) {
+    if unsafe_input.is_match(normalized) || has_path_like_slash(normalized) {
         return false;
     }
     true
@@ -475,7 +515,7 @@ pub(crate) fn host_public_concept_subject(prompt: &str) -> Option<String> {
     {return None;}
     // The host's text disclosure is not permission for private attachments,
     // local projects, addresses, credentials or conflicting exact reconstruction.
-    if PRIVATE.get_or_init(||Regex::new(r"(?i)[/\\@#%]|私人|私有|私密|非公开|未公开|内部资料|保密|涉密|自己家|我家|朋友|客户|甲方|我司|附件|随附|上传|我发的|我给的|我的|我们的|本地文件|本地图|现有(?:工程|项目|模型|设计|方案)|当前(?:工程|项目|模型|设计|方案)|覆盖|提交项目|门牌|住址|电话|密码|密钥|令牌|\d+\s*(?:号|室|单元)|\b(?:private|confidential|attachment|attached|upload|local file|offline|my|our|client|internal|existing project|current project|overwrite|commit)\b").unwrap()).is_match(&norm)
+    if has_path_like_slash(&norm) || PRIVATE.get_or_init(||Regex::new(r"(?i)[\\@#%]|私人|私有|私密|非公开|未公开|内部资料|保密|涉密|自己家|我家|朋友|客户|甲方|我司|附件|随附|上传|我发的|我给的|我的|我们的|本地文件|本地图|现有(?:工程|项目|模型|设计|方案)|当前(?:工程|项目|模型|设计|方案)|覆盖|提交项目|门牌|住址|电话|密码|密钥|令牌|\d+\s*(?:号|室|单元)|\b(?:private|confidential|attachment|attached|upload|local file|offline|my|our|client|internal|existing project|current project|overwrite|commit)\b").unwrap()).is_match(&norm)
         || NEGATIVE.get_or_init(||Regex::new(r"(?i)(?:不要|不做|不接受|拒绝|不允许|禁止|不需要)[^，。；,;]{0,8}(?:概念|假设)|虚构|假想|未公开|拟建|\b(?:no concept|without assumptions|fictional|imaginary|proposed building)\b").unwrap()).is_match(&norm)
     {return None;}
     let fidelity_scope = clauses
@@ -1604,6 +1644,40 @@ mod natural_scope_tests {
         }
         assert!(host_public_concept_subject(&prompt.replace("公开可信", "私人")).is_none());
     }
+    #[test]
+    fn architecture_word_pairs_are_not_private_file_or_url_paths() {
+        // Reuse an established public named concept phrasing; no special case
+        // for any actual building, and no external request in this test.
+        let base="搜集海湾音乐厅的公开建筑资料和照片，制作一份完整可编辑建筑概念模型。参考正侧两面及可取得的平立剖，尺度由你决定；不要求精确复原。";
+        for phrase in [
+            "window/panel proportions",
+            "wall / slab thickness",
+            "façade/glazing materials",
+            "door/window openings",
+        ] {
+            let input = format!("{base} Prioritize {phrase}.");
+            let plan=prepare_public_discovery(&serde_json::to_vec(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":input,"allow_named_public_fallback":true})).unwrap()).unwrap();
+            assert_eq!(plan["disclosure_manifest"]["public_query"], "海湾音乐厅");
+            assert!(!has_path_like_slash(phrase));
+        }
+        for loc in [
+            "C:/window/panel proportions",
+            "https://window/panel proportions",
+            "window/panel.dxf",
+            "window/panel proportions.txt",
+            "file window/panel proportions",
+            "/window/panel proportions",
+            "folder/window/panel proportions",
+            "window/panel proportions/other",
+            "window/panel",
+            "window / panel / floor dimensions",
+        ] {
+            assert!(has_path_like_slash(loc), "{loc}");
+            let input = format!("{base} {loc}");
+            assert!(host_public_concept_subject(&input).is_none(), "{loc}");
+        }
+    }
+
     #[test]
     fn explicit_photo_fallback_only_admits_affirmative_source_bounded_clauses() {
         assert_eq!(

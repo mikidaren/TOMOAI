@@ -130,6 +130,13 @@ fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
     request_body_with_schema(s, schema).0
 }
 fn request_body_with_schema(s: &TcpStream, schema: &str) -> (Value, Value, usize) {
+    request_body_with_protocol(s, schema, true)
+}
+fn request_body_with_protocol(
+    s: &TcpStream,
+    schema: &str,
+    streaming: bool,
+) -> (Value, Value, usize) {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut r = BufReader::new(s);
     let mut line = String::new();
@@ -153,8 +160,12 @@ fn request_body_with_schema(s: &TcpStream, schema: &str) -> (Value, Value, usize
     let mut body = vec![0; n];
     r.read_exact(&mut body).unwrap();
     let req: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(req["stream"], true);
-    assert_eq!(req["stream_options"]["include_usage"], true);
+    assert_eq!(req["stream"], streaming);
+    if streaming {
+        assert_eq!(req["stream_options"]["include_usage"], true);
+    } else {
+        assert!(req.get("stream_options").is_none());
+    }
     let frame: Value =
         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(frame["schema"], schema);
@@ -197,6 +208,87 @@ fn actual_cli_local_stream_keeps_usage_and_never_calls_remote_model() {
     assert_eq!(r["transport_scope"], "configured_loopback_service");
     assert_eq!(r["actual_geometry_generated"], false);
     t.join().unwrap();
+}
+
+#[test]
+#[ignore = "requires pinned local curl and loopback"]
+fn actual_cli_explicit_complete_json_preserves_usage_and_no_replay() {
+    for (streaming, finish, usage, decision, admitted) in [
+        (
+            false,
+            "stop",
+            json!({"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}),
+            true,
+            true,
+        ),
+        (false, "stop", Value::Null, true, true),
+        (
+            false,
+            "length",
+            json!({"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}),
+            true,
+            false,
+        ),
+        (false, "stop", Value::Null, false, false),
+        (true, "stop", Value::Null, false, false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut args = loopback_args(listener.local_addr().unwrap().port());
+        if !streaming {
+            args.push("--non-streaming".into());
+        }
+        let expect_usage = usage.clone();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let (_, request, _) =
+                request_body_with_protocol(&socket, "tomoai.agent-turn/1", streaming);
+            assert_eq!(request["stream"], streaming);
+            let content = if decision {
+                "{\"type\":\"stop\",\"reason\":\"unsupported\"}"
+            } else {
+                "{\"type\":"
+            };
+            let body = if streaming {
+                chunk(content, json!(finish)) // Deliberately missing [DONE].
+            } else {
+                json!({"object":"chat.completion","id":"fixture-complete","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":content,"reasoning_content":"do not expose"},"finish_reason":finish}],"usage":usage}).to_string()
+            };
+            let media = if streaming {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        });
+        let (rc, output) = invoke(child(&args), PROMPT);
+        server.join().unwrap();
+        assert_eq!(rc, 0, "{output}");
+        assert_eq!(output["provider_boundary_attempts"], 1);
+        let receipt = &output["provider_http_receipts"][0];
+        assert_eq!(receipt["http_status"], 200);
+        assert_eq!(
+            receipt["state"],
+            if admitted {
+                "valid_reply"
+            } else {
+                "invalid_stream_no_replay"
+            }
+        );
+        if !streaming {
+            assert_eq!(receipt["response_protocol"], "complete_json");
+        } else {
+            assert_eq!(receipt["sse_terminal"]["done"], false);
+            assert_eq!(receipt["sse_terminal"]["finish_seen"], true);
+            assert!(receipt["sse_terminal"]["content_bytes"].as_u64().unwrap() > 0);
+        }
+        assert_eq!(receipt["reported_usage"], expect_usage);
+        assert_eq!(output["actual_geometry_generated"], false);
+        assert_eq!(output["automatic_replay_authorized"], false);
+        assert!(!output.to_string().contains("do not expose"));
+        if admitted {
+            assert_eq!(output["actual_remote_model_calls"], 0);
+        }
+    }
 }
 
 struct Temp(PathBuf);
@@ -4084,14 +4176,19 @@ fn actual_cli_profile_material_feedback_frame_stops_without_native_write() {
 #[test]
 #[ignore = "actual pinned rounded-corner carrier, local SSE then MCP and native preview"]
 fn actual_cli_rounded_corner_analytic_composition() {
-    run_rounded_corner_composition(false);
+    run_rounded_corner_composition(false, false);
 }
 #[test]
 #[ignore = "actual pinned moving-datum rounded-corner composition, native preview"]
 fn actual_cli_moving_datum_rounded_corner_composition() {
-    run_rounded_corner_composition(true);
+    run_rounded_corner_composition(true, false);
 }
-fn run_rounded_corner_composition(moving: bool) {
+#[test]
+#[ignore = "actual pinned native + two complete JSON loopback decisions, no remote"]
+fn actual_cli_analytic_compiler_fault_leads_to_distinct_corrected_native() {
+    run_rounded_corner_composition(true, true);
+}
+fn run_rounded_corner_composition(moving: bool, correction: bool) {
     let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
     let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
     let root = PathBuf::from(std::env::var_os("TOMOAI_ROUNDED_CLI_OUTPUT").unwrap());
@@ -4102,6 +4199,9 @@ fn run_rounded_corner_composition(moving: bool) {
     l.set_nonblocking(true).unwrap();
     let mut a = loopback_args(l.local_addr().unwrap().port());
     a[0] = "agent-compatible-build".into();
+    if correction {
+        a.push("--non-streaming".into());
+    }
     let t = a.iter().position(|v| v == "--timeout-seconds").unwrap();
     a[t + 1] = "180".into();
     a.extend([
@@ -4121,59 +4221,119 @@ fn run_rounded_corner_composition(moving: bool) {
     } else {
         "Create an editable architectural concept model of a rounded corner enclosure with two adjacent tapered flat facades, separate floor slabs and protected open interior."
     };
+    let native_for_server = out.clone();
     let server = thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(180);
-        let mut s = loop {
-            match l.accept() {
-                Ok((s, _)) => break s,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    thread::sleep(Duration::from_millis(20))
+        for round in 0..if correction { 2 } else { 1 } {
+            let deadline = std::time::Instant::now() + Duration::from_secs(180);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("missing actual rounded corner fixture transport: {e}"),
                 }
-                Err(e) => panic!("missing actual rounded corner fixture transport: {e}"),
+            };
+            let f = request_body_with_protocol(&s, "tomoai.agent-turn/1", !correction).0;
+            if correction {
+                assert!(
+                    !native_for_server.exists(),
+                    "native output must not exist before corrected prepare"
+                );
+                if round == 1 {
+                    let rejected = f["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| {
+                            v["status"] == "rejected" && v["tool"] == "analytic_component_layout"
+                        })
+                        .expect("actual analytic compiler error must reach second model frame");
+                    assert!(
+                        rejected["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("corner band needs two positive concentric radii"),
+                        "{rejected}"
+                    );
+                    assert_eq!(rejected["retry_policy"], "bounded_changed_request");
+                }
             }
-        };
-        let f = request(&s);
-        assert_eq!(f["original"], prompt);
-        let tool = f["offers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|o| o["tool"] == "analytic_component_layout")
-            .expect("actual offered analytic planner");
-        assert!(
-            tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
-                ["items"]["properties"]["shape"]["oneOf"]
+            assert_eq!(f["original"], prompt);
+            let tool = f["offers"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
-        );
-        let arguments: Value = serde_json::from_str(if moving {
-            include_str!("fixtures/rounded-corner-moving-component.json")
-        } else {
-            include_str!("fixtures/rounded-corner-component.json")
-        })
-        .unwrap();
-        let decision = json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true});
-        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":80,"total_tokens":200}});
-        let data = format!(
-            "{}data: {}\n\ndata: [DONE]\n\n",
-            chunk(&decision.to_string(), json!("stop")),
-            usage
-        );
-        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+                .find(|o| o["tool"] == "analytic_component_layout")
+                .expect("actual offered analytic planner");
+            assert!(
+                tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
+                    ["items"]["properties"]["shape"]["oneOf"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+            );
+            let mut arguments: Value = serde_json::from_str(if moving {
+                include_str!("fixtures/rounded-corner-moving-component.json")
+            } else {
+                include_str!("fixtures/rounded-corner-component.json")
+            })
+            .unwrap();
+            if correction && round == 0 {
+                arguments["prototypes"][0]["parts"][0]["shape"]["top_inner_radius_mm"] = json!(875);
+            }
+            let decision = json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true});
+            if correction {
+                let body=json!({"object":"chat.completion","id":format!("local-correction-{round}"),"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":80,"total_tokens":200}}).to_string();
+                write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            } else {
+                let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":80,"total_tokens":200}});
+                let data = format!(
+                    "{}data: {}\n\ndata: [DONE]\n\n",
+                    chunk(&decision.to_string(), json!("stop")),
+                    usage
+                );
+                write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+            }
+        }
     });
     let (rc, r) = invoke(child(&a), prompt);
     server.join().unwrap();
     fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["mode"], "loopback_response");
-    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(
+        r["provider_boundary_attempts"],
+        if correction { 2 } else { 1 }
+    );
     assert_eq!(r["actual_remote_model_calls"], 0);
-    assert_eq!(r["total_reported_tokens"], 200);
+    assert_eq!(
+        r["total_reported_tokens"],
+        if correction { 400 } else { 200 }
+    );
+    if correction {
+        let events = r["mcp_journal"]["events"].as_array().unwrap();
+        let rejected = events
+            .iter()
+            .find(|e| {
+                e["event"] == "tool_request_not_admitted"
+                    && e["tool"] == "analytic_component_layout"
+            })
+            .unwrap();
+        assert_eq!(rejected["code"], "invalid_intent");
+        assert_eq!(rejected["dispatch_boundary_entered"], true);
+        assert!(events
+            .iter()
+            .any(|e| e["event"] == "correction_requested"
+                && e["args_sha256"] == rejected["args_sha256"]));
+        assert!(events.iter().any(|e| e["event"] == "mcp_tool_attempt"
+            && e["tool"] == "analytic_component_layout"
+            && e["args_sha256"] != rejected["args_sha256"]));
+    }
     assert_eq!(r["actual_geometry_generated"], true, "{r}");
     assert_eq!(
         r["native_draft"]["binding"]["tool"],

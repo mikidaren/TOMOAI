@@ -100,6 +100,7 @@ pub struct CompatibleConfig {
     key: Option<String>,
     timeout: Duration,
     max_output_tokens: Option<u64>,
+    non_streaming: bool,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -142,6 +143,7 @@ impl CompatibleConfig {
             key: credential,
             timeout: Duration::from_secs(timeout_seconds),
             max_output_tokens: None,
+            non_streaming: false,
         })
     }
 
@@ -195,6 +197,11 @@ impl CompatibleConfig {
         }
         self.max_output_tokens = Some(limit);
         Ok(self)
+    }
+    /// Explicit complete JSON text planning responses; never an automatic retry.
+    pub fn with_non_streaming(mut self) -> Self {
+        self.non_streaming = true;
+        self
     }
     fn provider_output_limit(&self) -> u64 {
         if self.large_deepseek() {
@@ -272,14 +279,16 @@ fn body(config: &CompatibleConfig, exact: &[u8], remaining: u64) -> Result<Vec<u
     let mut body = json!({
         "model":config.model,
         "n":1,
-        "stream":true,
-        "stream_options":{"include_usage":true},
+        "stream":!config.non_streaming,
         "messages":[
             {"role":"system","content":system},
             {"role":"user","content":frame}
         ],
         "response_format":{"type":"json_object"}
     });
+    if !config.non_streaming {
+        body["stream_options"] = json!({"include_usage":true});
+    }
     body[if matches!(config.provider, CompatibleProvider::OpenAi) {
         "max_completion_tokens"
     } else {
@@ -294,6 +303,40 @@ fn body(config: &CompatibleConfig, exact: &[u8], remaining: u64) -> Result<Vec<u
         body["reasoning_effort"] = json!("low");
     }
     serde_json::to_vec(&body).map_err(|_| err(ErrorCode::Unknown, "provider body encoding failed"))
+}
+
+fn reported_usage(u: &Value) -> Result<Value> {
+    let n = |key: &str| {
+        u[key]
+            .as_u64()
+            .filter(|n| *n <= crate::types::MAX_SAFE_INTEGER)
+    };
+    let (Some(p), Some(c), Some(t)) = (
+        n("prompt_tokens"),
+        n("completion_tokens"),
+        n("total_tokens"),
+    ) else {
+        return Err(err(ErrorCode::Unknown, "provider usage unavailable"));
+    };
+    if p.checked_add(c) != Some(t) || c > MAX_TOKENS {
+        return Err(err(
+            ErrorCode::LimitExceeded,
+            "provider reported token budget mismatch",
+        ));
+    }
+    let mut reported = json!({"prompt_tokens":p,"completion_tokens":c,"total_tokens":t});
+    // Official OpenCode usage includes cost and Go allowance; keep the
+    // provider's numbers without deriving a charge from token counts.
+    if let Some(cost) = u["cost"].as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
+        reported["cost"] = json!(cost);
+    }
+    if let Some(allowance) = u["opencode"]["allowance"]
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0)
+    {
+        reported["opencode_allowance"] = json!(allowance);
+    }
+    Ok(reported)
 }
 
 /// Streaming accumulator. Only completed, single assistant JSON decisions are
@@ -431,36 +474,7 @@ impl<'a> Sse<'a> {
                 && choices.len() == 1
                 && choices[0]["finish_reason"].as_str().is_some());
         if let Some(u) = v.get("usage").filter(|x| !x.is_null() && terminal_usage) {
-            let n = |key: &str| {
-                u[key]
-                    .as_u64()
-                    .filter(|n| *n <= crate::types::MAX_SAFE_INTEGER)
-            };
-            let (Some(p), Some(c), Some(t)) = (
-                n("prompt_tokens"),
-                n("completion_tokens"),
-                n("total_tokens"),
-            ) else {
-                return Err(err(ErrorCode::Unknown, "provider usage unavailable"));
-            };
-            if p.checked_add(c) != Some(t) || c > MAX_TOKENS {
-                return Err(err(
-                    ErrorCode::LimitExceeded,
-                    "provider reported token budget mismatch",
-                ));
-            }
-            let mut reported = json!({"prompt_tokens":p,"completion_tokens":c,"total_tokens":t});
-            // Official OpenCode usage includes cost and Go allowance; keep the
-            // provider's numbers without deriving a charge from token counts.
-            if let Some(cost) = u["cost"].as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
-                reported["cost"] = json!(cost);
-            }
-            if let Some(allowance) = u["opencode"]["allowance"]
-                .as_f64()
-                .filter(|n| n.is_finite() && *n >= 0.0)
-            {
-                reported["opencode_allowance"] = json!(allowance);
-            }
+            let reported = reported_usage(u)?;
             // A repeated terminal counter is not another billable call.
             if self
                 .usage
@@ -546,19 +560,7 @@ impl<'a> Sse<'a> {
                 "incomplete provider SSE; no replay",
             ));
         }
-        let decision = decision_content(&self.content)?.to_vec();
-        let parsed = strict_json_bounded(&decision, self.max_reply).map_err(|_| {
-            err(
-                ErrorCode::InvalidIntent,
-                "strict provider decision JSON required",
-            )
-        })?;
-        if !parsed.is_object() {
-            return Err(err(
-                ErrorCode::InvalidIntent,
-                "named provider decision required",
-            ));
-        }
+        let decision = completed_decision(&self.content, self.max_reply)?;
         Ok((
             decision,
             json!({"completion_id":self.id,"model":self.observed_model,"usage":self.usage}),
@@ -576,6 +578,97 @@ fn matching_model(expected: &str, actual: &str, prefix: Option<&str>) -> bool {
     }
     matches!((base(expected, p), base(actual, p)), (Some(a), Some(b)) if a == b)
 }
+fn completed_decision(content: &[u8], max_reply: usize) -> Result<Vec<u8>> {
+    if content.is_empty() || content.len() > max_reply {
+        return Err(err(ErrorCode::LimitExceeded, "provider decision budget"));
+    }
+    let decision = decision_content(content)?.to_vec();
+    let parsed = strict_json_bounded(&decision, max_reply).map_err(|_| {
+        err(
+            ErrorCode::InvalidIntent,
+            "strict provider decision JSON required",
+        )
+    })?;
+    if !parsed.is_object() {
+        return Err(err(
+            ErrorCode::InvalidIntent,
+            "named provider decision required",
+        ));
+    }
+    Ok(decision)
+}
+
+// Parse only a complete, carrier-verified HTTP body. Reasoning is ignored;
+// missing usage remains unavailable, and non-stop choices never enter MCP.
+fn json_completion(
+    body: &[u8],
+    config: &CompatibleConfig,
+    max_reply: usize,
+    usage: &mut Option<Value>,
+) -> Result<(Vec<u8>, Value)> {
+    let v = strict_json_bounded(body, MAX_WIRE)
+        .map_err(|_| err(ErrorCode::Unknown, "invalid complete provider JSON"))?;
+    let model = v["model"].as_str();
+    let prefix = Sse::new(&config.expected_model, max_reply)
+        .with_provider(config.provider)
+        .prefix;
+    if v["object"] != "chat.completion"
+        || !model.is_some_and(|m| model_id(m) && matching_model(&config.expected_model, m, prefix))
+        || v.get("error").is_some_and(|x| !x.is_null())
+    {
+        return Err(err(
+            ErrorCode::Unknown,
+            "unexpected provider completion model or object",
+        ));
+    }
+    let id = v["id"]
+        .as_str()
+        .filter(|s| marker(s))
+        .ok_or_else(|| err(ErrorCode::Unknown, "provider completion ID missing"))?;
+    if let Some(u) = v.get("usage").filter(|x| !x.is_null()) {
+        *usage = Some(reported_usage(u)?);
+    }
+    let choices = v["choices"]
+        .as_array()
+        .filter(|a| a.len() == 1)
+        .ok_or_else(|| {
+            err(
+                ErrorCode::Unknown,
+                "provider emitted multiple or missing choices",
+            )
+        })?;
+    let c = &choices[0];
+    let m = &c["message"];
+    if c["finish_reason"] != "stop" {
+        return Err(err(
+            ErrorCode::Unknown,
+            "provider completion did not stop normally",
+        ));
+    }
+    if c["index"] != 0
+        || m["role"] != "assistant"
+        || !m.is_object()
+        || !m["tool_calls"].is_null()
+        || !m["function_call"].is_null()
+        || !m["refusal"].is_null()
+        || !m["audio"].is_null()
+        || !m["images"].is_null()
+    {
+        return Err(err(
+            ErrorCode::Unknown,
+            "provider emitted unsupported choice",
+        ));
+    }
+    let content = m["content"]
+        .as_str()
+        .ok_or_else(|| err(ErrorCode::Unknown, "provider emitted no text content"))?;
+    let decision = completed_decision(content.as_bytes(), max_reply)?;
+    Ok((
+        decision,
+        json!({"completion_id":id,"model":model,"usage":usage}),
+    ))
+}
+
 fn decision_content(raw: &[u8]) -> Result<&[u8]> {
     let s = std::str::from_utf8(raw)
         .map_err(|_| err(ErrorCode::InvalidIntent, "provider decision UTF-8 required"))?;
@@ -1548,6 +1641,12 @@ impl CompatibleHost {
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
         let parsed: Value = serde_json::from_slice(&body)
             .map_err(|_| err(ErrorCode::InvalidIntent, "compatible request encoding"))?;
+        let streaming = parsed["stream"].as_bool().ok_or_else(|| {
+            err(
+                ErrorCode::InvalidIntent,
+                "compatible response protocol required",
+            )
+        })?;
         let output_limit = parsed["max_tokens"]
             .as_u64()
             .or_else(|| parsed["max_completion_tokens"].as_u64())
@@ -1570,8 +1669,8 @@ impl CompatibleHost {
             "=https"
         };
         let mut conf = format!(
-            "url = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: text/event-stream\"\ndata-binary = {}\nmax-time = {:.3}\nconnect-timeout = 10\nmax-filesize = {}\nproto = {}\nmax-redirs = 0\nsilent\nno-buffer\nwrite-out = \"\\nTOMOAI_HTTP:%{{http_code}}:%header{{x-request-id}}\\nTOMOAI_RETRY_AFTER:%header{{retry-after}}\"\n",
-            quote(&self.config.provider.endpoint()), quote(body_text), timeout, MAX_WIRE, quote(protocol)
+            "url = {}\nheader = \"Content-Type: application/json\"\nheader = \"Accept: {}\"\ndata-binary = {}\nmax-time = {:.3}\nconnect-timeout = 10\nmax-filesize = {}\nproto = {}\nmax-redirs = 0\nsilent\nno-buffer\nwrite-out = \"\\nTOMOAI_HTTP:%{{http_code}}:%header{{x-request-id}}\\nTOMOAI_RETRY_AFTER:%header{{retry-after}}\"\n",
+            quote(&self.config.provider.endpoint()), if streaming { "text/event-stream" } else { "application/json" }, quote(body_text), timeout, MAX_WIRE, quote(protocol)
         );
         if self.config.provider.is_local() {
             conf.push_str("noproxy = \"*\"\n");
@@ -1596,6 +1695,9 @@ impl CompatibleHost {
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
             "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
+        if !streaming {
+            receipt["response_protocol"] = json!("complete_json");
+        }
         let mut command = Command::new(&self.curl);
         // Selected credential travels through stdin only; preserve only host transport/system environment.
         carrier_environment(&mut command, |key| std::env::var_os(key));
@@ -1642,9 +1744,9 @@ impl CompatibleHost {
             }
         });
         let mut data = Vec::new();
-        let mut observer = Some(
-            Sse::new(&self.config.expected_model, max_reply).with_provider(self.config.provider),
-        );
+        let mut observer = streaming.then(|| {
+            Sse::new(&self.config.expected_model, max_reply).with_provider(self.config.provider)
+        });
         let mut first_content = None;
         let mut failure = None;
         loop {
@@ -1752,19 +1854,34 @@ impl CompatibleHost {
                 receipt["http_request_id"] = json!(id);
             }
             if code == "200" {
-                let mut p = Sse::new(&self.config.expected_model, max_reply)
-                    .with_provider(self.config.provider);
-                let pushed = p.push(&data[..i]);
-                // Preserve exactly the observed service usage even when
-                // the final decision subsequently fails strict admission.
-                if let Some(usage) = p.usage.as_ref() {
+                let (result, usage) = if streaming {
+                    let mut p = Sse::new(&self.config.expected_model, max_reply)
+                        .with_provider(self.config.provider);
+                    let pushed = p.push(&data[..i]);
+                    let usage = p.usage.clone();
+                    if pushed.is_ok()
+                        && (!p.pending.is_empty()
+                            || !p.event.is_empty()
+                            || !p.done
+                            || !p.stopped
+                            || p.content.is_empty())
+                    {
+                        receipt["sse_terminal"] = json!({"done":p.done,"finish_seen":p.stopped,"pending_bytes":p.pending.len(),"event_bytes":p.event.len(),"content_bytes":p.content.len(),"final_usage_seen":usage.is_some()});
+                    }
+                    (pushed.and_then(|_| p.finish()), usage)
+                } else {
+                    let mut usage = None;
+                    let result = json_completion(&data[..i], &self.config, max_reply, &mut usage);
+                    (result, usage)
+                };
+                // Preserve actual terminal usage even if the decision is refused.
+                if let Some(usage) = usage {
                     self.total_tokens = self
                         .total_tokens
                         .saturating_add(usage["total_tokens"].as_u64().expect("validated usage"));
-                    receipt["reported_usage"] = usage.clone();
+                    receipt["reported_usage"] = usage;
                     receipt["usage_complete"] = json!(false);
                 }
-                let result = pushed.and_then(|_| p.finish());
                 match result {
                     Ok((decision, metadata)) => {
                         receipt["reported_usage"] = metadata["usage"].clone();

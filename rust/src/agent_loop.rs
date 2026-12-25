@@ -742,6 +742,7 @@ fn tool(
     if r["isError"] == true {
         let s = &r["structuredContent"];
         if (name == "tomoai_prepare_component_layout"
+            || name == "tomoai_prepare_analytic_component_layout"
             || name == "tomoai_prepare_family_layout"
             || name == "tomoai_prepare_parametric_building")
             && s["schema"] == "tomoai.component-layout-error/1"
