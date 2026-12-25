@@ -189,6 +189,12 @@ pub fn plan_goal(input: &str) -> GoalPlan {
             .is_match(&s);
     // A request explicitly rejecting an effect image is not a source-image request.
     let photo_scope = s
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .filter(|clause| !re!(r"^(?:而)?(?:不是|不要|不应|不能|不得|别)(?:只|仅)?(?:做|给|生成|提供|输出|交付)?(?:一个|一份)?(?:简单(?:的)?)?(?:体块|体量|白模|效果图)(?:(?:或|和|与|及|以及)(?:体块|体量|白模|效果图))*$").is_match(clause))
+        .collect::<Vec<_>>()
+        .join("，")
+        // Keep the existing inline negation forms as well as whole clauses.
         .replace("而不是效果图", "")
         .replace("不要效果图", "")
         .replace("不是效果图", "");
@@ -637,6 +643,29 @@ mod tests {
                 "{prompt}"
             );
         }
+    }
+
+    #[test]
+    fn reject_flat_delivery_not_reference_images() {
+        use crate::ask::AskOutcome;
+        let p = "设计一栋可编辑的两层社区公共建筑概念模型。首层为开放展览、门厅及独立小卫生间，二层为阅读室，要有实际楼梯和平台、贯通楼梯洞口和临街窗，立面有真实窗洞和玻璃，屋顶有遮雨檐。尺寸、材料、详细构件和组织由你自主决定。不要只做体块或效果图，要完整的原生精确建筑。";
+        for prompt in [
+            p.to_owned(),
+            p.replace("不要只做体块或效果图", "不是效果图"),
+            p.replace("不要只做体块或效果图", "不能仅提供白模和效果图"),
+            p.replace("不要只做体块或效果图", "交付模型而不是效果图"),
+        ] {
+            let outcome = crate::ask::ask(&prompt).outcome;
+            let AskOutcome::ConceptDraftIntake { user_goal, .. } = outcome else {
+                panic!("natural concept not admitted: {prompt}");
+            };
+            assert_eq!(user_goal, prompt);
+        }
+        let source = format!("{p}请以我上传的参考图片和实景照片为依据。");
+        assert!(!matches!(
+            crate::ask::ask(&source).outcome,
+            AskOutcome::ConceptDraftIntake { .. }
+        ));
     }
 
     #[test]
