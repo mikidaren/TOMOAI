@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -168,6 +168,7 @@ struct Parsed {
     curl_pin: String,
     timeout: u64,
     max_output_tokens: Option<u64>,
+    non_streaming: bool,
     allow_text: bool,
     allow_public_image_vision: bool,
     allow_public_draft_review: bool,
@@ -239,7 +240,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                         .map_err(|_| invalid("previous split directory unavailable"))?,
                 );
             }
-            "--allow-public-text"
+            "--non-streaming"
+            | "--allow-public-text"
             | "--allow-public-image-vision"
             | "--allow-public-draft-review"
             | "--allow-isolated-draft"
@@ -720,6 +722,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         curl_pin,
         timeout,
         max_output_tokens,
+        non_streaming: switches.contains("--non-streaming"),
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
         allow_public_draft_review,
@@ -787,6 +790,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     if let Some(limit) = p.max_output_tokens {
         config = config.with_max_output_tokens(limit)?;
+    }
+    if p.non_streaming {
+        config = config.with_non_streaming();
     }
     // This CLI only offers the exact public-image route whose official model
     // catalog was reviewed: OpenCode Go deepseek-v4.1-flash.
