@@ -1,5 +1,16 @@
 use std::path::PathBuf;
-use tomoai_core::{native_preview_capture::capture_local_preview, types::ErrorCode};
+use tomoai_core::{
+    native_preview_capture::{capture_local_preview, NativePreviewSpec},
+    types::ErrorCode,
+};
+#[test]
+fn selected_native_view_matches_renderer_pixel_budget() {
+    let full = NativePreviewSpec::new("right", 1024, 4096).unwrap();
+    assert_eq!(full.view(), "right");
+    assert_eq!(full.dimensions(), (1024, 4096));
+    assert!(NativePreviewSpec::new("right", 1025, 4096).is_err());
+    assert_eq!(NativePreviewSpec::default().dimensions(), (1200, 600));
+}
 #[test]
 fn local_capture_requires_explicit_permission_before_file_access() {
     let p = PathBuf::from("unavailable");
@@ -7,6 +18,7 @@ fn local_capture_requires_explicit_permission_before_file_access() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::WriteNotAuthorized);
 }
+
 #[test]
 #[ignore = "requires preselected native checkpoint, explicit pins and actual local renderer"]
 fn actual_fresh_native_preview_binds_input_output_and_rejects_existing_dir() {

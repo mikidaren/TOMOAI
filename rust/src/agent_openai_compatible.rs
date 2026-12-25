@@ -994,11 +994,54 @@ impl CompatibleHost {
                 }
             }
             let bound=if split {component_split::bind(&decision,&controls)?}else{bind_refinement_decision(&decision,&controls)?};
-            let Some(request)=bound else {return Ok(state("need_user_choice",None));};
+            let Some(mut request)=bound else {return Ok(state("need_user_choice",None));};
             if self.cancel.is_cancelled() || self.receipts.is_empty() || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
+            let bound_value:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
+            if split && bound_value["schema"]=="tomoai.component-tier-world-profile/1"{
+                proposal_reviews.push(component_split::prewrite::retain_profile_attempt(out,1,&bound_value)?);
+                if component_split::prewrite::profile_all_noop(&bound_value,&controls)?{
+                    proposal_reviews.push(json!({"state":"profile_prewrite_all_noop","reason":"nominal world profile is a no-op","native_started":false}));
+                    if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists()
+                        || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin
+                        || component_split::inspect_agent_controls(draft,previous)?!=controls {
+                        return Err(err(ErrorCode::Stale,"profile controls, native pin, output or deadline changed; no correction"))
+                    }
+                    let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"profile frame encoding"))?;
+                    corrected_frame["geometry_correction"]=json!({"state":"known_local_prewrite_profile_noop",
+                        "reason":"All proposed station rectangles equal their existing tier rectangles. No geometry changed.",
+                        "instances":bound_value["instances"],"stations":bound_value["stations"],
+                        "instruction":"Return one corrected taper_world_profile of the same selected ordered tiers and existing Z stations. Unchanged boundary anchors may stay, but at least one tier must actually change its XY profile. Alternatively stop. This is the single correction opportunity.",
+                        "remaining_corrections":1,"native_started":false});
+                    let corrected=self.infer(&serde_json::to_vec(&corrected_frame).map_err(|_|err(ErrorCode::Unknown,"profile correction encoding"))?,deadline,32768)?;
+                    if self.cancel.is_cancelled() || self.receipts.len()!=2 || self.receipts.iter().any(|r|r["state"]!="valid_reply"){
+                        return Err(err(ErrorCode::WriteNotAuthorized,"profile correction reply unavailable or cancelled"))
+                    }
+                    let choice=crate::request::strict_json_bounded(&corrected,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict profile correction required"))?;
+                    if choice["type"]=="stop" {
+                        if component_split::bind(&corrected,&controls)?.is_none() {
+                            proposal_reviews.push(json!({"state":"profile_correction_stopped","native_started":false}));
+                            return Ok(state("need_user_choice",None))
+                        }
+                    }
+                    if choice["type"]!="taper_world_profile"{return Err(err(ErrorCode::InvalidIntent,"profile correction requires the same profile or stop"))}
+                    let next=component_split::bind(&corrected,&controls)?.ok_or_else(||err(ErrorCode::InvalidIntent,"profile correction unavailable"))?;
+                    let typed:Value=serde_json::from_slice(&next).map_err(|_|err(ErrorCode::Unknown,"bound profile correction encoding"))?;
+                    if typed["instances"]!=bound_value["instances"] {
+                        return Err(err(ErrorCode::InvalidIntent,"profile correction changed selected logical tiers"))
+                    }
+                    proposal_reviews.push(component_split::prewrite::retain_profile_attempt(out,2,&typed)?);
+                    if component_split::prewrite::profile_all_noop(&typed,&controls)?{
+                        proposal_reviews.push(json!({"state":"profile_correction_all_noop","reason":"nominal world profile is a no-op","native_started":false}));
+                        return Err(err(ErrorCode::InvalidIntent,"nominal world profile is a no-op"))
+                    }
+                    request=next;
+                }
+            }
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            let selected = if request["schema"]=="tomoai.component-tier-taper/1" {
+            let selected = if request["schema"]=="tomoai.component-tier-world-profile/1" {
+                json!({"type":"taper_world_profile","instances":request["instances"],"stations":request["stations"],"deform_owned_voids":request["deform_owned_voids"],"selected_nominal_concept_reconstruction":true})
+            } else if request["schema"]=="tomoai.component-tier-taper/1" {
                 json!({"type":"taper_tier","prototype":request["prototype"],"instance":request["instance"],"source_extent_mm":request["source_extent_mm"],"bottom_offset_mm":request["bottom_offset_mm"],"bottom_size_mm":request["bottom_size_mm"],"top_offset_mm":request["top_offset_mm"],"top_size_mm":request["top_size_mm"],"deform_owned_voids":request["deform_owned_voids"]})
             } else {
                 json!({"prototype":request["prototype"],"part":request["part"],"change":request["change"],"parts":request["parts"],"material":request["material"],"offset_mm":request["offset_mm"],"size_mm":request["size_mm"]})

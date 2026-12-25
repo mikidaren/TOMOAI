@@ -21,6 +21,55 @@ const MAX_CP: u64 = 64 * 1024 * 1024;
 const MAX_EXE: u64 = 256 * 1024 * 1024;
 const MAX_REPORT: u64 = 16 * 1024;
 const MAX_PNG: u64 = 4 * 1024 * 1024;
+/// Native RGB8 lossless raster at the existing 4,194,304-pixel budget.
+pub const MAX_NATIVE_PREVIEW_PNG_BYTES: u64 = 16 * 1024 * 1024;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativePreviewSpec {
+    view: &'static str,
+    width: u32,
+    height: u32,
+}
+impl Default for NativePreviewSpec {
+    fn default() -> Self {
+        Self {
+            view: "4view",
+            width: 1200,
+            height: 600,
+        }
+    }
+}
+impl NativePreviewSpec {
+    pub fn new(view: &str, width: u32, height: u32) -> Result<Self> {
+        // Same camera names and raster budget as native render-exact.
+        let view = match view {
+            "4view" => "4view",
+            "front" => "front",
+            "top" => "top",
+            "right" => "right",
+            "iso" => "iso",
+            _ => return Err(bad("native view must be 4view, front, top, right or iso")),
+        };
+        if !(8..=4096).contains(&width)
+            || !(8..=4096).contains(&height)
+            || u64::from(width) * u64::from(height) > 4_194_304
+        {
+            return Err(bad(
+                "native raster dimensions 8..4096, at most 4194304 pixels",
+            ));
+        }
+        Ok(Self {
+            view,
+            width,
+            height,
+        })
+    }
+    pub fn view(self) -> &'static str {
+        self.view
+    }
+    pub fn dimensions(self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
 fn error(c: ErrorCode, s: &str) -> Fault {
     Fault::new(c, s)
 }
@@ -244,6 +293,30 @@ pub fn capture_local_preview(
     expected_visible: u64,
     allow: bool,
 ) -> Result<Value> {
+    capture_local_preview_with_spec(
+        checkpoint,
+        checkpoint_pin,
+        renderer,
+        renderer_pin,
+        out,
+        revision,
+        expected_visible,
+        NativePreviewSpec::default(),
+        allow,
+    )
+}
+/// A caller-selected native raster view; no geometry mutation or model call.
+pub fn capture_local_preview_with_spec(
+    checkpoint: &Path,
+    checkpoint_pin: &str,
+    renderer: &Path,
+    renderer_pin: &str,
+    out: &Path,
+    revision: u64,
+    expected_visible: u64,
+    spec: NativePreviewSpec,
+    allow: bool,
+) -> Result<Value> {
     if !allow {
         return Err(error(
             ErrorCode::WriteNotAuthorized,
@@ -293,6 +366,13 @@ pub fn capture_local_preview(
         fs::set_permissions(&carrier, fs::Permissions::from_mode(0o500))
             .map_err(|_| unknown("renderer stage permissions"))?;
     }
+    let width = spec.width.to_string();
+    let height = spec.height.to_string();
+    let png_limit = if spec == NativePreviewSpec::default() {
+        MAX_PNG
+    } else {
+        MAX_NATIVE_PREVIEW_PNG_BYTES
+    };
     let args = [
         "render-exact",
         "checkpoint.json",
@@ -301,11 +381,11 @@ pub fn capture_local_preview(
         "--input-format",
         "checkpoint",
         "--views",
-        "4view",
+        spec.view,
         "--width",
-        "1200",
+        &width,
         "--height",
-        "600",
+        &height,
         "--chord-m",
         "0.001",
         "--bg",
@@ -370,7 +450,7 @@ pub fn capture_local_preview(
         let oversized = [&stdout, &stderr]
             .iter()
             .any(|p| fs::metadata(p).map_or(true, |m| m.len() > MAX_REPORT));
-        let png_oversize = fs::metadata(&preview).is_ok_and(|m| m.len() > MAX_PNG);
+        let png_oversize = fs::metadata(&preview).is_ok_and(|m| m.len() > png_limit);
         if oversized || png_oversize || t.elapsed() > Duration::from_secs(120) {
             let _ = child.kill();
             let _ = child.wait();
@@ -390,16 +470,16 @@ pub fn capture_local_preview(
     let report = bounded(&stdout, MAX_REPORT)?;
     let r = strict_json_bounded(&report, MAX_REPORT as usize)
         .map_err(|_| unknown("invalid renderer report"))?;
-    let png = bounded(&preview, MAX_PNG)?;
+    let png = bounded(&preview, png_limit)?;
     let (w, h, _) = decode(&png)?;
     if r["ok"] != true
         || r["command"] != "render-exact"
         || r["out"] != "preview.png"
         || r["profile"] != "bounded_native_document_translation_assembly"
-        || r["views"] != "4view"
+        || r["views"] != spec.view
         || r["gpu"] != false
-        || w != 1200
-        || h != 600
+        || w != spec.width as usize
+        || h != spec.height as usize
         || r["width"] != w
         || r["height"] != h
         || r["bytes"] != png.len()
@@ -424,7 +504,10 @@ pub fn capture_local_preview(
     {
         return Err(unknown("render input changed after process"));
     }
-    let c = json!({"schema":"tomoai.native-preview/1","checkpoint_sha256":checkpoint_pin,"renderer_sha256":renderer_pin,"revision":revision,"occurrence_count":expected_visible,"report_sha256":sha(&report),"png_sha256":sha(&png),"png_bytes":png.len(),"width":w,"height":h,"started_sha256":sha(&started_bytes),"invocation_argv_sha256":sha(&argv),"actual_carrier_started":true,"native_render_elapsed_ms":process_elapsed_ms,"execution_authorized":false,"per_view_camera_verified":false,"semantic_visual_match_verified":false,"model_egress_authorized":false,"project_write_authorized":false});
+    let mut c = json!({"schema":"tomoai.native-preview/1","checkpoint_sha256":checkpoint_pin,"renderer_sha256":renderer_pin,"revision":revision,"occurrence_count":expected_visible,"report_sha256":sha(&report),"png_sha256":sha(&png),"png_bytes":png.len(),"width":w,"height":h,"started_sha256":sha(&started_bytes),"invocation_argv_sha256":sha(&argv),"actual_carrier_started":true,"native_render_elapsed_ms":process_elapsed_ms,"execution_authorized":false,"per_view_camera_verified":false,"semantic_visual_match_verified":false,"model_egress_authorized":false,"project_write_authorized":false});
+    if spec != NativePreviewSpec::default() {
+        c["view"] = json!(spec.view);
+    }
     // Retain immutable source, copied checkpoint, invocation and outputs; remove only this owned executable copy after successful hash/exit.
     fs::remove_file(&carrier).map_err(|_| unknown("staged renderer cleanup failed"))?;
     let pending = dir.join("complete.pending");

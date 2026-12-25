@@ -5,8 +5,33 @@ use super::*;
 use serde::{Deserialize, Serialize};
 #[path = "component_split/material.rs"]
 mod material;
+#[path = "component_split/nominal_taper.rs"]
+mod nominal_taper;
 #[path = "component_split/prewrite.rs"]
 pub(crate) mod prewrite;
+pub fn recover_world_profile(
+    draft: &Path,
+    previous: &[PathBuf],
+    attempt: &Path,
+    manifest_raw: &[u8],
+    manifest_sha: &str,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+    allowed: bool,
+) -> Result<Value> {
+    nominal_taper::recover_world_profile(
+        draft,
+        previous,
+        attempt,
+        manifest_raw,
+        manifest_sha,
+        native,
+        pin,
+        out,
+        allowed,
+    )
+}
 #[path = "component_split/resize.rs"]
 mod resize;
 #[path = "component_split/resize_world.rs"]
@@ -237,16 +262,50 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
 pub fn inspect_current(draft: &Path) -> Result<Value> {
     inspect_chain(draft, &[])
 }
+// Inspect all supported controls from one verified current chain, avoiding
+// redundant reads of large native archives between independent tool offers.
 pub(crate) fn inspect_agent_controls(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
-    let mut controls = inspect_chain(draft, previous)?;
-    let tiers = inspect_taper_tiers(draft, previous)?;
-    for key in ["receipt_sha256", "checkpoint_sha256", "revision"] {
-        if tiers[key] != controls[key] {
-            return Err(bad("tier controls changed during current inspection"));
+    let h = load_chain(draft, previous)?;
+    let tiers = taper::inspect(&h)?;
+    let nominal = nominal_taper::inspect(&h)?;
+    let mut controls = material::inspect(h, previous.len())?;
+    for report in [&tiers, &nominal] {
+        for key in ["receipt_sha256", "checkpoint_sha256", "revision"] {
+            if report[key] != controls[key] {
+                return Err(bad("tier controls changed during current inspection"));
+            }
         }
     }
     if tiers["admitted"] == true && !rows(&tiers["tier_taper_controls"])?.is_empty() {
         controls["tier_taper_controls"] = tiers["tier_taper_controls"].clone();
+    }
+    if nominal["admitted"] == true {
+        let eligible = rows(&nominal["tier_nominal_controls"])?;
+        // Multi-station means physically contiguous existing Z intervals.
+        // Expose only when at least one actual pair can share a station.
+        let mut adjacent = BTreeSet::new();
+        for row in eligible {
+            let lo = mm(&row["world_nominal_bounds_mm"]["min_mm"])?;
+            let hi = mm(&row["world_nominal_bounds_mm"]["max_mm"])?;
+            for other in eligible {
+                if row["instance"] == other["instance"] {
+                    continue;
+                }
+                let ol = mm(&other["world_nominal_bounds_mm"]["min_mm"])?;
+                let oh = mm(&other["world_nominal_bounds_mm"]["max_mm"])?;
+                if hi[2] == ol[2] || oh[2] == lo[2] {
+                    adjacent.insert(str_key(row, "instance")?);
+                }
+            }
+        }
+        let offered = eligible
+            .iter()
+            .filter(|r| r["instance"].as_str().is_some_and(|v| adjacent.contains(v)))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !offered.is_empty() {
+            controls["tier_nominal_controls"] = json!(offered);
+        }
     }
     Ok(controls)
 }
@@ -272,6 +331,26 @@ pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
             }));
         }
     }
+    if let Some(tiers) = controls.get("tier_nominal_controls") {
+        let public=rows(tiers)?.iter().map(|v|json!({
+            "prototype":v["prototype"],"instance":v["instance"],"source_extent_mm":v["source_extent_mm"],
+            "world_nominal_bounds_mm":v["world_nominal_bounds_mm"],"member_count":v["member_count"],
+            "owned_void_count":v["owned_void_count"],"source_nominal_endpoint_deviation_mm_upper_bound":v["source_nominal_endpoint_deviation_mm_upper_bound"]
+        })).collect::<Vec<_>>();
+        if !public.is_empty() {
+            packet["current_nominal_tiers"] = json!(public);
+            packet["offers"]
+                .as_array_mut()
+                .unwrap()
+                .insert(0, json!("taper_world_profile"));
+            packet["world_profile_scope"]=json!("For a continuous piecewise-planar silhouette of the existing editable concept, select 2–32 listed unique consecutive tier instances ordered bottom to top. Give exactly one more world XY rectangle station than instances. Each tier must keep its existing bottom/top Z from current nominal bounds; adjacent tiers share one station. Specify each station's world origin XY and positive width/depth in integer mm; use the user's desired profile, without inventing measured dimensions. This reconstructs the selected concept tier geometries from retained nominal sizes, not a surveyed or exact original-profile claim. Preserve all selected member/definition/instance identities and all other native rows; include deform_owned_voids:true so owned openings/air regions follow the same mapping. Unchanged boundary/whole-tier anchors may remain as they are; at least one selected tier must actually change. Actual native raw-material and void checks decide feasibility; no geometry authority, no support certification, no curved profile claim. Do not disguise the requested continuous profile as independent box resizes.");
+            packet["reply_contract"]["exactly_one_json_object"].as_array_mut().unwrap().insert(0,json!({
+                "type":"taper_world_profile","instances":["listed logical root in ascending Z"],
+                "stations":[{"z_mm":"current boundary Z","origin_xy_mm":["world X mm","world Y mm"],"size_xy_mm":["positive width mm","positive depth mm"]}],
+                "deform_owned_voids":true
+            }));
+        }
+    }
     encode(&packet)
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -284,6 +363,11 @@ struct Part {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Decision {
+    TaperWorldProfile {
+        instances: Vec<String>,
+        stations: Vec<AgentStation>,
+        deform_owned_voids: bool,
+    },
     TaperTier {
         prototype: String,
         instance: String,
@@ -312,6 +396,13 @@ enum Decision {
     Stop {
         reason: StopReason,
     },
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentStation {
+    z_mm: i64,
+    origin_xy_mm: [i64; 2],
+    size_xy_mm: [i64; 2],
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -363,6 +454,46 @@ pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
         Decision::Stop {
             reason: StopReason::AmbiguousOrUnsupported,
         } => Ok(None),
+        Decision::TaperWorldProfile {
+            instances,
+            stations,
+            deform_owned_voids,
+        } => {
+            if !(2..=32).contains(&instances.len())
+                || stations.len() != instances.len() + 1
+                || instances.iter().collect::<BTreeSet<_>>().len() != instances.len()
+                || !deform_owned_voids
+                || stations
+                    .iter()
+                    .any(|s| s.size_xy_mm.iter().any(|v| *v <= 0))
+            {
+                return Err(bad(
+                    "choose consecutive current tiers and positive explicit world stations",
+                ));
+            }
+            let offered = rows(&controls["tier_nominal_controls"])?;
+            for (i, name) in instances.iter().enumerate() {
+                let mut matches = offered.iter().filter(|v| v["instance"] == *name);
+                let tier = matches
+                    .next()
+                    .ok_or_else(|| bad("selected nominal tier is not offered"))?;
+                if matches.next().is_some() {
+                    return Err(bad("ambiguous selected nominal tier"));
+                }
+                let lo = mm(&tier["world_nominal_bounds_mm"]["min_mm"])?;
+                let hi = mm(&tier["world_nominal_bounds_mm"]["max_mm"])?;
+                if stations[i].z_mm != lo[2] || stations[i + 1].z_mm != hi[2] || lo[2] >= hi[2] {
+                    return Err(bad("each selected tier must preserve its current lower/upper Z station in order"));
+                }
+            }
+            Ok(Some(encode(
+                &json!({"schema":"tomoai.component-tier-world-profile/1",
+                    "receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],
+                    "instances":instances,"stations":stations,"deform_owned_voids":true,
+                    "selected_nominal_concept_reconstruction":true
+                }),
+            )?))
+        }
         Decision::TaperTier {
             prototype,
             instance,
@@ -961,6 +1092,11 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
     verify_all_pins(&h.pins)?;
     Ok(h)
 }
+pub fn inspect_nominal_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
+    let h = load_chain(draft, previous)?;
+    nominal_taper::inspect(&h)
+}
+
 pub fn inspect_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
     let h = load_chain(draft, previous)?;
     taper::inspect(&h)
@@ -1003,6 +1139,12 @@ pub fn run_chain_local(
         || value["schema"] == "tomoai.component-resize-world/1"
     {
         return resize::run(value, draft, previous, native, pin, out);
+    }
+    if value["schema"] == "tomoai.component-tier-world-profile/1" {
+        return nominal_taper::run_profile(value, draft, previous, native, pin, out);
+    }
+    if value["schema"] == "tomoai.component-tier-nominal-reconstruct/1" {
+        return nominal_taper::run(value, draft, previous, native, pin, out);
     }
     if value["schema"] == "tomoai.component-tier-taper/1" {
         return taper::run(value, draft, previous, native, pin, out);

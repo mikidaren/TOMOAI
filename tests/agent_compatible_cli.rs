@@ -2845,3 +2845,291 @@ fn actual_cli_current_tier_control_loopback_then_native_fork() {
     assert!(out.join("successor.checkpoint.json").is_file());
     assert!(preview.join("preview.png").is_file(), "{r}");
 }
+
+#[test]
+#[ignore = "requires pinned local curl/native and existing generic two-tier public concept; local SSE only"]
+fn actual_cli_world_profile_selects_current_contiguous_tiers_then_native() {
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_AGENT_DRAFT").unwrap());
+    let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let root = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_AGENT_OUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let out = root.join("edited");
+    let preview = root.join("preview");
+    let source = draft.join("document/master.checkpoint.json");
+    let original = fs::read(&source).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "90".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--native-cli".into(),
+        native.clone().into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let prompt="Give the two contiguous occupied tiers a single editable nominal concept profile. Keep their bottom footprint, set the shared middle section to 75% of its width and 80% of its depth with a centered inset; make the top width 87.5% and depth about 91.67% (250mm less than existing), centered. Keep existing height and transform owned openings with the same profile; leave the adjacent small object unchanged.";
+    let attempt_root = root.clone();
+    let server_out = out.clone();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing nominal profile loopback request: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let frame = request_with_schema(&s, "tomoai.component-split-turn/1");
+        assert_eq!(frame["original"], prompt);
+        assert!(frame["offers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("taper_world_profile")));
+        let mut tiers = frame["current_nominal_tiers"].as_array().unwrap().clone();
+        tiers.sort_by_key(|v| v["world_nominal_bounds_mm"]["min_mm"][2].as_i64().unwrap());
+        assert_eq!(tiers.len(), 2);
+        assert_eq!(
+            tiers[0]["world_nominal_bounds_mm"]["max_mm"][2],
+            tiers[1]["world_nominal_bounds_mm"]["min_mm"][2]
+        );
+        assert!(tiers.iter().all(|t| t["owned_void_count"] == 1));
+        for key in [
+            "receipt_sha256",
+            "checkpoint_sha256",
+            "object_id",
+            "definition_id",
+            "body_id",
+            "staged_origin_mm",
+        ] {
+            assert!(
+                !frame.to_string().contains(key),
+                "private native field in model frame: {key}"
+            );
+        }
+        let lo = &tiers[0]["world_nominal_bounds_mm"]["min_mm"];
+        let w = tiers[0]["source_extent_mm"][0].as_i64().unwrap();
+        let d = tiers[0]["source_extent_mm"][1].as_i64().unwrap();
+        let x = lo[0].as_i64().unwrap();
+        let y = lo[1].as_i64().unwrap();
+        assert_eq!((w, d), (4000, 3000));
+        let middle = [w * 3 / 4, d * 4 / 5];
+        let top = [w * 7 / 8, d - 250];
+        let z0 = &tiers[0]["world_nominal_bounds_mm"]["min_mm"][2];
+        let z1 = &tiers[0]["world_nominal_bounds_mm"]["max_mm"][2];
+        let z2 = &tiers[1]["world_nominal_bounds_mm"]["max_mm"][2];
+        let decision = json!({"type":"taper_world_profile","instances":[tiers[0]["instance"],tiers[1]["instance"]],
+            "stations":[{"z_mm":z0,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]},
+            {"z_mm":z1,"origin_xy_mm":[x+(w-middle[0])/2,y+(d-middle[1])/2],"size_xy_mm":middle},
+            {"z_mm":z2,"origin_xy_mm":[x+(w-top[0])/2,y+(d-top[1])/2],"size_xy_mm":top}],
+            "deform_owned_voids":true});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":14,"total_tokens":34}});
+        let initial = json!({"type":"taper_world_profile","instances":decision["instances"],
+            "stations":[{"z_mm":z0,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]},
+            {"z_mm":z1,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]},
+            {"z_mm":z2,"origin_xy_mm":[x,y],"size_xy_mm":[w,d]}],
+            "deform_owned_voids":true});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&initial.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        drop(s);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing profile no-op correction: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let next = request_with_schema(&s, "tomoai.component-split-turn/1");
+        assert_eq!(next["original"], prompt);
+        let correction = &next["geometry_correction"];
+        assert_eq!(correction["state"], "known_local_prewrite_profile_noop");
+        assert_eq!(correction["instances"], initial["instances"]);
+        assert_eq!(correction["stations"], initial["stations"]);
+        assert_eq!(correction["native_started"], false);
+        assert!(
+            !server_out.exists(),
+            "no native output reserved before correction"
+        );
+        let saved: Value = serde_json::from_slice(
+            &fs::read(attempt_root.join("edited.profile-attempt-01.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["request"]["stations"], initial["stations"]);
+        assert_eq!(saved["native_started_at_binding"], false);
+        assert!(!next.to_string().contains("receipt_sha256"));
+        assert!(!next.to_string().contains("checkpoint_sha256"));
+        assert!(!next.to_string().contains("profile-attempt-01"));
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent-loopback-receipt.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(r["proposal_reviews"][0]["state"], "profile_request_bound");
+    assert_eq!(
+        r["proposal_reviews"][1]["state"],
+        "profile_prewrite_all_noop"
+    );
+    assert_eq!(r["proposal_reviews"][2]["state"], "profile_request_bound");
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    let result = &r["outcome"]["native_successor"];
+    assert_eq!(
+        r["outcome"]["selected_control"]["type"],
+        "taper_world_profile"
+    );
+    assert_eq!(
+        result["schema"],
+        "tomoai.component-tier-world-profile-result/1"
+    );
+    let final_attempt: Value =
+        serde_json::from_slice(&fs::read(root.join("edited.profile-attempt-02.json")).unwrap())
+            .unwrap();
+    assert_eq!(final_attempt["request"], result["request"]);
+    assert_eq!(result["world_occurrences_checked"], 7);
+    assert_eq!(result["raw_material_proof"]["selected_member_count"], 6);
+    assert_eq!(result["raw_material_proof"]["protected_void_count"], 2);
+    assert_eq!(
+        result["raw_material_proof"]["positive_intersection_involving_selected"],
+        0
+    );
+    assert_eq!(result["native_undo_steps"], 1);
+    assert_eq!(result["selected_identity_preserved"], true);
+    assert_eq!(result["all_other_native_rows_preserved"], true);
+    assert_eq!(result["raw_z_station_equality_verified"], true);
+    assert_eq!(result["piecewise_planar_not_curved"], true);
+    assert_eq!(fs::read(source).unwrap(), original);
+    assert!(out.join("successor.checkpoint.json").is_file());
+    assert!(preview.join("preview.png").is_file(), "{r}");
+}
+
+#[test]
+#[ignore = "requires retained public isolated original and its verified native split successor; read-only local SSE stop"]
+fn actual_cli_world_profile_offers_current_verified_split_chain_controls() {
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_CHAIN_DRAFT").unwrap());
+    let prior = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_CHAIN_PREVIOUS").unwrap());
+    let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let tmp = Temp::new();
+    let out = tmp.0.join("must-not-create");
+    let p = prior.join("successor.checkpoint.json");
+    let original = fs::read(&p).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "180".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--previous-split".into(),
+        prior.into_os_string(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+    ]);
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(30))
+                }
+                Err(e) => panic!("missing retained current profile controls: {e}"),
+            }
+        };
+        s.set_nonblocking(false).unwrap();
+        let f = request_with_schema(&s, "tomoai.component-split-turn/1");
+        assert!(f["offers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("taper_world_profile")));
+        let tiers = f["current_nominal_tiers"].as_array().unwrap();
+        assert!(tiers.len() >= 2);
+        assert!(tiers
+            .iter()
+            .any(|a| tiers.iter().any(|b| a["instance"] != b["instance"]
+                && a["world_nominal_bounds_mm"]["max_mm"][2]
+                    == b["world_nominal_bounds_mm"]["min_mm"][2])));
+        for key in [
+            "checkpoint_sha256",
+            "receipt_sha256",
+            "object_id",
+            "definition_id",
+            "body_id",
+            "staged_origin_mm",
+        ] {
+            assert!(!f.to_string().contains(key));
+        }
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(
+                r#"{"type":"stop","reason":"ambiguous_or_unsupported"}"#,
+                json!("stop")
+            ),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        println!(
+            "actual current previous split chain exposes {} contiguous-profile candidates",
+            tiers.len()
+        );
+    });
+    let (rc, r) = invoke(
+        child(&a),
+        "Review the available concept profile controls; do not make changes in this local test.",
+    );
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["outcome"]["state"], "need_user_choice", "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["actual_native_document_edited"], false);
+    assert!(!out.exists());
+    assert_eq!(fs::read(p).unwrap(), original);
+}
