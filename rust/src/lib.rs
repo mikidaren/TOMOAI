@@ -141,8 +141,8 @@ pub mod component_layout;
 pub mod component_layout_analytic;
 mod profile_prism;
 mod raw_rect_loft;
-mod tier_nominal;
 pub mod reference_building_plan;
+mod tier_nominal;
 pub mod window_family;
 
 pub mod agent_cad_binding;
