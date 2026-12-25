@@ -351,13 +351,13 @@ fn recovered_result(run: &Path, root: &Path, r: &Value, raw_receipt: &[u8]) -> R
     }
     let seed = read_bounded(
         &root.join("document/source.checkpoint.json"),
-        64 * 1024 * 1024,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
     )?;
     if v["source_checkpoint_sha256"] != hash(&seed)
         || seed
             != read_bounded(
                 &run.join("draft/document/source.checkpoint.json"),
-                64 * 1024 * 1024,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
             )?
         || v["physical_batch_sha256"]
             != hash(&read_bounded(
@@ -423,7 +423,7 @@ fn load(
         .ok_or_else(|| bad("native checkpoint receipt absent"))?;
     let checkpoint = read_bounded(
         &docroot.join("document/master.checkpoint.json"),
-        64 * 1024 * 1024,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
     )?;
     if hash(&checkpoint) != cp {
         return Err(bad("native checkpoint changed"));
