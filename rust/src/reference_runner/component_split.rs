@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub mod facade_pattern;
 #[path = "component_split/material.rs"]
 mod material;
+#[path = "component_split/material_groups.rs"]
+pub mod material_groups;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
 pub(crate) use nominal_taper::{

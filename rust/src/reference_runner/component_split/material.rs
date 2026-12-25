@@ -16,7 +16,7 @@ struct Request {
 const REQUEST: &str = "tomoai.component-material/1";
 const RECEIPT: &str = "tomoai.component-material-result/1";
 
-fn palette(g: &Value) -> Result<Vec<Value>> {
+pub(super) fn palette(g: &Value) -> Result<Vec<Value>> {
     let mut names_seen = BTreeSet::new();
     let mut out = Vec::new();
     for m in rows(&g["materials"])? {
