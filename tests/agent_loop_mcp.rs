@@ -63,6 +63,32 @@ fn generated_args(z: i64) -> Value {
     let part = |key: &str, origin, size| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"unmeasured conceptual fixture"});
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
 }
+/// Repeat a generic doorway family in a multi-row conceptual layout. Actual
+/// typed preparation expands 96 reusable placements, not 768 model commands.
+fn large_repeated_entry_layout() -> Value {
+    let part = |key: &str, origin, size| {
+        json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},
+        "repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Editable concept entry module with real opening"})
+    };
+    let mut parts = vec![
+        part("left", [0, 0, 0], [500, 250, 3000]),
+        part("right", [3500, 0, 0], [500, 250, 3000]),
+        part("lintel", [0, 0, 3000], [4000, 250, 500]),
+    ];
+    for i in 0..5 {
+        parts.push(part(
+            &format!("fin-{i}"),
+            [250 + i * 750, 0, 3500],
+            [250, 500, 500],
+        ));
+    }
+    let instances=(0..96).map(|i|json!({"key":format!("entry-{i:03}"),"prototype":"entry","group":"floor","origin_mm":[(i%12)*4500,(i/12)*1000,0]})).collect::<Vec<_>>();
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm",
+        "building_key":"large-entry","evidence":{"kind":"explicit_concept"},
+        "materials":[{"key":"stone","rgb":[180,170,160]}],
+        "prototypes":[{"key":"entry","extent_mm":[4000,500,4000],"parts":parts,
+            "protected_voids":[{"origin_mm":[500,0,0],"size_mm":[3000,250,3000]}]}],"instances":instances})
+}
 impl LoopHost for Harness {
     fn execute_local_cad_draft(&mut self, sha: &str) -> Result<Option<Value>> {
         self.local_cad_calls += 1;
@@ -217,6 +243,28 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 80 | 81) {
+            if self.calls == 1 {
+                return Ok(serde_json::to_vec(&json!({"type":"call","tool":"component_layout","arguments":large_repeated_entry_layout(),"finish_if_prepared":self.mode==81})).unwrap());
+            }
+            assert_eq!(
+                self.mode, 80,
+                "inline selected plan must not ask for extra model decision"
+            );
+            let latest = turn["observations"].as_array().unwrap().last().unwrap();
+            let o = &latest["observation"];
+            assert_eq!(o["state"], "layout_draft_prepared");
+            assert_eq!(o["world_part_count"], 768);
+            assert_eq!(o["sample"].as_array().unwrap().len(), 12);
+            assert!(o.get("world_components").is_none());
+            assert!(o.get("document_manifest_template").is_none());
+            assert!(o.get("assembly_plan").is_none());
+            assert!(serde_json::to_vec(o).unwrap().len() < 8192);
+            return Ok(serde_json::to_vec(
+                &json!({"type":"finish","receipt_id":latest["receipt_id"]}),
+            )
+            .unwrap());
+        }
         if matches!(self.mode, 77 | 78 | 79) {
             let offers = turn["offers"].as_array().unwrap();
             if self.mode == 78 {
@@ -905,6 +953,102 @@ fn product_cli_without_configured_provider_never_attempts_network() {
     assert_eq!(v["execution_authorized"], false);
 }
 
+#[test]
+fn large_compiled_layout_through_real_mcp_retains_full_plan_and_compact_observation() {
+    let args = large_repeated_entry_layout();
+    let direct = tomoai_core::component_layout::prepare_component_layout(
+        &serde_json::to_vec(&args).unwrap(),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&direct).unwrap();
+    assert!(
+        bytes.len() > 128 * 1024,
+        "former limit witness: {}",
+        bytes.len()
+    );
+    assert!(bytes.len() < 2 * 1024 * 1024);
+    assert_eq!(direct["world_components"].as_array().unwrap().len(), 768);
+    let prompt = "做一个可编辑的概念模型：重复使用的入口构件排列，明确采用可调概念假设。";
+    for mode in [80, 81] {
+        let mut h = Harness::new(true, mode);
+        let mut journal = Journal::default();
+        let End::PreparedDraft { receipt_id } = run_loop(
+            &mut h,
+            prompt,
+            &[PrepareTool::ComponentLayout],
+            &mut journal,
+        )
+        .unwrap() else {
+            panic!("large valid plan should be selected")
+        };
+        assert_eq!(journal.local_result(receipt_id).unwrap(), &direct);
+        assert_eq!(journal.mcp_tool_attempts, 3); // ask + skill + one actual component-layout call
+        assert_eq!(
+            journal
+                .events
+                .iter()
+                .filter(|e| e["event"] == "mcp_tool_receipt" && e["tool"] == "component_layout")
+                .count(),
+            1
+        );
+        assert_eq!(journal.provider_attempts, if mode == 80 { 2 } else { 1 });
+        assert!(!journal
+            .events
+            .iter()
+            .any(|e| e["event"] == "correction_requested"));
+    }
+    println!(
+        "real MCP full plan bytes={} definitions=8 placements=96 world_parts=768",
+        bytes.len()
+    );
+}
+
+#[test]
+#[ignore = "actual pinned local TOMO3D; simulated inference only"]
+fn large_compiled_layout_same_receipt_executes_actual_native() {
+    use sha2::{Digest, Sha256};
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_TEST_NATIVE_CLI").unwrap())
+        .canonicalize()
+        .unwrap();
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-large-layout-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut h = Harness::new(true, 81);
+    let mut journal = Journal::default();
+    let prompt = "做一个可编辑的概念模型：重复使用的入口构件排列，明确采用可调概念假设。";
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        prompt,
+        &[PrepareTool::ComponentLayout],
+        &mut journal,
+    )
+    .unwrap() else {
+        panic!("large native selected receipt")
+    };
+    let result = journal
+        .execute_prepared_isolated(receipt_id, &native, &pin, &root)
+        .unwrap();
+    assert_eq!(result["state"], "isolated_native_document_verified");
+    assert_eq!(result["actual_occurrence_bounds_checked"], 768);
+    assert_eq!(result["protected_voids_checked"], 96);
+    assert_eq!(result["native_document"]["native_definition_count"], 1);
+    assert_eq!(result["native_document"]["native_instance_count"], 96);
+    assert_eq!(result["project_write_authorized"], false);
+    assert!(root.join("document/master.checkpoint.json").is_file());
+    println!(
+        "actual native 768 occurrences,96 reusable placements, output {}",
+        root.display()
+    );
+}
 /// Explicit external native product gate. Run with the real compiled TOMO3D
 /// binary. The model side remains a simulated provider, never an E2E claim.
 #[test]

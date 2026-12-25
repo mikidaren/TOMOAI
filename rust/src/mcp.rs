@@ -11,6 +11,11 @@ mod knowledge_review;
 pub use knowledge_review::KnowledgeReviewMcp;
 const MAX_FRAMES: usize = 256;
 pub(crate) const MAX_AGENT_MCP_FRAME_BYTES: usize = crate::agent_loop::REPLY + 1024;
+/// Trusted local compiled-plan response; the agent sends only its compact
+/// observation to the provider. Keep the wire envelope within the existing
+/// agent MCP reader's bound, not the former unrelated 128 KiB tool limit.
+pub(crate) const MAX_AGENT_MCP_REPLY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_COMPILED_LAYOUT_REPLY_BYTES: usize = MAX_AGENT_MCP_REPLY_BYTES - 1024;
 const VERSION: &str = "2025-11-25";
 const TOOL: &str = "tomoai_plan";
 const GOAL_TOOL: &str = "tomoai_goal_intake";
@@ -262,7 +267,9 @@ impl Server {
                             crate::component_layout::prepare_component_layout(input.as_bytes())
                         };
                         let result = match compiled {
-                            Ok(plan) if plan.to_string().len() <= 128 * 1024 => {
+                            Ok(plan)
+                                if plan.to_string().len() <= MAX_COMPILED_LAYOUT_REPLY_BYTES =>
+                            {
                                 json!({"content":[{"type":"text","text":"Component layout planned; geometry not executed."}],"structuredContent":plan,"isError":false})
                             }
                             Ok(_) => {

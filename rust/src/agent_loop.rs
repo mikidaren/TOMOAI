@@ -26,7 +26,7 @@ pub use reference_observation::{
 };
 
 const FRAME: usize = 64 * 1024;
-const MCP_REPLY: usize = 2 * 1024 * 1024;
+const MCP_REPLY: usize = crate::mcp::MAX_AGENT_MCP_REPLY_BYTES;
 pub(crate) const REPLY: usize = 512 * 1024;
 const MAX_TURNS: usize = 12;
 const MAX_RESEARCH_TURNS: usize = 16;
