@@ -160,14 +160,26 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let current_intent = re!(r"(?:便于|方便)(?:我|用户|之后|后续|以后|未来|我们|再|还|继续|能|可以|进行|自主|随时|地|的|自己|\s){0,20}(?:调整|编辑|修改|改动)|(?-u:\b)(?:for|so that|to allow)\s+(?:me|users?|us)?\s*(?:to\s+)?(?:edit|adjust|modify)(?:\s+(?:it|this|the model))?\s+later(?-u:\b)").replace_all(&protected_intent, " ");
     let source_intent = offline_pattern().replace_all(&s, " ");
     let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
-    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&current_intent);
-    let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
     let public_media_reference =
         crate::reference_public_discovery::public_media_reference_subject(original).is_some();
+    let optimization_scope = if public_media_reference {
+        current_intent
+            .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+            .filter(|c| !crate::reference_public_discovery::public_dimension_assumption_clause(c))
+            .collect::<Vec<_>>()
+            .join("，")
+    } else {
+        current_intent.to_string()
+    };
+    let optimize=re!(r"优化|改善|改进|调整|改造|比较方案|调优|(?-u:\b)(?:optimi[sz](?:e|ation|ing)|improve|refine|redesign|enhance)(?-u:\b)").is_match(&optimization_scope);
+    let design=re!(r"方案|设计|模型|动线|通道|净距|空间|室内|(?-u:\b)(?:scheme|design|layout|model|circulation|clearance|aisle|space)(?-u:\b)").is_match(&s);
     let cad_scope = if public_media_reference {
         s.split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
             .filter(|clause| {
                 !crate::reference_public_discovery::public_media_reference_clause(clause)
+                    && !crate::reference_public_discovery::public_dimension_assumption_clause(
+                        clause,
+                    )
             })
             .collect::<Vec<_>>()
             .join("，")

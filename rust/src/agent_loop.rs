@@ -2681,9 +2681,15 @@ fn provisional_reference_concept(input: &str) -> bool {
         .map(str::trim)
     {
         if admitted_media_subject
-            && crate::reference_public_discovery::public_named_research_clause(clause).is_some()
+            && (crate::reference_public_discovery::public_named_research_clause(clause).is_some()
+                || crate::reference_public_discovery::natural_research_clause(clause)
+                || crate::reference_public_discovery::public_visual_search_clause(clause))
         {
             // Complete public query, not a requirement to match the actual image.
+        } else if admitted_media_subject
+            && crate::reference_public_discovery::public_dimension_assumption_clause(clause)
+        {
+            permits_assumptions = true;
         } else if admitted_media_subject
             && crate::reference_public_discovery::photo_fallback_reference_clause(clause)
         {
@@ -2884,6 +2890,38 @@ mod decision_tests {
         assert!(!provisional_reference_concept(
             &p.replace("允许有依据的可调概念假设，", "")
         ));
+    }
+
+    #[test]
+    fn natural_public_named_photo_concept_with_dimension_assumptions() {
+        let p = "请帮我搜集公开可信的建筑照片和资料，做一个何镜堂设计的2010年上海世博会中国馆的可编辑建筑概念模型。请以真实建筑照片为主要参考，自主搜图、观察、组织建模，尽可能还原建筑外形、结构层次与重要细节。图纸或尺寸欠缺时可采用明确可调整的合理假设，不要求测绘级1:1。不要只给效果图或文字，请用原生精确几何及可复用的Block和Group输出完整模型和四视图。";
+        let q = "请搜集公开建筑照片和资料，做一座1992年海湾音乐厅的可编辑建筑概念模型。以真实建筑图片为主要参考。若图纸不足时可采用明确可调假设，无需精确还原。";
+        for input in [p, q] {
+            assert!(
+                crate::reference_public_discovery::public_media_reference_subject(input).is_some(),
+                "{input}"
+            );
+            let actual = crate::ask::ask(input);
+            assert!(
+                matches!(actual.outcome, crate::ask::AskOutcome::GoalIntake {goal, ..} if goal.goal_kind == crate::goal::GoalKind::ReferenceReconstruction && goal.source == crate::goal::GoalSource::PublicResearch),
+                "{input}"
+            );
+            assert!(provisional_reference_concept(input), "{input}");
+        }
+        for tail in [
+            "不允许任何假设。",
+            "必须按原貌还原。",
+            "不要上网。",
+            "根据我上传的图纸。",
+        ] {
+            assert!(
+                !crate::reference_public_discovery::public_media_reference_subject(&format!(
+                    "{p}{tail}"
+                ))
+                .is_some(),
+                "{tail}"
+            );
+        }
     }
 
     #[test]

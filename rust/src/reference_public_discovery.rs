@@ -246,7 +246,11 @@ fn named_chinese_building(name: &str) -> bool {
         ]
         .iter()
         .any(|s| prefix.starts_with(s))
-        && !name.chars().any(|c| c.is_numeric())
+        && !Regex::new(r"(?:18|19|20)\d{2}年")
+            .unwrap()
+            .replace_all(name, "")
+            .chars()
+            .any(|c| c.is_numeric())
         && !Regex::new(r"(?:住宅|公寓|馆|院|教堂|别墅|宫|楼|厦|塔|桥)[和与或及]")
             .expect("fixed multiple-building guard")
             .is_match(name)
@@ -254,10 +258,10 @@ fn named_chinese_building(name: &str) -> bool {
 
 const PUBLIC_SUBJECT_QUESTION: &str =
     "请说明要查找的公开建筑名称；如果同名，请补充所在城市或国家。";
-fn natural_research_clause(c: &str) -> bool {
+pub(crate) fn natural_research_clause(c: &str) -> bool {
     use std::sync::OnceLock;
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(?:请你|请帮我|请|帮我|给我)?\s*(?:(?:上网|网上|联网)\s*(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一些|些|相关)?\s*(?:公开)?(?:建筑)?(?:资料|信息)?|(?:查找|搜索|搜寻|搜集|收集|检索|查询|查|搜)\s*(?:一些|相关)?公开(?:建筑)?(?:资料|信息))$").expect("public research clause")).is_match(c.trim())
+    RE.get_or_init(|| Regex::new(r"^(?:请你|请帮我|请|帮我|给我)?\s*(?:(?:上网|网上|联网)\s*(?:查找|搜索|搜寻|搜集|收集|检索|查询|找|查|搜)(?:一些|些|相关)?\s*(?:公开)?(?:建筑)?(?:资料|信息)?|(?:查找|搜索|搜寻|搜集|收集|检索|查询|查|搜)\s*(?:一些|相关)?公开(?:建筑)?(?:(?:可信|可靠|建筑|真实|实景|公开)(?:的)?){0,5}(?:资料|信息|照片|图片)(?:(?:和|与|及|以及)(?:公开|建筑)?(?:资料|信息|照片|图片|图纸))?)$").expect("public research clause")).is_match(c.trim())
 }
 fn asks_natural_research(prompt: &str) -> bool {
     prompt
@@ -294,7 +298,7 @@ pub(crate) fn relaxed_reference_fidelity_clause(clause: &str) -> bool {
 
 pub(crate) fn public_media_reference_clause(clause: &str) -> bool {
     static MEDIA: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    MEDIA.get_or_init(|| Regex::new(r"^(?:以|用|参考|参照)(?:(?:公开|真实|实体|实景|可信|可靠|可用|建筑)(?:的)?){0,6}(?:照片|图片)(?:(?:和|与|及|以及)(?:(?:公开|可用|已公开|建筑)(?:的)?){0,4}(?:图纸|资料|照片|图片))?(?:仅|只)?(?:为参考|作为参考|作参考|用作参考)?$").unwrap()).is_match(clause.trim())
+    MEDIA.get_or_init(|| Regex::new(r"^(?:请)?(?:以|用|参考|参照)(?:(?:公开|真实|实体|实景|可信|可靠|可用|建筑)(?:的)?){0,6}(?:照片|图片)(?:(?:和|与|及|以及)(?:(?:公开|可用|已公开|建筑)(?:的)?){0,4}(?:图纸|资料|照片|图片))?(?:仅|只)?(?:为(?:主要)?参考|作为(?:主要)?参考|作参考|用作参考)?$").unwrap()).is_match(clause.trim())
 }
 
 /// Explicit named public research intent, not an authorization. Subject can
@@ -320,6 +324,19 @@ pub(crate) fn public_named_research_clause(clause: &str) -> Option<String> {
     named_research_capture(clause).filter(|name| valid_named_subject(name))
 }
 
+pub(crate) fn public_dimension_assumption_clause(clause: &str) -> bool {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(?:若|如果)?(?:公开)?(?:图纸|尺寸|资料)(?:(?:或|和|与|及)(?:图纸|尺寸|资料))?(?:欠缺|不足|缺失|不全|不完整)时?(?:可|可以|允许)(?:采用|使用|作出)(?:(?:明确|合理|有依据|可调|可调整|概念)(?:的)?){1,6}假设$").unwrap()).is_match(clause.trim())
+}
+
+pub(crate) fn public_visual_search_clause(clause: &str) -> bool {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(?:请)?(?:自主|自行)?(?:搜图|搜索公开(?:照片|图片)|查找公开(?:照片|图片))$")
+            .unwrap()
+    })
+    .is_match(clause.trim())
+}
 /// Whole-clause permission to use actually acquired public materials if
 /// photographs are insufficient. No source-free default and no write grant.
 pub(crate) fn photo_fallback_reference_clause(clause: &str) -> bool {
@@ -347,7 +364,7 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
     {
         return None;
     }
-    let target=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
+    let target=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|重建|复原|还原|生成)\s*(?:一个|一份|一套|一栋|一座)?(?P<name>[^，。；！？,;]{2,48}?)的(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
     let generic=Regex::new(r"^(?:(?:请你|请帮我|请|帮我|给我)\s*)?(?:做|制作|建立|生成)\s*(?:一个|一份|一套|一栋)?(?:可编辑|可调|可调整)(?:的)?(?:建筑)?(?:概念)?(?:建筑)?模型$").unwrap();
     let assumptions=Regex::new(r"^(?:允许|可以|可接受)(?:使用|采用|有依据的|合理的|明确的)*(?:可调|可调整|可编辑)?概念假设$").unwrap();
     let model_names: Vec<_> = clauses
@@ -361,7 +378,9 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
     if model_names.len() > 1
         || model_names.iter().any(|n| !valid_named_subject(n))
         || !clauses.iter().any(|c| public_media_reference_clause(c))
-        || !clauses.iter().any(|c| assumptions.is_match(c))
+        || !clauses
+            .iter()
+            .any(|c| assumptions.is_match(c) || public_dimension_assumption_clause(c))
     {
         return None;
     }
@@ -381,7 +400,11 @@ pub(crate) fn public_media_reference_subject(prompt: &str) -> Option<String> {
     let remaining = clauses
         .iter()
         .copied()
-        .filter(|c| !public_media_reference_clause(c) && !relaxed_reference_fidelity_clause(c))
+        .filter(|c| {
+            !public_media_reference_clause(c)
+                && !relaxed_reference_fidelity_clause(c)
+                && !public_dimension_assumption_clause(c)
+        })
         .collect::<Vec<_>>()
         .join("，");
     if !safe_named_prompt(&remaining, true)
