@@ -35,6 +35,39 @@ impl CompatibleHost {
         out: &Path,
         allow_public_controls: bool,
     ) -> Value {
+        self.run_profile_material_groups_with_feedback(
+            prompt,
+            draft,
+            previous,
+            attempt,
+            recovered,
+            manifest_sha,
+            previous_profile_edits,
+            native,
+            pin,
+            out,
+            allow_public_controls,
+            None,
+        )
+    }
+
+    /// Optional host-selected previous visual review and its exact prepared receipt.
+    /// The same isolated/public-control grants apply; feedback is not an action.
+    pub fn run_profile_material_groups_with_feedback(
+        &mut self,
+        prompt: &str,
+        draft: &Path,
+        previous: &[PathBuf],
+        attempt: &Path,
+        recovered: &Path,
+        manifest_sha: &str,
+        previous_profile_edits: &[PathBuf],
+        native: &Path,
+        pin: &str,
+        out: &Path,
+        allow_public_controls: bool,
+        feedback_files: Option<(&Path, &Path)>,
+    ) -> Value {
         let state =
             |name: &str, fault: Option<crate::types::Fault>| json!({"state":name,"fault":fault});
         if self.run_started || !self.receipts.is_empty() {
@@ -43,6 +76,7 @@ impl CompatibleHost {
         self.run_started = true;
         let mut profile_preparation_ms = None;
         let mut frame_bytes = None;
+        let mut feedback_binding = None;
         let mut reviews = Vec::new();
         let local=(||->Result<Value>{
             if !allow_public_controls||!self.allow_text||!self.config.credential_ready()||self.cancel.is_cancelled(){
@@ -57,13 +91,27 @@ impl CompatibleHost {
             if manifest.len()>1024*1024||hash(&manifest)!=manifest_sha {
                 return Err(err(ErrorCode::Stale,"retained profile manifest pin differs"));
             }
-            let h=component_split::load_profile_storey_head(draft,previous,attempt,recovered,&manifest,manifest_sha,previous_profile_edits)?;
+            let mut h=component_split::load_profile_storey_head(draft,previous,attempt,recovered,&manifest,manifest_sha,previous_profile_edits)?;
             let controls=material_groups::profile_controls(&h)?;
             profile_preparation_ms=Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64);
             if !controls["palette"].as_array().is_some_and(|p|p.len()>1) || !controls["groups"].as_array().is_some_and(|g|!g.is_empty()) {
                 return Ok(state("need_user_choice",Some(err(ErrorCode::InvalidIntent,"no alternate existing palette or editable current material groups available"))));
             }
-            let packet=frame(prompt,&controls)?;
+            let mut packet=frame(prompt,&controls)?;
+            if let Some((review_path,prepared_path))=feedback_files {
+                use crate::visual_feedback::{prepare_verified_visual_feedback,HostReviewedCheckpoint,HostVisualFeedbackScope};
+                let review=h.pin_local(review_path,64*1024,None)?;
+                let prepared=h.pin_local(prepared_path,64*1024,None)?;
+                let current=h.current_feedback_checkpoint()?;
+                let ancestors=h.feedback_ancestors.iter().map(|(sha,revision,occurrences)|HostReviewedCheckpoint {sha256:sha.as_str(),revision:*revision,occurrences:*occurrences}).collect::<Vec<_>>();
+                let feedback=prepare_verified_visual_feedback(&review,&hash(&review),&prepared,&hash(&prepared),HostVisualFeedbackScope {
+                    original_checkpoint_sha256:&h.feedback_origin_checkpoint_sha256,
+                    original_goal_sha256:h.feedback_origin_goal_sha256.as_deref().ok_or_else(||err(ErrorCode::InvalidIntent,"original public goal unavailable for visual feedback"))?,
+                    current:HostReviewedCheckpoint{sha256:&current.0,revision:current.1,occurrences:current.2},ancestors:&ancestors
+                })?;
+                packet=feedback.append_to_model_frame(&packet)?;
+                feedback_binding=Some(feedback.local_receipt().clone());
+            }
             frame_bytes=Some(packet.len());
             if self.cancel.is_cancelled(){return Err(err(ErrorCode::WriteNotAuthorized,"material proposal cancelled before provider"))}
             let decision=self.infer(&packet,Instant::now()+self.config.timeout,32768)?;
@@ -78,6 +126,10 @@ impl CompatibleHost {
             Ok(json!({"state":"verified_native_refinement","selected_control":choice,"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        json!({"schema":"tomoai.compatible-component-split-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":reviews,"profile_preparation_elapsed_ms":profile_preparation_ms,"model_frame_bytes":frame_bytes,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":false,"appearance_improvement_verified":false,"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+        let mut result = json!({"schema":"tomoai.compatible-component-split-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":reviews,"profile_preparation_elapsed_ms":profile_preparation_ms,"model_frame_bytes":frame_bytes,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":false,"appearance_improvement_verified":false,"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false});
+        if let Some(binding) = feedback_binding {
+            result["visual_feedback"] = binding;
+        }
+        result
     }
 }

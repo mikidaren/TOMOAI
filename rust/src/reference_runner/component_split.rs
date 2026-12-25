@@ -51,6 +51,7 @@ pub(crate) fn load_profile_storey_head(
             4 * 1024 * 1024,
         )
         .map_err(|_| bad("previous profile edit receipt JSON"))?;
+        let ancestor = h.current_feedback_checkpoint()?;
         h = match r["schema"].as_str() {
             Some("tomoai.tapered-facade-grid-result/1") => {
                 facade_pattern::tapered::replay_verified_successor(h, &path)?
@@ -63,6 +64,7 @@ pub(crate) fn load_profile_storey_head(
             }
             _ => return Err(bad("unsupported previous profile edit receipt")),
         };
+        h.feedback_ancestors.push(ancestor);
     }
     Ok(h)
 }
@@ -123,6 +125,7 @@ struct Head {
     binding: Value,
     receipt_sha: String,
     cp_sha: String,
+    original_checkpoint_sha256: String,
     controls: Vec<Value>,
     placed: usize,
     previous_split_count: usize,
@@ -329,6 +332,7 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
         cp_raw,
         binding,
         receipt_sha: digest(&receipt_raw),
+        original_checkpoint_sha256: cp_sha.clone(),
         cp_sha,
         controls,
         placed,
