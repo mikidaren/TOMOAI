@@ -323,12 +323,25 @@ fn certify_planar_sections(
     denominator: &str,
     method: &str,
 ) -> Result<Value> {
-    let n = coords.len() / 2;
     need(
         b["schema"] == "tomo.brep/2"
             && b["id"] == expected.id
             && is_frame(&b["placement"], m3(origin)?, Y, Z)?,
         "native profile placement or identity",
+    )?;
+    let counts = prove_planar_section_topology(b, coords)?;
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":numerator.to_string(),"denominator":denominator,"times_pi":false},"material_proof":method,"chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
+
+/// Confirm true stored plane faces and line masters against the complete ordered
+/// lower/upper endpoint rings; volume and placement claims remain caller-owned.
+pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> Result<[usize; 5]> {
+    let n = coords.len() / 2;
+    need(
+        n >= 3 && coords.len() == 2 * n,
+        "invalid section ring count",
     )?;
     let counts = [2 * n, 3 * n, n + 2, n + 2, 6 * n];
     let t = topo(b, counts)?;
@@ -447,9 +460,7 @@ fn certify_planar_sections(
         )?;
     }
     need(wanted_faces.is_empty(), "profile face completeness")?;
-    Ok(
-        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":numerator.to_string(),"denominator":denominator,"times_pi":false},"material_proof":method,"chart_endpoint_validation":"native_plane_numeric_chart"}),
-    )
+    Ok(counts)
 }
 
 fn table<'a>(v: &'a Value, count: usize) -> Result<BTreeMap<&'a str, &'a Value>> {
