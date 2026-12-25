@@ -309,7 +309,13 @@ impl CompatibleHost {
         let v = &mut r["result"]["structuredContent"];
         if r#"tomoai.public-research-tool-receipt/1"# != v["schema"].as_str().unwrap_or("")
             || v["operation"] != operation
-            || v["lead_id"] != q["params"]["arguments"]["lead_id"]
+            || if operation == "acquire_commons_image" {
+                v["page_id"].as_u64().is_none()
+                    || v["page_id"] != q["params"]["arguments"]["page_id"]
+            } else {
+                v["lead_id"].as_u64().is_none()
+                    || v["lead_id"] != q["params"]["arguments"]["lead_id"]
+            }
         {
             return Ok(Some(raw));
         }
