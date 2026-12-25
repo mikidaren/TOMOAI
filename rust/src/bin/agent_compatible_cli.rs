@@ -758,6 +758,7 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
     let mut values = BTreeMap::<String, OsString>::new();
     let mut modes = BTreeSet::<String>::new();
     let mut previous = Vec::new();
+    let mut previous_facades = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(arg) = it.next() {
         let a = arg
@@ -769,12 +770,17 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
                 if !p.is_absolute()||previous.len()>=8{return Err(invalid("bounded ordered split chain required"));}
                 previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
             }
+            "--previous-facade"=>{
+                let p=PathBuf::from(it.next().ok_or_else(||invalid("previous facade directory required"))?);
+                if !p.is_absolute()||previous_facades.len()>=8{return Err(invalid("bounded ordered facade chain required"));}
+                previous_facades.push(fs::canonicalize(&p).map_err(|_|invalid("previous facade directory unavailable"))?);
+            }
             "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
             "--run"|"--capture"|"--recovered-draft"|"--curl"|"--curl-sha256"|"--expected-model"|"--world-profile"|"--profile-attempt"|"--seed-manifest-sha256"=>{
                 let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
                 if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
             }
-            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA] [--prepare-only|--allow-public-draft-review]"))
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--recovered-draft ABS] [--previous-split ABS ...] [--world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA [--previous-facade ABS ...]] [--prepare-only|--allow-public-draft-review]"))
         }
     }
     if modes.len() != 1 {
@@ -832,7 +838,7 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
     .filter(|k| values.contains_key(**k))
     .count();
     if profile_fields == 3 {
-        return host.review_retained_public_world_profile(
+        return host.review_retained_public_world_profile_chain(
             &run,
             &capture,
             &previous,
@@ -840,10 +846,11 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
             &directory("--profile-attempt")?,
             &directory("--world-profile")?,
             pin(&values, "--seed-manifest-sha256")?,
+            &previous_facades,
             execute,
         );
     }
-    if profile_fields != 0 {
+    if profile_fields != 0 || !previous_facades.is_empty() {
         return Err(invalid(
             "world-profile review requires successor, original seed attempt and manifest SHA",
         ));

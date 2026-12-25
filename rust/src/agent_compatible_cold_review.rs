@@ -378,6 +378,7 @@ struct WorldProfileReview<'a> {
     attempt: &'a Path,
     successor: &'a Path,
     manifest_sha: &'a str,
+    previous_facades: &'a [PathBuf],
 }
 
 fn load(
@@ -437,7 +438,7 @@ fn load(
     {
         let manifest_raw =
             read_bounded(&profile.successor.join("seed-manifest.json"), 1024 * 1024)?;
-        let head = crate::reference_runner::component_split::inspect_world_profile_successor(
+        let mut verified = crate::reference_runner::component_split::load_world_profile_successor(
             &docroot,
             previous,
             profile.attempt,
@@ -445,11 +446,23 @@ fn load(
             &manifest_raw,
             profile.manifest_sha,
         )?;
+        let profile_result_sha256 = verified.receipt_sha256.clone();
+        let profile_checkpoint_sha256 = verified.checkpoint_sha256.clone();
+        let profile_proof = verified.controls["raw_material_proof"].clone();
+        let profile_anchors = verified.controls["stationary_anchors"].clone();
+        let mut facade_receipts = Vec::new();
+        for prior in profile.previous_facades {
+            verified = crate::reference_runner::component_split::facade_pattern::tapered::replay_verified_successor(verified, prior)?;
+            facade_receipts.push(json!({"receipt_sha256":verified.receipt_sha256,"checkpoint_sha256":verified.checkpoint_sha256,"revision":verified.controls["revision"],"raw_material_proof":verified.controls["raw_material_proof"]}));
+        }
+        let head = &verified.controls;
         profile_receipt = Some(json!({
-            "profile_result_sha256": head["source_receipt_sha256"],
+            "profile_result_sha256": profile_result_sha256,
+            "profile_checkpoint_sha256": profile_checkpoint_sha256,
+            "verified_facade_successors": facade_receipts,
             "retained_seed_manifest_sha256": profile.manifest_sha,
-            "stationary_anchors": head["stationary_anchors"],
-            "raw_material_proof": head["raw_material_proof"],
+            "stationary_anchors": profile_anchors,
+            "raw_material_proof": profile_proof,
             "advisory_only": true,
         }));
         (
@@ -615,6 +628,33 @@ impl CompatibleHost {
         manifest_sha: &str,
         execute: bool,
     ) -> Result<Value> {
+        self.review_retained_public_world_profile_chain(
+            run,
+            capture,
+            previous,
+            recovered,
+            attempt,
+            successor,
+            manifest_sha,
+            &[],
+            execute,
+        )
+    }
+
+    /// Advisory review of the current verified analytic chain, including any
+    /// ordered tapered facade successors. No replay of native commands.
+    pub fn review_retained_public_world_profile_chain(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        previous: &[PathBuf],
+        recovered: Option<&Path>,
+        attempt: &Path,
+        successor: &Path,
+        manifest_sha: &str,
+        previous_facades: &[PathBuf],
+        execute: bool,
+    ) -> Result<Value> {
         self.review_retained_public_draft_internal(
             run,
             capture,
@@ -624,6 +664,7 @@ impl CompatibleHost {
                 attempt,
                 successor,
                 manifest_sha,
+                previous_facades,
             }),
             execute,
         )
