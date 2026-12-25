@@ -323,6 +323,7 @@ pub struct Session {
     browser_leads: BTreeMap<u16, BrowserImageLead>,
     browser_candidate: Option<AcquiredBrowserReferenceAsset>,
     envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
+    numeric_source_projections: BTreeMap<u16, Value>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).expect("Value serializes")
@@ -411,6 +412,7 @@ impl Session {
             browser_leads: BTreeMap::new(),
             browser_candidate: None,
             envelope_facts: None,
+            numeric_source_projections: BTreeMap::new(),
         })
     }
     pub(crate) fn arm(&mut self, prompt: &str) -> Result<()> {
@@ -801,16 +803,16 @@ impl Session {
             json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if alias.is_some(){"commons_images_for_alias"}else{"commons_images"},"receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
         )
     }
-    fn save_browser_artifact(&self, name: &str, bytes: &[u8]) -> Result<()> {
+    fn save_research_artifact(&self, name: &str, bytes: &[u8]) -> Result<()> {
         use std::io::Write;
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(self.root.join(name))
-            .map_err(|_| bad("new browser review artifact required"))?;
+            .map_err(|_| bad("new research review artifact required"))?;
         f.write_all(bytes)
             .and_then(|_| f.sync_all())
-            .map_err(|_| bad("browser review artifact save failed"))
+            .map_err(|_| bad("research review artifact save failed"))
     }
     fn remaining_browser_ids(&self) -> Vec<u16> {
         if self.browser_provider_blocked
@@ -848,7 +850,7 @@ impl Session {
         let reply = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"browser_open_image","lead_id":id,
             "receipt":r,"unconsumed_browser_lead_ids":remaining,"remaining_browser_open_attempts":if self.browser_provider_blocked{0}else{3usize.saturating_sub(self.browser_open_attempted.len())},
             "raw_bytes_exposed":false,"execution_authorized":false,"provider_egress_authorized":false});
-        self.save_browser_artifact(
+        self.save_research_artifact(
             &format!("browser-image-open-attempt-{id}.json"),
             &as_bytes(&json!({"disclosure":prep,"receipt":reply})),
         )?;
@@ -930,7 +932,7 @@ impl Session {
             || matches!(outcome.observed_http_status, Some(403 | 429))
             || self.browser.as_ref().unwrap().provider_blocked();
         let actual_selected_rows=self.browser_leads.iter().map(|(id,l)|json!({"lead_id":id,"title":l.title,"publisher_page_url":l.page_url,"preview_url":l.preview_url})).collect::<Vec<_>>();
-        self.save_browser_artifact("browser-image-search-receipt.json",&as_bytes(&json!({"disclosure":prep,"receipt":r,"host_only_selected_url_ledger":actual_selected_rows,"raw_metadata_provider_egress_authorized":false})))?;
+        self.save_research_artifact("browser-image-search-receipt.json",&as_bytes(&json!({"disclosure":prep,"receipt":r,"host_only_selected_url_ledger":actual_selected_rows,"raw_metadata_provider_egress_authorized":false})))?;
         Ok(
             json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if alias.is_some(){"browser_images_for_alias"}else{"browser_images"},
             "receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
@@ -1036,8 +1038,8 @@ impl Session {
             "decoded_rgb_sha256":rgb_sha256,"dimensions_px":[w,h],"source_kind":"ordinary_public_browser_screenshot",
             "original_image_bytes_acquired":false,"source_identity_verified":false,"measurement_verified":false,
             "provider_egress_authorized":false,"execution_authorized":false});
-        self.save_browser_artifact("browser-selected-screenshot.png", &opened.screenshot_bytes)?;
-        self.save_browser_artifact("browser-image-open-receipt.json",&as_bytes(&json!({"disclosure":prep,"page_source_citation":opened.page_source,"local_image":review,"screenshot_file":"browser-selected-screenshot.png","original_image_bytes_acquired":false,"provider_egress_authorized":false})))?;
+        self.save_research_artifact("browser-selected-screenshot.png", &opened.screenshot_bytes)?;
+        self.save_research_artifact("browser-image-open-receipt.json",&as_bytes(&json!({"disclosure":prep,"page_source_citation":opened.page_source,"local_image":review,"screenshot_file":"browser-selected-screenshot.png","original_image_bytes_acquired":false,"provider_egress_authorized":false})))?;
         self.browser_photo_captured = true;
         self.browser_candidate = Some(AcquiredBrowserReferenceAsset {
             goal_sha256: self.original_sha.clone(),
@@ -1546,6 +1548,8 @@ impl Session {
                             "subject_identity_verified":false,"measurement_verified":false}));
                     }
                 }
+                let local_rows=self.links.iter().map(|(id,row)|json!({"lead_id":id,"actual_source_candidate":row})).collect::<Vec<_>>();
+                self.save_research_artifact("public-source-links-receipt.json",&as_bytes(&json!({"disclosure":prep,"receipt":r,"actual_leads":local_rows,"raw_metadata_provider_egress_authorized":false})))?;
                 Ok(
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"source_links","receipt":r,"leads":leads,"execution_authorized":false,"metadata_untrusted":true}),
                 )
@@ -1747,6 +1751,14 @@ impl Session {
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 let mut result =
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"unconsumed_acquire_lead_ids":self.unconsumed_acquire_lead_ids(),"remaining_acquire_attempts":4usize.saturating_sub(self.acquire_attempted.len()),"execution_authorized":false,"raw_bytes_exposed":false, "rights_or_authority_verified":false});
+                if let Some(projection)=numeric_projection.as_ref() {
+                    self.numeric_source_projections.insert(lead_id,projection.clone());
+                }
+                if let Some(review)=self.numeric_cross_source_review()? {
+                    result["numeric_cross_source_review"]=review;
+                }
+                let remaining=self.unconsumed_acquire_candidates();
+                if !remaining.is_empty(){result["unconsumed_acquire_candidates"]=json!(remaining);}
                 if secondary {
                     result["secondary_concept_source"]=json!(true);
                     if let Some(pin)=result["numeric_projection"]["derived_text_sha256"].as_str() {
@@ -2129,6 +2141,44 @@ mod official_registry_tests {
         assert!(!s.commons_alias_attempted);
     }
     #[test]
+    fn potential_conflicts_require_different_document_and_value_without_averaging() {
+        let doc = |url: &str, sha: &str, value: i64| {
+            json!({"source_url":url,"source_sha256":sha,"derived_text_sha256":"d".repeat(64),"total_observation_count":1,
+            "numeric_observations":[{"role":"length","normalized_unit":"mm","normalized_value":value,"source_url":url,"original_source_sha256":sha,
+                "entity_scope_hint":"building","number_byte_span":[3,8]}]})
+        };
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let first = "https://example.org/a";
+        let second = "https://example.com/b";
+        let mut sources = BTreeMap::from([(1, doc(first, &a, 12000)), (2, doc(second, &b, 15000))]);
+        let r = compare_reported_numeric_sources(&sources);
+        assert_eq!(r["potential_conflict_count"], 1);
+        assert_eq!(r["potential_conflicts"][0]["role"], "length");
+        assert_eq!(
+            r["potential_conflicts"][0]["reported_alternatives"][0]["normalized_value"],
+            12000
+        );
+        assert_eq!(
+            r["potential_conflicts"][0]["reported_alternatives"][1]["normalized_value"],
+            15000
+        );
+        assert_eq!(r["publisher_independence_verified"], false);
+        assert_eq!(r["measurement_verified"], false);
+        assert_eq!(r["automatic_average_performed"], false);
+        for other in [
+            doc(second, &a, 15000),
+            doc(first, &b, 15000),
+            doc(second, &b, 12000),
+        ] {
+            sources.insert(2, other);
+            assert_eq!(
+                compare_reported_numeric_sources(&sources)["potential_conflict_count"],
+                0
+            );
+        }
+    }
+    #[test]
     fn distinct_source_candidates_exclude_consumed_url_aliases_and_budget() {
         let root = std::env::temp_dir();
         let mut s = Session::bind(
@@ -2378,6 +2428,114 @@ mod a2_p10_budget {
 // Canonicalize only RFC unreserved percent encoding for duplicate-attempt
 // accounting. Transport still uses the exact discovered URL; no rewritten URL
 // is ever sent. Distinct path/query semantics remain distinct.
+/// Potential disagreements only: distinct document URL+bytes are not proof of
+/// a shared subject, epoch/datum, or independent publisher authority.
+fn compare_reported_numeric_sources(projections: &BTreeMap<u16, Value>) -> Value {
+    let mut inventory = vec![];
+    let mut groups: BTreeMap<(String, String), BTreeMap<i64, Vec<(u16, Value)>>> = BTreeMap::new();
+    let mut urls = BTreeMap::new();
+    let mut truncated = false;
+    for (&id, p) in projections {
+        let Some(url) = p["source_url"].as_str() else {
+            continue;
+        };
+        let Some(raw) = p["source_sha256"].as_str() else {
+            continue;
+        };
+        let Some(derived) = p["derived_text_sha256"].as_str() else {
+            continue;
+        };
+        let Some(observations) = p["numeric_observations"].as_array() else {
+            continue;
+        };
+        urls.insert(id, (source_url_key(url), raw.to_owned()));
+        let reported = p["total_observation_count"]
+            .as_u64()
+            .unwrap_or(observations.len() as u64);
+        if reported > observations.len() as u64 {
+            truncated = true;
+        }
+        let host = url
+            .strip_prefix("https://")
+            .and_then(|x| x.split('/').next())
+            .unwrap_or("");
+        inventory.push(json!({"lead_id":id,"source_url":url,"source_sha256":raw,"derived_text_sha256":derived,
+            "source_host":host,"reported_candidate_count":observations.len(),"total_observation_count":reported,
+            "source_identity_verified":false,"publisher_independence_verified":false}));
+        for o in observations {
+            if o["original_source_sha256"] != raw || o["source_url"] != url {
+                continue;
+            }
+            let (Some(role), Some(unit), Some(value)) = (
+                o["role"].as_str(),
+                o["normalized_unit"].as_str(),
+                o["normalized_value"].as_i64(),
+            ) else {
+                continue;
+            };
+            let entries = groups
+                .entry((role.to_owned(), unit.to_owned()))
+                .or_default()
+                .entry(value)
+                .or_default();
+            if !entries.iter().any(|(i, _)| *i == id) {
+                entries.push((id,json!({"lead_id":id,"entity_scope_hint":o["entity_scope_hint"],
+                    "derived_number_byte_span":o["number_byte_span"],"basis":"source_reported_not_measured"})));
+            }
+        }
+    }
+    let distinct = |a: u16, b: u16| {
+        urls.get(&a)
+            .zip(urls.get(&b))
+            .is_some_and(|((u, s), (v, t))| u != v && s != t)
+    };
+    let mut conflicts = vec![];
+    let mut count = 0usize;
+    for ((role, unit), values) in groups {
+        let entries = values.iter().collect::<Vec<_>>();
+        let mut conflicting_pair = None;
+        'pairs: for i in 0..entries.len() {
+            for j in i + 1..entries.len() {
+                if entries[i]
+                    .1
+                    .iter()
+                    .any(|(a, _)| entries[j].1.iter().any(|(b, _)| distinct(*a, *b)))
+                {
+                    conflicting_pair = Some((i, j));
+                    break 'pairs;
+                }
+            }
+        }
+        let Some((a, b)) = conflicting_pair else {
+            continue;
+        };
+        count += 1;
+        if conflicts.len() >= 4 {
+            truncated = true;
+            continue;
+        }
+        if entries.len() > 8 {
+            truncated = true;
+        }
+        let mut selected = vec![a, b];
+        selected.extend((0..entries.len()).filter(|i| *i != a && *i != b).take(6));
+        let alternatives=selected.into_iter().map(|i|{let (value,sources)=entries[i];json!({"normalized_value":value,"reported_by":sources.iter().map(|(_,v)|v).collect::<Vec<_>>()})}).collect::<Vec<_>>();
+
+        conflicts.push(
+            json!({"role":role,"normalized_unit":unit,"state":"potential_conflict",
+            "reported_alternatives":alternatives,"same_subject_scope_epoch_or_datum_verified":false,
+            "automatic_value_selected":false,"automatic_average_performed":false}),
+        );
+    }
+    let distinct_documents = urls.values().collect::<BTreeSet<_>>().len();
+    json!({"schema":"tomoai.numeric-cross-source-review/1","state":if count>0{"potential_conflicts"}else{"no_conflicting_reported_values_in_retained_candidates"},
+        "sources":inventory,"distinct_document_candidate_count":distinct_documents,"potential_conflict_count":count,
+        "potential_conflicts":conflicts,"comparison_limited":truncated,"source_identity_verified":false,
+        "publisher_independence_verified":false,"measurement_verified":false,"automatic_average_performed":false,
+        "selection_guidance":"Use one explicitly adjustable assumption only if needed; retain alternative source lead IDs and explain the selected basis. Do not average or assert surveyed dimensions.",
+        "execution_authorized":false})
+}
+
 fn source_url_key(url: &str) -> String {
     let bytes = url.as_bytes();
     let mut out = String::with_capacity(bytes.len());
@@ -2899,6 +3057,23 @@ impl Session {
             envelope,
         ))
     }
+    fn numeric_cross_source_review(&self) -> Result<Option<Value>> {
+        if self.numeric_source_projections.len() < 2 {
+            return Ok(None);
+        }
+        let pins=self.numeric_source_projections.iter().map(|(lead,p)|json!({"lead_id":lead,
+            "source_url":p["source_url"],"source_sha256":p["source_sha256"],"derived_text_sha256":p["derived_text_sha256"],"receipt_pins":p["receipt_pins"]})).collect::<Vec<_>>();
+        self.recheck_researched_assumption_sources(&pins)?;
+        Ok(Some(compare_reported_numeric_sources(
+            &self.numeric_source_projections,
+        )))
+    }
+    fn unconsumed_acquire_candidates(&self) -> Vec<Value> {
+        self.unconsumed_acquire_lead_ids().into_iter().take(8).filter_map(|id|{
+            let row=self.links.get(&id)?;
+            Some(json!({"lead_id":id,"source_url":row["url"],"host":row["host"],"secondary_concept_source":row["secondary_concept_source"],"catalog_profile_hint":true,"candidate_only":true}))
+        }).collect()
+    }
     fn derive_pdf(&mut self, lead_id: u16, deadline: Instant) -> Result<Value> {
         if self.pdf_attempted.contains(&lead_id) {
             return Err(bad("PDF extraction already consumed"));
@@ -2936,9 +3111,18 @@ impl Session {
             self.envelope_facts = paired_envelope;
         }
         let envelope=self.envelope_facts.as_ref().map(|f|f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
-        Ok(
-            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"derive_pdf","state":"local_pdf_scoped_numeric_candidates","lead_id":lead_id,"parent_sha256":a.raw_sha,"derived_text_sha256":result["derived_text_sha256"],"numeric_observations":projection["numeric_observations"],"total_observation_count":projection["total_observation_count"],"numeric_projection":projection,"numeric_envelope":envelope,"actual_network_calls":0,"execution_authorized":false,"raw_bytes_exposed":false,"rights_or_authority_verified":false}),
-        )
+        self.numeric_source_projections
+            .insert(lead_id, projection.clone());
+        let cross = self.numeric_cross_source_review()?;
+        let mut reply = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"derive_pdf","state":"local_pdf_scoped_numeric_candidates","lead_id":lead_id,"parent_sha256":a.raw_sha,"derived_text_sha256":result["derived_text_sha256"],"numeric_observations":projection["numeric_observations"],"total_observation_count":projection["total_observation_count"],"numeric_projection":projection,"numeric_envelope":envelope,"actual_network_calls":0,"execution_authorized":false, "raw_bytes_exposed":false,"rights_or_authority_verified":false});
+        if let Some(review) = cross {
+            reply["numeric_cross_source_review"] = review;
+        }
+        let remaining = self.unconsumed_acquire_candidates();
+        if !remaining.is_empty() {
+            reply["unconsumed_acquire_candidates"] = json!(remaining);
+        }
+        Ok(reply)
     }
 }
 
@@ -3059,6 +3243,187 @@ mod research_chain_tests {
         assert_eq!(asset.encoded_bytes, encoded);
         assert_eq!(asset.rgb_sha256, crate::agent_loop::hash(&rgb));
         assert!(s.take_local_candidate_image().is_none());
+    }
+    #[test]
+    fn two_local_html_documents_produce_verified_numeric_disagreement_and_stale_pin_refusal() {
+        use crate::source_receipt::DerivationReceipt;
+        let p = root();
+        let _cleanup = Cleanup(p.clone());
+        let prompt = "上网找资料，帮我做蓝河市立图书馆的可调概念模型。";
+        let mut s = Session::bind(
+            prompt,
+            p.join("never-curl"),
+            "0".repeat(64),
+            p,
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        for (id, url, html) in [
+            (
+                1,
+                "https://example.org/reference",
+                b"<p>Building 12 m long and 8 m wide.</p>".as_slice(),
+            ),
+            (
+                2,
+                "https://example.com/reference",
+                b"<p>Building 15 m long and 8 m wide.</p>".as_slice(),
+            ),
+        ] {
+            fixture(&mut s, id, url, "text/html", html);
+            let a = s.acquired_sources[&id].clone();
+            let text = crate::public_source_acquisition::extract_html_text(html, false).unwrap();
+            let pin = crate::agent_loop::hash(text.as_bytes());
+            let child_id = format!("research-source-{id}-text");
+            let child = SourceReceipt {
+                schema: "tomoai.source-receipt/1".into(),
+                source_id: child_id.clone(),
+                publisher: "Authored local fixture".into(),
+                title: "Actually extracted local HTML text".into(),
+                source: SourceLocation::HostLocalRef {
+                    reference: child_id.clone(),
+                },
+                acquisition: AcquisitionReceipt::Bytes {
+                    acquired_utc: "2026-12-24".into(),
+                    media_type: "text/plain".into(),
+                    bytes: text.len() as u64,
+                    sha256: pin.clone(),
+                    retention: Retention::AvailableForLocalRecheck,
+                },
+                rights: RightsStatement::Unknown,
+                claims: vec![],
+            };
+            let deriv = DerivationReceipt {
+                schema: "tomoai.derivation-receipt/1".into(),
+                parent_source_id: a.receipt.source_id.clone(),
+                parent_sha256: a.raw_sha.clone(),
+                output_sha256: pin.clone(),
+                tool_version: "TOMOAI bounded lexical HTML extraction/1".into(),
+                operation:
+                    "Visible lexical p text with whitespace normalized; skip script/style/comments"
+                        .into(),
+                disposition_ref: child_id,
+                error_bound_ref: None,
+            };
+            let dir = s.root.join(&a.directory);
+            fs::write(dir.join("derived-text.txt"), text).unwrap();
+            fs::write(
+                dir.join("derived-text-receipt.json"),
+                as_bytes(&serde_json::to_value(&child).unwrap()),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("derivation-receipt.json"),
+                as_bytes(&serde_json::to_value(&deriv).unwrap()),
+            )
+            .unwrap();
+            let (projection, _) = s.project_numeric(&a, &pin).unwrap();
+            assert!(projection["numeric_observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["role"] == "length"));
+            s.numeric_source_projections.insert(id, projection);
+        }
+        let review = s.numeric_cross_source_review().unwrap().unwrap();
+        assert_eq!(review["potential_conflict_count"], 1);
+        assert_eq!(review["potential_conflicts"][0]["role"], "length");
+        assert_eq!(
+            review["potential_conflicts"][0]["reported_alternatives"][0]["normalized_value"],
+            12000
+        );
+        assert_eq!(
+            review["potential_conflicts"][0]["reported_alternatives"][1]["normalized_value"],
+            15000
+        );
+        assert_eq!(review["sources"].as_array().unwrap().len(), 2);
+        fs::write(s.root.join("fixture-1/derived-text.txt"), b"mutated").unwrap();
+        assert!(s.numeric_cross_source_review().is_err());
+    }
+    #[test]
+    #[ignore = "cold actual public HTML source receipt comparison; no network or same-run claim"]
+    fn two_retained_public_articles_do_not_invent_dimension_agreement() {
+        let mut projections = BTreeMap::new();
+        let prompt = "请根据公开资料把Barcelona Pavilion建成可编辑建筑，保留可见形态。";
+        for (id, key, pin_key) in [
+            (
+                1,
+                "TOMOAI_RETAINED_ARTICLE_A",
+                "TOMOAI_RETAINED_ARTICLE_A_SHA",
+            ),
+            (
+                2,
+                "TOMOAI_RETAINED_ARTICLE_B",
+                "TOMOAI_RETAINED_ARTICLE_B_SHA",
+            ),
+        ] {
+            let dir = fs::canonicalize(PathBuf::from(std::env::var_os(key).unwrap())).unwrap();
+            let pin = std::env::var(pin_key).unwrap();
+            let raw = crate::public_source_acquisition::bounded_file(
+                &dir.join("receipt.json"),
+                256 * 1024,
+            )
+            .unwrap();
+            assert_eq!(crate::agent_loop::hash(&raw), pin);
+            let r: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(r["state"], "source_bytes_acquired");
+            assert_eq!(r["verified_http_successes"], 1);
+            let lead = r["source_receipt"]["sourceId"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("research-source-")
+                .unwrap()
+                .parse::<u16>()
+                .unwrap();
+            let url = r["source_receipt"]["source"]["url"].as_str().unwrap();
+            let parent = dir.parent().unwrap().to_owned();
+            let mut s = Session::bind(
+                prompt,
+                parent.join("never-curl"),
+                "0".repeat(64),
+                parent,
+                Box::new(CatalogPublicAuthority),
+            )
+            .unwrap();
+            s.arm(prompt).unwrap();
+            s.remember_acquired(
+                lead,
+                dir.file_name().unwrap().to_str().unwrap().to_owned(),
+                &r,
+                url,
+            )
+            .unwrap();
+            let a = s.acquired_sources[&lead].clone();
+            let (projection, _) = s
+                .project_numeric(&a, r["derived"]["sha256"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(
+                crate::agent_loop::hash(
+                    &crate::public_source_acquisition::bounded_file(
+                        &dir.join("receipt.json"),
+                        256 * 1024
+                    )
+                    .unwrap()
+                ),
+                pin
+            );
+            projections.insert(id, projection);
+        }
+        let r = compare_reported_numeric_sources(&projections);
+        assert_eq!(r["distinct_document_candidate_count"], 2);
+        assert_eq!(r["publisher_independence_verified"], false);
+        assert_eq!(r["measurement_verified"], false);
+        println!(
+            "actual two retained article candidates, observations {:?}, potential_conflicts {}",
+            r["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x["reported_candidate_count"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            r["potential_conflict_count"]
+        );
     }
     #[test]
     fn browser_tool_mcp_selects_actual_host_result_and_keeps_pixels_local() {
