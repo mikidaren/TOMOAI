@@ -557,3 +557,79 @@ pub fn run_local(
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
+/// Local verified binding; only the logical controls are sent to the model.
+pub(crate) fn agent_controls(draft: &Path) -> Result<Value> {
+    let h = load(draft, None)?;
+    if h.candidate.get("spatial_scope_receipt").is_some() {
+        return Err(bad(
+            "flat storey revision cannot consume an existing spatial revision",
+        ));
+    }
+    let mut groups = BTreeMap::<String, Vec<Value>>::new();
+    for c in &h.controls {
+        if !matches!(c["role"].as_str(), Some("floor" | "core")) {
+            continue;
+        }
+        if Cell::new(mm(&c["staged_origin_mm"])?, mm(&c["size_mm"])?).is_err() {
+            continue;
+        }
+        groups.entry(str_key(c, "prototype")?.to_owned()).or_default().push(json!({
+            "part":c["part"],"role":c["role"],"size_mm":c["size_mm"],
+            "first_world_origin_mm":c["first_world_origin_mm"],"occurrence_count":c["occurrence_count"]
+        }));
+    }
+    groups.retain(|_, rows| {
+        rows.iter().filter(|c| c["role"] == "floor").count() >= 2
+            && rows.iter().any(|c| c["role"] == "core")
+    });
+    if groups.is_empty() {
+        return Err(bad("no eligible flat shared floor and core controls"));
+    }
+    Ok(
+        json!({"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"prototypes":groups}),
+    )
+}
+
+pub(crate) fn bind_agent_choice(choice: Value, controls: &Value) -> Result<Vec<u8>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Choice {
+        #[serde(rename = "type")]
+        kind: String,
+        prototype: String,
+        allow_additive_material: bool,
+        targets: Vec<Target>,
+        shaft: Air,
+        portal: Air,
+    }
+    let c: Choice =
+        serde_json::from_value(choice).map_err(|_| bad("storey revision decision fields"))?;
+    if c.kind != "storey_core_revision" || !c.allow_additive_material {
+        return Err(bad("explicit selected concept material revision required"));
+    }
+    let offered = rows(&controls["prototypes"][&c.prototype])?;
+    if c.targets
+        .iter()
+        .any(|t| !offered.iter().any(|o| o["part"] == t.part))
+    {
+        return Err(bad("storey control was not offered"));
+    }
+    let r = Request {
+        schema: "tomoai.storey-core-revision/1".into(),
+        receipt_sha256: str_key(controls, "receipt_sha256")?.into(),
+        checkpoint_sha256: str_key(controls, "checkpoint_sha256")?.into(),
+        revision: controls["revision"]
+            .as_u64()
+            .ok_or_else(|| bad("revision"))?,
+        prototype: c.prototype,
+        basis: "explicit_adjustable_concept".into(),
+        scope: "selected_definition_all_instances".into(),
+        allow_additive_material: c.allow_additive_material,
+        targets: c.targets,
+        shaft: c.shaft,
+        portal: c.portal,
+    };
+    // Canonical ordering as in the local input fixture.
+    serde_json::to_vec(&serde_json::to_value(r).map_err(|_| bad("storey request value"))?)
+        .map_err(|_| bad("storey request encoding"))
+}
