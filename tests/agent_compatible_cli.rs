@@ -3532,3 +3532,119 @@ fn actual_cli_storey_core_revision_from_logical_controls() {
         original
     );
 }
+#[test]
+#[ignore = "requires pinned native/curl and retained actual generic tapered storey source"]
+fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
+    let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
+    let source = path("TOMOAI_PROFILE_STOREY_AGENT_SOURCE");
+    let draft = source.join("original");
+    let attempt = source.join("retained");
+    let recovered = source.join("profile");
+    let root = path("TOMOAI_PROFILE_STOREY_AGENT_OUT");
+    let native = path("TOMOAI_ANALYTIC_NATIVE");
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    fs::create_dir(&root).unwrap();
+    let out = root.join("edited");
+    let current = fs::read(recovered.join("successor.checkpoint.json")).unwrap();
+    let original = fs::read(draft.join("document/master.checkpoint.json")).unwrap();
+    let request: Value =
+        serde_json::from_slice(&fs::read(source.join("edited/request.json")).unwrap()).unwrap();
+    let choice = json!({"type":"storey_core_revision","prototype":request["prototype"],"instance":request["instance"],"floor_parts":[request["targets"][0]["part"],request["targets"][1]["part"]],"core_part":request["targets"][2]["part"],"shaft":request["shaft"],"portal":request["portal"],"allow_additive_material":true});
+    let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+    use sha2::{Digest, Sha256};
+    let manifest_pin: String = Sha256::digest(&manifest)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "180".into();
+    a.extend([
+        "--draft".into(),
+        draft.clone().into_os_string(),
+        "--profile-attempt".into(),
+        attempt.into_os_string(),
+        "--world-profile".into(),
+        recovered.clone().into_os_string(),
+        "--seed-manifest-sha256".into(),
+        manifest_pin.into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-storey-core-revision".into(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        root.join("preview").into_os_string(),
+    ]);
+    let prompt="Connect a representative existing sloped floor and make an explicit conceptual continuous shaft with a doorway while preserving the rest.";
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let mut s = loop {
+            match l.accept() {
+                Ok((s, _)) => break s,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("missing profile storey transport: {e}"),
+            }
+        };
+        let f = request_with_schema(&s, "tomoai.profile-storey-core-revision-turn/1");
+        assert_eq!(f["goal"], prompt);
+        for k in [
+            "receipt_sha256",
+            "checkpoint_sha256",
+            "body_id",
+            "object_id",
+            "definition_id",
+            "staged_origin_mm",
+        ] {
+            assert!(!f.to_string().contains(k));
+        }
+        assert!(f["current_selection_options"]
+            .to_string()
+            .contains(choice["prototype"].as_str().unwrap()));
+        assert!(f["current_selection_options"]
+            .to_string()
+            .contains(choice["instance"].as_str().unwrap()));
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&choice.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    server.join().unwrap();
+    fs::write(root.join("agent.json"), r.to_string()).unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    let n = &r["outcome"]["native_successor"];
+    assert_eq!(n["source_revision"], 15);
+    assert_eq!(n["successor_revision"], 16);
+    assert_eq!(n["single_undo"], true);
+    assert_eq!(n["raw_world_proof"]["strict_protected_air"], true);
+    assert_eq!(n["all_unselected_native_rows_preserved"], true);
+    assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+    assert_eq!(
+        fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+        current
+    );
+    assert_eq!(
+        fs::read(draft.join("document/master.checkpoint.json")).unwrap(),
+        original
+    );
+}

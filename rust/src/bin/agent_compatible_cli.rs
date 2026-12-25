@@ -26,13 +26,13 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive flat shared storey/core edit (split only, initial draft); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
         "input":"Bounded UTF-8 prompt on stdin; EOF starts the run.",
         "credentials":{"openai":"OPENAI_API_KEY","deepseek":"DEEPSEEK_API_KEY","gemini":"GEMINI_API_KEY","openrouter":"OPENROUTER_API_KEY","opencode":"OPENCODE_API_KEY","opencode-go":"OPENCODE_API_KEY","local":null},
-        "permissions":{"allow_public_text":"Send original public goal and bounded text observations to selected service; no standalone source lookup.","allow_public_research":"Separate fixed public-source acquisition; requires text consent and dedicated local root.","pdf_text_tool":"Optional pinned local extraction; no raw asset upload.","allow_isolated_draft":"Build only; pinned native and fresh isolated destination, not current project.","allow_local_render":"Optional paired build-only CPU preview using the same pinned native; no model egress.","allow_researched_assumption_draft":"Additional explicit researched concept grant; source-bound, not surveyed or complete reconstruction."},
+        "permissions":{"allow_public_text":"Send original public goal and bounded text observations to selected service; no standalone source lookup.","allow_public_research":"Separate fixed public-source acquisition; requires text consent and dedicated local root.","pdf_text_tool":"Optional pinned local extraction; no raw asset upload.","allow_isolated_draft":"Build only; pinned native and fresh isolated destination, not current project.","allow_local_render":"Optional paired build-only CPU preview using the same pinned native; no model egress.","allow_researched_assumption_draft":"Additional explicit researched concept grant; source-bound, not surveyed or complete reconstruction.","allow_storey_core_revision":"Explicit additive isolated concept edit of offered existing floor/core controls, not project write or verified original interiors. Profile mode retains predecessor history and the exact native station map."},
         "no_credential_or_text_consent":"With valid configuration: local ask only; no provider request.",
         "local_only_command":"tomoai ask","cancellation":"Request stop via new cancel file. Already-started work or billing may remain unknown.",
         "retry":"HTTP status and optional numeric Retry-After are reported. No automatic retry or fallback.",
@@ -182,6 +182,7 @@ struct Parsed {
     allow_storey_core_revision: bool,
     tapered_profile: Option<TaperedProfileArgs>,
     previous_splits: Vec<PathBuf>,
+    previous_profile_edits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
     let split = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-split");
@@ -198,10 +199,30 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     let mut values = BTreeMap::<String, OsString>::new();
     let mut switches = BTreeSet::<String>::new();
     let mut previous_splits = Vec::new();
+    let mut previous_profile_edits = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
+            "--previous-profile-edit" => {
+                let supplied = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
+                if !split || !supplied.is_absolute() || previous_profile_edits.len() >= 8 {
+                    return Err(invalid(
+                        "bounded ordered profile edit continuation required",
+                    ));
+                }
+                let path = fs::canonicalize(&supplied)
+                    .map_err(|_| invalid("previous profile edit unavailable"))?;
+                if !same_canonical_path(&supplied, &path)
+                    || !fs::symlink_metadata(&supplied).is_ok_and(|m| m.is_dir())
+                    || previous_profile_edits.contains(&path)
+                {
+                    return Err(invalid(
+                        "canonical distinct profile edit directory required",
+                    ));
+                }
+                previous_profile_edits.push(path);
+            }
             "--previous-split" => {
                 let p = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
                 if !split || !p.is_absolute() || previous_splits.len() >= 8 {
@@ -510,7 +531,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         }
         None
     };
-    for prev in &previous_splits {
+    for prev in previous_splits.iter().chain(&previous_profile_edits) {
         let overlaps = |other: &Path| prev.starts_with(other) || other.starts_with(prev);
         if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
             || preview_out.as_ref().is_some_and(|p| overlaps(p))
@@ -538,15 +559,22 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         .count();
     let allow_storey_core_revision = switches.contains("--allow-storey-core-revision");
     if allow_storey_core_revision
-        && (!split || allow_facade_pattern || profile_n != 0 || !previous_splits.is_empty())
+        && (!split || allow_facade_pattern || (profile_n == 0 && !previous_splits.is_empty()))
     {
-        return Err(invalid("flat storey revision requires initial split scope"));
+        return Err(invalid(
+            "storey revision requires initial flat split or recovered profile scope",
+        ));
+    }
+    if !previous_profile_edits.is_empty() && (!allow_storey_core_revision || profile_n != 3) {
+        return Err(invalid(
+            "post-profile edits only for recovered storey revision",
+        ));
     }
     let tapered_profile = if profile_n == 0 {
         None
     } else {
-        if profile_n != 3 || !split || !allow_facade_pattern {
-            return Err(invalid("recovered profile edit needs all three provenance arguments and facade-pattern compatibility declaration"));
+        if profile_n != 3 || !split || !(allow_facade_pattern || allow_storey_core_revision) {
+            return Err(invalid("recovered profile edit needs all three provenance arguments and explicit selected edit capability"));
         }
         let canonical = |key: &str| -> Result<PathBuf> {
             let supplied = PathBuf::from(required(&values, key)?);
@@ -608,6 +636,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         allow_storey_core_revision,
         tapered_profile,
         previous_splits,
+        previous_profile_edits,
     })
 }
 
@@ -696,6 +725,22 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.allow_storey_core_revision && p.tapered_profile.is_some() => {
+            let profile = p.tapered_profile.as_ref().unwrap();
+            host.run_profile_storey_revision(
+                text,
+                p.refinement_draft.as_ref().unwrap(),
+                &p.previous_splits,
+                &profile.attempt,
+                &profile.recovered,
+                &profile.manifest_sha,
+                &p.previous_profile_edits,
+                &b.native,
+                &b.native_pin,
+                &b.output,
+                true,
+            )
+        }
         Some(b) if p.allow_storey_core_revision => host.run_storey_core_revision(
             text,
             p.refinement_draft.as_ref().unwrap(),
