@@ -730,6 +730,8 @@ pub struct CompatibleHost {
     public_image_vision_receipt: Option<Value>,
     public_image_vision_receipts: Vec<Value>,
     public_image_vision_attempted_images: std::collections::BTreeSet<String>,
+    public_draft_review_enabled: bool,
+    public_draft_review_refs: Vec<(String, Vec<u8>)>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -773,6 +775,8 @@ impl CompatibleHost {
             public_image_vision_receipt: None,
             public_image_vision_receipts: Vec::new(),
             public_image_vision_attempted_images: Default::default(),
+            public_draft_review_enabled: false,
+            public_draft_review_refs: Vec::new(),
         })
     }
 

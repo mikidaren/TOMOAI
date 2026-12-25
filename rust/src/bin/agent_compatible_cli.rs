@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -164,6 +164,7 @@ struct Parsed {
     timeout: u64,
     allow_text: bool,
     allow_public_image_vision: bool,
+    allow_public_draft_review: bool,
     browser: Option<(PathBuf, String)>,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
@@ -207,6 +208,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             }
             "--allow-public-text"
             | "--allow-public-image-vision"
+            | "--allow-public-draft-review"
             | "--allow-isolated-draft"
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
@@ -454,6 +456,16 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let allow_public_draft_review = switches.contains("--allow-public-draft-review");
+    if allow_public_draft_review
+        && (!build
+            || refinement
+            || !allow_public_image_vision
+            || !preview_grant
+            || !researched_grant)
+    {
+        return Err(invalid("draft visual review requires explicit public concept build, public image vision and fresh native preview"));
+    }
     let refinement_draft = if refinement {
         if !switches.contains("--allow-public-component-controls")
             || !switches.contains("--allow-public-text")
@@ -505,6 +517,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         timeout,
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
+        allow_public_draft_review,
         browser,
         cancel_file,
         build: build_args,
@@ -589,6 +602,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
             host.enable_public_browser_capture(exe, pin)?;
         }
     }
+    if p.allow_public_draft_review {
+        host.enable_public_draft_review()?;
+    }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.
     if p.cancel_file.as_ref().is_some_and(|path|!matches!(fs::symlink_metadata(path),Err(e) if e.kind()==std::io::ErrorKind::NotFound)){token.cancel();}
@@ -622,10 +638,7 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         Some(b) => host.run_isolated(text, &b.native, &b.native_pin, &b.output),
         None => host.run(text),
     };
-    done.store(true, Ordering::Release);
-    if let Some(w) = watcher {
-        let _ = w.join();
-    }
+    // Keep cancellation watcher active through optional actual preview comparison.
     if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {
         let cancelled = token.is_cancelled() || p.cancel_file.as_ref().is_some_and(|path| !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound));
         let value = if p.refinement_draft.is_some() {
@@ -634,6 +647,13 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
             preview::after_build(&result, &b.output, &b.native, &b.native_pin, out, cancelled)
         };
         result["native_preview"] = value;
+        if p.allow_public_draft_review {
+            host.review_public_generated_preview(&mut result, &out.join("preview.png"));
+        }
+    }
+    done.store(true, Ordering::Release);
+    if let Some(w) = watcher {
+        let _ = w.join();
     }
     Ok(result)
 }
