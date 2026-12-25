@@ -258,7 +258,13 @@ impl CompatibleHost {
         {
             if let Some(last) = self.receipts.last_mut() {
                 if last["state"] == "valid_reply" {
-                    last["state"] = json!("qualitative_reply_invalid_no_replay");
+                    last["state"] = if result.receipt().state
+                        == crate::reference_perception_host::HostAttemptState::InvalidReply
+                    {
+                        json!("qualitative_reply_invalid_no_replay")
+                    } else {
+                        json!("qualitative_observation_unavailable_no_replay")
+                    };
                 }
             }
         }
@@ -427,16 +433,19 @@ impl CompatibleHost {
                 )?
             } else if let Some(asset) = browser_asset {
                 use crate::reference_perception_host::{
-                    prepare_qualitative_public_browser_screenshot, ReviewedPublicBrowserScreenshot,
+                    prepare_qualitative_public_browser_screenshot_v2,
+                    ReviewedPublicBrowserScreenshot,
                 };
                 if asset.goal_sha256 != goal
                     || asset.encoded_sha256 != hash(&asset.screenshot_bytes)
                     || v["local_image"]["encoded_sha256"] != asset.encoded_sha256
                     || v["local_image"]["decoded_rgb_sha256"] != asset.rgb_sha256
+                    || v["local_image"]["publisher_page_url"] != asset.publisher_page_url
+                    || v["local_image"]["observed_page_url"] != asset.observed_page_url
                 {
                     return Err(err(ErrorCode::Stale, "browser screenshot identity changed"));
                 }
-                prepare_qualitative_public_browser_screenshot(
+                prepare_qualitative_public_browser_screenshot_v2(
                     ReviewedPublicBrowserScreenshot {
                         goal_sha256: &goal,
                         page_source: &asset.page_source,

@@ -29,13 +29,7 @@ const MAX_TOTAL: u64 = 1_000_000;
 const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
-fn resolved_provider_stream(r: &Value) -> bool {
-    r["state"] == "valid_reply"
-        || (r["request_kind"] == "public_image_vision"
-            && r["state"] == "qualitative_reply_invalid_no_replay"
-            && r["http_status"] == 200
-            && r["response"].is_object())
-}
+fn resolved_provider_stream(r: &Value) -> bool { completed_provider_stream(r) }
 
 #[derive(Clone, Copy)]
 pub enum CompatibleProvider {
@@ -679,6 +673,26 @@ fn verify_carrier(path: &Path, pin: &str) -> Result<()> {
     Ok(())
 }
 
+fn completed_provider_stream(r: &Value) -> bool {
+    r["state"] == "valid_reply"
+        || (r["state"] == "qualitative_reply_invalid_no_replay"
+            && r["request_kind"] == "public_image_vision"
+            && r["http_status"] == 200
+            && r["carrier_started"] == true
+            && r["carrier_exit_code"] == 0
+            && r["qualitative_raw_reply_sha256"].as_str().is_some())
+}
+#[cfg(test)]
+#[test]
+fn completed_invalid_public_vision_does_not_poison_text_transport() {
+    let mut r = json!({"state":"qualitative_reply_invalid_no_replay","request_kind":"public_image_vision","http_status":200,"carrier_started":true,"carrier_exit_code":0,"qualitative_raw_reply_sha256":"a".repeat(64)});
+    assert!(completed_provider_stream(&r));
+    r["state"] = json!("invalid_stream_no_replay");
+    assert!(!completed_provider_stream(&r));
+    r["state"] = json!("qualitative_reply_invalid_no_replay");
+    r["request_kind"] = json!("text");
+    assert!(!completed_provider_stream(&r));
+}
 pub struct CompatibleHost {
     config: CompatibleConfig,
     provider_session: String,

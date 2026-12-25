@@ -295,7 +295,7 @@ fn bing_preview(url: &str) -> bool {
             .split_once('?')
             .is_some_and(|(_, q)| q.split('&').any(|p| p == "view=detailV2"))
 }
-const BROWSER_SEARCH_DOM: &str = r#"({url:location.href,q:new URL(location.href).searchParams.get("q"),status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),cards:Array.from(document.querySelectorAll("a.iusc")).filter(a=>{let r=a.getBoundingClientRect(),i=a.querySelector("img");return i&&i.complete&&i.naturalWidth>0&&r.width>=80&&r.height>=80&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,12).map(a=>{let m={};try{m=JSON.parse(a.getAttribute("m")||"{}")}catch{};return {title:m.t||a.querySelector("img")?.alt||"",source:m.purl||null,preview:a.href,domain:m.purl?(()=>{try{return new URL(m.purl).hostname}catch{return null}})():null}})})"#;
+const BROWSER_SEARCH_DOM: &str = r#"({url:location.href,q:new URL(location.href).searchParams.get("q"),status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),cardCount:document.querySelectorAll("a.iusc").length,cards:Array.from(document.querySelectorAll("a.iusc")).filter(a=>{let r=a.getBoundingClientRect(),i=a.querySelector("img");return i&&r.width>=80&&r.height>=80&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,12).map(a=>{let m={};try{m=JSON.parse(a.getAttribute("m")||"{}")}catch{};return {title:m.t||a.querySelector("img")?.alt||"",source:m.purl||null,preview:a.href,domain:m.purl?(()=>{try{return new URL(m.purl).hostname}catch{return null}})():null}})})"#;
 const BROWSER_PREVIEW_DOM: &str = r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),viewport:[innerWidth,innerHeight],visibleImages:Array.from(document.images).filter(i=>{let r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=160&&r.height>=100&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,24).map(i=>({alt:i.alt,width:i.naturalWidth,height:i.naturalHeight,rect:(()=>{let r=i.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})(),selector:(()=>{let a=[],e=i;while(e){let n=1,p=e;while(p.previousElementSibling){n++;p=p.previousElementSibling}a.unshift(e.tagName.toLowerCase()+":nth-child("+n+")");e=e.parentElement}return a.join(">")})()})),links:Array.from(document.querySelectorAll("a[href]")).filter(a=>{let r=a.getBoundingClientRect();return r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,100).map(a=>a.href)})"#;
 impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
     fn provider_blocked(&self) -> bool {
@@ -331,6 +331,8 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
             let fresh = open["lifecycle"]["launched"] == true
                 && open["lifecycle"]["reused"] == false
                 && open["lifecycle"]["restoreStatus"] == "not_configured";
+            self.config
+                .command(&dir, &session, &["wait", "1200"], deadline, &self.cancel)?;
             let v = self.config.command(
                 &dir,
                 &session,
@@ -362,6 +364,7 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
                         continue;
                     };
                     if title.trim().is_empty()
+                        || title.chars().count() > 200
                         || !public_url(page)
                         || !bing_preview(preview)
                         || !seen.insert(preview.to_owned())
@@ -372,7 +375,7 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
                         title: title
                             .chars()
                             .filter(|c| !c.is_control())
-                            .take(256)
+                            .take(200)
                             .collect(),
                         page_url: page.to_owned(),
                         preview_url: preview.to_owned(),
@@ -382,7 +385,7 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
                     });
                 }
             }
-            let receipt = json!({"schema":"tomoai.browser-image-search-local/1","query_sha256":hash(query.as_bytes()),"observed_http_status":status,"fresh_unauthenticated_browser":fresh,"blocked_or_challenge":blocked,"query_matched":v["q"]==query,"visible_candidates":leads.len(),"original_file_downloaded":false});
+            let receipt = json!({"schema":"tomoai.browser-image-search-local/1","query_sha256":hash(query.as_bytes()),"observed_http_status":status,"fresh_unauthenticated_browser":fresh,"blocked_or_challenge":blocked,"query_matched":v["q"]==query,"dom_image_cards":v["cardCount"],"visible_dom_rows":v["cards"].as_array().map(Vec::len),"visible_candidates":leads.len(),"original_file_downloaded":false});
             std::fs::write(
                 dir.join("search-receipt.json"),
                 serde_json::to_vec(&receipt)
