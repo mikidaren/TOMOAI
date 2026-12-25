@@ -39,7 +39,7 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 
 - Real tower blind trial: 7 text + 1 vision valid, 125,708 tokens / 564.212s; actual 821 source B-Reps, 7 native stages, rev821. Original 29-edit assembly hit 64MiB checkpoint cap. Atomic recovery: 11 physical edits, rev832, 21.36MB, 8 definitions/8 roots/3 Groups, exact821 archives and one assembly Undo/Redo preserved. Fresh true editable host result, 93 logical controls, no model/geometry replay. Original failed receipt unchanged. Actual cold visual comparison 2,942 tokens / 58.583s; stair-step silhouette and crude crown/facade not preliminary-design fidelity.
 
-- Selected shared tier: exact native taper, one fork/Undo, actual generic 125-member variant. Local split inherits precise source chart; one typed prewrite correction only. Actual tower unique-tier taper remains pending.
+- Exact shared-tier taper: 125-member generic fork, one Undo. Actual tower live edit: 13,749 tokens/51.99s, 821→855, 35 local grid parts; precise chart and one Undo/Redo verified. 4096px right view visibly changed; whole profile and unique-tier taper pending.
 
 - Explicit prototype variants reduce measured generic request bytes 2,771→1,782 (same serialized plan 9,105B); actual selected repeated-member pitch edit and cold Undo/Redo passed. Actual token savings not yet measured.
 
