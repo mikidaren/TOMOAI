@@ -124,6 +124,9 @@ fn loopback_args(port: u16) -> Vec<OsString> {
     args
 }
 fn request(s: &TcpStream) -> Value {
+    request_with_schema(s, "tomoai.agent-turn/1")
+}
+fn request_with_schema(s: &TcpStream, schema: &str) -> Value {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut r = BufReader::new(s);
     let mut line = String::new();
@@ -151,7 +154,7 @@ fn request(s: &TcpStream) -> Value {
     assert_eq!(req["stream_options"]["include_usage"], true);
     let frame: Value =
         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(frame["schema"], "tomoai.agent-turn/1");
+    assert_eq!(frame["schema"], schema);
     frame
 }
 fn chunk(content: &str, finish: Value) -> String {
@@ -2389,4 +2392,71 @@ fn actual_desktop_agent_run_cancel_never_replays() {
     assert!(!root.join("draft").exists());
     assert!(!root.join("preview").exists());
     assert!(DesktopAgentRun::start(&config, &grant, &root, PROMPT).is_err());
+}
+
+#[test]
+#[ignore = "requires pinned local curl/native and an existing public synthetic screen draft; explicit local SSE fixture"]
+fn actual_cli_refinement_uses_current_controls_and_native_single_undo() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_COMPONENT_REFINEMENT_DRAFT").unwrap());
+    let out = PathBuf::from(std::env::var_os("TOMOAI_COMPONENT_REFINEMENT_CLI_OUT").unwrap());
+    let preview =
+        PathBuf::from(std::env::var_os("TOMOAI_COMPONENT_REFINEMENT_CLI_PREVIEW").unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-refine".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--allow-public-component-controls".into(),
+        "--allow-isolated-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.into_os_string(),
+    ]);
+    let prompt="Please widen the spacing of the repeated screen fins to one metre; keep the base unchanged.";
+    let t = thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let f = request_with_schema(&s, "tomoai.component-refinement-turn/1");
+        assert_eq!(f["original"], prompt);
+        let controls = f["current_controls"].as_array().unwrap();
+        let target = controls.iter().find(|v| v["part"] == "fin").unwrap();
+        assert_eq!(target["repeats"][0]["pitch_mm"], 750);
+        assert_eq!(target["member_count"], 3);
+        assert!(target.get("members").is_none());
+        for k in [
+            "checkpoint_sha256",
+            "receipt_sha256",
+            "object_id",
+            "definition_id",
+        ] {
+            assert!(!f.to_string().contains(k));
+        }
+        let decision = json!({"type":"refine","prototype":target["prototype"],"part":target["part"],"change":{"kind":"atomic_repeat_pitch","repeat_index":0,"pitch_mm":1000}});
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+        let data = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(&decision.to_string(), json!("stop")),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    t.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["mode"], "loopback_response");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    assert_eq!(r["outcome"]["native_successor"]["single_undo"], true);
+    assert_eq!(r["outcome"]["native_successor"]["selected_seed_count"], 2);
+    assert_eq!(r["native_preview"]["state"], "captured", "{r}");
+    assert!(out.join("successor.checkpoint.json").exists());
 }

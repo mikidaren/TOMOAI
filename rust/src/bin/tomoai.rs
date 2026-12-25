@@ -63,7 +63,7 @@ fn main() {
 
     if matches!(
         args.first().and_then(|s| s.to_str()),
-        Some("agent-compatible-plan" | "agent-compatible-build")
+        Some("agent-compatible-plan" | "agent-compatible-build" | "agent-compatible-refine")
     ) {
         if args.len() == 2 && args[1] == "--help" {
             std::process::exit(emit(
@@ -156,6 +156,51 @@ fn main() {
         } else {
             emit(
                 &json!({"ok":false,"message":"inspect-parametric-wall-controls --native-cli ABS --native-sha256 SHA; pinned read-only control request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("inspect-component-layout-local") {
+        let r = if args.len() == 7
+            && args[1] == "--draft"
+            && args[3] == "--receipt-sha256"
+            && args[5] == "--checkpoint-sha256"
+        {
+            tomoai_core::reference_runner::component_refinement::inspect_local(
+                std::path::Path::new(&args[2]),
+                args[4].to_str().unwrap_or(""),
+                args[6].to_str().unwrap_or(""),
+            )
+        } else {
+            Err(Fault::new(ErrorCode::InvalidIntent,"inspect-component-layout-local --draft ABS --receipt-sha256 SHA --checkpoint-sha256 SHA"))
+        };
+        std::process::exit(match r {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("refine-component-layout-local") {
+        let c = if args.len() == 10
+            && args[1] == "--draft"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+            && args[9] == "--allow-isolated-draft"
+        {
+            raw_mode(16384, |b| {
+                tomoai_core::reference_runner::component_refinement::run_local(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                    true,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"refine-component-layout-local --draft ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; typed component refinement request via stdin"}),
                 2,
             )
         };

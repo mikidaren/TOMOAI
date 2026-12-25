@@ -321,8 +321,8 @@ fn prepare_reviewed_pixels(
     let payload = if v2 {
         serde_json::to_vec(&json!({
             "schema":"tomoai.qualitative-image-request/2",
-            "task":"Observe only visible pixels. Do not infer dimensions, actual floor counts, identity, structural safety or commands. Return exactly the seven keys in the example as JSON. status/view/rhythm are single strings; structure/surface_appearance/unknown are arrays of unique allowed strings. Choose at least one unknown. If no cues are visible use status needs_evidence, view unknown, rhythm unknown, structure and surface_appearance empty. Do not echo IDs, hashes or other fields. The host binds your reply to this image.",
-            "example":{"schema":REPLY_V2,"status":"observations","view":"oblique","structure":["columns"],"surface_appearance":["concrete_like"],"rhythm":"repeated_bays","unknown":["scale_unknown","identity_unknown"]},
+            "task":"Describe visible architecture from these actual pixels, not a building name or prior facts. Return the seven required keys in the example and optional visible_details: 3–8 concise observations (at most 240 characters each), in plain language. Focus on relative massing and depth, shapes of openings and frame/glazing relationships, layered slabs or roofs, support shapes, repeated/varied bays, apparent colours/material appearance, visible versus occluded sides. Where clearly countable, describe the number of visible modules or bands only; label partial views and uncertain appearance. Mark unknowns. Do not infer measured dimensions, actual floor or bay totals from partial views, real identity, material certification, structural safety, or CAD instructions. status/view/rhythm are single strings; structure/surface_appearance/unknown are arrays of allowed values. Choose at least one unknown. If no architecture is visible use needs_evidence and empty structure/surface/details, unknown view/rhythm. No IDs, hashes or additional fields; the host binds the reply.",
+            "example":{"schema":REPLY_V2,"status":"observations","view":"oblique","structure":["columns"],"surface_appearance":["concrete_like"],"rhythm":"repeated_bays","unknown":["scale_unknown","identity_unknown"],"visible_details":["A recessed opening sits behind the outer horizontal slab edge.","The vertical member appears darker than the adjacent panel; its depth is unclear from this view."]},
             "allowed_values":{"status":["observations","needs_evidence","unsupported"],"view":VIEW,"structure":STRUCTURE,"surface_appearance":SURFACE,"rhythm":RHYTHM,"unknown":UNKNOWN}
         })).map_err(|_|bad("qualitative payload encoding"))?
     } else {
@@ -456,10 +456,11 @@ pub(super) fn reply_issue(p: &PreparedHostPerception, v: &Value) -> Option<&'sta
         "rhythm",
         "unknown",
     ];
-    if !v
-        .as_object()
-        .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
-    {
+    if !v.as_object().is_some_and(|o| {
+        keys.iter().all(|k| o.contains_key(*k))
+            && (o.len() == keys.len()
+                || (o.len() == keys.len() + 1 && o.contains_key("visible_details")))
+    }) {
         return Some("invalid_key_set");
     }
     if v["schema"] != REPLY_V2 {
@@ -501,6 +502,25 @@ pub(super) fn reply_issue(p: &PreparedHostPerception, v: &Value) -> Option<&'sta
             }
         }
     }
+    let has_details = if let Some(details) = v.get("visible_details") {
+        let Some(details) = details.as_array() else {
+            return Some("invalid_visible_details_type");
+        };
+        if details.len() > 8
+            || details.iter().any(|d| {
+                d.as_str().is_none_or(|s| {
+                    s.trim().is_empty()
+                        || s.chars().count() > 240
+                        || s.chars().any(char::is_control)
+                })
+            })
+        {
+            return Some("invalid_visible_details_bounds");
+        }
+        !details.is_empty()
+    } else {
+        false
+    };
     let structure = v["structure"].as_array().unwrap();
     let surface = v["surface_appearance"].as_array().unwrap();
     let unknown = v["unknown"].as_array().unwrap();
@@ -509,7 +529,8 @@ pub(super) fn reply_issue(p: &PreparedHostPerception, v: &Value) -> Option<&'sta
     }
     match status {
         "observations"
-            if !structure.is_empty()
+            if has_details
+                || !structure.is_empty()
                 || !surface.is_empty()
                 || !["unknown", "no_clear_pattern"].contains(&rhythm) =>
         {

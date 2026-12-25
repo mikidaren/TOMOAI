@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (one acquired public image, requires public research and documented model)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional ordinary public article screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -170,11 +170,13 @@ struct Parsed {
     research: Option<ResearchArgs>,
     researched_grant: bool,
     preview_out: Option<PathBuf>,
+    refinement_draft: Option<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
+    let refinement = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-refine");
     let build = match args.first().and_then(|s| s.to_str()) {
         Some("agent-compatible-plan") => false,
-        Some("agent-compatible-build") => true,
+        Some("agent-compatible-build" | "agent-compatible-refine") => true,
         _ => return Err(invalid(USAGE)),
     };
     // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
@@ -189,7 +191,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--allow-isolated-draft"
             | "--allow-public-research"
             | "--allow-researched-assumption-draft"
-            | "--allow-local-render" => {
+            | "--allow-local-render"
+            | "--allow-public-component-controls" => {
                 if !switches.insert(flag.to_owned()) {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
@@ -210,7 +213,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--pdf-text-tool-sha256"
             | "--public-browser-cli"
             | "--public-browser-sha256"
-            | "--preview-out" => {
+            | "--preview-out"
+            | "--draft" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?;
                 if v.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(invalid(USAGE));
@@ -431,6 +435,37 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let refinement_draft = if refinement {
+        if !switches.contains("--allow-public-component-controls")
+            || !switches.contains("--allow-public-text")
+            || research.is_some()
+            || researched_grant
+            || allow_public_image_vision
+        {
+            return Err(invalid("refine requires explicit public/synthetic component-control disclosure, public text, isolated output and no image/research route"));
+        }
+        let path = PathBuf::from(required(&values, "--draft")?);
+        if !path.is_absolute() {
+            return Err(invalid("absolute isolated draft required"));
+        }
+        let path = fs::canonicalize(&path).map_err(|_| invalid("source draft unavailable"))?;
+        let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(&path);
+        if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+            || preview_out.as_ref().is_some_and(|p| overlaps(p))
+            || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+        {
+            return Err(invalid("refinement outputs must be outside source draft"));
+        }
+        Some(path)
+    } else {
+        if switches.contains("--allow-public-component-controls") || values.contains_key("--draft")
+        {
+            return Err(invalid(
+                "refinement-only local selection and disclosure grant",
+            ));
+        }
+        None
+    };
     Ok(Parsed {
         provider,
         model,
@@ -446,6 +481,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         research,
         researched_grant,
         preview_out,
+        refinement_draft,
     })
 }
 
@@ -531,6 +567,14 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.refinement_draft.is_some() => host.run_component_refinement(
+            text,
+            p.refinement_draft.as_ref().unwrap(),
+            &b.native,
+            &b.native_pin,
+            &b.output,
+            true,
+        ),
         Some(b) if p.researched_grant => {
             host.run_researched_isolated(text, &b.native, &b.native_pin, &b.output)
         }
@@ -543,8 +587,11 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     }
     if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {
         let cancelled = token.is_cancelled() || p.cancel_file.as_ref().is_some_and(|path| !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound));
-        let value =
-            preview::after_build(&result, &b.output, &b.native, &b.native_pin, out, cancelled);
+        let value = if p.refinement_draft.is_some() {
+            preview::after_refinement(&result, &b.output, &b.native, &b.native_pin, out, cancelled)
+        } else {
+            preview::after_build(&result, &b.output, &b.native, &b.native_pin, out, cancelled)
+        };
         result["native_preview"] = value;
     }
     Ok(result)

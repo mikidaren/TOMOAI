@@ -31,7 +31,8 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 ## 当前证据
 
 - [#93](https://github.com/mikidaren/TOMOAI/pull/93)、[#100](https://github.com/mikidaren/TOMOAI/pull/100)、[#107](https://github.com/mikidaren/TOMOAI/pull/107)：20册568卡可本机结构化读取，24份3DM实际绑定；正式严格库0/20（权利未知等），未证明可编辑导入。
-- Latest integrated Rust gates: default 583 passed and all-features 585 passed; 0 failed, 85/101 existing ignores, 53 suites each. This is not desktop or survey certification.
+- The public-landmark detail control with richer actual visual descriptions produced 153 native source bodies and 154 occurrences, 47,290 reported tokens / 268.513 s. Stronger visible base/fin detail; no protected-void proof. A larger named-building control produced 46 source bodies / 625 occurrences, 62,641 tokens / 261.145 s; the paired native renderer now renders all 625 in 5.309 s without altering the source checkpoint. Overall visual correspondence remains insufficient.
+- Actual direct-model natural-language isolated draft refinement: one valid HTTP 200, 792 tokens / 66.037 s, selected two repeated members changed, others preserved; revision12→13 and independent cold one Undo/Redo exact. Current edit entry supports one accepted draft and certified atomic repeat pitch; no arbitrary multi-turn successor support or desktop write claim.
 
 ## 下一步
 

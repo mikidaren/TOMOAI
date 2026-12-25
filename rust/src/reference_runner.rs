@@ -1786,3 +1786,4 @@ fn run_agent_wall(
 }
 
 pub(crate) mod parametric_delta;
+pub use parametric_delta::component_refinement;

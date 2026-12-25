@@ -858,6 +858,15 @@ mod tests {
         let payload: Value = serde_json::from_slice(p.payload()).unwrap();
         assert!(payload.get("packet_sha256").is_none());
         let reply = payload["example"].clone();
+        assert!(reply["visible_details"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()));
+        let mut legacy = reply.clone();
+        legacy.as_object_mut().unwrap().remove("visible_details");
+        assert_eq!(
+            qualitative_reply_issue(&p, &serde_json::to_vec(&legacy).unwrap()),
+            None
+        );
         let raw = serde_json::to_vec(&reply).unwrap();
         assert_eq!(qualitative_reply_issue(&p, &raw), None);
         let mut invalid = reply.clone();
@@ -871,6 +880,12 @@ mod tests {
         assert_eq!(
             qualitative_reply_issue(&p, &serde_json::to_vec(&invalid).unwrap()),
             Some("invalid_key_set")
+        );
+        invalid = reply.clone();
+        invalid["visible_details"] = json!(["x".repeat(241)]);
+        assert_eq!(
+            qualitative_reply_issue(&p, &serde_json::to_vec(&invalid).unwrap()),
+            Some("invalid_visible_details_bounds")
         );
         let pin = p.manifest().packet_sha256.clone();
         let mut approval = approve_host_perception(p, |_| true).unwrap();
@@ -887,9 +902,12 @@ mod tests {
             Some(hash(&raw).as_str())
         );
         assert_eq!(fixture.calls, 1);
-        assert!(observed
+        let candidate = observed
             .qualitative_observation_for_goal(&"a".repeat(64), 1)
-            .is_ok());
+            .unwrap();
+        assert!(candidate["observation"]["visible_details"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()));
     }
     #[test]
     fn qualitative_reply_is_bounded_cues_not_measurement_or_commands() {
