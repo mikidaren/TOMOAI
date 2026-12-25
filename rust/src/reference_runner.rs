@@ -1342,6 +1342,16 @@ pub(crate) fn run_document_assembly(
     expected_sha: &str,
     out: &Path,
 ) -> Result<Value> {
+    run_document_assembly_mode(bytes, checkpoint, native, expected_sha, out, false)
+}
+pub(crate) fn run_document_assembly_mode(
+    bytes: &[u8],
+    checkpoint: &Path,
+    native: &Path,
+    expected_sha: &str,
+    out: &Path,
+    force_atomic: bool,
+) -> Result<Value> {
     if !checkpoint.is_absolute()
         || !native.is_absolute()
         || !out.is_absolute()
@@ -1353,16 +1363,31 @@ pub(crate) fn run_document_assembly(
     }
     let source = read_bounded(checkpoint, MAX_CP)?;
     let plan = crate::reference_document_assembly::prepare(bytes, &source)?;
+    let physical = crate::reference_document_assembly::physical_batch(&plan, &source, force_atomic)?;
     fs::create_dir(out).map_err(|_| bad("cannot create new isolated document directory"))?;
     let copied = out.join("source.checkpoint.json");
     write_new(&copied, &source)?;
     json_new(&out.join("document-plan.json"), &plan)?;
     let batch = out.join("document.batch.json");
-    json_new(&batch, &plan["batch"])?;
+    json_new(&batch, &physical)?;
     let next = out.join("master.checkpoint.json");
     let native_receipt = execute_stage(native, out, &batch, Some(&copied), &next, 0)?;
     let after = read_bounded(&next, MAX_CP)?;
     let mut report = crate::reference_document_assembly::verify(&plan, &source, &after)?;
+    if physical != plan["batch"] {
+        let proof = &report["atomic_assembly"];
+        if proof["physical_mode"] != "atomic_flat_block_assembly"
+            || native_receipt["ok"] != true
+            || native_receipt["base_revision"] != physical["expected_revision"]
+            || native_receipt["revision"] != report["native_revision"]
+            || native_receipt["command_count"] != proof["physical_native_command_count"]
+            || read_bounded(checkpoint, MAX_CP)? != source
+            || read_bounded(&copied, MAX_CP)? != source
+            || digest_file(native, 1024 * 1024 * 1024)? != expected_sha
+        {
+            return Err(bad("atomic assembly actual carrier receipt or retained source differs"));
+        }
+    }
     if plan["schema"] == "tomoai.reference-document-assembly-plan/2" {
         let rev = report["native_revision"]
             .as_u64()
@@ -1794,4 +1819,4 @@ fn run_agent_wall(
 }
 
 pub(crate) mod parametric_delta;
-pub use parametric_delta::{component_refinement, component_split};
+pub use parametric_delta::{component_refinement, component_split, recover_agent_assembly};

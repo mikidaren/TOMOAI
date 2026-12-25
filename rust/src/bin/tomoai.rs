@@ -1287,6 +1287,14 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("recover-agent-assembly-local") {
+        let code=if args.len()==2 && args[1]=="--allow-isolated-draft" {
+            raw_mode(32768,|raw| tomoai_core::reference_runner::recover_agent_assembly::recover(raw,true))
+        } else {
+            emit(&json!({"ok":false,"message":"recover-agent-assembly-local --allow-isolated-draft; pinned local recovery request via stdin"}),2)
+        };
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-document-assembly") {
         let c = if args.len() == 9
             && args[1] == "--checkpoint"
