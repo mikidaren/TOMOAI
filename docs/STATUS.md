@@ -5,9 +5,9 @@
 ## Real-model checkpoint (2026-12-25)
 
 - Direct OpenCode Go DeepSeek V4.1 Flash HTTPS, not CLI or loopback: configurable request ceiling 200,000 tokens, task ceiling 1,000,000 tokens, 1,200 seconds per request and 3,600 seconds per task. Source max 15 minutes; modeling/correction 45 minutes, budget visible to the model.
-- Real public-building concept: 5 text + 1 vision HTTP 200, 49,864 tokens / 217.818 s; actual public article image observed and accepted, 91 native closed bodies (archives byte-identical), four Block definitions/instances, four Groups, seven materials, four protected voids; rev112. Native four-view render 3.536 s. No survey, appearance or desktop-write certification.
-- The real workflow now accepts actual retained public text OR current host-accepted qualitative image observations for an explicitly adjustable isolated concept. Unknown dimensions are assumptions; conflicting reported values stay visible as distinct candidates. Do not force official-only sources or fail a valid concept on absent survey-grade evidence. Keep native geometry and user-document authorization strict; do not lower them to mesh or silent fallback.
-- Public landmark concept: 35 occurrences, 32 exact source archives, 9 definitions / 12 instances, four Groups, six materials and seven protected voids; 41,124 tokens / 245.521s, four text + one vision valid. Original archives preserved. Coarse massing only, bracket/lattice and interiors incomplete.
+- Real public concept: 5 text + 1 vision, 49,864 tokens /217.818s; 91 byte-identical native B-Reps, 4 defs/instances/Groups, 7 materials, 4 voids. Four-view render3.536s; not survey or desktop write.
+- Adjustable isolated concepts accept retained public text or admitted visual cues; unknown dimensions remain assumptions and conflicting values separate. Do not demand official-only/survey evidence for concepts. Native geometry/user writes stay strict, no mesh fallback.
+- Public-landmark concept: 35 occurrences,32 exact sources,9 defs/12 instances,4 Groups,6 materials,7 voids; 41,124 tokens/245.521s, one actual vision; coarse massing, incomplete bracket/interior.
 
 ## 当前 P0 实测（2026-12-25）
 
@@ -17,7 +17,7 @@
 
 TOMOAI 负责模型决策、来源、Skill、MCP与可调参数，TOMO3D 负责自研 Rust 精确几何与原生档。真实模型须显式选择端点/模型、凭据、公开文本授权与独立输出。研究概念另需当前请求明确允许可调假设与宿主 research/isolated-draft 授权；源、图、实测、施工与原貌约束不静默降级。无实际模型回执时不冒称 live。STEP 仅独立验收。
 
-通用几何：`component_layout` 可组合不同宽度、材料、开洞和局部楼板，`instance_patterns` 压缩重复实例；可选 `module_repeat` 在同一编号组/轴/count/pitch 下组织共享嵌套 Block，不复制原始 B-Rep。当前嵌套只允许显式概念、平移及二进制精确组合，不支持混合显式实例、照片或 support_graph。物理层关联是名义分带，不是原生楼层组重绑。源体/保护空区及实际 occurrence 查询独立核验。
+通用几何：`component_layout` 可组合不同宽度、材料、开洞和局部楼板，`instance_patterns` 压缩重复实例；可选 `module_repeat` 在共享嵌套 Block、不复制B-Rep；限显式概念与精确平移，不支持混合实例、照片或support_graph。名义层带非真实楼层组，源体/保护空区/occurrence独立核验。
 
 Wall parametric controls: use native CLI / selected checkpoint, revise thickness about an invariant centreline, generate an isolated successor only. See the family handoff.
 
@@ -30,14 +30,16 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 - [#93](https://github.com/mikidaren/TOMOAI/pull/93)、[#100](https://github.com/mikidaren/TOMOAI/pull/100)、[#107](https://github.com/mikidaren/TOMOAI/pull/107)：20册568卡可本机结构化读取，24份3DM实际绑定；正式严格库0/20（权利未知等），未证明可编辑导入。
 - Rich visual public-landmark control: 154 occurrences / 153 closed sources, 47,290 tokens / 268.513s. Larger 625-occurrence control: 62,641 tokens / 261.145s; native renderer 5.309s, checkpoint unchanged. Visual correspondence insufficient.
 - Actual direct-model natural-language isolated draft refinement: one valid HTTP 200, 792 tokens / 66.037 s, selected two repeated members changed, others preserved; revision12→13 and independent cold one Undo/Redo exact. Repeat pitch is certified as one native edit; no desktop write claim.
-- Direct-model topology refinement of a previously generated public landmark: 1 valid HTTP 200, 5,175 tokens / 95.389 s, selected one old member and created 11 exact members, 35 to 45 world occurrences. Revision65 to66, actual cold Undo67/Redo68 full original/edited graphs equal; all other groups, definitions and source archives unchanged. Not surveyed visual or engineering proof. Optional up to three different public reference images, one usable view sufficient. Official thumb 1280×857, 263,528 B; original not downloaded. Still need better full facade likeness. P4 gate 592/594 Rust tests green, 0 fail.
+- Direct-model topology refinement of a previously generated public landmark: 1 valid HTTP 200, 5,175 tokens / 95.389 s, selected one old member and created 11 exact members, 35 to 45 world occurrences. Revision65 to66, actual cold Undo67/Redo68 full original/edited graphs equal; all other groups, definitions and source archives unchanged. Not surveyed visual or engineering proof. Optional up to three different public reference images, one usable view sufficient. Official thumbnail 263,528 B; original not downloaded. Still need better full facade likeness. P4 gate 592/594 Rust tests green, 0 fail.
 
-- A second actual model-selected local edit continued the same old draft (4,732 reported tokens / 89.489 s, 45→52 occurrences, original prior split retained); independent native cold Undo/Redo restored exact graphs. Native palette/resize/reposition and exact occupancy-checked external enlargement restore whole graphs. Existing tiny overlaps retained, no new positive intersection; structural proof not claimed. Native public draft review compared an actual public image and native PNG in one real call (2,102 tokens / 38.983 s), identifying six visual discrepancies; advisory only. Latest successor review reuses retained evidence. None certifies preliminary-design quality.
-- Preliminary-design trial (16 valid real text replies, 69,904 tokens / 107.479 s) generated no geometry or visual observation: the model repeatedly requested unavailable identity/alias operations. Fixed ordinary subject image query recovery, phase budgets, short public names/aliases and bounded browser timeout. Initial-design requires photo comparison, not component count.
+- Second actual model edit: 4,732 tokens / 89.489s, 45→52 occurrences, prior split retained; cold Undo/Redo exact. Native palette/resize/reposition and exact occupancy-checked external enlargement restore whole graphs. Existing tiny overlaps retained, no new positive intersection; structural proof not claimed. Native public draft review compared an actual public image and native PNG in one real call (2,102 tokens / 38.983 s), identifying six visual discrepancies; advisory only. Latest successor review reuses retained evidence. None certifies preliminary-design quality.
+- Preliminary-design trial (16 valid real text replies, 69,904 tokens / 107.479 s) generated no geometry or visual observation: the model repeatedly requested unavailable identity/alias operations. Fixed ordinary image query recovery, phase budgets, short names/aliases and bounded browser timeout.
 
 - Exact convex profile extrusion: actual native triangular/tapered supports, 2 source bodies / 4 placed, 2 voids, 1 shared Block. Explicit visual concept path reached real MCP/native with simulated model and vision only. Two-station rectangular taper now has true continuous closed geometry, actual native 16m³ and separate 0.75m³ slab. No unrestricted freeform loft.
 
-- Real tower blind trial: 7 text + 1 vision valid, 125,708 tokens / 564.212s; actual 821 source B-Reps, 7 native stages, rev821. Document assembly stage0 failed 64MiB checkpoint cap; no verified final document, PNG or initial-design pass. Retain candidate for no-paid recovery.
+- Real tower blind trial: 7 text + 1 vision valid, 125,708 tokens / 564.212s; actual 821 source B-Reps, 7 native stages, rev821. Original 29-edit assembly hit 64MiB checkpoint cap. Atomic recovery: 11 physical edits, rev832, 21.36MB, 8 definitions/8 roots/3 Groups, exact821 archives and one assembly Undo/Redo preserved. Fresh true editable host result, 93 logical controls, no model/geometry replay. Original failed receipt unchanged. Actual cold visual comparison 2,942 tokens / 58.583s; stair-step silhouette and crude crown/facade not preliminary-design fidelity.
+
+- Explicit prototype variants reduce measured generic request bytes 2,771→1,782 (same serialized plan 9,105B); actual selected repeated-member pitch edit and cold Undo/Redo passed. Actual token savings not yet measured.
 
 ## 下一步
 

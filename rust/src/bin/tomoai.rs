@@ -60,7 +60,7 @@ fn main() {
     if args.first().and_then(|s| s.to_str()) == Some("agent-compatible-review") {
         if args.len() == 2 && args[1] == "--help" {
             std::process::exit(emit(
-                &json!({"usage":"agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--previous-split ABS ...] --prepare-only OR --allow-public-draft-review","provider":"opencode-go","model":"deepseek-v4.1-flash","scope":"existing isolated generated public concept; advisory only, no project writes or automatic retry"}),
+                &json!({"usage":"agent-compatible-review --run ABS --capture ABS [--recovered-draft ABS] --curl ABS --curl-sha256 SHA [--expected-model ID] [--previous-split ABS ...] --prepare-only OR --allow-public-draft-review","provider":"opencode-go","model":"deepseek-v4.1-flash","scope":"existing isolated generated public concept; advisory only, no project writes or automatic retry"}),
                 0,
             ));
         }
@@ -1286,6 +1286,19 @@ fn main() {
             )
         };
         std::process::exit(c);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("recover-agent-assembly-local") {
+        let code = if args.len() == 2 && args[1] == "--allow-isolated-draft" {
+            raw_mode(32768, |raw| {
+                tomoai_core::reference_runner::recover_agent_assembly::recover(raw, true)
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"recover-agent-assembly-local --allow-isolated-draft; pinned local recovery request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(code);
     }
     if args.first().and_then(|s| s.to_str()) == Some("run-reference-document-assembly") {
         let c = if args.len() == 9

@@ -13,6 +13,8 @@ use std::{
     path::Path,
 };
 
+#[path = "reference_document_atomic.rs"]
+mod atomic;
 #[path = "reference_document_nested.rs"]
 mod nested;
 
@@ -275,6 +277,12 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
   "actual_geometry_generated":false,"actual_native_document_written":false,"source_survey_verified":false,"execution_authorized":false}),
     )
 }
+/// Canonical logical plan stays unchanged for existing receipts. The host
+/// selects a physical batch only when its sequential snapshot lower bound
+/// already exceeds the existing native cap; a test can force the same path.
+pub(crate) fn physical_batch(plan: &Value, source: &[u8], force_atomic: bool) -> Result<Value> {
+    atomic::choose(plan, source, force_atomic)
+}
 /// Compare native readback against the exact planned edits: source bodies must
 /// be either identical surviving roots or identical definition leaves.
 pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
@@ -284,6 +292,7 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
     }
     let a: Value = serde_json::from_slice(old).map_err(|_| bad("source checkpoint"))?;
     let b: Value = serde_json::from_slice(new).map_err(|_| bad("new checkpoint"))?;
+    let old_raw = old;
     let old = current(&a)?;
     let root = current(&b)?;
     let cursor = b["cursor"]
@@ -294,15 +303,21 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
     let expected = plan["batch"]["commands"]
         .as_array()
         .ok_or_else(|| bad("plan commands"))?;
-    if b["schema"] != "tomo.session-history/4"
-        || cursor > edits.len()
-        || b["revision"].as_u64()
-            != plan["batch"]["expected_revision"]
-                .as_u64()
-                .and_then(|n| n.checked_add(expected.len() as u64))
-    {
+    if b["schema"] != "tomo.session-history/4" || cursor > edits.len() {
         return Err(bad("native document archive revision/schema"));
     }
+    let logical_revision = plan["batch"]["expected_revision"]
+        .as_u64()
+        .and_then(|n| n.checked_add(expected.len() as u64));
+    let atomic_proof = if b["revision"].as_u64() == logical_revision {
+        None
+    } else if !is_nested {
+        let compact = atomic::derive(plan, &a, old_raw)?
+            .ok_or_else(|| bad("native document archive revision"))?;
+        Some(atomic::verify(&compact, &a, &b)?)
+    } else {
+        return Err(bad("native nested document archive revision"));
+    };
     if is_nested {
         let prior = a["edits"]
             .as_array()
@@ -446,6 +461,9 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
         report["expanded_leaf_count"] = plan["expanded_leaf_count"].clone();
         report["render_supported"] = json!(false);
     }
+    if let Some(proof) = atomic_proof {
+        report["atomic_assembly"] = proof;
+    }
     Ok(report)
 }
 pub(crate) fn nested_occurrence_expectations(
@@ -471,6 +489,39 @@ mod tests {
         let cp=json!({"schema":"tomo.session-history/1","revision":1,"current":[0],"snapshots":[{"kind":"body","archive":raw}]}).to_string().into_bytes();
         let r = json!({"schema":"tomoai.reference-document-assembly/1","checkpoint_sha256":sha(&cp),"building_key":"concept","materials":[{"key":"panel","rgb":[180,40,20]}],"bindings":[{"body":"body-a","material":"panel"}],"prototypes":[{"key":"module","members":["body-a"],"instances":[{"key":"unit-a","translation_mm":[0,0,0]},{"key":"unit-b","translation_mm":[4190,0,0]}]}],"groups":[{"key":"level-a","members":["unit-a","unit-b"]}]});
         (cp, r)
+    }
+    #[test]
+    fn compact_physical_plan_reuses_exact_logical_rows_and_keeps_small_legacy_default() {
+        let (cp, r) = fixture();
+        let plan = prepare(r.to_string().as_bytes(), &cp).unwrap();
+        assert_eq!(physical_batch(&plan, &cp, false).unwrap(), plan["batch"]);
+        let physical = physical_batch(&plan, &cp, true).unwrap();
+        let logical = plan["batch"]["commands"].as_array().unwrap();
+        let actual = physical["commands"].as_array().unwrap();
+        assert_eq!(&actual[..3], &logical[..3]);
+        assert_eq!(actual.len(), 4);
+        let a = &actual[3]["edit"]["edit"];
+        assert_eq!(a["operation"], "assemble_blocks");
+        assert_eq!(
+            a["blocks"][0]["definition"],
+            logical[3]["edit"]["edit"]["definition"]
+        );
+        assert_eq!(
+            a["blocks"][0]["model_objects"],
+            logical[3]["edit"]["edit"]["model_objects"]
+        );
+        assert_eq!(
+            a["blocks"][0]["instances"],
+            json!([
+                logical[4]["edit"]["edit"]["instance"],
+                logical[5]["edit"]["edit"]["instance"]
+            ])
+        );
+        let g = &logical[6]["edit"]["edit"];
+        assert_eq!(
+            a["groups"],
+            json!([{"id":g["id"],"name":g["name"],"members":g["members"]}])
+        );
     }
     #[test]
     fn native_command_manifest_has_stable_material_prototype_instances_and_group() {

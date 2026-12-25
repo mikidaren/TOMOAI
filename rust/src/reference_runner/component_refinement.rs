@@ -43,6 +43,9 @@ fn delta(raw: &[u8], old: &Value, r: &Request) -> Result<Delta> {
     let mut recipe: Value =
         crate::request::strict_json_bounded(raw, crate::component_layout::MAX_INPUT)
             .map_err(|_| bad("strict accepted layout JSON"))?;
+    // Freeze independent explicit prototypes before editing: changing the
+    // base or one variant must not mutate another definition by inheritance.
+    crate::component_layout::expand_prototype_variants(&mut recipe)?;
     let proto = recipe["prototypes"]
         .as_array_mut()
         .and_then(|a| a.iter_mut().find(|p| p["key"] == r.prototype))
@@ -158,7 +161,8 @@ fn atomic_station_command(recipe: &[u8], r: &Request, graph: &Value) -> Result<V
     else {
         return Err(bad("not atomic pitch"));
     };
-    let input: Value = serde_json::from_slice(recipe).map_err(|_| bad("recipe JSON"))?;
+    let mut input: Value = serde_json::from_slice(recipe).map_err(|_| bad("recipe JSON"))?;
+    crate::component_layout::expand_prototype_variants(&mut input)?;
     let proto = rows(&input["prototypes"])?
         .iter()
         .find(|p| p["key"] == r.prototype)
@@ -322,7 +326,8 @@ pub fn inspect_local(draft: &Path, receipt_sha: &str, checkpoint_sha: &str) -> R
             json!({"body_id":body["id"],"object_id":o["id"],"definition_id":o["owner"]["id"]}),
         );
     }
-    let r: Value = serde_json::from_slice(&recipe).map_err(|_| bad("layout recipe"))?;
+    let mut r: Value = serde_json::from_slice(&recipe).map_err(|_| bad("layout recipe"))?;
+    crate::component_layout::expand_prototype_variants(&mut r)?;
     let mut controls = Vec::new();
     for p in rows(&r["prototypes"])? {
         for part in rows(&p["parts"])? {
@@ -681,6 +686,119 @@ mod tests {
         );
         assert!(delta(&raw, &old, &request(100)).is_err());
         assert!(delta(&raw, &old, &request(750)).is_err());
+    }
+    fn variant_fixture() -> Value {
+        let mut v = fixture();
+        v["prototype_variants"] = json!([{"key":"screen-upper","base":"screen","extent_mm":[3250,500,3000],"part_overrides":[{"key":"base","size_mm":[3250,500,250]}],"protected_voids":[{"origin_mm":[0,250,250],"size_mm":[3250,250,2500]}]}]);
+        v["instances"][1]["prototype"] = json!("screen-upper");
+        v
+    }
+    #[test]
+    fn variant_refinement_materializes_only_successor_and_protects_other_block() {
+        let original = variant_fixture();
+        let raw = encode(&original).unwrap();
+        let old = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        for owner in ["screen", "screen-upper"] {
+            let mut edit = request(1000);
+            edit.prototype = owner.into();
+            let d = delta(&raw, &old, &edit).unwrap();
+            assert_eq!(d.selected.len(), 2);
+            assert!(d.selected.iter().all(|id| id.starts_with(&format!(
+                "p{}-{}-fin-",
+                owner.len(),
+                owner
+            ))));
+            assert!(d.next_recipe.get("prototype_variants").is_none());
+            assert_eq!(d.next_recipe["prototypes"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                d.next["document_manifest_template"],
+                old["document_manifest_template"]
+            );
+            assert_eq!(
+                d.next["world_protected_voids"],
+                old["world_protected_voids"]
+            );
+        }
+        assert_eq!(encode(&original).unwrap(), raw);
+    }
+    #[test]
+    #[ignore = "requires an explicitly pinned native CLI, new isolated variant artifact paths"]
+    fn actual_variant_refinement_preserves_independent_native_members() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_COMPONENT_REFINEMENT_OUTPUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let raw = encode(&variant_fixture()).unwrap();
+        let old = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        let binding = json!({"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&old).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        let report = run_accepted_layout(&raw, &old, &binding, &native, &pin, &draft).unwrap();
+        let receipt_sha = digest(&fs::read(draft.join("agent-draft-result.json")).unwrap());
+        let cp = report["native_document"]["native_checkpoint_sha256"]
+            .as_str()
+            .unwrap();
+        let controls = inspect_local(&draft, &receipt_sha, cp).unwrap();
+        assert!(controls["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["prototype"] == "screen-upper"
+                && c["part"] == "fin"
+                && c["members"].as_array().unwrap().len() == 3));
+        let req = json!({"schema":"tomoai.component-refinement/1","checkpoint_sha256":cp,"revision":report["native_document"]["native_revision"],"receipt_sha256":receipt_sha,"prototype":"screen-upper","part":"fin","change":{"kind":"atomic_repeat_pitch","repeat_index":0,"pitch_mm":1000}});
+        let changed = run_local(
+            &encode(&req).unwrap(),
+            &draft,
+            &native,
+            &pin,
+            &root.join("edited"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(changed["selected_seed_count"], 2);
+        assert_eq!(changed["world_occurrences_checked"], 8);
+        assert_eq!(changed["protected_voids_checked"], 2);
+        assert_eq!(changed["native_undo_steps"], 1);
+        let original: Value = serde_json::from_slice(
+            &fs::read(draft.join("document/master.checkpoint.json")).unwrap(),
+        )
+        .unwrap();
+        let successor = root.join("edited/successor.checkpoint.json");
+        let next: Value = serde_json::from_slice(&fs::read(&successor).unwrap()).unwrap();
+        let history = root.join("history-proof");
+        fs::create_dir(&history).unwrap();
+        let undo_batch = history.join("undo.batch.json");
+        let undo_cp = history.join("undo.checkpoint.json");
+        json_new(&undo_batch,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":next["revision"],"commands":[{"type":"undo"}]})).unwrap();
+        assert_eq!(
+            execute_stage(
+                &native,
+                &history,
+                &undo_batch,
+                Some(&successor),
+                &undo_cp,
+                0
+            )
+            .unwrap()["ok"],
+            true
+        );
+        let undone: Value = serde_json::from_slice(&fs::read(&undo_cp).unwrap()).unwrap();
+        assert_eq!(graph(&undone).unwrap(), graph(&original).unwrap());
+        let redo_batch = history.join("redo.batch.json");
+        let redo_cp = history.join("redo.checkpoint.json");
+        json_new(&redo_batch,&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":undone["revision"],"commands":[{"type":"redo"}]})).unwrap();
+        assert_eq!(
+            execute_stage(&native, &history, &redo_batch, Some(&undo_cp), &redo_cp, 1).unwrap()
+                ["ok"],
+            true
+        );
+        let redone: Value = serde_json::from_slice(&fs::read(&redo_cp).unwrap()).unwrap();
+        assert_eq!(graph(&redone).unwrap(), graph(&next).unwrap());
+
+        assert_eq!(
+            fs::read(draft.join("accepted-layout-recipe.json")).unwrap(),
+            raw
+        );
     }
     #[test]
     #[ignore = "requires an explicitly pinned native CLI, new isolated artifact paths"]

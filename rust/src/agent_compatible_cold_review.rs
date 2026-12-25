@@ -190,24 +190,107 @@ struct ColdReview {
     preview: Vec<u8>,
     receipt: Value,
 }
-fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> {
-    let r = json_file(&run.join("receipt.json"))?;
+fn recovered_result(run: &Path, root: &Path, r: &Value, raw_receipt: &[u8]) -> Result<Value> {
+    // The failed run remains failed. The actual separately published native
+    // recovery must bind the exact prior receipt, candidate and physical batch.
+    if r["native_draft"]["state"] != "isolated_execution_refused_or_failed"
+        || r["native_draft"]["verified_native_draft_available"] != false
+        || r["outcome"]["state"] != "prepared_draft"
+    {
+        return Err(bad(
+            "recovered review requires the original failed native run",
+        ));
+    }
+    let leaf = json_file(&root.join("agent-draft-result.json"))?;
+    let v = &leaf["verified_recovery"];
+    if leaf["schema"] != "tomoai.agent-isolated-draft/1"
+        || v["prior_failed_receipt_sha256"] != hash(raw_receipt)
+        || v["recovered_checkpoint_sha256"] != leaf["native_document"]["native_checkpoint_sha256"]
+        || v["remote_model_replayed"] != false
+        || v["geometry_regenerated"] != false
+        || v["original_draft_unchanged"] != true
+        || v["native_invocations_during_recovery_publication"] != 0
+        || leaf["native_document"]["native_graph_verified"] != true
+        || leaf["native_document"]["actual_native_document_written"] != true
+        || leaf["binding"]["receipt_id"] != r["outcome"]["receipt_id"]
+    {
+        return Err(bad(
+            "trusted recovery receipt does not bind original failed run",
+        ));
+    }
+    let candidate = read_bounded(&root.join("agent-candidate.json"), 4 * 1024 * 1024)?;
+    let binding = read_bounded(&root.join("agent-binding.json"), 4 * 1024 * 1024)?;
+    if candidate != read_bounded(&run.join("draft/agent-candidate.json"), 4 * 1024 * 1024)?
+        || binding != read_bounded(&run.join("draft/agent-binding.json"), 4 * 1024 * 1024)?
+        || leaf["candidate_sha256"] != hash(&candidate)
+        || strict_json_bounded(&candidate, 4 * 1024 * 1024)
+            .map_err(|_| bad("recovered candidate JSON"))?
+            != r["prepared_draft"]
+        || strict_json_bounded(&binding, 4 * 1024 * 1024)
+            .map_err(|_| bad("recovered binding JSON"))?
+            != leaf["binding"]
+    {
+        return Err(bad(
+            "recovered native draft differs from original prepared candidate",
+        ));
+    }
+    let seed = read_bounded(
+        &root.join("document/source.checkpoint.json"),
+        64 * 1024 * 1024,
+    )?;
+    if v["source_checkpoint_sha256"] != hash(&seed)
+        || seed
+            != read_bounded(
+                &run.join("draft/document/source.checkpoint.json"),
+                64 * 1024 * 1024,
+            )?
+        || v["physical_batch_sha256"]
+            != hash(&read_bounded(
+                &root.join("document/document.batch.json"),
+                16 * 1024 * 1024,
+            )?)
+        || v["native_receipt_sha256"]
+            != hash(&read_bounded(
+                &root.join("document/stage-000.stdout.json"),
+                4 * 1024 * 1024,
+            )?)
+    {
+        return Err(bad("recovered physical native evidence differs"));
+    }
+    Ok(leaf)
+}
+fn load(
+    run: &Path,
+    capture: &Path,
+    previous: &[PathBuf],
+    recovered: Option<&Path>,
+) -> Result<ColdReview> {
+    let raw_receipt = read_bounded(&run.join("receipt.json"), 64 * 1024 * 1024)?;
+    let r = strict_json_bounded(&raw_receipt, 64 * 1024 * 1024)
+        .map_err(|_| bad("original run receipt JSON"))?;
     let top = &r["native_draft"];
-    let (leaf, docroot) = match top["schema"].as_str() {
-        Some("tomoai.agent-isolated-draft/1") => (top, run.join("draft")),
-        Some("tomoai.parametric-building-isolated-result/1") => {
-            (&top["native_result"], run.join("draft/native"))
+    let (leaf, docroot) = if let Some(root) = recovered {
+        (
+            recovered_result(run, root, &r, &raw_receipt)?,
+            root.to_path_buf(),
+        )
+    } else {
+        match top["schema"].as_str() {
+            Some("tomoai.agent-isolated-draft/1") => (top.clone(), run.join("draft")),
+            Some("tomoai.parametric-building-isolated-result/1") => {
+                (top["native_result"].clone(), run.join("draft/native"))
+            }
+            _ => return Err(bad("prior actual isolated native draft required")),
         }
-        _ => return Err(bad("prior actual isolated native draft required")),
     };
     if r["schema"] != "tomoai.compatible-agent-plan-run/1"
         || r["mode"] != "live_llm"
-        || r["actual_geometry_generated"] != true
+        || (recovered.is_none() && r["actual_geometry_generated"] != true)
         || r["public_image_vision_enabled"] != true
         || leaf["state"] != "isolated_native_document_verified"
         || leaf["project_write_authorized"] != false
         || leaf["binding"]["source_evidence"]["provisional_concept_only"] != true
-        || json_file(&docroot.join("agent-draft-result.json"))? != *leaf
+        || json_file(&docroot.join("agent-draft-result.json"))? != leaf
     {
         return Err(bad("prior public concept/native receipt mismatch"));
     }
@@ -316,7 +399,7 @@ fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> 
     Ok(ColdReview {
         references: refs,
         preview,
-        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"recovered_native_draft":recovered.is_some(),"prior_failed_receipt_sha256":leaf["verified_recovery"]["prior_failed_receipt_sha256"],"verified_previous_splits":split_count,"verified_previous_edits":edit_count,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
     })
 }
 
@@ -339,6 +422,16 @@ impl CompatibleHost {
         previous: &[PathBuf],
         execute: bool,
     ) -> Result<Value> {
+        self.review_retained_public_draft_with_recovery(run, capture, previous, None, execute)
+    }
+    pub fn review_retained_public_draft_with_recovery(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        previous: &[PathBuf],
+        recovered: Option<&Path>,
+        execute: bool,
+    ) -> Result<Value> {
         if self.run_started
             || self.config.provider.name() != "opencode-go"
             || self.config.model != "deepseek-v4.1-flash"
@@ -347,7 +440,7 @@ impl CompatibleHost {
                 "cold review requires fresh configured documented vision host",
             ));
         }
-        let mut cold = load(run, capture, previous)?;
+        let mut cold = load(run, capture, previous, recovered)?;
         let body = draft_review_body(&self.config, &cold.references, &cold.preview)?;
         cold.receipt["request_sha256"] = json!(hash(&body));
         cold.receipt["request_bytes"] = json!(body.len());

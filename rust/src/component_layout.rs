@@ -8,6 +8,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "component_layout_variants.rs"]
+mod variants;
+pub(crate) fn expand_prototype_variants(v: &mut Value) -> Result<()> {
+    variants::expand(v)
+}
 pub const MAX_INPUT: usize = 512 * 1024;
 const LIMIT: i64 = 1_000_000_000;
 const CAP: usize = 1024;
@@ -18,7 +23,7 @@ struct Rect {
     origin_mm: V3,
     size_mm: V3,
 }
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Repeat {
     axis: usize,
@@ -722,6 +727,7 @@ fn layout_parse_fault(value: &Value, prefix: &str) -> Fault {
 pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict component layout JSON required"))?;
+    expand_prototype_variants(&mut v)?;
     let window_families = crate::window_family::expand(&mut v)?;
     if !v.is_object()
         || !v["evidence"].is_object()
@@ -1474,6 +1480,25 @@ pub fn layout_schema() -> Value {
     r["properties"]["hosted_window_families"] = crate::window_family::schema();
     r["properties"]["prototypes"]["minItems"] = json!(0);
     r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"required":["hosted_window_families"]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
+    let mut override_part = obj(json!({"key":key.clone()}));
+    override_part["properties"]["origin_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
+    override_part["properties"]["size_mm"] = arr(int(1, LIMIT), 3, 3);
+    override_part["properties"]["repeats"] = arr(
+        obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)})),
+        0,
+        2,
+    );
+    override_part["properties"]["material"] = key.clone();
+    override_part["properties"]["photo_region_note"] =
+        json!({"type":"string","minLength":1,"maxLength":256});
+    override_part["minProperties"] = json!(2);
+    let mut variant = obj(
+        json!({"key":key.clone(),"base":key.clone(),"extent_mm":arr(int(1,LIMIT),3,3),"part_overrides":arr(override_part,0,256)}),
+    );
+    variant["properties"]["local_min_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
+    variant["properties"]["protected_voids"] = arr(rect.clone(), 0, 32);
+    r["properties"]["prototype_variants"] = arr(variant, 1, 15);
+    r["properties"]["prototype_variants"]["description"]=json!("Explicit concept only. Clone an original full placed prototype (not another variant); new independent Block key and explicit extent. Each named part override changes only supplied origin_mm, size_mm, repeats, material or note; all other fields inherited literally. Optional local_min_mm/protected_voids replace the base values. No scaling, guessed dimensions or live linkage. Total full+variant prototypes <=16; normal expanded geometry/ID budgets apply.");
     r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=128 expanded instances, <=1024 placed parts and voids each.");
     r["properties"]["module_repeat"] = obj(
         json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),

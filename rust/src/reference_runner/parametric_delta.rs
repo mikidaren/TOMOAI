@@ -1093,3 +1093,6 @@ pub mod component_refinement;
 
 #[path = "component_split.rs"]
 pub mod component_split;
+
+#[path = "recover_agent_assembly.rs"]
+pub mod recover_agent_assembly;

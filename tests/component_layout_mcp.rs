@@ -549,3 +549,78 @@ fn actual_compact_family_layout_matches_generic_and_rejects_authority() {
     assert_eq!(result(5)["isError"], true);
     assert_eq!(result(6)["isError"], true);
 }
+
+#[test]
+fn actual_mcp_compact_prototype_variants_match_explicit_independent_blocks() {
+    let mut compact = request();
+    // The two original walls and slab share roles/materials/notes. Each width
+    // variant changes physical dimensions and void explicitly, preserving keys.
+    compact["prototype_variants"] = json!([
+        {"key":"alcove-wide","base":"alcove","extent_mm":[2500,1200,2000],"part_overrides":[{"key":"base","size_mm":[2500,1200,100]},{"key":"right","origin_mm":[2400,0,100]}],"protected_voids":[rect([100,0,100],[2300,1200,1900])]},
+        {"key":"alcove-narrow","base":"alcove","extent_mm":[1500,1200,2000],"part_overrides":[{"key":"base","size_mm":[1500,1200,100]},{"key":"right","origin_mm":[1400,0,100]}],"protected_voids":[rect([100,0,100],[1300,1200,1900])]}
+    ]);
+    compact["instances"][1]["prototype"] = json!("alcove-wide");
+    compact["instances"].as_array_mut().unwrap().push(json!({"key":"north","prototype":"alcove-narrow","group":"upper-deck","origin_mm":[0,0,2500]}));
+    let mut explicit = compact.clone();
+    explicit
+        .as_object_mut()
+        .unwrap()
+        .remove("prototype_variants");
+    for (key, w) in [("alcove-wide", 2500), ("alcove-narrow", 1500)] {
+        let mut p = explicit["prototypes"][0].clone();
+        p["key"] = json!(key);
+        p["extent_mm"] = json!([w, 1200, 2000]);
+        p["parts"][0]["rect"]["size_mm"] = json!([w, 1200, 100]);
+        p["parts"][2]["rect"]["origin_mm"] = json!([w - 100, 0, 100]);
+        p["protected_voids"] = json!([rect([100, 0, 100], [w - 200, 1200, 1900])]);
+        explicit["prototypes"].as_array_mut().unwrap().push(p);
+    }
+    let compact_len = serde_json::to_vec(&compact).unwrap().len();
+    let explicit_len = serde_json::to_vec(&explicit).unwrap().len();
+    assert!(compact_len < explicit_len);
+    let mut bad_base = compact.clone();
+    bad_base["prototype_variants"][1]["base"] = json!("alcove-wide");
+    let mut wrong_part = compact.clone();
+    wrong_part["prototype_variants"][0]["part_overrides"][0]["key"] = json!("invented");
+    let mut bad_overlap = compact.clone();
+    bad_overlap["prototype_variants"][0]["part_overrides"][1]["origin_mm"] = json!([100, 0, 100]);
+    let mut bad_photo = compact.clone();
+    bad_photo["evidence"] =
+        json!({"kind":"declared_photo","source_id":"fixture","sha256":"a".repeat(64)});
+    let rows = rpc(init()
+        .into_iter()
+        .chain([
+            call(3, compact),
+            call(4, explicit),
+            call(5, bad_base),
+            call(6, wrong_part),
+            call(7, bad_overlap),
+            call(8, bad_photo),
+        ])
+        .collect())
+    .into_iter()
+    .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+    .collect::<Vec<_>>();
+    let get = |id: u64| rows.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(get(3)["result"]["isError"], false);
+    assert_eq!(get(4)["result"]["isError"], false);
+    let a = &get(3)["result"]["structuredContent"];
+    let b = &get(4)["result"]["structuredContent"];
+    assert_eq!(
+        serde_json::to_vec(a).unwrap(),
+        serde_json::to_vec(b).unwrap()
+    );
+    assert_eq!(a["world_components"].as_array().unwrap().len(), 9);
+    assert_eq!(a["world_protected_voids"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        a["document_manifest_template"]["prototypes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    for id in 5..=8 {
+        assert_eq!(get(id)["result"]["isError"], true, "negative {id}");
+    }
+    println!("actual real MCP compact request bytes={compact_len}, explicit={explicit_len}, identical native-plan bytes={} (not measured model tokens)",serde_json::to_vec(a).unwrap().len());
+}
