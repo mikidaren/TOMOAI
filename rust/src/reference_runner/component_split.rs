@@ -58,6 +58,9 @@ pub(crate) fn load_profile_storey_head(
             Some("tomoai.profile-storey-core-revision-result/1") => {
                 nominal_taper::replay_profile_storey_successor(h, &path)?
             }
+            Some("tomoai.existing-palette-groups-result/1") => {
+                material_groups::replay_profile_groups(h, &path)?
+            }
             _ => return Err(bad("unsupported previous profile edit receipt")),
         };
     }
