@@ -545,10 +545,12 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(v["max_completion_tokens"], 512);
         assert!(!String::from_utf8(exact).unwrap().contains("example.com"));
-        assert!(body(&config, b"{\"goal\":\"example\"}")
-            .unwrap()
-            .windows(9)
-            .all(|x| x != b"image_url"));
+        assert!(
+            body(&config, b"{\"goal\":\"example\"}", config.total_limit())
+                .unwrap()
+                .windows(9)
+                .all(|x| x != b"image_url")
+        );
         assert!(approve_host_perception(p, |_| false).is_err());
     }
     #[test]
