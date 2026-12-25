@@ -110,7 +110,25 @@ impl LoopHost for Harness {
         self.research_sha.as_deref() == Some(goal_sha)
     }
 
+    fn remaining_public_visual_views(&self) -> usize {
+        if self.mode == 51 {
+            3usize.saturating_sub(self.calls as usize)
+        } else {
+            0
+        }
+    }
     fn current_researched_visual_candidate(&self, goal_sha: &str) -> Option<Value> {
+        if self.mode == 51 && self.calls >= 1 && self.research_sha.as_deref() == Some(goal_sha) {
+            let candidate = |view: &str, id: &str| json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"model_suggested_qualitative_cues","binding":{"goal_sha256":goal_sha,"image_sha256":id.repeat(64)},"observation":{"schema":"tomoai.qualitative-image-reply/2","status":"observations","view":view,"structure":["columns"],"surface_appearance":[],"rhythm":"repeated_bays","unknown":["scale_unknown"]},"execution_authorized":false});
+            let roof = candidate("roof", "a");
+            if self.calls == 1 {
+                return Some(roof);
+            }
+            let mut facade = candidate("facade", "b");
+            facade["view_count"] = json!(2);
+            facade["additional_views"] = json!([roof]);
+            return Some(facade);
+        }
         if (self.mode == 49 && self.calls >= 1 || self.mode == 50 && self.calls >= 2)
             && self.research_sha.as_deref() == Some(goal_sha)
         {
@@ -123,6 +141,12 @@ impl LoopHost for Harness {
     }
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if self.mode == 51 && v["params"]["name"] == "tomoai_public_research" {
+            let lead = v["params"]["arguments"]["lead_id"].as_u64().unwrap();
+            assert_eq!(lead, self.calls as u64);
+            let result = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":lead,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1},"execution_authorized":false});
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":result}}).to_string().into_bytes()));
+        }
         if self.mode == 50 && v["params"]["name"] == "tomoai_public_research" {
             if self.calls == 1 {
                 return Err(Fault::new(
@@ -220,7 +244,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49 | 50) {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -299,6 +323,43 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 51 {
+            let decision = match self.calls {
+                1 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire_openverse_image","lead_id":1}})
+                }
+                2 => {
+                    assert_eq!(
+                        turn["visual_reference_scope"]["overall_view_available"],
+                        false
+                    );
+                    assert_eq!(
+                        turn["visual_reference_scope"]["optional_research_available"],
+                        true
+                    );
+                    assert_eq!(
+                        turn["admitted_visual_context"]["observation"]["view"],
+                        "roof"
+                    );
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire_openverse_image","lead_id":2}})
+                }
+                3 => {
+                    assert_eq!(turn["visual_reference_scope"]["accepted_view_count"], 2);
+                    assert_eq!(
+                        turn["visual_reference_scope"]["overall_view_available"],
+                        true
+                    );
+                    assert_eq!(
+                        turn["admitted_visual_context"]["additional_views"][0]["observation"]
+                            ["view"],
+                        "roof"
+                    );
+                    json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                }
+                _ => panic!("unexpected extra view requirement"),
+            };
+            return Ok(decision.to_string().into_bytes());
         }
         if self.mode == 50 {
             let decision = match self.calls {
@@ -784,6 +845,29 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         assert_eq!(h.calls, 1);
         assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
     }
+}
+#[test]
+fn optional_complementary_view_then_real_mcp_build_preserves_both_observations() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(ACTUAL_LONG_VISUAL_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 51);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let result = run_loop(
+        &mut h,
+        ACTUAL_LONG_VISUAL_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    let End::PreparedDraft { receipt_id } = result else {
+        panic!("expected actual local concept plan");
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert_eq!(j.provider_attempts, 3);
 }
 #[test]
 fn consumed_local_research_then_actual_long_visual_wish_switches_to_real_mcp_build() {

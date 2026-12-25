@@ -26,7 +26,8 @@ const MAX_EVENT: usize = 64 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
 const MAX_TOKENS: u64 = 200_000;
 const MAX_TOTAL: u64 = 1_000_000;
-const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
+const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 30;
+const MAX_PUBLIC_VISUAL_VIEWS: usize = 3;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
 fn resolved_provider_stream(r: &Value) -> bool {
@@ -695,6 +696,19 @@ fn completed_invalid_public_vision_does_not_poison_text_transport() {
     r["request_kind"] = json!("text");
     assert!(!completed_provider_stream(&r));
 }
+fn accepted_visual_candidate(receipt: &Value, prompt_sha: &str) -> Option<Value> {
+    let candidate = receipt.get("qualitative_candidate")?;
+    if receipt["state"] != "reply_received"
+        || candidate["state"] != "model_suggested_qualitative_cues"
+        || candidate["observation"]["status"] != "observations"
+        || candidate["binding"]["goal_sha256"] != prompt_sha
+        || candidate["reply_sha256"] != receipt["reply_sha256"]
+        || candidate["disclosure_sha256"] != receipt["disclosure_sha256"]
+    {
+        return None;
+    }
+    Some(candidate.clone())
+}
 pub struct CompatibleHost {
     config: CompatibleConfig,
     provider_session: String,
@@ -714,6 +728,8 @@ pub struct CompatibleHost {
     public_image_vision_enabled: bool,
     public_browser_capture: Option<browser_capture::BrowserCaptureConfig>,
     public_image_vision_receipt: Option<Value>,
+    public_image_vision_receipts: Vec<Value>,
+    public_image_vision_attempted_images: std::collections::BTreeSet<String>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -755,6 +771,8 @@ impl CompatibleHost {
             public_image_vision_enabled: false,
             public_browser_capture: None,
             public_image_vision_receipt: None,
+            public_image_vision_receipts: Vec::new(),
+            public_image_vision_attempted_images: Default::default(),
         })
     }
 
@@ -1095,7 +1113,7 @@ impl CompatibleHost {
             "schema":"tomoai.compatible-agent-plan-run/1","mode":mode,
             "provider":self.config.provider.name(),"outcome":outcome,"prepared_draft":candidate,
             "provider_boundary_attempts":total_boundary_attempts,"text_provider_boundary_attempts":j.provider_attempts,"visual_provider_boundary_attempts":visual_attempts,
-            "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,
+            "provider_http_receipts":self.receipts,"public_image_vision_enabled":self.public_image_vision_enabled,"public_image_vision_receipt":self.public_image_vision_receipt,"public_image_vision_receipts":self.public_image_vision_receipts,
             "provider_streams_complete":complete_streams,"all_provider_responses_admitted":self.receipts.iter().all(|r| r["state"]=="valid_reply"),
             "transport_scope":if self.config.provider.is_local(){"configured_loopback_service"}else{"configured_https_service"},
             "actual_remote_model_calls":if self.config.provider.is_local() {json!(0)} else {Value::Null},
@@ -1139,18 +1157,47 @@ impl LoopHost for CompatibleHost {
         if !self.allows_researched_assumption_draft(prompt_sha) {
             return None;
         }
-        let receipt = self.public_image_vision_receipt.as_ref()?;
-        let candidate = receipt.get("qualitative_candidate")?;
-        if receipt["state"] != "reply_received"
-            || candidate["state"] != "model_suggested_qualitative_cues"
-            || candidate["observation"]["status"] != "observations"
-            || candidate["binding"]["goal_sha256"] != prompt_sha
-            || candidate["reply_sha256"] != receipt["reply_sha256"]
-            || candidate["disclosure_sha256"] != receipt["disclosure_sha256"]
-        {
+        let mut candidates = self
+            .public_image_vision_receipts
+            .iter()
+            .filter_map(|r| accepted_visual_candidate(r, prompt_sha))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            if let Some(c) = self
+                .public_image_vision_receipt
+                .as_ref()
+                .and_then(|r| accepted_visual_candidate(r, prompt_sha))
+            {
+                candidates.push(c);
+            }
+        }
+        let best = candidates
+            .iter()
+            .position(|c| {
+                matches!(
+                    c["observation"]["view"].as_str(),
+                    Some("facade" | "oblique" | "end")
+                )
+            })
+            .unwrap_or(0);
+        if candidates.is_empty() {
             return None;
         }
-        Some(candidate.clone())
+        let mut primary = candidates.remove(best);
+        if !candidates.is_empty() {
+            primary["view_count"] = json!(1 + candidates.len());
+            primary["additional_views"] = json!(candidates);
+        }
+        Some(primary)
+    }
+    fn remaining_public_visual_views(&self) -> usize {
+        if !self.public_image_vision_enabled
+            || self.public_image_vision.is_none()
+            || self.cancel.is_cancelled()
+        {
+            return 0;
+        }
+        MAX_PUBLIC_VISUAL_VIEWS.saturating_sub(self.public_image_vision_attempted_images.len())
     }
     fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
         if !self.research_isolated || self.cancel.is_cancelled() {
