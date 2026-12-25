@@ -97,6 +97,51 @@ pub fn model_controls(controls: &Value) -> Result<Value> {
         json!({"schema":"tomoai.tapered-facade-grid-controls/1","coordinate_basis":"original_member_nominal_parameter_mm_not_current_world_aabb","current_controls":result,"world_occurrences_checked":controls["world_occurrences_checked"],"scope":"Explicit listed tapered members only. Reuse integer-mm box-relative compact repeats; both caps follow existing profile, including its nonconstant XY section. Material subset or concept-only tiny numerical classification, not measurement or structural proof. Do not request a new tower profile or revert to boxes."}),
     )
 }
+/// Compact model packet: full logical member keys retained, common dimensions
+/// grouped, no native IDs, hashes, raw coordinate factors or local paths.
+pub(crate) fn model_frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
+    let _ = adapted_controls(controls)?;
+    let mut profiles = BTreeMap::<(String, String), Value>::new();
+    let mut groups = BTreeMap::<(String, String, String, Mm), Vec<Value>>::new();
+    let mut count = 0usize;
+    for m in rows(&controls["members"])?
+        .iter()
+        .filter(|v| member_roles(v))
+    {
+        let prototype = str_key(m, "prototype")?.to_owned();
+        let instance = str_key(m, "instance")?.to_owned();
+        let role = str_key(m, "role")?.to_owned();
+        let lo = mm(&m["source_world_nominal_bounds_mm"]["min_mm"])?;
+        let hi = mm(&m["source_world_nominal_bounds_mm"]["max_mm"])?;
+        let sz = size(lo, hi)?;
+        let p = profiles
+            .entry((prototype.clone(), instance.clone()))
+            .or_insert_with(|| m["profile_station_mapping"].clone());
+        if *p != m["profile_station_mapping"] {
+            return Err(bad(
+                "tapered profile mapping differs within one actual root",
+            ));
+        }
+        groups
+            .entry((prototype, instance, role, sz))
+            .or_default()
+            .push(json!([m["part"], lo[0], lo[1], lo[2]]));
+        count += 1;
+    }
+    if count == 0 {
+        return Err(bad(
+            "current tapered profile has no listed facade material members",
+        ));
+    }
+    let profiles=profiles.into_iter().map(|((p,i),mapping)|json!({"prototype":p,"instance":i,"profile_station_mapping":mapping})).collect::<Vec<_>>();
+    let groups=groups.into_iter().map(|((p,i,r,s),members)|json!({"prototype":p,"instance":i,"role":r,"source_parameter_size_mm":s,"members":members})).collect::<Vec<_>>();
+    let n = controls["world_occurrences_checked"]
+        .as_u64()
+        .ok_or_else(|| bad("tapered current occurrence count"))?;
+    let packet = json!({"schema":"tomoai.component-tapered-facade-turn/1","original":prompt,"offers":["refine_facade_pattern","stop"],"coordinate_basis":"original_member_nominal_parameter_mm_not_current_world_aabb","current_profiles":profiles,"current_member_groups":groups,"member_row_columns":["part","source_parameter_world_x_mm","source_parameter_world_y_mm","source_parameter_world_z_mm"],"listed_member_count":count,"current_world_occurrences":n,"remaining_world_occurrences":1024-n.min(1024),"scope":"Refine actual current tapered facade or glazing members without changing the existing continuous tier profile. Each group shares size/role and actual profile mapping; members list exact selectable part keys and original parameter world origins. Use explicit targets prototype/part/role. Prefer meaningful visible facade grid across selected surfaces over tiny invisible detail; choose actual parent strips based on size, orientation and original position. Patterns are source-box-relative integer mm, NOT current world AABB dimensions. Each child follows the same existing profile. Repeat axis x/y/z, count includes first, step positive; use empty repeat for one part. Same series can apply across explicit targets of matching orientation/dimensions. Different orientation requires separate pattern. Children must fit within each original parameter box and not positively overlap; no added exterior material or reversion to old boxes. Keep intentional gaps and respect remaining occurrence budget. Host proves actual raw material and strict existing voids. Do not claim whole-building fidelity, structural safety or a visible improvement until verified. Stop if unsupported.","reply_contract":{"exactly_one_json_object":[{"type":"refine_facade_pattern","patterns":[{"targets":[{"prototype":"listed prototype","part":"listed member key","role":"listed role"}],"series":[{"key_prefix":"short lowercase ASCII","origin_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"],"repeat":[{"axis":"x|y|z","count":"integer 2..64 including first","step_mm":"positive integer mm"}]}]}]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}});
+    encode(&packet)
+}
+
 fn lookup<'a>(table: &'a Value, key: &str, id: &str) -> Result<&'a Value> {
     let mut v = rows(table)?.iter().filter(|x| x[key] == id);
     let first = v
@@ -551,6 +596,62 @@ pub(crate) fn run_verified(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "read-only actual recovered profile model frame, explicit original/retained paths and manifest pin"]
+    fn actual_tapered_model_frame_fits_current_recovered_inventory() {
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap());
+        let draft = path("TOMOAI_TAPERED_FACADE_DRAFT");
+        let attempt = path("TOMOAI_TAPERED_FACADE_ATTEMPT");
+        let recovered = path("TOMOAI_TAPERED_FACADE_RECOVERED");
+        let previous = std::env::var_os("TOMOAI_TAPERED_FACADE_PREVIOUS")
+            .map(PathBuf::from)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let manifest_sha = std::env::var("TOMOAI_TAPERED_FACADE_MANIFEST_SHA").unwrap();
+        let expected = std::env::var("TOMOAI_TAPERED_FACADE_EXPECTED_MEMBERS")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+        let h = crate::reference_runner::component_split::load_world_profile_successor(
+            &draft,
+            &previous,
+            &attempt,
+            &recovered,
+            &manifest,
+            &manifest_sha,
+        )
+        .unwrap();
+        let frame=model_frame("Refine the existing visible tapered facade with a consistent editable grid, retaining the current profile.",&h.controls).unwrap();
+        let v: Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(v["listed_member_count"], expected);
+        let groups = rows(&v["current_member_groups"]).unwrap();
+        assert_eq!(
+            groups
+                .iter()
+                .map(|g| rows(&g["members"]).unwrap().len())
+                .sum::<usize>(),
+            expected
+        );
+        let text = std::str::from_utf8(&frame).unwrap();
+        for k in [
+            "object_id",
+            "body_id",
+            "definition_id",
+            "checkpoint_sha256",
+            "source_receipt_sha256",
+            "raw_world_stations",
+            "native_archive_sha256",
+        ] {
+            assert!(!text.contains(k), "private field {k}");
+        }
+        println!("verified current model frame: {} bytes, {} explicit logical facade members, {} grouped rows, revision {}, current placed {}, frame sha {}",frame.len(),expected,groups.len(),h.controls["revision"],h.controls["world_occurrences_checked"],digest(&frame));
+        assert!(
+            frame.len() <= 64 * 1024,
+            "actual model frame exceeds existing provider bound"
+        );
+        h.verify_pins().unwrap();
+    }
     #[test]
     #[ignore = "requires actual retained generic profile recovery package and pinned native atomic carrier"]
     fn actual_tapered_parameter_grid_preserves_profile_and_strict_voids() {
