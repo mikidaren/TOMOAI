@@ -1101,14 +1101,33 @@ mod tests {
     }
 }
 
-fn commons_prepare(bytes: &[u8]) -> Result<(Value, String)> {
+fn commons_prepare_bound(
+    bytes: &[u8],
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<(Value, String)> {
     let (bound, _, _) = prepare(bytes)?;
-    let m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    if let Some((id, title, lang)) = alias {
+        if id == 0 || !public_label(title) || title == bound.public_query {
+            return Err(bad("distinct actual returned Commons alias required"));
+        }
+        m["query_kind"] = json!("file_full_text_alias");
+        m["public_query"] = json!(title);
+        m["original_public_subject"] = json!(bound.public_query);
+        m["original_request_sha256"] = json!(sha(bytes));
+        m["candidate_selection"] = json!({"page_id":id,"page_link_language":lang,"title":title,"subject_match_verified":false});
+    }
     let d = sha(&serde_json::to_vec(&m).map_err(|_| bad("Commons manifest"))?);
     Ok((m, d))
 }
 pub fn prepare_commons_images(bytes: &[u8]) -> Result<Value> {
-    let (m, d) = commons_prepare(bytes)?;
+    prepare_commons_images_bound(bytes, None)
+}
+pub(crate) fn prepare_commons_images_bound(
+    bytes: &[u8],
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<Value> {
+    let (m, d) = commons_prepare_bound(bytes, alias)?;
     Ok(
         json!({"schema":"tomoai.commons-image-prepared/1","disclosure_manifest":m,"disclosure_sha256":d,"requires_operator_disclosure_approval":true,"actual_network_calls":0}),
     )
@@ -1119,22 +1138,42 @@ pub fn run_commons_images(
     curl_sha: &str,
     approved: &str,
 ) -> Result<Value> {
-    let (m, d) = commons_prepare(bytes)?;
+    run_commons_images_bound(bytes, curl, curl_sha, approved, None)
+}
+pub(crate) fn run_commons_images_bound(
+    bytes: &[u8],
+    curl: &Path,
+    curl_sha: &str,
+    approved: &str,
+    alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
+) -> Result<Value> {
+    let (m, d) = commons_prepare_bound(bytes, alias)?;
     if approved != d {
         return Err(Fault::new(
             ErrorCode::WriteNotAuthorized,
             "exact Commons disclosure not approved",
         ));
     }
-    let args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    let query = m["public_query"]
+        .as_str()
+        .ok_or_else(|| bad("bound query absent"))?;
+    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    // Distinct real alias query uses Commons' ordinary full-text file search;
+    // the legacy original-subject title-prefix request remains byte-identical.
+    if alias.is_some() {
+        args[3] = "generator=search".into();
+        args[4] = "gsrnamespace=6".into();
+        args[5] = "gsrlimit=5".into();
+        args[6] = format!("gsrsearch={query}");
+    }
     match pinned_public_get(
         curl,
         curl_sha,
         "https://commons.wikimedia.org/w/api.php",
         &args,
     )? {
-        HttpAttempt::Failed(state, ms, _, _) => Ok(
-            json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"retry_allowed":false}),
+        HttpAttempt::Failed(state, ms, http, code) => Ok(
+            json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"transport_attempts":1,"verified_http_successes":0,"elapsed_ms":ms,"transport_exit_code":code,"http_status":http,"retry_allowed":false}),
         ),
         HttpAttempt::Success(body, ms) => {
             let parsed = crate::commons_image::parse_leads(&body);
@@ -1148,6 +1187,66 @@ pub fn run_commons_images(
                 json!({"schema":"tomoai.commons-image-search/1","state":state,"disclosure_sha256":d,"http_status":200,"transport_attempts":1,"verified_http_successes":1,"response_bytes":body.len(),"response_sha256":sha(&body),"elapsed_ms":ms,"leads":leads,"more_not_requested":more,"bytes_acquired":false,"retry_allowed":false}),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod commons_alias_tests {
+    use super::*;
+    use crate::reference_identity::WikiLanguage;
+    #[test]
+    #[ignore = "one explicitly approved actual public Commons alias metadata GET; no model"]
+    fn actual_selected_public_commons_alias_metadata() {
+        let original = std::env::var("TOMOAI_COMMONS_ALIAS_PROMPT").unwrap();
+        let title = std::env::var("TOMOAI_COMMONS_ALIAS_TITLE").unwrap();
+        let id = std::env::var("TOMOAI_COMMONS_ALIAS_PAGE_ID")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        let curl = std::path::PathBuf::from(std::env::var_os("TOMOAI_COMMONS_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_COMMONS_CURL_SHA256").unwrap();
+        let bytes=serde_json::to_vec(&json!({"schema":"tomoai.reference-public-discovery/1","prompt":original,"allow_named_public_fallback":true})).unwrap();
+        let selected = Some((id, title.as_str(), WikiLanguage::Fr));
+        let main = prepare_commons_images(&bytes).unwrap();
+        let p = prepare_commons_images_bound(&bytes, selected).unwrap();
+        assert_ne!(main["disclosure_sha256"], p["disclosure_sha256"]);
+        assert_eq!(p["disclosure_manifest"]["public_query"], title);
+        assert_eq!(
+            p["disclosure_manifest"]["candidate_selection"]["subject_match_verified"],
+            false
+        );
+        let r = run_commons_images_bound(
+            &bytes,
+            &curl,
+            &pin,
+            p["disclosure_sha256"].as_str().unwrap(),
+            selected,
+        )
+        .unwrap();
+        let target =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_COMMONS_ALIAS_RECEIPT").unwrap());
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .unwrap();
+        f.write_all(&serde_json::to_vec(&r).unwrap()).unwrap();
+        println!(
+            "actual Commons alias state={} http={} returned={} eligible={} elapsed_ms={}",
+            r["state"],
+            r["http_status"],
+            r["leads"].as_array().map(Vec::len).unwrap_or(0),
+            r["leads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|v| v["acquisition_eligible"] == true)
+                .count(),
+            r["elapsed_ms"]
+        );
+        assert_eq!(r["transport_attempts"], 1);
+        assert_eq!(r["retry_allowed"], false);
     }
 }
 

@@ -3,9 +3,8 @@
 use crate::{
     public_source_acquisition::{prepare_source_acquisition, run_source_acquisition},
     reference_public_discovery::{
-        openverse_image, prepare_commons_images, prepare_public_discovery,
-        prepare_public_source_links, run_commons_images, run_public_discovery,
-        run_public_source_links,
+        openverse_image, prepare_public_discovery, prepare_public_source_links,
+        run_public_discovery, run_public_source_links,
     },
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
@@ -80,6 +79,10 @@ enum Action {
         lead_id: u16,
     },
     CommonsImages,
+    CommonsImagesForAlias {
+        page_id: u64,
+        language: crate::reference_identity::WikiLanguage,
+    },
     AcquireCommonsImage {
         page_id: u64,
     },
@@ -96,7 +99,7 @@ enum Action {
     },
 }
 pub fn schema() -> Value {
-    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":64}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_attachments"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"derive_pdf"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"inspect_image"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false} ,{"type":"object","properties":{"operation":{"const":"openverse_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_candidate"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_openverse_image"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_alias"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"language":{"enum":["zh","en","fr","nl","de","es"]}},"required":["operation","page_id","language"],"additionalProperties":false}]})
+    json!({"oneOf":[{"type":"object","properties":{"operation":{"const":"search"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"discover_authority"},"provider":{"enum":["unesco","crossref"]}},"required":["operation","provider"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"fetch_catalog_record"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_links"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"describe_building"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"identity_media"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"verify_registry"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire"},"lead_id":{"type":"integer","minimum":1,"maximum":64}}, "required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"source_attachments"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"derive_pdf"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"inspect_image"},"lead_id":{"type":"integer","minimum":1,"maximum":64}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"commons_images_for_alias"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"language":{"enum":["zh","en","fr","nl","de","es"]}},"required":["operation","page_id","language"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_commons_image"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false} ,{"type":"object","properties":{"operation":{"const":"openverse_images"}},"required":["operation"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_candidate"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64}},"required":["operation","page_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"acquire_openverse_image"},"lead_id":{"type":"integer","minimum":1,"maximum":5}},"required":["operation","lead_id"],"additionalProperties":false},{"type":"object","properties":{"operation":{"const":"openverse_images_for_alias"},"page_id":{"type":"integer","minimum":1,"maximum":9007199254740991u64},"language":{"enum":["zh","en","fr","nl","de","es"]}},"required":["operation","page_id","language"],"additionalProperties":false}]})
 }
 #[derive(Debug)]
 struct CatalogLedger {
@@ -235,6 +238,8 @@ pub struct Session {
     subject_scope: Option<crate::reference_subject_scope::SubjectScope>,
     links: BTreeMap<u16, Value>,
     commons_attempted: bool,
+    commons_alias_attempted: bool,
+    commons_success_without_eligible: bool,
     commons_acquire_attempted: bool,
     commons_rows: BTreeMap<u64, Value>,
     commons_sha: Option<String>,
@@ -313,6 +318,8 @@ impl Session {
             subject_scope: None,
             links: BTreeMap::new(),
             commons_attempted: false,
+            commons_alias_attempted: false,
+            commons_success_without_eligible: false,
             commons_acquire_attempted: false,
             commons_rows: BTreeMap::new(),
             commons_sha: None,
@@ -514,16 +521,12 @@ impl Session {
             Ok(memo)
         })
     }
-    fn openverse_search(
-        &mut self,
+    fn selected_image_query(
+        &self,
         page_id: Option<u64>,
         alias: Option<crate::reference_identity::WikiLanguage>,
-        deadline: Instant,
-    ) -> Result<Value> {
-        if self.openverse_attempted {
-            return Err(bad("Openverse query already consumed; no replay"));
-        }
-        let candidate = if let Some(id) = page_id {
+    ) -> Result<Option<(u64, String, Option<crate::reference_identity::WikiLanguage>)>> {
+        Ok(if let Some(id) = page_id {
             if self.identity_report.as_ref().is_some_and(|r| {
                 r.candidates.iter().any(|c| {
                     c.page.page_id == id
@@ -556,7 +559,18 @@ impl Session {
             Some((id, title, alias))
         } else {
             None
-        };
+        })
+    }
+    fn openverse_search(
+        &mut self,
+        page_id: Option<u64>,
+        alias: Option<crate::reference_identity::WikiLanguage>,
+        deadline: Instant,
+    ) -> Result<Value> {
+        if self.openverse_attempted {
+            return Err(bad("Openverse query already consumed; no replay"));
+        }
+        let candidate = self.selected_image_query(page_id, alias)?;
         let selected = candidate
             .as_ref()
             .map(|(id, title, lang)| (*id, title.as_str(), *lang));
@@ -610,6 +624,66 @@ impl Session {
             "receipt":r,"execution_authorized":false,"metadata_untrusted":true,"provider_egress_authorized":false}),
         )
     }
+    fn commons_search(
+        &mut self,
+        alias: Option<(u64, crate::reference_identity::WikiLanguage)>,
+        deadline: Instant,
+    ) -> Result<Value> {
+        if self.commons_acquire_attempted
+            || (alias.is_none() && self.commons_attempted)
+            || (alias.is_some()
+                && (self.commons_alias_attempted
+                    || (self.commons_attempted && !self.commons_success_without_eligible)))
+        {
+            return Err(bad("Commons search consumed; alias only after successful distinct no-eligible result, never after failed request"));
+        }
+        let candidate = match alias {
+            Some((id, lang)) => self.selected_image_query(Some(id), Some(lang))?,
+            None => None,
+        };
+        let selected = candidate
+            .as_ref()
+            .and_then(|(id, title, lang)| lang.map(|lang| (*id, title.as_str(), lang)));
+        let prep =
+            crate::reference_public_discovery::prepare_commons_images_bound(&self.base, selected)?;
+        ensure_time(deadline, 15)?;
+        let approved = self.grant(Phase::CommonsImages, &prep)?;
+        ensure_time(deadline, 15)?;
+        self.commons_attempted = true;
+        if alias.is_some() {
+            self.commons_alias_attempted = true;
+        }
+        self.commons_success_without_eligible = false;
+        let r = crate::reference_public_discovery::run_commons_images_bound(
+            &self.base,
+            &self.curl,
+            &self.curl_sha,
+            &approved,
+            selected,
+        )?;
+        if r["disclosure_sha256"] == approved
+            && r["verified_http_successes"] == 1
+            && matches!(
+                r["state"].as_str(),
+                Some("image_candidates" | "no_candidates")
+            )
+        {
+            self.commons_rows.clear();
+            self.commons_sha = r["response_sha256"].as_str().map(str::to_owned);
+            for v in r["leads"].as_array().into_iter().flatten() {
+                if let Some(id) = v["page_id"].as_u64() {
+                    self.commons_rows.insert(id, v.clone());
+                }
+            }
+            self.commons_success_without_eligible = !self
+                .commons_rows
+                .values()
+                .any(|v| v["acquisition_eligible"] == true);
+        }
+        Ok(
+            json!({"schema":"tomoai.public-research-tool-receipt/1","operation":if alias.is_some(){"commons_images_for_alias"}else{"commons_images"},"receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
+        )
+    }
     fn unconsumed_acquire_lead_ids(&self) -> Vec<u16> {
         if self.acquire_attempted.len() >= 4 {
             return Vec::new();
@@ -655,7 +729,9 @@ impl Session {
             | Some("inspect_image") => &["operation", "lead_id"][..],
             Some("commons_images") | Some("openverse_images") => &["operation"][..],
             Some("openverse_images_for_candidate") => &["operation", "page_id"][..],
-            Some("openverse_images_for_alias") => &["operation", "page_id", "language"][..],
+            Some("openverse_images_for_alias") | Some("commons_images_for_alias") => {
+                &["operation", "page_id", "language"][..]
+            }
             Some("acquire_openverse_image") => &["operation", "lead_id"][..],
             Some("acquire_commons_image") => &["operation", "page_id"][..],
             _ => return Err(bad("unknown public research operation")),
@@ -1095,32 +1171,8 @@ impl Session {
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"source_links","receipt":r,"leads":leads,"execution_authorized":false,"metadata_untrusted":true}),
                 )
             }
-            Action::CommonsImages => {
-                if self.commons_attempted {
-                    return Err(bad("Commons metadata search already consumed"));
-                }
-                let prep = prepare_commons_images(&self.base)?;
-                ensure_time(deadline, 15)?;
-                let approved = self.grant(Phase::CommonsImages, &prep)?;
-                ensure_time(deadline, 15)?;
-                self.commons_attempted = true;
-                let r = run_commons_images(&self.base, &self.curl, &self.curl_sha, &approved)?;
-                if r["state"] == "image_candidates"
-                    && r["disclosure_sha256"] == approved
-                    && r["verified_http_successes"] == 1
-                {
-                    self.commons_rows.clear();
-                    self.commons_sha = r["response_sha256"].as_str().map(str::to_owned);
-                    for v in r["leads"].as_array().into_iter().flatten() {
-                        if let Some(id) = v["page_id"].as_u64() {
-                            self.commons_rows.insert(id, v.clone());
-                        }
-                    }
-                }
-                Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"commons_images","receipt":r,"execution_authorized":false,"metadata_untrusted":true}),
-                )
-            }
+            Action::CommonsImages => self.commons_search(None,deadline),
+            Action::CommonsImagesForAlias {page_id,language} => self.commons_search(Some((page_id,language)),deadline),
             Action::AcquireCommonsImage { page_id } => {
                 if self.commons_acquire_attempted {
                     return Err(bad("Commons image acquisition already consumed"));
@@ -1150,10 +1202,12 @@ impl Session {
                 self.attempted_source_urls.insert(url_key);
                 let dest = self.root.join(format!("commons-{page_id}"));
                 let r = run_source_acquisition(&b, &self.curl, &self.curl_sha, &approved, &dest)?;
-                let mut checked = crate::commons_image::recheck_image(&lead, &r, &dest)?;
-                checked["source_id"] = r["source_receipt"]["sourceId"].clone();
+                let mut checked = if r["state"]=="source_bytes_acquired" {
+                    self.remember_commons_candidate(&lead,&r,&dest).unwrap_or_else(|_|json!({"state":"local_decode_unverified_source_retained","physical_photo_verified":false,"execution_authorized":false}))
+                } else {Value::Null};
+                if checked.is_object(){checked["source_id"] = r["source_receipt"]["sourceId"].clone();}
                 Ok(
-                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
+                    json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_commons_image","page_id":page_id,"receipt":r,"local_image":checked,"execution_authorized":false,"raw_bytes_exposed":false,"provider_egress_authorized":false,"rights_or_authority_verified":false}),
                 )
             }
             Action::OpenverseImages => self.openverse_search(None,None, deadline),
@@ -1480,7 +1534,10 @@ mod official_registry_tests {
         struct Deny(Arc<Mutex<Vec<Value>>>);
         impl ResearchAuthority for Deny {
             fn permit(&mut self, phase: Phase, p: &Value) -> bool {
-                assert!(matches!(phase, Phase::OpenverseImages));
+                assert!(matches!(
+                    phase,
+                    Phase::OpenverseImages | Phase::CommonsImages
+                ));
                 self.0.lock().unwrap().push(p.clone());
                 false
             }
@@ -1598,6 +1655,45 @@ mod official_registry_tests {
             false
         );
         assert!(!s.openverse_attempted);
+        drop(calls);
+        // A failed base transport must not license an alias replay. A successful
+        // no-eligible query permits one genuinely distinct same-page alias.
+        s.commons_attempted = true;
+        let alias = json!({"operation":"commons_images_for_alias","page_id":7,"language":"fr"});
+        assert!(call(&mut s, alias.clone()).is_err());
+        assert_eq!(captures.lock().unwrap().len(), 2);
+        s.commons_success_without_eligible = true;
+        assert!(call(
+            &mut s,
+            json!({"operation":"commons_images_for_alias","page_id":8,"language":"fr"})
+        )
+        .is_err());
+        assert!(call(
+            &mut s,
+            json!({"operation":"commons_images_for_alias","page_id":7,"language":"en"})
+        )
+        .is_err());
+        assert!(call(&mut s,json!({"operation":"commons_images_for_alias","page_id":7,"language":"fr","query":"invented"})).is_err());
+        assert_eq!(captures.lock().unwrap().len(), 2);
+        assert_eq!(
+            call(&mut s, alias.clone()).unwrap_err().code,
+            ErrorCode::WriteNotAuthorized
+        );
+        let calls = captures.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(
+            calls[2]["disclosure_manifest"]["query_kind"],
+            "file_full_text_alias"
+        );
+        assert_eq!(
+            calls[2]["disclosure_manifest"]["public_query"],
+            "Bibliothèque de la rivière bleue"
+        );
+        assert_eq!(
+            calls[2]["disclosure_manifest"]["original_public_subject"],
+            "蓝河市立图书馆"
+        );
+        assert!(!s.commons_alias_attempted);
     }
     #[test]
     fn distinct_source_candidates_exclude_consumed_url_aliases_and_budget() {
@@ -1908,6 +2004,50 @@ impl Session {
         }
         self.pdf_text_tool = Some((path, pin));
         Ok(())
+    }
+    fn remember_commons_candidate(
+        &mut self,
+        lead: &Value,
+        report: &Value,
+        directory: &std::path::Path,
+    ) -> Result<Value> {
+        let checked = crate::commons_image::recheck_image(lead, report, directory)?;
+        use crate::source_receipt::{
+            parse_source_receipt, verify_supplied_bytes, ByteCheck, SourceLocation,
+        };
+        let rb = crate::public_source_acquisition::bounded_file(
+            &directory.join("source-receipt.json"),
+            256 * 1024,
+        )?;
+        let receipt = parse_source_receipt(
+            std::str::from_utf8(&rb).map_err(|_| bad("retained Commons receipt UTF-8"))?,
+        )?;
+        let raw = crate::public_source_acquisition::bounded_file(
+            &directory.join("source.bin"),
+            4 * 1024 * 1024,
+        )?;
+        let req = crate::commons_image::request_for_verified_metadata(lead)?;
+        if serde_json::to_value(&receipt).map_err(|_| bad("Commons receipt encoding"))?
+            != report["source_receipt"]
+            || receipt.source_id != req["source_id"].as_str().unwrap_or("")
+            || !matches!(&receipt.source,SourceLocation::PublicHttps{url} if Some(url.as_str())==req["url"].as_str())
+            || verify_supplied_bytes(&receipt, Some(&raw))? != ByteCheck::ByteIdentityMatches
+            || checked["encoded_sha256"] != crate::agent_loop::hash(&raw)
+        {
+            return Err(bad("same-run Commons source differs"));
+        }
+        if self.armed && self.commons_acquire_attempted && self.local_candidate_image.is_none() {
+            self.local_candidate_image = Some(AcquiredReferenceAsset {
+                goal_sha256: self.original_sha.clone(),
+                source: receipt,
+                encoded_bytes: raw,
+                rgb_sha256: checked["decoded_rgb_sha256"]
+                    .as_str()
+                    .ok_or_else(|| bad("Commons RGB pin absent"))?
+                    .to_owned(),
+            });
+        }
+        Ok(checked)
     }
     fn remember_openverse_candidate(
         &mut self,
