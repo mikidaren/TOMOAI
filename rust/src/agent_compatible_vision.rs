@@ -351,12 +351,12 @@ impl CompatibleHost {
             let remaining = deadline
                 .saturating_duration_since(Instant::now())
                 .as_millis()
-                .min(60_000) as u64;
+                .min(300_000) as u64;
             let epoch = cap.backend().configuration_epoch;
             let budget = InferenceBudget {
                 timeout_ms: remaining,
                 max_reply_bytes: 8192,
-                max_output_tokens: 1024,
+                max_output_tokens: 16_384,
             };
             let p = if let Some(asset) = asset {
                 if asset.goal_sha256 != goal
@@ -406,7 +406,7 @@ impl CompatibleHost {
                 let remaining = deadline
                     .saturating_duration_since(Instant::now())
                     .as_millis()
-                    .min(60_000) as u64;
+                    .min(300_000) as u64;
                 prepare_qualitative_public_browser_screenshot(
                     ReviewedPublicBrowserScreenshot {
                         goal_sha256: &goal,
@@ -840,7 +840,7 @@ mod tests {
             InferenceBudget {
                 timeout_ms: 30000,
                 max_reply_bytes: 8192,
-                max_output_tokens: 1024,
+                max_output_tokens: 16_384,
             },
         )
         .unwrap();
@@ -854,7 +854,7 @@ mod tests {
             format!("data:image/jpeg;base64,{}", base64(&raw))
         );
         assert_eq!(v["reasoning_effort"], "low");
-        assert_eq!(v["max_tokens"], 1024);
+        assert_eq!(v["max_tokens"], 16_384);
         // Refuse actual disclosure; this test has no carrier, credentials, or attempt.
         assert!(approve_host_perception(p, |_| false).is_err());
         assert_eq!(std::fs::read(d.join("source.bin")).unwrap(), raw);
