@@ -297,7 +297,10 @@ impl CompatibleHost {
         let operation = q["params"]["arguments"]["operation"].as_str().unwrap_or("");
         let screenshot = operation == "acquire" && self.public_browser_capture.is_some();
         if q["params"]["name"] != crate::public_research_mcp::TOOL
-            || (operation != "acquire_openverse_image" && !screenshot)
+            || (!matches!(
+                operation,
+                "acquire_openverse_image" | "acquire_commons_image"
+            ) && !screenshot)
         {
             return Ok(Some(raw));
         }
