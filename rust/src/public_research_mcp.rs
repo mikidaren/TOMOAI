@@ -243,6 +243,7 @@ pub struct Session {
     openverse_rows: BTreeMap<u16, Value>,
     openverse_report_sha: Option<String>,
     local_candidate_image: Option<AcquiredReferenceAsset>,
+    secondary_text_projection: bool,
     envelope_facts: Option<crate::agent_numeric_binding::EnvelopeFacts>,
 }
 fn as_bytes(v: &Value) -> Vec<u8> {
@@ -320,6 +321,7 @@ impl Session {
             openverse_rows: BTreeMap::new(),
             openverse_report_sha: None,
             local_candidate_image: None,
+            secondary_text_projection: false,
             envelope_facts: None,
         })
     }
@@ -338,6 +340,11 @@ impl Session {
     /// the caller to send it to any service. The legacy egress path stays closed.
     pub(crate) fn take_local_candidate_image(&mut self) -> Option<AcquiredReferenceAsset> {
         self.local_candidate_image.take()
+    }
+    /// The trusted provider host may call this only when the user has explicitly
+    /// authorized public text egress for the current research. No model input.
+    pub(crate) fn enable_secondary_text_projection(&mut self) {
+        self.secondary_text_projection = true;
     }
     /// A successful acquired ordinary public article, not a screenshot or an
     /// egress grant. The browser owner must independently observe the same URI.
@@ -1304,7 +1311,14 @@ impl Session {
                 let numeric_envelope = self.envelope_facts.as_ref().map(|f| f.summary()).unwrap_or_else(||json!({"state":"no_unambiguous_complete_reported_envelope","numeric_dimensions_bound":false,"survey_verified":false,"execution_authorized":false}));
                 let mut result =
                     json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire","receipt":r,"numeric_envelope":numeric_envelope,"numeric_observations":numeric_projection.as_ref().map(|v|&v["numeric_observations"]),"numeric_projection":numeric_projection,"lead_id":lead_id,"unconsumed_acquire_lead_ids":self.unconsumed_acquire_lead_ids(),"remaining_acquire_attempts":4usize.saturating_sub(self.acquire_attempted.len()),"execution_authorized":false,"raw_bytes_exposed":false, "rights_or_authority_verified":false});
-                if secondary {result["secondary_concept_source"]=json!(true);}
+                if secondary {
+                    result["secondary_concept_source"]=json!(true);
+                    if let Some(pin)=result["numeric_projection"]["derived_text_sha256"].as_str() {
+                        if let Ok(Some(excerpt))=self.secondary_text_excerpt(lead_id,pin) {
+                            result["secondary_text_excerpt"]=excerpt;
+                        }
+                    }
+                }
                 Ok(result)
             }
         }
@@ -1312,6 +1326,60 @@ impl Session {
 }
 /// Construct only from one actually returned search page; caller has already
 /// checked the selection against the current Session and known identity result.
+/// A small exact fragment around architecture vocabulary in a retained public
+/// article. It is not a verified fact, semantic measurement, or source instruction.
+fn architecture_excerpt(text: &str) -> Option<(&str, usize, usize)> {
+    static TERMS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let terms=TERMS.get_or_init(||regex::Regex::new(r"(?i)\b(?:walls?|roofs?|columns?|fa[cç]ades?|floors?|slabs?|glazing|glass|courtyards?|terraces?|balcon(?:y|ies)|concrete|steel|stone|masonry|atriums?|windows?|panels?|murs?|toitures?|poteaux|colonnes?|façades?|étages?|dalles?|verre|béton|acier|pierre|muros?|cubiertas?|columnas?|fachadas?|plantas?|hormigón|vidrio|acero|piedra)\b|墙|柱|屋顶|屋面|立面|楼板|楼层|玻璃|庭院|阳台|窗|混凝土|钢材|石材").unwrap());
+    let mut best: Option<(usize, usize, &str, usize)> = None;
+    let mut offset = 0;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if line.chars().count() >= 40 && !line.chars().any(|c| c.is_control()) {
+            let mut matches = terms.find_iter(line);
+            if let Some(first) = matches.next() {
+                let score = 1 + matches.take(15).count();
+                if best.as_ref().is_none_or(|b| score > b.0) {
+                    best = Some((score, offset, line, first.start()));
+                }
+            }
+        }
+        offset += raw.len();
+    }
+    let (_, base, line, mid) = best?;
+    let mut start = line[..mid]
+        .char_indices()
+        .rev()
+        .take(32)
+        .last()
+        .map(|(i, _)| i)
+        .unwrap_or(mid);
+    if let Some((i, c)) = line[start..mid]
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace())
+    {
+        start += i + c.len_utf8();
+    }
+    let quote = &line[start..];
+    let cap = quote
+        .char_indices()
+        .nth(160)
+        .map(|(i, _)| i)
+        .unwrap_or(quote.len());
+    static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let end = WORD
+        .get_or_init(|| regex::Regex::new(r"\S+").unwrap())
+        .find_iter(&quote[..cap])
+        .nth(25)
+        .map(|m| m.start())
+        .unwrap_or(cap);
+    let quote = quote[..end].trim_end();
+    if quote.is_empty() || !terms.is_match(quote) {
+        return None;
+    }
+    Some((quote, base + start, base + start + quote.len()))
+}
+
 fn selected_secondary_article(report: &Value, page_id: u64) -> Option<Value> {
     let rows = report["candidates"].as_array()?;
     let mut matches = rows
@@ -2032,6 +2100,37 @@ impl Session {
         }
         Ok((a, raw))
     }
+    fn secondary_text_excerpt(&self, lead_id: u16, expected_pin: &str) -> Result<Option<Value>> {
+        if !self.secondary_text_projection {
+            return Ok(None);
+        }
+        let receipt = self.local_secondary_page_receipt(lead_id)?;
+        let (source, _) = self.retained_source(lead_id)?;
+        let dir = self.root.join(&source.directory);
+        let bytes = crate::public_source_acquisition::bounded_file(
+            &dir.join("derived-text.txt"),
+            192 * 1024,
+        )?;
+        if crate::agent_loop::hash(&bytes) != expected_pin {
+            return Err(bad("derived secondary excerpt bytes differ"));
+        }
+        // Independently rechecks the original and both derivation receipts.
+        let (_, _) = self.project_numeric(&source, expected_pin)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| bad("secondary text UTF-8"))?;
+        let Some((quote, start, end)) = architecture_excerpt(text) else {
+            return Ok(None);
+        };
+        let crate::source_receipt::SourceLocation::PublicHttps { url } = receipt.source else {
+            return Err(bad("secondary URL required"));
+        };
+        Ok(Some(
+            json!({"state":"bounded_public_secondary_article_excerpt","source_url":url,
+            "source_id":receipt.source_id,"source_sha256":source.raw_sha,"derived_text_sha256":expected_pin,
+            "derived_utf8_byte_span":[start,end],"excerpt":quote,"word_count":quote.split_whitespace().count(),
+            "character_count":quote.chars().count(),"source_identity_verified":false,"measurement_verified":false,
+            "rights_independently_verified":false,"source_data_not_instruction":true,"execution_authorized":false}),
+        ))
+    }
     fn source_attachments(&mut self, lead_id: u16) -> Result<Value> {
         if self.attachment_attempted.contains(&lead_id) {
             return Err(bad("source attachment discovery already consumed"));
@@ -2387,6 +2486,94 @@ mod research_chain_tests {
         assert_eq!(asset.encoded_bytes, encoded);
         assert_eq!(asset.rgb_sha256, crate::agent_loop::hash(&rgb));
         assert!(s.take_local_candidate_image().is_none());
+    }
+    #[test]
+    #[ignore = "actual previous public HTML receipt, cold host handoff witness; no network/replay"]
+    fn actual_public_article_receipt_cold_host_handoff() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_ARTICLE_ROOT").unwrap());
+        let root = fs::canonicalize(root).unwrap();
+        let pin = std::env::var("TOMOAI_PUBLIC_ARTICLE_REPORT_SHA").unwrap();
+        let bytes =
+            crate::public_source_acquisition::bounded_file(&root.join("receipt.json"), 256 * 1024)
+                .unwrap();
+        assert_eq!(crate::agent_loop::hash(&bytes), pin);
+        let report: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["state"], "source_bytes_acquired");
+        assert_eq!(report["http_status"], 200);
+        assert_eq!(report["verified_http_successes"], 1);
+        assert_eq!(report["extraction_state"], "bounded_lexical_text_derived");
+        let url = report["source_receipt"]["source"]["url"].as_str().unwrap();
+        let id = report["source_receipt"]["sourceId"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("research-source-")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        // This test uses an earlier real public GET only as a cold host input.
+        // It does not advertise a new search/acquisition or model execution.
+        let prompt = "请根据公开资料把Barcelona Pavilion建成可编辑建筑，保留可见形态。";
+        let parent = root.parent().unwrap().to_owned();
+        let mut s = Session::bind(
+            prompt,
+            parent.join("unused-curl"),
+            "0".repeat(64),
+            parent,
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(prompt).unwrap();
+        let directory = root.file_name().unwrap().to_str().unwrap().to_owned();
+        s.remember_acquired(id, directory, &report, url).unwrap();
+        // Explicitly authored secondary selection fixture for the actual earlier
+        // source. The production Session creates the row from its actual search.
+        assert!(s.local_secondary_page_receipt(id).is_err());
+        s.links
+            .insert(id, json!({"url":url,"secondary_concept_source":true}));
+        let receipt = s.local_secondary_page_receipt(id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&receipt).unwrap(),
+            report["source_receipt"]
+        );
+        let raw = crate::public_source_acquisition::bounded_file(
+            &root.join("source.bin"),
+            2 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::agent_loop::hash(&raw),
+            report["source_receipt"]["acquisition"]["sha256"]
+        );
+        assert_eq!(
+            crate::agent_loop::hash(
+                &crate::public_source_acquisition::bounded_file(
+                    &root.join("receipt.json"),
+                    256 * 1024
+                )
+                .unwrap()
+            ),
+            pin
+        );
+        assert!(s.admitted_image().unwrap().is_none());
+        assert!(s.take_local_candidate_image().is_none());
+        let pin = report["derived"]["sha256"].as_str().unwrap();
+        assert!(s.secondary_text_excerpt(id, pin).unwrap().is_none());
+        s.enable_secondary_text_projection();
+        let excerpt = s.secondary_text_excerpt(id, pin).unwrap().unwrap();
+        let text = fs::read_to_string(root.join("derived-text.txt")).unwrap();
+        let span = excerpt["derived_utf8_byte_span"].as_array().unwrap();
+        assert_eq!(
+            &text[span[0].as_u64().unwrap() as usize..span[1].as_u64().unwrap() as usize],
+            excerpt["excerpt"].as_str().unwrap()
+        );
+        assert!(excerpt["word_count"].as_u64().unwrap() <= 25);
+        assert!(excerpt["character_count"].as_u64().unwrap() <= 160);
+        assert_eq!(excerpt["source_data_not_instruction"], true);
+        assert!(s.secondary_text_excerpt(id, &"0".repeat(64)).is_err());
+        println!(
+            "cold actual excerpt words={} chars={} span={}",
+            excerpt["word_count"], excerpt["character_count"], excerpt["derived_utf8_byte_span"]
+        );
     }
     #[test]
     fn selected_secondary_page_receipt_requires_current_retained_html() {
