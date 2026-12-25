@@ -1536,7 +1536,7 @@ impl Session {
                         // Built-in catalog hint only. Actual host authority still decides and verifies on acquire.
                         let supported = CatalogPublicAuthority
                             .bind_source(url, &format!("research-source-{id}"))
-                            .is_some();
+                            .is_some_and(|req|prepare_source_acquisition(&as_bytes(&req)).is_ok());
                         leads.push(json!({"lead_id":id,"host":item["host"],"path_hint":path_hint,"catalog_profile_hint":supported,"candidate_only":true}));
                     }
                 }
@@ -1922,6 +1922,7 @@ impl ResearchAuthority for CatalogPublicAuthority {
             "www.pop.culture.gouv.fr" => "french_culture_registry",
             "whc.unesco.org" => "unesco_world_heritage",
             "www.archdaily.com" => "arch_daily",
+            "structurae.net" => "structurae",
             "images.adsttc.com" => "arch_daily_images",
             "zh.wikipedia.org" => "wikipedia_zh",
             "en.wikipedia.org" => "wikipedia_en",
@@ -2139,6 +2140,23 @@ mod official_registry_tests {
             "蓝河市立图书馆"
         );
         assert!(!s.commons_alias_attempted);
+    }
+    #[test]
+    fn structurae_actual_returned_structure_route_uses_existing_source_grant() {
+        let req = CatalogPublicAuthority
+            .bind_source(
+                "https://structurae.net/structures/12345678",
+                "research-source-9",
+            )
+            .unwrap();
+        let p = prepare_source_acquisition(&as_bytes(&req)).unwrap();
+        assert_eq!(p["disclosure_manifest"]["origin"], "structurae");
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["operator_approval_required"], true);
+        let req = CatalogPublicAuthority
+            .bind_source("https://structurae.net/login", "research-source-9")
+            .unwrap();
+        assert!(prepare_source_acquisition(&as_bytes(&req)).is_err());
     }
     #[test]
     fn potential_conflicts_require_different_document_and_value_without_averaging() {

@@ -44,6 +44,7 @@ enum Origin {
     FrenchCultureRegistry,
     UnescoWorldHeritage,
     ArchDaily,
+    Structurae,
     ArchDailyImages,
     WikimediaCommonsImages,
     FlickrOpenverseImages,
@@ -76,6 +77,7 @@ impl Origin {
             Self::FrenchCultureRegistry => "www.pop.culture.gouv.fr",
             Self::UnescoWorldHeritage => "whc.unesco.org",
             Self::ArchDaily => "www.archdaily.com",
+            Self::Structurae => "structurae.net",
             Self::ArchDailyImages => "images.adsttc.com",
             Self::WikimediaCommonsImages => "upload.wikimedia.org",
             Self::FlickrOpenverseImages => "live.staticflickr.com",
@@ -204,6 +206,25 @@ fn strict_url(s: &str, o: Origin) -> bool {
     {
         return false;
     }
+    if o == Origin::Structurae {
+        // Ordinary public structure detail pages only; no broad domain crawling,
+        // login, search, arbitrary file, or redirect assistance.
+        let Some(key) = plain
+            .strip_prefix("/structures/")
+            .or_else(|| plain.strip_prefix("/en/structures/"))
+        else {
+            return false;
+        };
+        let key = key.strip_suffix('/').unwrap_or(key);
+        if query.is_some()
+            || key.is_empty()
+            || key.len() > 600
+            || key.contains(['/', ':'])
+            || key.to_ascii_lowercase().contains("%3a")
+        {
+            return false;
+        }
+    }
     if o.wikipedia()
         && (query.is_some()
             || !plain.strip_prefix("/wiki/").is_some_and(|key| {
@@ -253,6 +274,7 @@ fn prepare_bound(bytes: &[u8], allow_openverse_flickr: bool) -> Result<(Input, M
         || r.source_id.ends_with("-text")
         || r.media != Media::Html && r.extraction != Extract::None
         || (r.origin.wikipedia() && r.media != Media::Html)
+        || (r.origin == Origin::Structurae && r.media != Media::Html)
         || (r.origin == Origin::ArchDaily && r.media != Media::Html)
         || (r.origin == Origin::ArchDailyImages && !matches!(r.media, Media::Jpeg | Media::Png))
     {
@@ -772,6 +794,37 @@ pub(crate) fn run_openverse_source_acquisition(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ordinary_structurae_structure_detail_profile_is_html_only() {
+        let mut req = json!({"schema":"tomoai.public-source-acquisition/1","origin":"structurae",
+            "url":"https://structurae.net/structures/12345678","source_id":"research-source-9","publisher":"structurae.net",
+            "title":"Returned structure page","media":"html","extraction":"paragraphs_and_headings","rights":{"kind":"unknown"}});
+        let prepare = |v: &Value| prepare_source_acquisition(&serde_json::to_vec(v).unwrap());
+        let p = prepare(&req).unwrap();
+        assert_eq!(p["actual_network_calls"], 0);
+        assert_eq!(p["source_rights_not_verified"], true);
+        assert_eq!(p["execution_authorized"], false);
+        req["url"] = json!("https://structurae.net/en/structures/example-public-structure");
+        assert!(prepare(&req).is_ok());
+        for url in [
+            "http://structurae.net/structures/12345678",
+            "https://structurae.net.evil.example/structures/12345678",
+            "https://structurae.net/login",
+            "https://structurae.net/en/search?q=building",
+            "https://structurae.net/structures/",
+            "https://structurae.net/structures/example/detail",
+            "https://structurae.net/structures/example?token=x",
+            "https://structurae.net/structures/%2e%2e",
+            "https://structurae.net/structures/example%3Anamespace",
+        ] {
+            req["url"] = json!(url);
+            assert!(prepare(&req).is_err(), "{url}");
+        }
+        req["url"] = json!("https://structurae.net/structures/example");
+        req["media"] = json!("pdf");
+        req["extraction"] = json!("none");
+        assert!(prepare(&req).is_err());
+    }
     #[test]
     fn ordinary_wiki_html_uses_fixed_language_and_article_shape_only() {
         let mut req = json!({"schema":"tomoai.public-source-acquisition/1","origin":"wikipedia_fr",
