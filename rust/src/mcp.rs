@@ -2,7 +2,7 @@
 use crate::delivery_request::{delivery_request_schema, run_delivery_request};
 use crate::request::{
     run_goal_request, run_model_review_request, run_move_request, run_opening_request, run_request,
-    run_workflow_request, strict_json, MAX_INPUT_BYTES,
+    run_workflow_request, strict_json, strict_json_bounded, MAX_INPUT_BYTES,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -10,6 +10,7 @@ use std::io::{BufRead, Write};
 mod knowledge_review;
 pub use knowledge_review::KnowledgeReviewMcp;
 const MAX_FRAMES: usize = 256;
+pub(crate) const MAX_AGENT_MCP_FRAME_BYTES: usize = crate::agent_loop::REPLY + 1024;
 const VERSION: &str = "2025-11-25";
 const TOOL: &str = "tomoai_plan";
 const GOAL_TOOL: &str = "tomoai_goal_intake";
@@ -441,6 +442,13 @@ pub fn serve(input: impl BufRead, out: impl Write) -> std::io::Result<i32> {
     let mut server = Server::default();
     serve_frames(input, out, |v| server.dispatch(v))
 }
+fn large_layout_frame(value: &Value) -> bool {
+    value["method"] == "tools/call"
+        && matches!(
+            value["params"]["name"].as_str(),
+            Some(COMPONENT_LAYOUT_TOOL | ANALYTIC_LAYOUT_TOOL)
+        )
+}
 fn serve_frames(
     mut input: impl BufRead,
     mut out: impl Write,
@@ -460,7 +468,7 @@ fn serve_frames(
         };
         let ended = buf[consumed - 1] == b'\n';
         let data = &buf[..consumed - usize::from(ended)];
-        if frame.len() + data.len() > MAX_INPUT_BYTES {
+        if frame.len() + data.len() > MAX_AGENT_MCP_FRAME_BYTES {
             write_frame(&mut out, &error(Value::Null, -32600, "Frame too large"))?;
             return Ok(2);
         }
@@ -475,7 +483,17 @@ fn serve_frames(
                 )?;
                 return Ok(2);
             }
-            let response = match strict_json(&frame) {
+            let parsed = if frame.len() <= MAX_INPUT_BYTES {
+                strict_json(&frame)
+            } else {
+                let parsed = strict_json_bounded(&frame, MAX_AGENT_MCP_FRAME_BYTES);
+                if !parsed.as_ref().is_ok_and(large_layout_frame) {
+                    write_frame(&mut out, &error(Value::Null, -32600, "Frame too large"))?;
+                    return Ok(2);
+                }
+                parsed
+            };
+            let response = match parsed {
                 Ok(v) => dispatch(v),
                 Err(_) => Some(error(Value::Null, -32700, "Parse error")),
             };
@@ -556,8 +574,14 @@ impl LocalAgentMcp {
         if std::time::Instant::now() >= deadline {
             return Err(Fault::new(ErrorCode::LimitExceeded, "MCP deadline"));
         }
-        let value = crate::request::strict_json_bounded(frame, 64 * 1024)
+        let value = crate::request::strict_json_bounded(frame, MAX_AGENT_MCP_FRAME_BYTES)
             .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "invalid bounded MCP frame"))?;
+        if frame.len() > MAX_INPUT_BYTES && !large_layout_frame(&value) {
+            return Err(Fault::new(
+                ErrorCode::InvalidIntent,
+                "invalid bounded MCP frame",
+            ));
+        }
         self.0
             .dispatch_at(value, deadline)
             .map(|r| {

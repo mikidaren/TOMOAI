@@ -26,9 +26,12 @@ pub use reference_observation::{
 };
 
 const FRAME: usize = 64 * 1024;
-const MCP_REPLY: usize = 256 * 1024;
-const REPLY: usize = 32 * 1024;
+const MCP_REPLY: usize = 2 * 1024 * 1024;
+pub(crate) const REPLY: usize = 512 * 1024;
 const MAX_TURNS: usize = 12;
+const MAX_RESEARCH_TURNS: usize = 24;
+const RESEARCH_BUILD_RESERVE: usize = 3;
+const TOTAL_PROVIDER_BYTES: usize = 8 * 1024 * 1024;
 fn fault(c: ErrorCode, m: impl Into<String>) -> Fault {
     Fault::new(c, m)
 }
@@ -105,7 +108,13 @@ impl PrepareTool {
         }
     }
     fn validate(self, a: &Value, original: &str) -> Result<()> {
-        if !a.is_object() || bytes(a).len() > 32 * 1024 {
+        let argument_limit =
+            if matches!(self, Self::ComponentLayout | Self::AnalyticComponentLayout) {
+                REPLY
+            } else {
+                32 * 1024
+            };
+        if !a.is_object() || bytes(a).len() > argument_limit {
             return Err(invalid("bounded named tool arguments required"));
         }
         match self {
@@ -631,7 +640,7 @@ fn rpc(
     deadline: Instant,
 ) -> Result<Value> {
     let input = bytes(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-    if input.len() > FRAME || Instant::now() >= deadline {
+    if input.len() > crate::mcp::MAX_AGENT_MCP_FRAME_BYTES || Instant::now() >= deadline {
         return Err(fault(ErrorCode::LimitExceeded, "MCP frame or time budget"));
     }
     let raw = h
@@ -1512,7 +1521,12 @@ pub fn run_loop(
     let mut unconsumed_after_acquire_failure: Vec<u64> = Vec::new();
     let mut awaiting_correction = None;
     let mut provider_bytes = 0usize;
-    for turn_index in 0..MAX_TURNS {
+    let turn_budget = if public_required {
+        MAX_RESEARCH_TURNS + RESEARCH_BUILD_RESERVE
+    } else {
+        MAX_TURNS
+    };
+    for turn_index in 0..turn_budget {
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted);
         }
@@ -1549,6 +1563,10 @@ pub fn run_loop(
             || !needs_independent_binding
                 && (primary_source_bytes_acquired
                     || (explicit_concept_request && secondary_concept_context && !photo_required));
+        let reserved_build_turn = public_required && turn_index >= MAX_RESEARCH_TURNS;
+        if reserved_build_turn && (!source_ready || photo_required) {
+            return Ok(End::BudgetExhausted);
+        }
         let offered = if public_required && (!source_ready || photo_required) {
             offers
                 .iter()
@@ -1612,6 +1630,14 @@ pub fn run_loop(
         } else {
             offered
         };
+        let offered = if reserved_build_turn {
+            offered
+                .into_iter()
+                .filter(|v| v["tool"] != json!(PrepareTool::PublicResearch))
+                .collect::<Vec<_>>()
+        } else {
+            offered
+        };
         let workflow_rule = if family_only {
             "Select the indexed family; supply its parameters only. Choose unspecified host dimensions to fit the requested opening."
         } else if assumption_preview {
@@ -1656,9 +1682,10 @@ pub fn run_loop(
             frame_value["reply_contract"]["exactly_one_json_object"] = json!(actions);
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
+        frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
         let frame = bytes(&frame_value);
         provider_bytes += frame.len();
-        if frame.len() > FRAME || provider_bytes > 256 * 1024 {
+        if frame.len() > FRAME || provider_bytes > TOTAL_PROVIDER_BYTES {
             return Ok(End::BudgetExhausted);
         }
         if observed_concept && !h.allow_reference_observation_payload(&frame)
@@ -1673,7 +1700,10 @@ pub fn run_loop(
             .push(json!({"event":"provider_attempt","input_sha256":hash(&frame)}));
         let answer = h.infer(&frame, deadline, REPLY)?;
         provider_bytes += answer.len();
-        if answer.len() > REPLY || provider_bytes > 256 * 1024 || Instant::now() >= deadline {
+        if answer.len() > REPLY
+            || provider_bytes > TOTAL_PROVIDER_BYTES
+            || Instant::now() >= deadline
+        {
             return Err(fault(ErrorCode::LimitExceeded, "provider response budget"));
         }
         j.events
@@ -2491,6 +2521,34 @@ pub(crate) fn concept_output_check(input: &str, require_affirmative: bool) -> bo
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+    #[test]
+    fn larger_component_layout_is_admitted_by_agent_transport() {
+        let parts = (0..150)
+            .map(|i| {
+                json!({
+                    "key": format!("wall-{i}"), "role":"wall", "material":"stone",
+                    "rect":{"origin_mm":[i*110,0,0],"size_mm":[100,200,2500]},
+                    "repeats":[], "basis":"explicit_concept_assumption",
+                    "photo_region_note":"Independent conceptual wall element, dimensions editable."
+                })
+            })
+            .collect::<Vec<_>>();
+        let layout = json!({
+            "schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint",
+            "units":"mm","building_key":"large-plan","evidence":{"kind":"explicit_concept"},
+            "materials":[{"key":"stone","rgb":[190,180,160]}],
+            "prototypes":[{"key":"wall-row","extent_mm":[16500,200,2500],
+                "parts":parts,"protected_voids":[]}],
+            "instances":[{"key":"row","prototype":"wall-row","group":"ground","origin_mm":[0,0,0]}]
+        });
+        let raw = bytes(&layout);
+        assert!(raw.len() > 32 * 1024);
+        assert!(crate::component_layout::prepare_component_layout(&raw).is_ok());
+        PrepareTool::ComponentLayout
+            .validate(&layout, "editable building")
+            .unwrap();
+    }
+
     #[test]
     fn public_photo_reference_permits_provisional_but_not_strict_reconstruction() {
         let p = "请上网收集公开资料，帮我做法国马赛公寓的可编辑建筑模型。以真实实体照片和可用图纸为参考，允许有依据的可调概念假设，不要求测绘级一比一。请自主完成资料查找和建模，不是效果图。";
