@@ -84,20 +84,25 @@ fn recover_seeds(
     expected: &mut BTreeMap<String, String>,
     pins: &mut Vec<SeedPin>,
 ) -> Result<(BTreeMap<String, String>, Value)> {
+    let prefix = format!("seed-{i:02}");
+    let (archives, mut receipt) = replay_seed_set(p, |file, cap| {
+        read_seed(attempt, expected, pins, format!("{prefix}/{file}"), cap)
+    })?;
+    receipt["retained_native_invocations"] = receipt["native_invocations"].clone();
+    receipt["native_invocations"] = json!(0);
+    Ok((archives, receipt))
+}
+pub(super) fn replay_seed_set(
+    p: &Prepared,
+    mut read: impl FnMut(String, usize) -> Result<Vec<u8>>,
+) -> Result<(BTreeMap<String, String>, Value)> {
     let batches = planned_seed_batches(p)?;
     let mut rev = 0usize;
     let mut archives = BTreeMap::<String, String>::new();
     let mut prior: Option<Value> = None;
     let mut last_sha = String::new();
-    let prefix = format!("seed-{i:02}");
     for (j, (commands, count)) in batches.iter().enumerate() {
-        let batch = read_seed(
-            attempt,
-            expected,
-            pins,
-            format!("{prefix}/nominal-{j:03}.batch.json"),
-            16 * 1024 * 1024,
-        )?;
+        let batch = read(format!("nominal-{j:03}.batch.json"), 16 * 1024 * 1024)?;
         let batch: Value = crate::request::strict_json_bounded(&batch, 16 * 1024 * 1024)
             .map_err(|_| bad("retained seed batch JSON"))?;
         if batch
@@ -107,13 +112,7 @@ fn recover_seeds(
                 "retained seed commands differ from current typed profile",
             ));
         }
-        let report = read_seed(
-            attempt,
-            expected,
-            pins,
-            format!("{prefix}/stage-{j:03}.stdout.json"),
-            65536,
-        )?;
+        let report = read(format!("stage-{j:03}.stdout.json"), 65536)?;
         let report: Value = crate::request::strict_json_bounded(&report, 65536)
             .map_err(|_| bad("retained seed carrier receipt JSON"))?;
         if report["ok"] != true
@@ -128,13 +127,7 @@ fn recover_seeds(
         {
             return Err(bad("retained seed native receipt differs"));
         }
-        let cp = read_seed(
-            attempt,
-            expected,
-            pins,
-            format!("{prefix}/nominal-{j:03}.checkpoint.json"),
-            MAX_CP,
-        )?;
+        let cp = read(format!("nominal-{j:03}.checkpoint.json"), MAX_CP)?;
         last_sha = digest(&cp);
         let v: Value =
             serde_json::from_slice(&cp).map_err(|_| bad("retained seed checkpoint JSON"))?;
@@ -165,19 +158,13 @@ fn recover_seeds(
         archives = now;
         prior = Some(v);
     }
-    let master = read_seed(
-        attempt,
-        expected,
-        pins,
-        format!("{prefix}/master.checkpoint.json"),
-        MAX_CP,
-    )?;
+    let master = read("master.checkpoint.json".into(), MAX_CP)?;
     if digest(&master) != last_sha {
         return Err(bad("retained seed master differs from last checkpoint"));
     }
     Ok((
         archives,
-        json!({"checkpoint_sha256":last_sha,"native_revision":rev,"native_invocations":0,"retained_native_invocations":batches.len(),"actual_body_count":p.seeds.len(),"material_bodies":p.seeds.iter().filter(|s|s.object.is_some()).count(),"private_void_witnesses":p.seeds.iter().filter(|s|s.object.is_none()).count()}),
+        json!({"checkpoint_sha256":last_sha,"native_revision":rev,"native_invocations":batches.len(),"actual_body_count":p.seeds.len(),"material_bodies":p.seeds.iter().filter(|s|s.object.is_some()).count(),"private_void_witnesses":p.seeds.iter().filter(|s|s.object.is_none()).count()}),
     ))
 }
 pub(crate) fn recover_world_profile(

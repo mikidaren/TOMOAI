@@ -13,6 +13,22 @@ pub(crate) struct VerifiedWorldProfile {
     retained_pins: Vec<SeedPin>,
 }
 impl VerifiedWorldProfile {
+    pub(crate) fn profile_raw_stations(body: &Value, root: [f64; 3]) -> Result<Value> {
+        raw_stations(body, root)
+    }
+    pub(crate) fn pin_local(
+        &mut self,
+        path: &Path,
+        cap: usize,
+        expected: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        regular_canonical_artifact(path)?;
+        let sha = match expected {
+            Some(s) => s.to_owned(),
+            None => digest_file(path, cap as u64)?,
+        };
+        pin_seed(&mut self.retained_pins, path.to_path_buf(), cap, &sha)
+    }
     pub(crate) fn verify_pins(&self) -> Result<()> {
         verify_all_pins(&self.source_pins)?;
         verify_seed_pins(&self.retained_pins)

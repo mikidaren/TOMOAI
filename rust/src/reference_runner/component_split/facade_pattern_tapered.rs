@@ -739,6 +739,383 @@ pub(crate) fn run_verified(
     json_new(&dir.join("result.json"), &report)?;
     Ok(report)
 }
+type VerifiedProfile = crate::reference_runner::component_split::VerifiedWorldProfile;
+fn read_json_pin(
+    head: &mut VerifiedProfile,
+    path: &Path,
+    cap: usize,
+    sha: Option<&str>,
+) -> Result<(Vec<u8>, Value)> {
+    let raw = head.pin_local(path, cap, sha)?;
+    let value = serde_json::from_slice(&raw).map_err(|_| bad("tapered prior artifact JSON"))?;
+    Ok((raw, value))
+}
+fn prior_stage(
+    head: &mut VerifiedProfile,
+    dir: &Path,
+    batch: &Path,
+    cp: &Path,
+    stdout: &Path,
+    rev: usize,
+    commands: &[Value],
+    final_sha: Option<&str>,
+) -> Result<(BTreeMap<String, String>, String, String)> {
+    let (b, actual) = read_json_pin(head, batch, NATIVE_SEED_BATCH_BYTES, None)?;
+    if actual
+        != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":commands})
+    {
+        return Err(bad("prior tapered seed batch differs"));
+    }
+    let (_, report) = read_json_pin(head, stdout, 65536, None)?;
+    let next_rev = rev
+        .checked_add(commands.len())
+        .ok_or_else(|| bad("prior native seed revision"))?;
+    if report["ok"] != true
+        || report["base_revision"] != rev
+        || report["revision"] != next_rev
+        || report["command_count"] != commands.len()
+    {
+        return Err(bad("prior tapered native seed receipt differs"));
+    }
+    // Both source artifacts come from the exact caller-selected prior output.
+    if !batch.starts_with(dir) || !cp.starts_with(dir) || !stdout.starts_with(dir) {
+        return Err(bad("prior tapered seed outside selected output"));
+    }
+    let (raw, v) = read_json_pin(head, cp, MAX_CP, final_sha)?;
+    if v["schema"] != "tomo.session-history/1" || v["revision"] != next_rev {
+        return Err(bad("prior tapered seed archive revision differs"));
+    }
+    Ok((raw_archives(&v)?, digest(&raw), digest(&b)))
+}
+fn replay_legacy_seeds(
+    head: &mut VerifiedProfile,
+    dir: &Path,
+    targets: &[Target],
+    stored: &Value,
+) -> Result<Vec<(BTreeMap<String, String>, Value)>> {
+    let entries = rows(&stored["member_proofs"])?;
+    if entries.len() != targets.len() {
+        return Err(bad("prior legacy tapered seed count differs"));
+    }
+    let mut result = Vec::new();
+    for (i, t) in targets.iter().enumerate() {
+        let sub = dir.join(format!("member-{i:03}"));
+        let mut batches = Vec::<Vec<Value>>::new();
+        let mut pending = Vec::new();
+        for (id, part) in t.ids.iter().zip(&t.parts) {
+            let c = child_commands(t, &format!("replace-{id}"), part)?;
+            if pending.len() + c.len() > 256 {
+                batches.push(std::mem::take(&mut pending));
+            }
+            pending.extend(c);
+        }
+        if !pending.is_empty() {
+            batches.push(pending);
+        }
+        if batches.is_empty() {
+            return Err(bad("empty prior tapered seed plan"));
+        }
+        let mut rev = 0usize;
+        let mut archives = BTreeMap::new();
+        let mut sha = String::new();
+        for (j, c) in batches.iter().enumerate() {
+            let final_sha = if j + 1 == batches.len() {
+                Some(str_key(&entries[i]["seed"], "checkpoint_sha256")?)
+            } else {
+                None
+            };
+            let (a, s, _) = prior_stage(
+                head,
+                &sub,
+                &sub.join(format!("stage-{j:03}.batch.json")),
+                &sub.join(format!("stage-{j:03}.checkpoint.json")),
+                &sub.join(format!("stage-{j:03}.stdout.json")),
+                rev,
+                c,
+                final_sha,
+            )?;
+            rev += c.len();
+            archives = a;
+            sha = s;
+        }
+        if archives.keys().cloned().collect::<BTreeSet<_>>()
+            != t.ids
+                .iter()
+                .map(|id| format!("replace-{id}"))
+                .collect::<BTreeSet<_>>()
+        {
+            return Err(bad("prior tapered legacy seed inventory differs"));
+        }
+        result.push((archives,json!({"checkpoint_sha256":sha,"native_revision":rev,"native_invocations":batches.len(),"replacement_count":t.ids.len()})));
+    }
+    Ok(result)
+}
+fn replay_grouped_seeds(
+    head: &mut VerifiedProfile,
+    dir: &Path,
+    targets: &[Target],
+    stored: &Value,
+) -> Result<(Vec<(BTreeMap<String, String>, Value)>, Value)> {
+    let groups = grouped_seed_plan(targets)?;
+    let stored_groups = rows(&stored["groups"])?;
+    if groups.len() != stored_groups.len() {
+        return Err(bad("prior grouped seed count differs"));
+    }
+    let root = dir.join("seed-groups");
+    let mut archives = (0..targets.len())
+        .map(|_| BTreeMap::<String, String>::new())
+        .collect::<Vec<_>>();
+    let mut group_for_target = (0..targets.len())
+        .map(|_| BTreeSet::<usize>::new())
+        .collect::<Vec<_>>();
+    let mut receipts = Vec::new();
+    let mut commands = 0usize;
+    for (i, g) in groups.iter().enumerate() {
+        let (mut a, sha, bsha) = prior_stage(
+            head,
+            &root,
+            &root.join(format!("group-{i:03}.batch.json")),
+            &root.join(format!("group-{i:03}.checkpoint.json")),
+            &root.join(format!("stage-{i:03}.stdout.json")),
+            0,
+            &g.commands,
+            Some(str_key(&stored_groups[i], "checkpoint_sha256")?),
+        )?;
+        if a.keys().cloned().collect::<BTreeSet<_>>()
+            != g.children
+                .iter()
+                .map(|(_, id)| id.clone())
+                .collect::<BTreeSet<_>>()
+        {
+            return Err(bad("prior grouped tapered seed inventory differs"));
+        }
+        for (target, id) in &g.children {
+            let text = a
+                .remove(id)
+                .ok_or_else(|| bad("prior grouped child missing"))?;
+            if archives[*target].insert(id.clone(), text).is_some() {
+                return Err(bad("prior grouped child assigned twice"));
+            }
+            group_for_target[*target].insert(i);
+        }
+        if !a.is_empty() {
+            return Err(bad("prior grouped unassigned geometry"));
+        }
+        commands += g.commands.len();
+        receipts.push(json!({"group":i,"batch_sha256":bsha,"checkpoint_sha256":sha,"native_revision":g.commands.len(),"actual_body_count":g.children.len()}));
+    }
+    let mut result = Vec::new();
+    for (i, a) in archives.into_iter().enumerate() {
+        if a.keys().cloned().collect::<BTreeSet<_>>()
+            != targets[i]
+                .ids
+                .iter()
+                .map(|id| format!("replace-{id}"))
+                .collect::<BTreeSet<_>>()
+        {
+            return Err(bad("prior grouped per-target seed inventory differs"));
+        }
+        result.push((
+            a,
+            json!({"group_indices":group_for_target[i],"replacement_count":targets[i].ids.len()}),
+        ));
+    }
+    Ok((
+        result,
+        json!({"strategy":"fresh_bounded_multi_target_seed_groups","native_invocations":groups.len(),"native_command_count":commands,"groups":receipts}),
+    ))
+}
+/// Cold-bind an actual isolated tapered facade successor to the verified
+/// recovered profile. No native process is launched; both the original
+/// per-target and later grouped seed formats are reconstructed independently.
+pub(crate) fn replay_verified_successor(
+    mut head: VerifiedProfile,
+    prior: &Path,
+) -> Result<VerifiedProfile> {
+    if !prior.is_absolute() {
+        return Err(bad("explicit prior tapered successor directory required"));
+    }
+    let dir = fs::canonicalize(prior).map_err(|_| bad("prior tapered facade directory"))?;
+    let (result_raw, stored_result) =
+        read_json_pin(&mut head, &dir.join("result.json"), 4 * 1024 * 1024, None)?;
+    if stored_result["schema"] != "tomoai.tapered-facade-grid-result/1"
+        || stored_result["state"] != "isolated_same_history_tapered_facade_verified"
+        || stored_result["source_receipt_sha256"] != head.receipt_sha256
+        || stored_result["source_checkpoint_sha256"] != head.checkpoint_sha256
+        || stored_result["source_revision"] != head.current_cp["revision"]
+    {
+        return Err(bad(
+            "prior tapered facade does not name current profile head",
+        ));
+    }
+    let request = head.pin_local(
+        &dir.join("request.json"),
+        32768,
+        Some(str_key(&stored_result, "request_sha256")?),
+    )?;
+    let source_pin = head.checkpoint_sha256.clone();
+    let frozen = head.pin_local(
+        &dir.join("source.checkpoint.json"),
+        MAX_CP,
+        Some(&source_pin),
+    )?;
+    if frozen != head.current_cp_raw {
+        return Err(bad("prior tapered facade frozen source differs"));
+    }
+    let (proof_raw, stored_proof) = read_json_pin(
+        &mut head,
+        &dir.join("seed-proof.json"),
+        4 * 1024 * 1024,
+        Some(str_key(&stored_result, "seed_proof_sha256")?),
+    )?;
+    let (nominal, targets, all_ids) = select_targets(&request, &head.current_cp, &head.controls)?;
+    let mut expected = graph(&head.current_cp)?.clone();
+    let selected = targets
+        .iter()
+        .map(|t| t.object.clone())
+        .collect::<BTreeSet<_>>();
+    let n = head.controls["world_occurrences_checked"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("prior current occurrence count"))?;
+    let others = current_other_shapes(&head.current_cp, &selected, n)?;
+    let (seeds, grouped) = if let Some(g) = stored_proof.get("grouped_seed_receipt") {
+        let (a, r) = replay_grouped_seeds(&mut head, &dir, &targets, g)?;
+        (a, Some(r))
+    } else {
+        (
+            replay_legacy_seeds(&mut head, &dir, &targets, &stored_proof)?,
+            None,
+        )
+    };
+    let mut edits = Vec::new();
+    let mut shapes = Vec::new();
+    let mut member_proofs = Vec::new();
+    let mut replacements = BTreeMap::<String, Vec<Value>>::new();
+    for (t, (archives, seed)) in targets.iter().zip(seeds) {
+        let (objects, edit, ss, proof) = prove_member(t, &archives)?;
+        merge_replacement_rows(&mut expected, &t.object, &t.definition, &t.ids, objects)?;
+        edits.push(edit);
+        shapes.extend(ss);
+        member_proofs.push(json!({"seed":seed,"proof":proof}));
+        let parent = rows(&head.controls["members"])?
+            .iter()
+            .find(|m| m["object_id"] == t.object)
+            .ok_or_else(|| bad("prior tapered parent control absent"))?;
+        let mut children = Vec::new();
+        for (id, part) in t.ids.iter().zip(&t.parts) {
+            let bid = format!("replace-{id}");
+            let text = archives
+                .get(&bid)
+                .ok_or_else(|| bad("prior tapered child archive absent"))?;
+            let body: Value =
+                serde_json::from_str(text).map_err(|_| bad("prior tapered child body"))?;
+            let lo = add(t.nominal_lo, part.origin_mm)?;
+            let hi = add(lo, part.size_mm)?;
+            let mut child = parent.clone();
+            child["part"] = json!(format!("{}/{}", str_key(parent, "part")?, part.key));
+            child["body_id"] = json!(bid);
+            child["object_id"] = json!(id);
+            child["source_world_nominal_bounds_mm"] = json!({"min_mm":lo,"max_mm":hi});
+            child["native_archive_sha256"] = json!(digest(text.as_bytes()));
+            child["raw_world_stations"] = VerifiedProfile::profile_raw_stations(&body, t.root)?;
+            children.push(child);
+        }
+        if replacements.insert(t.object.clone(), children).is_some() {
+            return Err(bad("prior tapered parent selected twice"));
+        }
+    }
+    let material = prove_changed_material(&shapes, &others, &head.protected_voids)?;
+    let placed = others.len() + shapes.len();
+    if nominal["nominal_result_occurrences"] != placed {
+        return Err(bad("prior tapered occurrence total differs"));
+    }
+    let strict = member_proofs.iter().all(|p| {
+        p["proof"]["actual_child_containment"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| v["strict_raw_containment"] == true))
+    });
+    let mut proof = json!({"schema":"tomoai.tapered-facade-grid-seed-proof/1","source_checkpoint_sha256":head.checkpoint_sha256,"source_receipt_sha256":head.receipt_sha256,"request_sha256":digest(&request),"coordinate_basis":"original_nominal_member_parameter_mm_with_verified_existing_profile","member_proofs":member_proofs,"strict_material_subset":strict,"concept_only_containment_classification":!strict,"raw_material_proof":material,"expected_graph_sha256":digest(&encode(&expected)?),"native_successor_written":false});
+    if let Some(g) = &grouped {
+        proof["grouped_seed_receipt"] = g.clone();
+    }
+    if proof != stored_proof {
+        return Err(bad("prior tapered seed proof differs"));
+    }
+    let rev = head.current_cp["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("prior tapered revision"))?;
+    let command = atomic_command_rows(graph(&head.current_cp)?, &edits)?;
+    let (_, batch) = read_json_pin(
+        &mut head,
+        &dir.join("atomic.batch.json"),
+        16 * 1024 * 1024,
+        None,
+    )?;
+    if batch
+        != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":rev,"commands":[command]})
+    {
+        return Err(bad("prior tapered atomic batch differs"));
+    }
+    let (_, carrier) = read_json_pin(&mut head, &dir.join("stage-000.stdout.json"), 65536, None)?;
+    let (after_raw, after) = read_json_pin(
+        &mut head,
+        &dir.join("successor.checkpoint.json"),
+        MAX_CP,
+        Some(str_key(&stored_result, "successor_checkpoint_sha256")?),
+    )?;
+    if carrier["ok"] != true
+        || carrier["base_revision"] != rev
+        || carrier["command_count"] != 1
+        || carrier["revision"] != after["revision"]
+    {
+        return Err(bad("prior tapered atomic native receipt differs"));
+    }
+    verify_batch_successor(&head.current_cp, &expected, &all_ids, &after)?;
+    let after_sha = digest(&after_raw);
+    let mut result = json!({"schema":"tomoai.tapered-facade-grid-result/1","state":"isolated_same_history_tapered_facade_verified","source_receipt_sha256":head.receipt_sha256,"source_checkpoint_sha256":head.checkpoint_sha256,"source_revision":rev,"successor_revision":after["revision"],"successor_checkpoint_sha256":after_sha,"request_sha256":digest(&request),"seed_proof_sha256":digest(&proof_raw),"target_count":targets.len(),"replacement_count":all_ids.len(),"old_occurrences":n,"world_occurrences_checked":placed,"strict_material_subset":strict,"concept_only_containment_classification":!strict,"raw_material_proof":material,"original_profile_mapping_retained":true,"native_undo_steps":1,"single_undo":true,"new_full_document_generated":false,"project_write_authorized":false,"visibility_verified":false,"structural_verified":false,"source_fidelity_verified":false});
+    if let Some(g) = &grouped {
+        result["seed_native_invocations"] = g["native_invocations"].clone();
+    }
+    if result != stored_result {
+        return Err(bad("prior tapered facade receipt differs"));
+    }
+    let mut members = Vec::new();
+    let mut keys = BTreeSet::new();
+    for m in rows(&head.controls["members"])? {
+        let rows = replacements
+            .remove(str_key(m, "object_id")?)
+            .unwrap_or_else(|| vec![m.clone()]);
+        for r in rows {
+            if !keys.insert((
+                str_key(&r, "prototype")?.to_owned(),
+                str_key(&r, "part")?.to_owned(),
+            )) {
+                return Err(bad("prior tapered logical child key collision"));
+            }
+            members.push(r);
+        }
+    }
+    if !replacements.is_empty() {
+        return Err(bad("prior tapered child controls not assigned"));
+    }
+    if head.controls.get("profile_raw_material_proof").is_none() {
+        head.controls["profile_raw_material_proof"] = head.controls["raw_material_proof"].clone();
+    }
+    head.controls["raw_material_proof"] = material;
+    head.controls["members"] = json!(members);
+    head.controls["source_receipt_sha256"] = json!(digest(&result_raw));
+    head.controls["checkpoint_sha256"] = json!(after_sha);
+    head.controls["revision"] = after["revision"].clone();
+    head.controls["world_occurrences_checked"] = json!(placed);
+    head.receipt_sha256 = digest(&result_raw);
+    head.checkpoint_sha256 = after_sha;
+    head.current_cp = after;
+    head.current_cp_raw = after_raw;
+    head.verify_pins()?;
+    Ok(head)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -858,6 +1235,71 @@ mod tests {
         assert!(
             grouped_ms < baseline_ms,
             "measured grouped run was not faster"
+        );
+    }
+    #[test]
+    #[ignore = "actual verified recovered profile and explicit prior tapered facade successor; no native launch"]
+    fn actual_cold_tapered_facade_successor_replay() {
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap());
+        let draft = path("TOMOAI_TAPERED_FACADE_DRAFT");
+        let attempt = path("TOMOAI_TAPERED_FACADE_ATTEMPT");
+        let recovered = path("TOMOAI_TAPERED_FACADE_RECOVERED");
+        let prior = path("TOMOAI_TAPERED_FACADE_PRIOR");
+        let previous = std::env::var_os("TOMOAI_TAPERED_FACADE_PREVIOUS")
+            .map(PathBuf::from)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let manifest_sha = std::env::var("TOMOAI_TAPERED_FACADE_MANIFEST_SHA").unwrap();
+        let expected = std::env::var("TOMOAI_TAPERED_FACADE_EXPECTED_OCCURRENCES")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let expected_members = std::env::var("TOMOAI_TAPERED_FACADE_EXPECTED_MEMBERS")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+        let h = crate::reference_runner::component_split::load_world_profile_successor(
+            &draft,
+            &previous,
+            &attempt,
+            &recovered,
+            &manifest,
+            &manifest_sha,
+        )
+        .unwrap();
+        let source = h.current_cp_raw.clone();
+        let current = fs::read(prior.join("successor.checkpoint.json")).unwrap();
+        let h = replay_verified_successor(h, &prior).unwrap();
+        assert_eq!(h.current_cp_raw, current);
+        assert_eq!(h.checkpoint_sha256, digest(&current));
+        assert_eq!(h.controls["world_occurrences_checked"], expected);
+        assert_eq!(
+            rows(&h.controls["members"]).unwrap().len(),
+            expected_members
+        );
+        assert_eq!(
+            fs::read(recovered.join("successor.checkpoint.json")).unwrap(),
+            source
+        );
+        let c = rows(&h.controls["members"]).unwrap();
+        let child_count = c
+            .iter()
+            .filter(|v| v["body_id"].as_str().unwrap_or("").starts_with("replace-"))
+            .count();
+        assert!(child_count >= 2);
+        for m in c {
+            assert_eq!(rows(&m["raw_world_stations"]).unwrap().len(), 2);
+        }
+        let frame = model_frame(
+            "Review current explicit logical facade controls only.",
+            &h.controls,
+        )
+        .unwrap();
+        println!("actual cold facade successor revision {}, current occurrences {}, changed-profile member count {}, controls frame bytes {}, cp sha {}",h.controls["revision"],expected,expected_members,frame.len(),h.checkpoint_sha256);
+        assert!(
+            replay_verified_successor(h, &prior).is_err(),
+            "stale duplicate prior must not advance head"
         );
     }
     #[test]

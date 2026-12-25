@@ -3,6 +3,12 @@
 use super::*;
 #[path = "nominal_cold.rs"]
 mod nominal_cold;
+#[path = "profile_storey_revision.rs"]
+mod profile_storey_revision;
+pub(crate) use profile_storey_revision::{
+    bind_profile_storey_choice, profile_storey_agent_controls, replay_profile_storey_successor,
+    run_profile_storey_verified,
+};
 #[path = "nominal_recovery.rs"]
 mod nominal_recovery;
 pub(crate) use nominal_cold::{

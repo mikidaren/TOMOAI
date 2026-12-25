@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 /// Matches the native renderer display-only occurrence budget (not geometry edit limits).
-pub const MAX_NATIVE_RENDER_OCCURRENCES: u64 = 1024;
-const MAX_CP: u64 = 64 * 1024 * 1024;
+pub const MAX_NATIVE_RENDER_OCCURRENCES: u64 = 2048;
+const MAX_CP: u64 = crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64;
 const MAX_EXE: u64 = 256 * 1024 * 1024;
 const MAX_REPORT: u64 = 16 * 1024;
 const MAX_PNG: u64 = 4 * 1024 * 1024;

@@ -60,7 +60,7 @@ fn merge_proved(expected: &mut Value, single: &Value, p: &PreparedSplit) -> Resu
         .collect::<Result<Vec<_>>>()?;
     merge_replacement_rows(expected, &p.source, &p.def, &p.ids, new_rows)
 }
-fn merge_replacement_rows(
+pub(super) fn merge_replacement_rows(
     expected: &mut Value,
     source: &str,
     definition: &str,
@@ -323,7 +323,7 @@ pub(super) fn run_bound(
 fn atomic_command(p: &Prepared) -> Result<Value> {
     atomic_command_rows(graph(&p.head.cp)?, &p.edit_rows)
 }
-fn atomic_command_rows(g: &Value, edit_rows: &[Value]) -> Result<Value> {
+pub(super) fn atomic_command_rows(g: &Value, edit_rows: &[Value]) -> Result<Value> {
     let mut definitions = Vec::new();
     for d in rows(&g["definitions"])? {
         let id = str_key(d, "id")?;
@@ -375,7 +375,7 @@ fn atomic_command_rows(g: &Value, edit_rows: &[Value]) -> Result<Value> {
 fn verify_successor(p: &Prepared, after: &Value) -> Result<()> {
     verify_batch_successor(&p.head.cp, &p.expected, &p.all_ids, after)
 }
-fn verify_batch_successor(
+pub(super) fn verify_batch_successor(
     old: &Value,
     expected: &Value,
     all_ids: &BTreeSet<String>,

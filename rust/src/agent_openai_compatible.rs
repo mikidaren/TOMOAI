@@ -20,6 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "agent_compatible_storey.rs"]
+mod storey;
+
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 64 * 1024;

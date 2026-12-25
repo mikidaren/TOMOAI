@@ -9,7 +9,58 @@ pub mod facade_pattern;
 mod material;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
+pub(crate) use nominal_taper::{
+    bind_profile_storey_choice, profile_storey_agent_controls, run_profile_storey_verified,
+};
+#[path = "component_split/storey_core_revision.rs"]
+pub mod storey_core_revision;
 pub(crate) use nominal_taper::{load_world_profile_successor, VerifiedWorldProfile};
+/// Host-only continuation of the current profile across explicitly selected,
+/// cold verified tapered facade edit artifacts. The original profile proof is
+/// bound once; each native successor is replayed without geometry authoring.
+pub(crate) fn load_profile_storey_head(
+    draft: &Path,
+    previous: &[PathBuf],
+    attempt: &Path,
+    recovered: &Path,
+    manifest_raw: &[u8],
+    manifest_sha: &str,
+    previous_profile_edits: &[PathBuf],
+) -> Result<VerifiedWorldProfile> {
+    let mut h = load_world_profile_successor(
+        draft,
+        previous,
+        attempt,
+        recovered,
+        manifest_raw,
+        manifest_sha,
+    )?;
+    let mut seen = BTreeSet::new();
+    for p in previous_profile_edits {
+        if !p.is_absolute() {
+            return Err(bad("explicit absolute previous profile edit required"));
+        }
+        let path = fs::canonicalize(p).map_err(|_| bad("previous profile edit directory"))?;
+        if !seen.insert(path.clone()) {
+            return Err(bad("duplicate previous profile edit directory"));
+        }
+        let r: Value = crate::request::strict_json_bounded(
+            &read_bounded(&path.join("result.json"), 4 * 1024 * 1024)?,
+            4 * 1024 * 1024,
+        )
+        .map_err(|_| bad("previous profile edit receipt JSON"))?;
+        h = match r["schema"].as_str() {
+            Some("tomoai.tapered-facade-grid-result/1") => {
+                facade_pattern::tapered::replay_verified_successor(h, &path)?
+            }
+            Some("tomoai.profile-storey-core-revision-result/1") => {
+                nominal_taper::replay_profile_storey_successor(h, &path)?
+            }
+            _ => return Err(bad("unsupported previous profile edit receipt")),
+        };
+    }
+    Ok(h)
+}
 pub fn inspect_world_profile_successor(
     draft: &Path,
     previous: &[PathBuf],
