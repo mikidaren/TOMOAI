@@ -1610,6 +1610,11 @@ pub(crate) fn run_agent_draft(
             }
         }
     }
+    if is_layout {
+        if let Some(review) = crate::preliminary_design_review::native_review(candidate, &result) {
+            result["preliminary_design_review"] = review;
+        }
+    }
     json_new(&dir.join("agent-draft-result.json"), &result)?;
     Ok(result)
 }

@@ -269,6 +269,40 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 82 | 83) {
+            if self.calls == 1 {
+                let rules = turn["builtinSkill"]["instructions"].as_str().unwrap();
+                assert!(rules.contains("preliminary architectural design"));
+                assert!(rules.contains("primary supports/main beams"));
+                assert!(rules.contains("not painted strips"));
+                return Ok(serde_json::to_vec(&json!({"type":"call","tool":"component_layout","arguments":if self.mode==82 { generated_args(3000) } else { scoped_heterogeneous_recipe() }})).unwrap());
+            }
+            let latest = turn["observations"].as_array().unwrap().last().unwrap();
+            let review = &latest["observation"]["preliminary_design_review"];
+            assert_eq!(review["schema"], "tomoai.preliminary-design-review/1");
+            assert_eq!(review["state"], "advisory_compiled_inventory");
+            assert_eq!(review["architectural_scope_completion_verified"], false);
+            assert_eq!(review["visual_comparison_performed"], false);
+            assert_eq!(review["execution_authorized"], false);
+            if self.mode == 82 {
+                assert_eq!(review["declared_world_role_counts"]["wall"], 6);
+                assert_eq!(review["distinct_floor_bands_mm"], json!([]));
+                assert_eq!(review["reused_direct_definition_count"], 1);
+            } else {
+                assert_eq!(review["declared_world_role_counts"]["floor"], 4);
+                assert_eq!(
+                    review["distinct_floor_bands_mm"],
+                    json!([[0, 200], [3000, 3200]])
+                );
+                assert_eq!(review["declared_protected_void_count"], 4);
+                assert_eq!(review["reused_direct_definition_count"], 2);
+            }
+            assert!(review["priorities"].as_array().unwrap().len() <= 3);
+            return Ok(serde_json::to_vec(
+                &json!({"type":"finish","receipt_id":latest["receipt_id"]}),
+            )
+            .unwrap());
+        }
         if matches!(self.mode, 80 | 81) {
             if self.calls == 1 {
                 return Ok(serde_json::to_vec(&json!({"type":"call","tool":"component_layout","arguments":large_repeated_entry_layout(),"finish_if_prepared":self.mode==81})).unwrap());
@@ -1781,6 +1815,30 @@ fn actual_scoped_heterogeneous_agent_plan_keeps_two_reusable_blocks() {
         .execute_prepared_isolated(receipt_id, &native, &pin, &out)
         .unwrap();
     assert_eq!(r["state"], "isolated_native_document_verified");
+    assert_eq!(
+        r["preliminary_design_review"]["state"],
+        "advisory_after_native_readback"
+    );
+    assert_eq!(
+        r["preliminary_design_review"]["actual_native_occurrence_bounds_checked"],
+        8
+    );
+    assert_eq!(
+        r["preliminary_design_review"]["actual_protected_voids_checked"],
+        4
+    );
+    assert_eq!(
+        r["preliminary_design_review"]["native_graph_verified"],
+        true
+    );
+    assert_eq!(
+        r["preliminary_design_review"]["visual_comparison_performed"],
+        false
+    );
+    assert_eq!(
+        r["preliminary_design_review"]["architectural_scope_completion_verified"],
+        false
+    );
     assert_eq!(r["actual_occurrence_bounds_checked"], 8);
     assert_eq!(r["protected_voids_checked"], 4);
     assert_eq!(r["native_document"]["native_definition_count"], 2);
@@ -2445,4 +2503,23 @@ fn flexible_public_wish_enters_real_mcp_only_under_host_concept_grant() {
         .iter()
         .any(|e| e["event"] == "host_public_concept_intent_admitted"));
     assert_eq!(h.local_cad_calls, 0);
+}
+
+#[test]
+fn preliminary_design_guidance_and_advisory_are_real_mcp_observations_not_a_quality_gate() {
+    for mode in [82, 83] {
+        let mut host = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let input = "生成一个可编辑的概念建筑模型，先做初步建筑设计，不需要参考资料。";
+        let End::PreparedDraft { receipt_id } =
+            run_loop(&mut host, input, &[PrepareTool::ComponentLayout], &mut j).unwrap()
+        else {
+            panic!("actual planner rejected concept")
+        };
+        assert_eq!(j.provider_attempts, 2);
+        assert_eq!(
+            j.local_result(receipt_id).unwrap()["execution_authorized"],
+            false
+        );
+    }
 }

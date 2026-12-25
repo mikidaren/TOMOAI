@@ -101,6 +101,7 @@ pub mod reference_role_selection;
 pub mod reference_image_roi;
 
 pub mod reference_skill;
+pub(crate) mod preliminary_design_review;
 
 pub mod reference_input;
 

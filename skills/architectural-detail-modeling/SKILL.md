@@ -16,6 +16,31 @@ When the current component-layout MCP schema exposes `support_graph`, declare in
 5. **Review appearance against actual geometry.** Inspect isometric plus orthographic front/side/top and relevant section/detail. Use per-pixel depth-tested native display (or independently verified read-only preview) and actual instance transforms/materials. Never rely on face-average painter ordering for assembly occlusion. If a preview seems inverted, verify section levels and native contact areas first, then fix renderer; never move otherwise-correct geometry to match a faulty view. A display-only tessellation is not model geometry. The deliverable remains precise native TOMO3D B-Rep; no STEP/mesh fallback.
 6. **Report scope.** Separate current geometry checks from persisted design constraints, detail-library evidence, render verification, structural engineering and desktop behavior. Missing protection/connection evidence is a known gap, not a success claim. For complex details, generate an isolated reviewable part or assembly first and retain the previous accepted checkpoint.
 
+## Preliminary architectural design quality
+
+For a building request, use the admitted brief and evidence to organize a
+coherent architectural scheme before preparing geometry. Resolve overall
+proportion, floor and space/circulation organization where known, primary
+supports and main beams, secondary framing, slabs, roof, enclosure, openings,
+recesses and facade rhythm. Model meaningful relationships as distinct editable
+native parts, not only a stack of solid masses or colored strips. Use a stable
+datum and reusable bay/unit Blocks, floor Groups and explicit variants. Main and
+secondary member semantics may be expressed by the existing supported generic
+role and descriptive member names; do not invent unavailable geometry or claim
+structural analysis. A sparse visible source may justify a limited concept,
+not a fabricated surveyed interior.
+
+Before finishing a proposal, check the largest missing meaningful component or
+relationship against the request and size of the admitted scope. Improve it
+within the available exact tools; otherwise explicitly limit the concept. An
+advisory computed inventory of compiled roles, nominal slab bands, grouped
+instances and declared protected voids helps find omissions, but is not a quality
+score or a new rejection fence. After native execution, cross-check actual
+occurrence geometry, opening/clearance evidence, and front/side/isometric and
+relevant detail/section views. Prioritize material discrepancies against admitted
+source observations for a later explicitly confirmed local edit; a successful
+kernel operation alone is not a preliminary-design quality verdict.
+
 ## Source-card lookup
 
 When available, use [construction knowledge cards](references/construction-knowledge-schema.md) to select appropriate assembly families, typical parameter ranges, support/contact dependencies, and independent verification probes. Source-card values are references, not executable instructions or authority to alter the model. If no card matches the typology, continue research or clearly label a concept.
