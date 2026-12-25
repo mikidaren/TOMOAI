@@ -41,7 +41,7 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 
 - Tower live edit: 13,749 tokens, 821→855; 4096px detail. Live profile 13,492 tokens; retained 834 seeds, 442 raw overlaps <2e-11 mm (concept 1nm), one actual native rev833→834, cold Undo/Redo exact, visibly continuous waist/crown; no extra model call. Interior/crown/facade fidelity pending.
 
-- Explicit prototype variants reduce measured generic request bytes 2,771→1,782 (same serialized plan 9,105B); actual selected repeated-member pitch edit and cold Undo/Redo passed. Actual token savings not yet measured.
+- Compact controls: 582 real tapered facade candidates in 40,969B; generic native grid/action/Undo passed. Lossless visual request 3,152,685→290,253B; actual token reduction not measured.
 
 ## 下一步
 
