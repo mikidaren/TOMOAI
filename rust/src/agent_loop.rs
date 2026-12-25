@@ -563,7 +563,18 @@ impl Journal {
                 out,
             )
         } else {
-            crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
+            if *tool == PrepareTool::ComponentLayout {
+                crate::reference_runner::component_refinement::run_accepted_layout(
+                    &raw,
+                    &recomputed,
+                    &binding,
+                    native,
+                    pin,
+                    out,
+                )
+            } else {
+                crate::reference_runner::run_agent_draft(&recomputed, &binding, native, pin, out)
+            }
         }
     }
 }

@@ -161,6 +161,32 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("refine-component-layout-local") {
+        let c = if args.len() == 10
+            && args[1] == "--draft"
+            && args[3] == "--native-cli"
+            && args[5] == "--native-sha256"
+            && args[7] == "--out"
+            && args[9] == "--allow-isolated-draft"
+        {
+            raw_mode(16384, |b| {
+                tomoai_core::reference_runner::component_refinement::run_local(
+                    b,
+                    std::path::Path::new(&args[2]),
+                    std::path::Path::new(&args[4]),
+                    args[6].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[8]),
+                    true,
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"refine-component-layout-local --draft ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft; typed component refinement request via stdin"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("advance-parametric-wall-thickness") {
         let c = if args.len() == 8
             && args[1] == "--native-cli"

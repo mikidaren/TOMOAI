@@ -1087,3 +1087,6 @@ pub(crate) fn inspect_wall_controls(raw: &[u8], native: &Path, pin: &str) -> Res
 #[path = "parametric_delta_review.rs"]
 mod review;
 pub(crate) use review::{confirm_wall_advance_review, prepare_wall_advance_review};
+
+#[path = "component_refinement.rs"]
+pub mod component_refinement;
