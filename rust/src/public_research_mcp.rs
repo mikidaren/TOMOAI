@@ -843,9 +843,15 @@ impl Session {
         true
     }
     fn public_image_source_host(url: &str) -> &str {
-        url.strip_prefix("https://")
+        let host = url
+            .strip_prefix("https://")
             .and_then(|r| r.split('/').next())
-            .unwrap_or("")
+            .unwrap_or("");
+        if host == "thumb.wikimedia.org" {
+            "upload.wikimedia.org"
+        } else {
+            host
+        }
     }
     fn remaining_commons_image_ids(&self) -> Vec<u64> {
         if self.commons_asset_provider_blocked
@@ -3605,6 +3611,153 @@ mod research_chain_tests {
         println!("actual distinct decoded local images={captured}; no model or automatic egress");
         assert!(captured <= 2);
         assert!(s.admitted_image().unwrap().is_none());
+    }
+    #[test]
+    #[ignore = "one explicitly authorized unrelated public Commons metadata GET and at most two selected media GETs; no model"]
+    fn actual_unrelated_commons_server_thumbnail() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_ROOT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_MULTI_IMAGE_CURL_SHA").unwrap();
+        let original = "请根据公开资料把Guggenheim Museum Bilbao建成可编辑建筑，保留可见形态。";
+        let mut s = Session::bind(
+            original,
+            curl,
+            pin,
+            root.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(original).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let search = s
+            .call(&as_bytes(&json!({"operation":"commons_images"})), deadline)
+            .unwrap();
+        let r = &search["receipt"];
+        println!(
+            "actual unrelated search status={} state={} returned={} eligible={}",
+            r["http_status"],
+            r["state"],
+            r["leads"].as_array().map(Vec::len).unwrap_or(0),
+            s.remaining_commons_image_ids().len()
+        );
+        let ids = s
+            .remaining_commons_image_ids()
+            .into_iter()
+            .filter(|id| {
+                s.commons_rows.get(id).is_some_and(|row| {
+                    row["rendition_kind"] == "commons_server_generated_thumbnail"
+                })
+            })
+            .take(1)
+            .collect::<Vec<_>>();
+        let mut captured = 0;
+        let mut seen = BTreeSet::new();
+        for id in ids {
+            if !s.remaining_commons_image_ids().contains(&id) {
+                break;
+            }
+            let r = s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline,
+                )
+                .unwrap();
+            println!(
+                "actual selected Commons id={id} status={} state={} local={}",
+                r["receipt"]["http_status"], r["receipt"]["state"], r["local_image"]["state"]
+            );
+            if let Some(asset) = s.take_local_candidate_image() {
+                assert_eq!(asset.source.source_id, format!("commons-file-{id}"));
+                assert!(seen.insert(asset.rgb_sha256.clone()));
+                assert!(!asset.encoded_bytes.is_empty());
+                captured += 1;
+            }
+            // Never replay this exact selected URL and do not retry the service if blocked.
+            assert!(s
+                .call(
+                    &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                    deadline
+                )
+                .is_err());
+            if s.commons_asset_provider_blocked || r["receipt"]["state"] != "source_bytes_acquired"
+            {
+                break;
+            }
+        }
+        println!("actual distinct decoded local images={captured}; no model or automatic egress");
+        assert_eq!(captured, 1, "no actual eligible thumbnail was acquired");
+        assert!(s.admitted_image().unwrap().is_none());
+    }
+    #[test]
+    #[ignore = "explicitly authorized one new thumbnail GET from already retained public metadata; no metadata replay"]
+    fn actual_retained_commons_rendition_selection() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_ROOT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_MULTI_IMAGE_CURL").unwrap());
+        let pin = std::env::var("TOMOAI_MULTI_IMAGE_CURL_SHA").unwrap();
+        let metadata =
+            fs::read(std::env::var_os("TOMOAI_RETAINED_COMMONS_METADATA").unwrap()).unwrap();
+        assert_eq!(
+            crate::agent_loop::hash(&metadata),
+            std::env::var("TOMOAI_RETAINED_COMMONS_SHA").unwrap()
+        );
+        let original = "请根据公开资料把Guggenheim Museum Bilbao建成可编辑建筑，保留可见形态。";
+        let mut s = Session::bind(
+            original,
+            curl,
+            pin,
+            root.clone(),
+            Box::new(CatalogPublicAuthority),
+        )
+        .unwrap();
+        s.arm(original).unwrap();
+        // Operator test replay of actual retained metadata only; no source search request.
+        let rows = crate::commons_image::parse_leads(&metadata).unwrap().0;
+        s.commons_sha = Some(crate::agent_loop::hash(&metadata));
+        fs::write(
+            root.join("retained-commons-search-response.json"),
+            &metadata,
+        )
+        .unwrap();
+        for row in rows {
+            s.commons_rows.insert(row["page_id"].as_u64().unwrap(), row);
+        }
+        let ids = s.remaining_commons_image_ids();
+        let id = ids
+            .into_iter()
+            .find(|id| {
+                s.commons_rows.get(id).is_some_and(|row| {
+                    row["rendition_kind"] == "commons_server_generated_thumbnail"
+                })
+            })
+            .expect("no eligible retained rendition");
+        let result = s
+            .call(
+                &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                Instant::now() + Duration::from_secs(180),
+            )
+            .unwrap();
+        println!(
+            "actual retained metadata selected id={id} HTTP={} result={} local={}",
+            result["receipt"]["http_status"], result["receipt"]["state"], result["local_image"]
+        );
+        let asset = s
+            .take_local_candidate_image()
+            .expect("thumbnail not locally admitted");
+        assert!(!asset.encoded_bytes.is_empty());
+        assert_eq!(
+            result["local_image"]["rendition_kind"],
+            "commons_server_generated_thumbnail"
+        );
+        assert_eq!(result["local_image"]["original_bytes_acquired"], false);
+        assert!(s.admitted_image().unwrap().is_none());
+        assert!(s
+            .call(
+                &as_bytes(&json!({"operation":"acquire_commons_image","page_id":id})),
+                Instant::now() + Duration::from_secs(180)
+            )
+            .is_err());
     }
     #[test]
     fn two_local_html_documents_produce_verified_numeric_disagreement_and_stale_pin_refusal() {

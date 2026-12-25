@@ -60,6 +60,59 @@ pub(crate) fn canonical_upload(s: &str) -> Option<&str> {
     let n = name.to_ascii_lowercase();
     (n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".png")).then_some(url)
 }
+// The API may return a pregenerated width different from the request.
+// Validate the exact returned URI, never synthesize a thumbnail URI.
+pub(crate) fn canonical_rendition(s: &str) -> Option<&str> {
+    const UTM: &str =
+        "?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail";
+    let url = s.strip_suffix(UTM).unwrap_or(s);
+    if url.len() > 2048
+        || !url.is_ascii()
+        || url.contains(['?', '#', '@', '\\'])
+        || url
+            .bytes()
+            .any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
+    {
+        return None;
+    }
+    let mut p = rendition_path(url)?.split('/');
+    let (h1, h2, name, rendition) = (p.next()?, p.next()?, p.next()?, p.next()?);
+    if p.next().is_some()
+        || h1.len() != 1
+        || h2.len() != 2
+        || !h2.starts_with(h1)
+        || !h2.bytes().all(hex)
+        || name.is_empty()
+    {
+        return None;
+    }
+    let (width, filename) = rendition.split_once("px-")?;
+    if !(1..=4096).contains(&width.parse::<u64>().ok()?)
+        || width.starts_with('0')
+        || !width.bytes().all(|b| b.is_ascii_digit())
+        || filename != name
+        || !matches!(
+            name.rsplit('.').next()?.to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png"
+        )
+    {
+        return None;
+    }
+    Some(url)
+}
+fn rendition_path(url: &str) -> Option<&str> {
+    url.strip_prefix("https://thumb.wikimedia.org/wikipedia/commons/thumb/")
+        .or_else(|| url.strip_prefix("https://upload.wikimedia.org/wikipedia/commons/thumb/"))
+}
+fn bound_rendition<'a>(original: &str, candidate: &'a str, width: u64) -> Option<&'a str> {
+    let rendition = canonical_rendition(candidate)?;
+    let original = original.strip_prefix("https://upload.wikimedia.org/wikipedia/commons/")?;
+    let (parent, filename) = rendition_path(rendition)?.rsplit_once('/')?;
+    if parent != original || filename.split_once("px-")?.0.parse::<u64>().ok()? != width {
+        return None;
+    }
+    Some(rendition)
+}
 fn license(m: &Value) -> Option<Value> {
     if field(m, "Restrictions")? != "" {
         return None;
@@ -160,7 +213,7 @@ pub(crate) fn parse_leads(raw: &[u8]) -> Result<(Vec<Value>, bool)> {
             .as_str()
             .filter(|s| s.len() == 40 && s.bytes().all(hex));
         let rights = license(&i["extmetadata"]);
-        let admissible = (1..=4 * 1024 * 1024).contains(&n)
+        let original_admissible = (1..=4 * 1024 * 1024).contains(&n)
             && (1..=4096).contains(&w)
             && (1..=4096).contains(&h)
             && w * h <= 8_000_000
@@ -168,7 +221,32 @@ pub(crate) fn parse_leads(raw: &[u8]) -> Result<(Vec<Value>, bool)> {
             && u.is_some()
             && rights.is_some()
             && upstream.is_some();
-        out.push(json!({"page_id":id,"title":t,"citation":format!("https://commons.wikimedia.org/?curid={id}"),"asset_url":u,"bytes":n,"dimensions_px":[w,h],"mime":mime,"upstream_sha1_metadata":upstream,"upload_timestamp":text(&i["timestamp"],40),"rights_metadata":rights,"acquisition_eligible":admissible,"physical_photo_verified":false,"subject_identity":"unverified","view_epoch_binding":"unresolved"}));
+        let tw = i["thumbwidth"].as_u64().unwrap_or(0);
+        let th = i["thumbheight"].as_u64().unwrap_or(0);
+        let rendition = u
+            .and_then(|original| bound_rendition(original, i["thumburl"].as_str()?, tw))
+            .filter(|_| {
+                (1..=4096).contains(&tw)
+                    && (1..=4096).contains(&th)
+                    && tw * th <= 8_000_000
+                    && tw <= w
+                    && th <= h
+                    && matches!(mime, "image/jpeg" | "image/png")
+                    && i["thumbmime"].as_str() == Some(mime)
+                    && rights.is_some()
+                    && upstream.is_some()
+            });
+        let use_rendition = !original_admissible && rendition.is_some();
+        let mut lead = json!({"page_id":id,"title":t,"citation":format!("https://commons.wikimedia.org/?curid={id}"),"asset_url":u,"bytes":n,"dimensions_px":[w,h],"mime":mime,"upstream_sha1_metadata":upstream,"upload_timestamp":text(&i["timestamp"],40),"rights_metadata":rights,"acquisition_eligible":original_admissible,"physical_photo_verified":false,"subject_identity":"unverified","view_epoch_binding":"unresolved"});
+        if use_rendition {
+            lead["asset_url"] = json!(rendition);
+            lead["bytes"] = Value::Null; // API size is for the original only.
+            lead["dimensions_px"] = json!([tw, th]);
+            lead["acquisition_eligible"] = json!(true);
+            lead["rendition_kind"] = json!("commons_server_generated_thumbnail");
+            lead["original_file_metadata"] = json!({"url":u,"bytes":n,"dimensions_px":[w,h],"mime":mime,"sha1_metadata":upstream});
+        }
+        out.push(lead);
     }
     Ok((out, v.get("continue").is_some()))
 }
@@ -187,12 +265,17 @@ pub(crate) fn request_for_verified_metadata(lead: &Value) -> Result<Value> {
         Some("image/png") => "png",
         _ => return Err(bad("not JPEG or PNG")),
     };
+    let scope_note = if lead["rendition_kind"] == "commons_server_generated_thumbnail" {
+        "Server-generated thumbnail returned by Commons imageinfo; not original file bytes. Metadata reconciled on Commons file page. Local reference only; reuse clearance and subject identity are unverified."
+    } else {
+        "Metadata reconciled on Commons file page. Local reference only; reuse clearance and subject identity are unverified."
+    };
     let attribution = format!(
         "{}; Wikimedia Commons file page",
         r["author"].as_str().unwrap_or("See file page for creator")
     );
     Ok(
-        json!({"schema":"tomoai.public-source-acquisition/1","origin":"wikimedia_commons_images","url":lead["asset_url"],"source_id":format!("commons-file-{id}"),"publisher":"Wikimedia Commons","title":lead["title"],"media":media,"extraction":"none","rights":{"kind":"declared_license","identifier":r["identifier"],"basisUrl":r["basis_url"],"attribution":attribution,"scopeNote":"Metadata reconciled on Commons file page. Local reference only; reuse clearance and subject identity are unverified."}}),
+        json!({"schema":"tomoai.public-source-acquisition/1","origin":"wikimedia_commons_images","url":lead["asset_url"],"source_id":format!("commons-file-{id}"),"publisher":"Wikimedia Commons","title":lead["title"],"media":media,"extraction":"none","rights":{"kind":"declared_license","identifier":r["identifier"],"basisUrl":r["basis_url"],"attribution":attribution,"scopeNote":scope_note}}),
     )
 }
 pub(crate) fn recheck_image(lead: &Value, report: &Value, root: &std::path::Path) -> Result<Value> {
@@ -207,7 +290,8 @@ pub(crate) fn recheck_image(lead: &Value, report: &Value, root: &std::path::Path
     let raw = bounded_file(&root.join("source.bin"), 4 * 1024 * 1024)?;
     let rec = parse_source_receipt(&report["source_receipt"].to_string())?;
     verify_supplied_bytes(&rec, Some(&raw))?;
-    if Some(raw.len() as u64) != lead["bytes"].as_u64() {
+    let thumbnail = lead["rendition_kind"] == "commons_server_generated_thumbnail";
+    if !thumbnail && Some(raw.len() as u64) != lead["bytes"].as_u64() {
         return Err(bad("Commons original byte size changed"));
     }
     let (w, h, rgb) = match lead["mime"].as_str() {
@@ -216,16 +300,70 @@ pub(crate) fn recheck_image(lead: &Value, report: &Value, root: &std::path::Path
         _ => return Err(bad("unexpected original image type")),
     };
     if lead["dimensions_px"] != json!([w, h]) {
-        return Err(bad("Commons original image dimensions changed"));
+        return Err(bad("Commons selected image dimensions changed"));
     }
-    Ok(
-        json!({"state":"downloaded_and_decode_checked","page_id":lead["page_id"],"citation":lead["citation"],"encoded_sha256":hash(&raw),"decoded_rgb_sha256":hash(&rgb),"dimensions_px":[w,h],"bytes":raw.len(),"upstream_sha1_metadata":lead["upstream_sha1_metadata"],"upstream_sha1_independently_rechecked":false,"rights_metadata":lead["rights_metadata"],"physical_photo_verified":false,"building_identity_verified":false,"epoch_view_binding_verified":false,"raw_bytes_exposed":false,"execution_authorized":false}),
-    )
+    let mut checked = json!({"state":"downloaded_and_decode_checked","page_id":lead["page_id"],"citation":lead["citation"],"encoded_sha256":hash(&raw),"decoded_rgb_sha256":hash(&rgb),"dimensions_px":[w,h],"bytes":raw.len(),"upstream_sha1_metadata":lead["upstream_sha1_metadata"],"upstream_sha1_independently_rechecked":false,"rights_metadata":lead["rights_metadata"],"physical_photo_verified":false,"building_identity_verified":false,"epoch_view_binding_verified":false,"raw_bytes_exposed":false,"execution_authorized":false});
+    if thumbnail {
+        checked["rendition_kind"] = lead["rendition_kind"].clone();
+        checked["original_file_metadata"] = lead["original_file_metadata"].clone();
+        checked["original_bytes_acquired"] = json!(false);
+        checked["upstream_sha1_describes_original_only"] = json!(true);
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_original_uses_only_matching_returned_bounded_thumbnail() {
+        let original = "https://upload.wikimedia.org/wikipedia/commons/a/ab/View.jpg";
+        let thumbnail =
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/View.jpg/1280px-View.jpg";
+        let mut v = json!({"batchcomplete":true,"query":{"pages":[{
+            "pageid":1,"ns":6,"title":"File:View.jpg","imageinfo":[{
+                "url":original,"width":6000,"height":4000,"size":8000000,
+                "mime":"image/jpeg","sha1":"a".repeat(40),
+                "thumburl":thumbnail,"thumbwidth":1280,"thumbheight":853,"thumbmime":"image/jpeg",
+                "extmetadata":{"Restrictions":{"value":""},"LicenseShortName":{"value":"CC BY 4.0"},
+                  "LicenseUrl":{"value":"https://creativecommons.org/licenses/by/4.0"},
+                  "License":{"value":"cc-by-4.0"},"AttributionRequired":{"value":"true"},
+                  "Artist":{"value":"Author"}}
+            }]
+        }]}});
+        let lead = parse_leads(&serde_json::to_vec(&v).unwrap())
+            .unwrap()
+            .0
+            .remove(0);
+        assert_eq!(lead["acquisition_eligible"], true);
+        assert_eq!(lead["rendition_kind"], "commons_server_generated_thumbnail");
+        assert_eq!(lead["asset_url"], thumbnail);
+        assert_eq!(lead["bytes"], Value::Null);
+        assert_eq!(lead["original_file_metadata"]["url"], original);
+        assert_eq!(lead["original_file_metadata"]["bytes"], 8000000);
+        assert_eq!(
+            request_for_verified_metadata(&lead).unwrap()["url"],
+            thumbnail
+        );
+        for wrong in [
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/c/cd/View.jpg/1280px-View.jpg",
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/View.jpg/640px-View.jpg",
+            "https://example.com/wikipedia/commons/thumb/a/ab/View.jpg/1280px-View.jpg",
+        ] {
+            v["query"]["pages"][0]["imageinfo"][0]["thumburl"] = json!(wrong);
+            let row = parse_leads(&serde_json::to_vec(&v).unwrap())
+                .unwrap()
+                .0
+                .remove(0);
+            assert_eq!(row["acquisition_eligible"], false);
+        }
+        v["query"]["pages"][0]["imageinfo"][0]["thumburl"] = json!(thumbnail);
+        v["query"]["pages"][0]["imageinfo"][0]["thumbheight"] = json!(4097);
+        assert_eq!(
+            parse_leads(&serde_json::to_vec(&v).unwrap()).unwrap().0[0]["acquisition_eligible"],
+            false
+        );
+    }
     #[test]
     fn bounded_original_asset_urls_and_api_errors() {
         let base = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Public_view.jpg";

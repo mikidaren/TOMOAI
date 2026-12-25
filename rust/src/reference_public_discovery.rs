@@ -1129,7 +1129,7 @@ fn commons_prepare_bound(
     alias: Option<(u64, &str, crate::reference_identity::WikiLanguage)>,
 ) -> Result<(Value, String)> {
     let (bound, _, _) = prepare(bytes)?;
-    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
+    let mut m = json!({"schema":"tomoai.commons-image-disclosure/1","endpoint":"https://commons.wikimedia.org/w/api.php","query_kind":"file_title_prefix","requested_thumbnail_px":[1280,1280],"public_query":bound.public_query,"namespace":6,"limit":5,"timeout_seconds":15,"max_response_bytes":MAX_RESPONSE});
     if let Some((id, title, lang)) = alias {
         if id == 0 || !public_label(title) || title == bound.public_query {
             return Err(bad("distinct actual returned Commons alias required"));
@@ -1180,9 +1180,9 @@ pub(crate) fn run_commons_images_bound(
     let query = m["public_query"]
         .as_str()
         .ok_or_else(|| bad("bound query absent"))?;
-    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
+    let mut args=["action=query".into(),"format=json".into(),"formatversion=2".into(),"generator=prefixsearch".into(),"gpsnamespace=6".into(),"gpslimit=5".into(),format!("gpssearch={}",m["public_query"].as_str().ok_or_else(||bad("bound query absent"))?),"prop=imageinfo".into(),"iiprop=url|size|mime|timestamp|sha1|extmetadata|thumbmime".into(),"iiurlwidth=1280".into(),"iiurlheight=1280".into(),"iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|Credit|Restrictions|AttributionRequired|License".into()];
     // Distinct real alias query uses Commons' ordinary full-text file search;
-    // the legacy original-subject title-prefix request remains byte-identical.
+    // the original-subject search remains title-prefix; both request bounded renditions.
     if alias.is_some() {
         args[3] = "generator=search".into();
         args[4] = "gsrnamespace=6".into();
