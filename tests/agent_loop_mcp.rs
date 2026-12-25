@@ -244,7 +244,9 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51) {
+            if (28..=30).contains(&self.mode)
+                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52)
+            {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -2437,7 +2439,7 @@ fn flexible_public_wish_enters_real_mcp_only_under_host_concept_grant() {
         serde_json::to_value(end).unwrap(),
         json!({"state":"stopped","reason":"need_evidence"})
     );
-    assert_eq!(j.provider_attempts, 1);
+    assert_eq!(j.provider_attempts, 2);
     assert!(j
         .events
         .iter()
