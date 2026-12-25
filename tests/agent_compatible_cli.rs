@@ -3549,7 +3549,7 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
     let original = fs::read(draft.join("document/master.checkpoint.json")).unwrap();
     let request: Value =
         serde_json::from_slice(&fs::read(source.join("edited/request.json")).unwrap()).unwrap();
-    let choice = json!({"type":"storey_core_revision","prototype":request["prototype"],"instance":request["instance"],"floor_parts":[request["targets"][0]["part"],request["targets"][1]["part"]],"core_part":request["targets"][2]["part"],"shaft":request["shaft"],"portal":request["portal"],"allow_additive_material":true});
+    let choice = json!({"type":"storey_core_revision","prototype":request["prototype"],"instance":request["instance"],"floor_parts":[request["targets"][0]["part"],request["targets"][1]["part"]],"core_part":request["targets"][2]["part"],"shaft":request["shaft"],"portal":{"side":"negative_y","width_mm":request["portal"]["size_mm"][0],"height_mm":request["portal"]["size_mm"][2]},"allow_additive_material":true});
     let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
     use sha2::{Digest, Sha256};
     let manifest_pin: String = Sha256::digest(&manifest)
@@ -3585,52 +3585,83 @@ fn actual_cli_profile_storey_revision_from_compact_logical_controls() {
         root.join("preview").into_os_string(),
     ]);
     let prompt="Connect a representative existing sloped floor and make an explicit conceptual continuous shaft with a doorway while preserving the rest.";
+    let before_native = out.clone();
     let server = thread::spawn(move || {
         let deadline = std::time::Instant::now() + Duration::from_secs(180);
-        let mut s = loop {
-            match l.accept() {
-                Ok((s, _)) => break s,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    thread::sleep(Duration::from_millis(20))
+        for round in 0..2 {
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("missing profile storey transport: {e}"),
                 }
-                Err(e) => panic!("missing profile storey transport: {e}"),
+            };
+            let f = request_with_schema(&s, "tomoai.profile-storey-core-revision-turn/1");
+            assert_eq!(f["goal"], prompt);
+            for k in [
+                "receipt_sha256",
+                "checkpoint_sha256",
+                "body_id",
+                "object_id",
+                "definition_id",
+                "staged_origin_mm",
+            ] {
+                assert!(!f.to_string().contains(k));
             }
-        };
-        let f = request_with_schema(&s, "tomoai.profile-storey-core-revision-turn/1");
-        assert_eq!(f["goal"], prompt);
-        for k in [
-            "receipt_sha256",
-            "checkpoint_sha256",
-            "body_id",
-            "object_id",
-            "definition_id",
-            "staged_origin_mm",
-        ] {
-            assert!(!f.to_string().contains(k));
+            assert!(f["current_selection_options"]
+                .to_string()
+                .contains(choice["prototype"].as_str().unwrap()));
+            assert!(f["current_selection_options"]
+                .to_string()
+                .contains(choice["instance"].as_str().unwrap()));
+            assert_eq!(f["reply_contract"]["portal"]["side"], "negative_y");
+            assert!(f["reply_contract"]["portal"].get("origin_mm").is_none());
+            assert!(
+                !before_native.exists(),
+                "pure local correction must precede any native write"
+            );
+            let mut selected = choice.clone();
+            if round == 0 {
+                selected["portal"]["width_mm"] =
+                    json!(choice["shaft"]["size_mm"][0].as_i64().unwrap() + 2);
+                assert!(f.get("correction_feedback").is_none());
+            } else {
+                let feedback = &f["correction_feedback"];
+                assert_eq!(feedback["state"], "previous_choice_not_applied");
+                assert_eq!(
+                    feedback["selected_control"]["portal"]["width_mm"],
+                    choice["shaft"]["size_mm"][0].as_i64().unwrap() + 2
+                );
+                assert_eq!(feedback["selected_control"]["portal"]["side"], "negative_y");
+                assert_eq!(feedback["fault"]["code"], "invalid_intent");
+            }
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&selected.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
         }
-        assert!(f["current_selection_options"]
-            .to_string()
-            .contains(choice["prototype"].as_str().unwrap()));
-        assert!(f["current_selection_options"]
-            .to_string()
-            .contains(choice["instance"].as_str().unwrap()));
-        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}});
-        let data = format!(
-            "{}data: {}\n\ndata: [DONE]\n\n",
-            chunk(&choice.to_string(), json!("stop")),
-            usage
-        );
-        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
     });
     let (rc, r) = invoke(child(&a), prompt);
     server.join().unwrap();
     fs::write(root.join("agent.json"), r.to_string()).unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["actual_remote_model_calls"], 0);
-    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(
+        r["proposal_reviews"][0]["state"],
+        "local_validation_refused"
+    );
+    assert_eq!(r["proposal_reviews"][0]["native_started"], false);
+    assert_eq!(r["proposal_reviews"][0]["correction_offered"], true);
+    assert_eq!(r["proposal_reviews"][1]["state"], "locally_admitted");
     assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
     let n = &r["outcome"]["native_successor"];
     assert_eq!(n["source_revision"], 15);
