@@ -9,7 +9,9 @@ pub mod facade_pattern;
 mod material;
 #[path = "component_split/nominal_taper.rs"]
 mod nominal_taper;
-pub(crate) use nominal_taper::{run_profile_storey_verified,profile_storey_agent_controls,bind_profile_storey_choice};
+pub(crate) use nominal_taper::{
+    bind_profile_storey_choice, profile_storey_agent_controls, run_profile_storey_verified,
+};
 #[path = "component_split/storey_core_revision.rs"]
 pub mod storey_core_revision;
 pub(crate) use nominal_taper::{load_world_profile_successor, VerifiedWorldProfile};
@@ -17,16 +19,32 @@ pub(crate) use nominal_taper::{load_world_profile_successor, VerifiedWorldProfil
 /// cold verified tapered facade edit artifacts. The original profile proof is
 /// bound once; each native successor is replayed without geometry authoring.
 pub(crate) fn load_profile_storey_head(
-    draft:&Path,previous:&[PathBuf],attempt:&Path,recovered:&Path,
-    manifest_raw:&[u8],manifest_sha:&str,previous_profile_edits:&[PathBuf],
-)->Result<VerifiedWorldProfile> {
-    let mut h=load_world_profile_successor(draft,previous,attempt,recovered,manifest_raw,manifest_sha)?;
-    let mut seen=BTreeSet::new();
+    draft: &Path,
+    previous: &[PathBuf],
+    attempt: &Path,
+    recovered: &Path,
+    manifest_raw: &[u8],
+    manifest_sha: &str,
+    previous_profile_edits: &[PathBuf],
+) -> Result<VerifiedWorldProfile> {
+    let mut h = load_world_profile_successor(
+        draft,
+        previous,
+        attempt,
+        recovered,
+        manifest_raw,
+        manifest_sha,
+    )?;
+    let mut seen = BTreeSet::new();
     for p in previous_profile_edits {
-        if !p.is_absolute(){return Err(bad("explicit absolute previous profile edit required"));}
-        let path=fs::canonicalize(p).map_err(|_|bad("previous profile edit directory"))?;
-        if !seen.insert(path.clone()){return Err(bad("duplicate previous profile edit directory"));}
-        h=facade_pattern::tapered::replay_verified_successor(h,&path)?;
+        if !p.is_absolute() {
+            return Err(bad("explicit absolute previous profile edit required"));
+        }
+        let path = fs::canonicalize(p).map_err(|_| bad("previous profile edit directory"))?;
+        if !seen.insert(path.clone()) {
+            return Err(bad("duplicate previous profile edit directory"));
+        }
+        h = facade_pattern::tapered::replay_verified_successor(h, &path)?;
     }
     Ok(h)
 }
