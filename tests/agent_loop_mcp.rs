@@ -129,7 +129,7 @@ impl LoopHost for Harness {
             facade["additional_views"] = json!([roof]);
             return Some(facade);
         }
-        if (self.mode == 49 && self.calls >= 1 || self.mode == 50 && self.calls >= 2)
+        if (matches!(self.mode, 49 | 53) && self.calls >= 1 || self.mode == 50 && self.calls >= 2)
             && self.research_sha.as_deref() == Some(goal_sha)
         {
             Some(
@@ -161,7 +161,7 @@ impl LoopHost for Harness {
             let result = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":1,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1},"execution_authorized":false});
             return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":result}}).to_string().into_bytes()));
         }
-        if matches!(self.mode, 48 | 49) && v["params"]["name"] == "tomoai_public_research" {
+        if matches!(self.mode, 48 | 49 | 53) && v["params"]["name"] == "tomoai_public_research" {
             // Synthetic receipt with no raw/derived source pins. Real intake,
             // skill and ordinary geometry tools still go through the MCP child.
             assert_eq!(v["params"]["arguments"]["operation"], "acquire");
@@ -245,7 +245,7 @@ impl LoopHost for Harness {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
             if (28..=30).contains(&self.mode)
-                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52)
+                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52 | 53)
             {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
@@ -424,7 +424,7 @@ impl LoopHost for Harness {
             };
             return Ok(decision.to_string().into_bytes());
         }
-        if self.mode == 49 {
+        if matches!(self.mode, 49 | 53) {
             let decision = if self.calls == 1 {
                 json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
             } else {
@@ -441,7 +441,16 @@ impl LoopHost for Harness {
                     .unwrap()
                     .iter()
                     .any(|o| o["tool"] == "component_layout"));
-                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                if self.mode == 53 {
+                    assert!(turn["offers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|o| o["tool"] == "analytic_component_layout"));
+                    json!({"type":"call","tool":"analytic_component_layout","arguments":profile_visual_fixture(),"finish_if_prepared":true})
+                } else {
+                    json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                }
             };
             return Ok(decision.to_string().into_bytes());
         }
@@ -2522,4 +2531,80 @@ fn preliminary_design_guidance_and_advisory_are_real_mcp_observations_not_a_qual
             false
         );
     }
+}
+
+fn profile_visual_fixture() -> Value {
+    json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"test-profile","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],
+        "prototypes":[{"key":"brace","extent_mm":[1500,500,2000],"parts":[{"key":"sloping","role":"other","material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Inferred conceptual straight-edged profile; not measured.","shape":{"kind":"profile_prism","origin_mm":[0,0,0],"axis":1,"outline_mm":[[0,0],[2000,0],[1500,1500]],"depth_mm":500},"repeats":[]}],"protected_voids":[]}],
+        "instances":[{"key":"one","prototype":"brace","group":"floor","origin_mm":[0,0,0]},{"key":"two","prototype":"brace","group":"floor","origin_mm":[2000,0,0]}]})
+}
+fn prepare_profile_visual() -> (Harness, Journal, u32) {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 53);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } = run_loop(
+        &mut h,
+        PHOTO_FALLBACK_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap() else {
+        panic!("actual MCP analytic draft missing")
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert_eq!(j.provider_attempts, 2);
+    assert_eq!(
+        j.local_result(receipt_id).unwrap()["native_bodies"][0]["shape"]["kind"],
+        "profile_prism"
+    );
+    (h, j, receipt_id)
+}
+#[test]
+fn simulated_visual_context_reaches_actual_profile_mcp_and_requires_current_grant() {
+    let (mut h, mut j, id) = prepare_profile_visual();
+    h.research_sha = None;
+    let absent =
+        std::env::temp_dir().join(format!("tomoai-profile-no-grant-{}", std::process::id()));
+    let denied = j
+        .execute_researched_prepared_isolated(
+            id,
+            &h,
+            &absent.join("not-an-executable"),
+            &"0".repeat(64),
+            &absent,
+        )
+        .unwrap_err();
+    assert_eq!(denied.code, ErrorCode::WriteNotAuthorized);
+    assert!(!absent.exists());
+}
+#[test]
+#[ignore = "requires pinned native executable; visual context/model decision are simulated; no network"]
+fn simulated_visual_context_actual_profile_native_execution() {
+    let (h, mut j, id) = prepare_profile_visual();
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_PROFILE_VISUAL_OUT").unwrap());
+    let r = j
+        .execute_researched_prepared_isolated(id, &h, &native, &pin, &out)
+        .unwrap();
+    assert_eq!(r["state"], "isolated_native_document_verified");
+    assert_eq!(r["actual_occurrence_bounds_checked"], 2);
+    assert_eq!(
+        r["binding"]["source_evidence"]["state"],
+        "research_context_assumption_isolated"
+    );
+    assert_eq!(
+        r["binding"]["source_evidence"]["qualitative_visual_observation_admitted"],
+        true
+    );
+    assert_eq!(
+        r["binding"]["source_evidence"]["measurement_verified"],
+        false
+    );
+    assert_eq!(r["project_write_authorized"], false);
 }

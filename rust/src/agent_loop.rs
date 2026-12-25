@@ -330,7 +330,9 @@ fn public_source_clarification(
 fn researched_geometry(t: PrepareTool) -> bool {
     matches!(
         t,
-        PrepareTool::ParametricBuilding | PrepareTool::ComponentLayout
+        PrepareTool::ParametricBuilding
+            | PrepareTool::ComponentLayout
+            | PrepareTool::AnalyticComponentLayout
     )
 }
 fn researched_layout_scope(v: &Value) -> bool {
@@ -344,6 +346,12 @@ fn researched_layout_scope(v: &Value) -> bool {
                 && s["survey_verified"] == false
                 && s["structural_verified"] == false
                 && s["execution_authorized"] == false))
+}
+fn researched_analytic_scope(v: &Value) -> bool {
+    v["schema"] == "tomoai.component-layout-analytic-plan/1"
+        && v["evidence"]["state"] == "explicit_concept"
+        && v["survey_verified"] == false
+        && v["execution_authorized"] == false
 }
 fn compile_prepared(tool: PrepareTool, raw: &[u8]) -> Result<Value> {
     match tool {
@@ -527,7 +535,9 @@ impl Journal {
         }
         if research_checked
             && (!researched_geometry(*tool)
-                || (*tool == PrepareTool::ComponentLayout && !researched_layout_scope(&recomputed)))
+                || (*tool == PrepareTool::ComponentLayout && !researched_layout_scope(&recomputed))
+                || (*tool == PrepareTool::AnalyticComponentLayout
+                    && !researched_analytic_scope(&recomputed)))
         {
             return Err(invalid(
                 "researched isolated execution needs typed concept scope",
@@ -1745,9 +1755,25 @@ pub fn run_loop(
             && !observed_concept
             && generic_available
         {
-            let curved = ["弧", "曲", "圆", "curve", "circular", "ring", "斜", "收分", "梯形", "托架", "sloped", "tapered", "trapezoid", "bracket", "profile"]
-                .iter()
-                .any(|term| input.to_lowercase().contains(*term));
+            let curved = [
+                "弧",
+                "曲",
+                "圆",
+                "curve",
+                "circular",
+                "ring",
+                "斜",
+                "收分",
+                "梯形",
+                "托架",
+                "sloped",
+                "tapered",
+                "trapezoid",
+                "bracket",
+                "profile",
+            ]
+            .iter()
+            .any(|term| input.to_lowercase().contains(*term));
             offered
                 .into_iter()
                 .filter(|v| {
@@ -1771,6 +1797,8 @@ pub fn run_loop(
                     (explicit_template && v["tool"] == json!(PrepareTool::ParametricBuilding))
                         || v["tool"] == json!(PrepareTool::PublicResearch)
                         || v["tool"] == json!(PrepareTool::ComponentLayout)
+                        || (visual_concept_ready
+                            && v["tool"] == json!(PrepareTool::AnalyticComponentLayout))
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -2145,13 +2173,18 @@ pub fn run_loop(
                     concept_geometry_started = true;
                 }
                 if research_ready && draft_tool && !researched_geometry(t) {
-                    return Err(invalid("researched context admits only scoped component layout or shared-wall parametric concept"));
+                    return Err(invalid("researched context admits only scoped component layouts or shared-wall parametric concept"));
                 }
                 // A validated qualitative response is an advisory visual cue,
                 // not a measured photo or an identity assertion. The host
                 // supplies its actual correlation; the model need not echo
                 // source IDs or a numeric certification to build a concept.
-                if research_ready && t == PrepareTool::ComponentLayout {
+                if research_ready
+                    && matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    )
+                {
                     let original_argument_sha = hash(&bytes(&a));
                     let dropped_envelope = reported_envelope.take().is_some();
                     let mut normalized_photo = false;
@@ -2400,7 +2433,11 @@ pub fn run_loop(
                 if matches!(
                     t,
                     PrepareTool::ParametricBuilding | PrepareTool::FamilyLayout
-                ) || (research_ready && t == PrepareTool::ComponentLayout)
+                ) || (research_ready
+                    && matches!(
+                        t,
+                        PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                    ))
                 {
                     if source_binding
                         .as_ref()
@@ -2409,6 +2446,9 @@ pub fn run_loop(
                         || (research_ready
                             && t == PrepareTool::ComponentLayout
                             && !researched_layout_scope(&result))
+                        || (research_ready
+                            && t == PrepareTool::AnalyticComponentLayout
+                            && !researched_analytic_scope(&result))
                     {
                         return Err(fault(ErrorCode::Unknown,"MCP prepared concept differs from local compiler or required scope; receipt not selectable"));
                     }
