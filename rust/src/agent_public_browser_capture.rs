@@ -1,6 +1,71 @@
 use super::*;
 use crate::source_receipt::{SourceLocation, SourceReceipt};
 
+// Bound the entire open/inspect/capture task independently of the much
+// longer user modeling/source phase; scoped close gets at most another 5s.
+const BROWSER_TASK_SECONDS: u64 = 30;
+fn browser_task_deadline(deadline: Instant) -> Instant {
+    deadline.min(Instant::now() + Duration::from_secs(BROWSER_TASK_SECONDS))
+}
+fn browser_wait_error(cancel: &CancelToken, phase: &str) -> crate::types::Fault {
+    if cancel.is_cancelled() {
+        err(ErrorCode::Stale, "public browser cancelled")
+    } else {
+        err(
+            ErrorCode::LimitExceeded,
+            &format!("public browser {phase} timed out"),
+        )
+    }
+}
+// A browser daemon/descendant may inherit stdout after the launcher exits.
+// Never block on join/EOF beyond the task deadline, even during scoped close.
+fn read_browser_child(
+    mut child: std::process::Child,
+    deadline: Instant,
+    cancel: &CancelToken,
+) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+    let stdout = child.stdout.take().expect("piped");
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.take(262145).read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let status = loop {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
+            // Only the exact owned launcher is terminated. Do not kill user
+            // browsers or unrelated processes; the scoped session close follows.
+            let _ = child.kill();
+            let reap_deadline = Instant::now() + Duration::from_millis(250);
+            while Instant::now() < reap_deadline && matches!(child.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            return Err(browser_wait_error(cancel, "process"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                return Err(err(
+                    ErrorCode::Unknown,
+                    "public browser process status unavailable",
+                ));
+            }
+        }
+    };
+    while !reader.is_finished() {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
+            // Drop the detached reader handle; it will exit when inherited pipe
+            // closes. Do not join its potentially persistent descendant here.
+            return Err(browser_wait_error(cancel, "output"));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let bytes = reader
+        .join()
+        .map_err(|_| err(ErrorCode::Unknown, "public browser output failed"))?
+        .map_err(|_| err(ErrorCode::Unknown, "public browser output failed"))?;
+    Ok((status, bytes))
+}
 pub(super) struct BrowserCaptureConfig {
     executable: PathBuf,
     pin: String,
@@ -8,6 +73,17 @@ pub(super) struct BrowserCaptureConfig {
 }
 impl BrowserCaptureConfig {
     pub(super) fn new(executable: PathBuf, pin: String) -> Result<Self> {
+        if executable
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                ["chrome", "chromium", "msedge", "firefox"]
+                    .iter()
+                    .any(|name| n.eq_ignore_ascii_case(name))
+            })
+        {
+            return Err(err(ErrorCode::IncompatibleHost,"--public-browser-cli requires the agent-browser CLI executable, not Chrome/Chromium/Edge/Firefox"));
+        }
         verify_carrier(&executable, &pin)?;
         Ok(Self {
             executable,
@@ -23,6 +99,9 @@ impl BrowserCaptureConfig {
         deadline: Instant,
         cancel: &CancelToken,
     ) -> Result<Value> {
+        if cancel.is_cancelled() || Instant::now() >= deadline {
+            return Err(browser_wait_error(cancel, "process"));
+        }
         verify_carrier(&self.executable, &self.pin)?;
         let mut command = Command::new(&self.executable);
         command.env_clear();
@@ -45,7 +124,7 @@ impl BrowserCaptureConfig {
                 command.env(key, value);
             }
         }
-        let mut child = command
+        let child = command
             .current_dir(dir)
             .args([
                 "--session",
@@ -60,36 +139,7 @@ impl BrowserCaptureConfig {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| err(ErrorCode::IncompatibleHost, "public browser launch failed"))?;
-        let stdout = child.stdout.take().expect("piped");
-        let reader = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.take(262145).read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let status = loop {
-            if cancel.is_cancelled() || Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err(
-                    ErrorCode::Stale,
-                    "public browser cancelled or timed out",
-                ));
-            }
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) => thread::sleep(Duration::from_millis(20)),
-                Err(_) => {
-                    let _ = child.kill();
-                    return Err(err(
-                        ErrorCode::Unknown,
-                        "public browser process status unavailable",
-                    ));
-                }
-            }
-        };
-        let bytes = reader
-            .join()
-            .map_err(|_| err(ErrorCode::Unknown, "public browser output failed"))?
-            .map_err(|_| err(ErrorCode::Unknown, "public browser output failed"))?;
+        let (status, bytes) = read_browser_child(child, deadline, cancel)?;
         let v = strict_json_bounded(&bytes, 262144)
             .map_err(|_| err(ErrorCode::Unknown, "browser protocol response invalid"))?;
         if !status.success() || v["success"] != true {
@@ -107,6 +157,7 @@ impl BrowserCaptureConfig {
         deadline: Instant,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
+        let deadline = browser_task_deadline(deadline);
         let SourceLocation::PublicHttps { url } = &source.source else {
             return Err(err(
                 ErrorCode::WriteNotAuthorized,
@@ -324,6 +375,7 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
         deadline: Instant,
     ) -> Result<crate::public_research_mcp::BrowserSearchResult> {
         use crate::public_research_mcp::{BrowserImageLead, BrowserSearchResult};
+        let deadline = browser_task_deadline(deadline);
         if self.provider_blocked {
             return Err(err(
                 ErrorCode::WriteNotAuthorized,
@@ -426,6 +478,7 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
     ) -> Result<crate::public_research_mcp::BrowserOpenedImage> {
         use crate::public_research_mcp::BrowserOpenedImage;
         use crate::source_receipt::{AcquisitionReceipt, RightsStatement};
+        let deadline = browser_task_deadline(deadline);
         if self.provider_blocked {
             return Err(err(
                 ErrorCode::WriteNotAuthorized,
@@ -567,6 +620,68 @@ fn observed_page_problem(v: &Value, url: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_pipe_fixture_child() {
+        match std::env::var("TOMOAI_BROWSER_PIPE_FIXTURE").as_deref() {
+            Ok("spawn") => {
+                // The launcher returns; the exact test child still owns stdout.
+                let child=Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact","agent_provider::compatible::browser_capture::tests::browser_pipe_fixture_child","--nocapture"])
+                    .env("TOMOAI_BROWSER_PIPE_FIXTURE","sleep")
+                    .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::null())
+                    .spawn().unwrap();
+                drop(child);
+            }
+            Ok("sleep") => thread::sleep(Duration::from_secs(5)),
+            _ => {}
+        }
+    }
+    #[test]
+    fn browser_process_and_inherited_stdout_are_bounded() {
+        for (mode, expected) in [
+            ("spawn", "output timed out"),
+            ("sleep", "process timed out"),
+        ] {
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "agent_provider::compatible::browser_capture::tests::browser_pipe_fixture_child",
+                    "--nocapture",
+                ])
+                .env("TOMOAI_BROWSER_PIPE_FIXTURE", mode)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            let error = read_browser_child(
+                child,
+                start + Duration::from_millis(1200),
+                &CancelToken::default(),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::LimitExceeded);
+            assert!(
+                error.message.contains(expected),
+                "{mode}: {}",
+                error.message
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "unbounded browser pipe"
+            );
+        }
+        let deadline = Instant::now() + Duration::from_secs(900);
+        assert!(browser_task_deadline(deadline) < Instant::now() + Duration::from_secs(31));
+        assert!(
+            BrowserCaptureConfig::new(PathBuf::from("chrome.exe"), "0".repeat(64))
+                .err()
+                .unwrap()
+                .message
+                .contains("agent-browser")
+        );
+    }
     #[test]
     fn distinguish_ordinary_page_without_photo() {
         let url = "https://en.wikipedia.org/wiki/Example";

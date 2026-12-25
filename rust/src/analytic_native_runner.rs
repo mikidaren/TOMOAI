@@ -103,7 +103,7 @@ fn m3(mm: [i64; 3]) -> Result<V3> {
 }
 fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     let (o, d, r) = match s {
-        AnalyticShape::ProfilePrism { .. } => {
+        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
             return Err(fail("profile has separate native compiler"));
         }
         AnalyticShape::RectPrism { origin_mm, size_mm } => (m3(origin_mm)?, m3(size_mm)?, [0., 0.]),
@@ -130,7 +130,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         ),
     };
     let ok = match s {
-        AnalyticShape::ProfilePrism { .. } => false,
+        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
         AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
         AnalyticShape::RingPrism { .. } => d[2] > 0. && 0. < r[0] && r[0] < r[1],
@@ -140,6 +140,23 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
 }
 fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     need(id_ok(&b.id), "invalid analytic body ID")?;
+    if let AnalyticShape::RectangularLoft {
+        origin_mm,
+        bottom_size_mm,
+        top_offset_mm,
+        top_size_mm,
+        height_mm,
+    } = b.shape
+    {
+        return loft_commands(
+            &b.id,
+            origin_mm,
+            bottom_size_mm,
+            top_offset_mm,
+            top_size_mm,
+            height_mm,
+        );
+    }
     if let AnalyticShape::ProfilePrism {
         origin_mm,
         axis,
@@ -154,7 +171,9 @@ fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     let arc =
         |rad| json!([{"kind":"arc","center":[0,0],"radius":rad,"start_angle":0,"sweep_angle":TAU}]);
     let mut out = vec![match b.shape {
-        AnalyticShape::ProfilePrism { .. } => unreachable!(),
+        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+            unreachable!()
+        }
         AnalyticShape::RectPrism { .. } => {
             json!({"type":"box","id":id,"placement":frame(o),"width":d[0],"depth":d[1],"height":d[2]})
         }
@@ -173,6 +192,73 @@ fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
 }
 
 use crate::profile_prism::{self, Outline};
+
+fn loft_commands(
+    id: &str,
+    origin: [i64; 3],
+    bottom: [i64; 2],
+    offset: [i64; 2],
+    top: [i64; 2],
+    height: i64,
+) -> Result<Vec<Value>> {
+    profile_prism::rectangular_loft(origin, bottom, offset, top, height)?;
+    let o = m3(origin)?;
+    let h = scalar(height)?;
+    let [w, d] = [scalar(bottom[0])?, scalar(bottom[1])?];
+    let [tw, td] = [scalar(top[0])?, scalar(top[1])?];
+    let [ox, oy] = [scalar(offset[0])?, scalar(offset[1])?];
+    let scale = [tw / w, td / d, 1.];
+    // Scale factors are construction controls, not geometry receipts. Their
+    // resulting vertices must equal the provided lattice endpoints exactly.
+    // Check the local arithmetic before asking the native edit to proceed.
+    need(
+        w * scale[0] == tw && d * scale[1] == td,
+        "native top scale cannot produce requested endpoint",
+    )?;
+    let mut commands =
+        vec![json!({"type":"box","id":id,"placement":frame(O),"width":w,"depth":d,"height":h})];
+    let target = json!({"kind":"face","body":id,"face":"f1"});
+    if bottom != top {
+        commands.push(json!({"type":"transform_subobject","target":target,"transform":{"kind":"scale","world_pivot":vec([0.,0.,h]),"factors":vec(scale)}}));
+    }
+    if offset != [0, 0] {
+        commands.push(json!({"type":"transform_subobject","target":target,"transform":{"kind":"move","world_displacement":vec([ox,oy,0.])}}));
+    }
+    if o != O {
+        commands.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
+    }
+    Ok(commands)
+}
+fn certify_loft(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    bottom: [i64; 2],
+    offset: [i64; 2],
+    top: [i64; 2],
+    height: i64,
+) -> Result<Value> {
+    loft_commands(&expected.id, origin, bottom, offset, top, height)?;
+    let coords = profile_prism::rectangular_loft([0; 3], bottom, offset, top, height)?
+        .iter()
+        .map(|p| m3(p.map(|c| c as i64)))
+        .collect::<Result<Vec<_>>>()?;
+    let [w, d] = bottom.map(i128::from);
+    let [tw, td] = top.map(i128::from);
+    let numerator = height as i128 * (2 * w * d + 2 * tw * td + w * td + tw * d);
+    certify_planar_sections(
+        bytes,
+        b,
+        expected,
+        origin,
+        &coords,
+        numerator,
+        "6000000000",
+        "exact_integer_two_station_rectangular_loft_line_master_boundary",
+    )
+}
+
 fn profile_commands(
     id: &str,
     origin: [i64; 3],
@@ -212,11 +298,32 @@ fn certify_profile(
     depth: i64,
 ) -> Result<Value> {
     profile_commands(&expected.id, origin, axis, outline, depth)?;
-    let n = outline.slice().len();
     let coords = profile_prism::vertices([0; 3], axis, outline, depth)?
         .iter()
         .map(|p| m3(p.map(|c| c as i64)))
         .collect::<Result<Vec<_>>>()?;
+    certify_planar_sections(
+        bytes,
+        b,
+        expected,
+        origin,
+        &coords,
+        outline.twice_area() * depth as i128,
+        "2000000000",
+        "exact_integer_convex_prism_line_master_boundary",
+    )
+}
+fn certify_planar_sections(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    coords: &[V3],
+    numerator: i128,
+    denominator: &str,
+    method: &str,
+) -> Result<Value> {
+    let n = coords.len() / 2;
     need(
         b["schema"] == "tomo.brep/2"
             && b["id"] == expected.id
@@ -341,7 +448,7 @@ fn certify_profile(
     }
     need(wanted_faces.is_empty(), "profile face completeness")?;
     Ok(
-        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":(outline.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"material_proof":"exact_integer_convex_prism_line_master_boundary","chart_endpoint_validation":"native_plane_numeric_chart"}),
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":numerator.to_string(),"denominator":denominator,"times_pi":false},"material_proof":method,"chart_endpoint_validation":"native_plane_numeric_chart"}),
     )
 }
 
@@ -717,6 +824,25 @@ fn prove_rect(t: &Topo<'_>, d: V3) -> Result<()> {
 pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Value> {
     let b = strict_json_bounded_depth(bytes, 1024 * 1024, 24)
         .map_err(|_| fail("invalid native BRep archive"))?;
+    if let AnalyticShape::RectangularLoft {
+        origin_mm,
+        bottom_size_mm,
+        top_offset_mm,
+        top_size_mm,
+        height_mm,
+    } = expected.shape
+    {
+        return certify_loft(
+            bytes,
+            &b,
+            expected,
+            origin_mm,
+            bottom_size_mm,
+            top_offset_mm,
+            top_size_mm,
+            height_mm,
+        );
+    }
     if let AnalyticShape::ProfilePrism {
         origin_mm,
         axis,
@@ -734,7 +860,9 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         "native BRep identity/placement differs",
     )?;
     let counts = match expected.shape {
-        AnalyticShape::ProfilePrism { .. } => unreachable!(),
+        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+            unreachable!()
+        }
         AnalyticShape::RectPrism { .. } => [8, 12, 6, 6, 24],
         AnalyticShape::DiskPrism { .. } => [2, 3, 3, 3, 6],
         AnalyticShape::RingPrism { .. } => [8, 12, 6, 8, 24],
@@ -747,7 +875,9 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     }
     // All solid measures are exact rational coefficients; π is symbolic.
     let (numerator, pi) = match expected.shape {
-        AnalyticShape::ProfilePrism { .. } => unreachable!(),
+        AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. } => {
+            unreachable!()
+        }
         AnalyticShape::RectPrism {
             size_mm: [a, b, h], ..
         } => (i128::from(a) * i128::from(b) * i128::from(h), false),

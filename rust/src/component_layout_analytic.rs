@@ -19,6 +19,13 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AnalyticShape {
+    RectangularLoft {
+        origin_mm: V3,
+        bottom_size_mm: [i64; 2],
+        top_offset_mm: [i64; 2],
+        top_size_mm: [i64; 2],
+        height_mm: i64,
+    },
     ProfilePrism {
         origin_mm: V3,
         axis: usize,
@@ -204,6 +211,22 @@ enum Footprint {
 impl AnalyticShape {
     fn bounds(self, label: &str) -> Result<Bounds> {
         match self {
+            Self::RectangularLoft {
+                origin_mm,
+                bottom_size_mm,
+                top_offset_mm,
+                top_size_mm,
+                height_mm,
+            } => {
+                let (lo, hi) = profile_prism::bounds(&profile_prism::rectangular_loft(
+                    origin_mm,
+                    bottom_size_mm,
+                    top_offset_mm,
+                    top_size_mm,
+                    height_mm,
+                )?);
+                Bounds::check(lo, hi, Bounds::WORLD, label)
+            }
             Self::ProfilePrism {
                 origin_mm,
                 axis,
@@ -246,7 +269,9 @@ impl AnalyticShape {
     }
     fn footprint(self, b: Bounds) -> Footprint {
         match self {
-            Self::ProfilePrism { .. } => unreachable!("profile uses 3D SAT"),
+            Self::ProfilePrism { .. } | Self::RectangularLoft { .. } => {
+                unreachable!("profile/loft uses 3D SAT")
+            }
             Self::RectPrism { .. } => Footprint::Rect {
                 lo: [b.low[0], b.low[1]],
                 hi: [b.high[0], b.high[1]],
@@ -278,6 +303,23 @@ impl AnalyticShape {
                 .ok_or_else(|| bad(format!("{label}: axis {} translation overflow", AXES[k])))
         };
         let next = match self {
+            Self::RectangularLoft {
+                origin_mm,
+                bottom_size_mm,
+                top_offset_mm,
+                top_size_mm,
+                height_mm,
+            } => Self::RectangularLoft {
+                origin_mm: [
+                    add(origin_mm[0], 0)?,
+                    add(origin_mm[1], 1)?,
+                    add(origin_mm[2], 2)?,
+                ],
+                bottom_size_mm,
+                top_offset_mm,
+                top_size_mm,
+                height_mm,
+            },
             Self::ProfilePrism {
                 origin_mm,
                 axis,
@@ -350,9 +392,27 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     if (0..3).any(|i| x.low[i].max(y.low[i]) >= x.high[i].min(y.high[i])) {
         return Ok(false);
     }
-    let profile = |s| matches!(s, AnalyticShape::ProfilePrism { .. });
+    let profile = |s| {
+        matches!(
+            s,
+            AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. }
+        )
+    };
     if profile(a) || profile(b) {
         let verts = |s, bb: Bounds| match s {
+            AnalyticShape::RectangularLoft {
+                origin_mm,
+                bottom_size_mm,
+                top_offset_mm,
+                top_size_mm,
+                height_mm,
+            } => profile_prism::rectangular_loft(
+                origin_mm,
+                bottom_size_mm,
+                top_offset_mm,
+                top_size_mm,
+                height_mm,
+            ),
             AnalyticShape::ProfilePrism {
                 origin_mm,
                 axis,
@@ -712,10 +772,16 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if instances.len() != seeds.len() {
         return Err(bad("unused analytic prototype"));
     }
-    let has_profile = world
+    let has_profile = world.iter().chain(protected.iter()).any(|p| {
+        matches!(
+            p.shape,
+            AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. }
+        )
+    });
+    let has_loft = world
         .iter()
         .chain(protected.iter())
-        .any(|p| matches!(p.shape, AnalyticShape::ProfilePrism { .. }));
+        .any(|p| matches!(p.shape, AnalyticShape::RectangularLoft { .. }));
     let group_rows = groups
         .into_iter()
         .map(|(key, members)| json!({"key":key,"members":members}))
@@ -731,7 +797,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(
-        json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
+        json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_loft {"two_station_rectangular_loft_component_concept"} else if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
         "footprint_method":"exact_integer_positive_volume","native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
         "document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},
         "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false}),
@@ -758,6 +824,7 @@ pub fn analytic_layout_schema() -> Value {
     let shape = json!({"oneOf":[
         obj(json!({"kind":{"const":"rect_prism"},"origin_mm":xyz,"size_mm":positive})),
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
+        obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
         obj(json!({"kind":{"const":"ring_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s}))
     ]});
