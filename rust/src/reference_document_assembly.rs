@@ -6,7 +6,7 @@ use crate::{
     types::{ErrorCode, Fault, Result},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -448,14 +448,12 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
   "native_revision":b["revision"],"native_checkpoint_sha256":sha(new),"native_graph_verified":true,"visual_appearance_verified":false,"desktop_or_3dm_export_verified":false});
     if is_nested {
         report["native_nested_paths_graph_verified"] = json!(true);
-        report["native_root_instance_count"] = json!(
-            graph["instances"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|i| i["owner"]["kind"] == "model")
-                .count()
-        );
+        report["native_root_instance_count"] = json!(graph["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["owner"]["kind"] == "model")
+            .count());
         report["native_nested_slot_count"] =
             json!(plan["nested_slot_owners"].as_object().unwrap().len());
         report["flat_instance_paths"] = plan["flat_instance_paths"].clone();

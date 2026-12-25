@@ -1363,7 +1363,8 @@ pub(crate) fn run_document_assembly_mode(
     }
     let source = read_bounded(checkpoint, MAX_CP)?;
     let plan = crate::reference_document_assembly::prepare(bytes, &source)?;
-    let physical = crate::reference_document_assembly::physical_batch(&plan, &source, force_atomic)?;
+    let physical =
+        crate::reference_document_assembly::physical_batch(&plan, &source, force_atomic)?;
     fs::create_dir(out).map_err(|_| bad("cannot create new isolated document directory"))?;
     let copied = out.join("source.checkpoint.json");
     write_new(&copied, &source)?;
@@ -1385,7 +1386,9 @@ pub(crate) fn run_document_assembly_mode(
             || read_bounded(&copied, MAX_CP)? != source
             || digest_file(native, 1024 * 1024 * 1024)? != expected_sha
         {
-            return Err(bad("atomic assembly actual carrier receipt or retained source differs"));
+            return Err(bad(
+                "atomic assembly actual carrier receipt or retained source differs",
+            ));
         }
     }
     if plan["schema"] == "tomoai.reference-document-assembly-plan/2" {
