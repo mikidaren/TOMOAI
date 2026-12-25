@@ -504,6 +504,11 @@ fn serve_frames(
         }
     }
     if !frame.is_empty() {
+        if frame.len() > MAX_INPUT_BYTES {
+            // Only a complete, typed layout frame can use the larger carrier.
+            write_frame(&mut out, &error(Value::Null, -32600, "Frame too large"))?;
+            return Ok(2);
+        }
         write_frame(&mut out, &error(Value::Null, -32700, "Unterminated frame"))?;
         return Ok(2);
     }
