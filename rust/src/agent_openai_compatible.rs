@@ -29,7 +29,9 @@ const MAX_TOTAL: u64 = 1_000_000;
 const MAX_PROVIDER_BOUNDARY_ATTEMPTS: usize = 28;
 const TRAILER: &[u8] = b"\nTOMOAI_HTTP:";
 
-fn resolved_provider_stream(r: &Value) -> bool { completed_provider_stream(r) }
+fn resolved_provider_stream(r: &Value) -> bool {
+    completed_provider_stream(r)
+}
 
 #[derive(Clone, Copy)]
 pub enum CompatibleProvider {
