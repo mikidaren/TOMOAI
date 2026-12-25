@@ -58,6 +58,7 @@ impl Drop for Harness {
 }
 const PHOTO_FALLBACK_WISH: &str = "请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。照片不足也可以先按实际取得的公开资料完成可调草案，明确假设。请自主搜资料并建模，不是效果图。";
 
+const ACTUAL_LONG_VISUAL_WISH: &str = r#"请上网收集法国马赛公寓的可信公开照片和资料，帮我做一个可编辑的建筑概念模型，以真实实体公开照片和可用图纸为参考。允许有依据的可调概念假设，不要求测绘级一比一。请自主搜资料并建模，不是效果图。这轮重点是真正看到建筑照片。如果某个公开网页只有文字或图标，请继续找其他真实候选并观察实际图片或正常网页截图。对照实景做立面凹凸、窗框、玻璃、栏杆、色调和屋顶细部，重复开间建立可重复使用的Block，每层用Group。"#;
 fn generated_args(z: i64) -> Value {
     let part = |key: &str, origin, size| json!({"key":key,"role":"wall","material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"unmeasured conceptual fixture"});
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"station-arch","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[190,180,160]}],"prototypes":[{"key":"entry","extent_mm":[3000,2800,3400],"parts":[part("left",[0,0,0],[400,300,3000]),part("right",[2600,0,0],[400,300,3000]),part("lintel",[0,0,z],[3000,300,400])],"protected_voids":[{"origin_mm":[400,0,0],"size_mm":[2200,300,3000]}]}],"instances":[{"key":"a","prototype":"entry","group":"entry-group","origin_mm":[0,0,0]},{"key":"b","prototype":"entry","group":"entry-group","origin_mm":[3700,0,0]}]})
@@ -84,7 +85,9 @@ impl LoopHost for Harness {
     }
 
     fn current_researched_visual_candidate(&self, goal_sha: &str) -> Option<Value> {
-        if self.mode == 49 && self.calls >= 1 && self.research_sha.as_deref() == Some(goal_sha) {
+        if (self.mode == 49 && self.calls >= 1 || self.mode == 50 && self.calls >= 2)
+            && self.research_sha.as_deref() == Some(goal_sha)
+        {
             Some(
                 json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"model_suggested_qualitative_cues","binding":{"goal_sha256":goal_sha},"observation":{"schema":"tomoai.qualitative-image-reply/2","status":"observations","view":"oblique","structure":["columns"],"surface_appearance":[],"rhythm":"repeated_bays","unknown":["scale_unknown"]},"execution_authorized":false}),
             )
@@ -94,6 +97,20 @@ impl LoopHost for Harness {
     }
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
+        if self.mode == 50 && v["params"]["name"] == "tomoai_public_research" {
+            if self.calls == 1 {
+                return Err(Fault::new(
+                    ErrorCode::WriteNotAuthorized,
+                    "browser image search unavailable or consumed; no replay",
+                ));
+            }
+            assert_eq!(
+                self.calls, 2,
+                "redundant research must not be dispatched once the image was observed"
+            );
+            let result = json!({"schema":"tomoai.public-research-tool-receipt/1","operation":"acquire_openverse_image","lead_id":1,"receipt":{"state":"source_bytes_acquired","verified_http_successes":1},"execution_authorized":false});
+            return Ok(Some(json!({"jsonrpc":"2.0","id":v["id"],"result":{"isError":false,"structuredContent":result}}).to_string().into_bytes()));
+        }
         if matches!(self.mode, 48 | 49) && v["params"]["name"] == "tomoai_public_research" {
             // Synthetic receipt with no raw/derived source pins. Real intake,
             // skill and ordinary geometry tools still go through the MCP child.
@@ -177,7 +194,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49) {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49 | 50) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -234,6 +251,33 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 50 {
+            let decision = match self.calls {
+                1 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"fr"}})
+                }
+                2 => {
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire_openverse_image","lead_id":1}})
+                }
+                3 => {
+                    assert_eq!(
+                        turn["provisional_reference_scope"]["qualitative_visual_context_admitted"],
+                        true
+                    );
+                    assert!(turn["offers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|o| o["tool"] != "public_research"));
+                    json!({"type":"call","tool":"public_research","arguments":{"operation":"browser_images_for_alias","page_id":7,"language":"fr"}})
+                }
+                4 => {
+                    json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+                }
+                _ => panic!("unexpected test turn"),
+            };
+            return Ok(decision.to_string().into_bytes());
         }
         if self.mode == 49 {
             let decision = if self.calls == 1 {
@@ -692,6 +736,33 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         assert_eq!(h.calls, 1);
         assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
     }
+}
+#[test]
+fn consumed_local_research_then_actual_long_visual_wish_switches_to_real_mcp_build() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(ACTUAL_LONG_VISUAL_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 50);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let result = run_loop(
+        &mut h,
+        ACTUAL_LONG_VISUAL_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    let End::PreparedDraft { receipt_id } = result else {
+        panic!("expected actual local concept plan");
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert!(j
+        .events
+        .iter()
+        .any(|e| e["event"] == "redundant_research_not_dispatched"));
+    assert_eq!(j.provider_attempts, 4);
 }
 #[test]
 fn current_host_visual_only_admits_real_mcp_editable_concept() {

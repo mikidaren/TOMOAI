@@ -1565,6 +1565,8 @@ pub fn run_loop(
             || (provisional_concept_grant && input.contains("图片")));
     // Concept permission never proves the photo or removes the actual source gate.
     let photo_required = photo_requested && !provisional_concept_grant;
+    let observed_reference_concept_requested =
+        public_required && accepts_observed_reference_concept(input);
     let mut research_pins = std::collections::BTreeMap::<u16, Value>::new();
     let pure_inline_finish_route = (concept_draft || assumption_preview)
         && !needs_independent_binding
@@ -1618,12 +1620,20 @@ pub fn run_loop(
             });
         }
         let visual_context = h.current_researched_visual_candidate(&requested_sha);
-        let research_ready = research_eligible
-            && !photo_required
-            && (!research_pins.is_empty() || visual_context.is_some())
+        let visual_concept_ready = visual_context.is_some()
+            && observed_reference_concept_requested
             && h.allows_researched_assumption_draft(&requested_sha);
+        let photo_required = photo_required && !visual_concept_ready;
+        if visual_concept_ready && awaiting_correction == Some(PrepareTool::PublicResearch) {
+            awaiting_correction = None;
+        }
+        let research_ready = visual_concept_ready
+            || research_eligible
+                && !photo_required
+                && (!research_pins.is_empty() || visual_context.is_some())
+                && h.allows_researched_assumption_draft(&requested_sha);
         let inline_finish_route = pure_inline_finish_route || research_ready;
-        let skill_for_turn = if research_eligible {
+        let skill_for_turn = if research_eligible || visual_concept_ready {
             if research_ready {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES } else { CONCEPT_RULES }})
             } else {
@@ -1720,7 +1730,7 @@ pub fn run_loop(
         } else {
             offered
         };
-        let offered = if reserved_build_turn {
+        let offered = if reserved_build_turn || visual_concept_ready {
             offered
                 .into_iter()
                 .filter(|v| v["tool"] != json!(PrepareTool::PublicResearch))
@@ -1764,12 +1774,17 @@ pub fn run_loop(
         if research_ready {
             frame_value["scope"]=json!("Editable assumption-based concept from same-run public text or accepted qualitative visual cues. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence. Use admitted qualitative visual observations to guide form and appearance, not dimensions. spatial_scope is optional; when absent the concept coverage remains unspecified; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
-        if research_eligible && provisional_concept_grant {
+        if visual_concept_ready {
+            frame_value["workflow_rule"]=json!("Reference collection completed: an actual public image was observed. Use its admitted qualitative cues for an editable concept now. No more research calls; submit the offered component layout for isolated preparation.");
+            frame_value["admitted_visual_context"] =
+                visual_context.clone().expect("ready visual context");
+        }
+        if (research_eligible && provisional_concept_grant) || visual_concept_ready {
             frame_value["provisional_reference_scope"] = json!({
                 "editable_concept_only":true,"public_text_context_retained":!research_pins.is_empty(),"qualitative_visual_context_admitted":visual_context.is_some(),
                 "photo_requested_as_reference":photo_requested,"photo_observation_verified":false,
                 "visual_likeness_verified":false,"survey_verified":false,
-                "instruction":"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained text or a current host-accepted qualitative visual observation. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."
+                "instruction":if visual_concept_ready {"A current actual public image observation is already accepted. Proceed to editable concept modeling now; no further photo or text lookup is required. Qualitative cues guide appearance, not verified identity or measured dimensions."}else{"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained text or a current host-accepted qualitative visual observation. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."}
             });
         }
         if let Some(a) = &admission {
@@ -1973,6 +1988,12 @@ pub fn run_loop(
                 mut reported_envelope,
                 finish_if_prepared,
             } => {
+                if visual_concept_ready && t == PrepareTool::PublicResearch {
+                    observations.push(json!({"status":"reference_collection_complete","message":"An actual public image was observed. Use the admitted cues to prepare the editable concept now; no repeated research request was executed."}));
+                    j.events
+                        .push(json!({"event":"redundant_research_not_dispatched","tool":t}));
+                    continue;
+                }
                 let draft_tool = matches!(
                     t,
                     PrepareTool::FamilyLayout
@@ -2123,6 +2144,12 @@ pub fn run_loop(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
                 ));
                 if !tried.insert((t, request_sha)) {
+                    if t == PrepareTool::PublicResearch {
+                        awaiting_correction = None;
+                        observations.push(json!({"status":"research_already_attempted","tool":t,"message":"This research request is already consumed. Use the observed result or choose a distinct available source; no replay."}));
+                        j.events.push(json!({"event":"repeated_tool_request_refused","tool":t,"args_sha256":args_sha}));
+                        continue;
+                    }
                     if corrections_used < correction_limit {
                         corrections_used += 1;
                         observations.push(json!({"status":"identical_tool_repetition_not_executed","tool":t,"message":"This exact request already has an observed receipt or refusal. Use its observations and select a different available action; no replay.","remaining_corrections":correction_limit-corrections_used}));
@@ -2138,7 +2165,7 @@ pub fn run_loop(
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
                     else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();recheck_researched_context(h,&requested_sha,&pins,visual_context.as_ref())?;let mut binding=json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false});
-                        if provisional_concept_grant {
+                        if provisional_concept_grant || visual_concept_ready {
                             binding["provisional_concept_only"]=json!(true);
                             binding["photo_requested_as_reference"]=json!(photo_requested);
                             binding["photo_observation_verified"]=json!(false);
@@ -2193,6 +2220,23 @@ pub fn run_loop(
                 }
                 let result = match invoked {
                     Ok(r) => r,
+                    Err(e)
+                        if t == PrepareTool::PublicResearch
+                            && matches!(
+                                e.code,
+                                ErrorCode::InvalidIntent | ErrorCode::WriteNotAuthorized
+                            ) =>
+                    {
+                        awaiting_correction = None;
+                        let message: String = e
+                            .message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(180)
+                            .collect();
+                        observations.push(json!({"status":"research_request_unavailable_no_replay","tool":t,"message":message,"next":"Use the actual earlier evidence or choose a distinct available source; do not repeat this request."}));
+                        continue;
+                    }
                     Err(e)
                         if e.code == ErrorCode::InvalidIntent
                             && corrections_used < correction_limit =>
@@ -2535,6 +2579,68 @@ fn assumption_preview_check(input: &str, require_affirmative: bool) -> bool {
 
 /// A photo/drawing reference preference in an editable concept wish is not
 /// a demand to reproduce the original. This classifier confers no permission.
+fn accepts_observed_reference_concept(input: &str) -> bool {
+    let norm = input.to_lowercase();
+    if hard_field_measurement(&norm)
+        || forbids_concept_assumptions(&norm)
+        || norm.contains(['"', '“', '”', '「', '」', '『', '』', '`'])
+    {
+        return false;
+    }
+    let clauses: Vec<_> = norm
+        .split(['，', ',', '。', '！', '？', '；', ';', '\n', '!', '?'])
+        .map(str::trim)
+        .collect();
+    if !clauses.iter().any(|c| explicit_concept_output(c)) {
+        return false;
+    }
+    // A real-photo prerequisite is not a demand for measured fidelity.
+    // Exclude only complete explicit waivers of survey-level precision.
+    !clauses
+        .iter()
+        .filter(|c| {
+            !crate::reference_public_discovery::relaxed_reference_fidelity_clause(c)
+                && !matches!(
+                    **c,
+                    "不要求测绘级一比一"
+                        | "不要求测绘级精度"
+                        | "不要求一比一复原"
+                        | "不要求精确复原"
+                        | "不要求一比一"
+                        | "不需要测绘级精度"
+                        | "no need for a 1:1 reconstruction"
+                )
+        })
+        .any(|c| {
+            [
+                "一比一",
+                "1:1",
+                "测绘级",
+                "精确复原",
+                "精确重建",
+                "精确还原",
+                "实际尺寸",
+                "真实尺寸",
+                "实测",
+                "施工级",
+                "可施工",
+                "结构安全",
+                "原样",
+                "照原貌",
+                "as-built",
+                "survey-grade",
+                "exact reconstruction",
+                "actual dimensions",
+                "construction-ready",
+                "structural safety certified",
+                "不要概念",
+                "拒绝概念",
+                "no concept",
+            ]
+            .iter()
+            .any(|k| c.contains(k))
+        })
+}
 fn provisional_reference_concept(input: &str) -> bool {
     use std::sync::OnceLock;
     static REFERENCE: OnceLock<regex::Regex> = OnceLock::new();
