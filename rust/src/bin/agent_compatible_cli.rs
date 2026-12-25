@@ -661,18 +661,24 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
 pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
     let mut values = BTreeMap::<String, OsString>::new();
     let mut modes = BTreeSet::<String>::new();
+    let mut previous = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(arg) = it.next() {
         let a = arg
             .to_str()
             .ok_or_else(|| invalid("cold review arguments"))?;
         match a{
+            "--previous-split"=>{
+                let p=PathBuf::from(it.next().ok_or_else(||invalid("previous split directory required"))?);
+                if !p.is_absolute()||previous.len()>=8{return Err(invalid("bounded ordered split chain required"));}
+                previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
+            }
             "--prepare-only"|"--allow-public-draft-review"=>{if !modes.insert(a.into()){return Err(invalid("duplicate cold review mode"));}}
             "--run"|"--capture"|"--curl"|"--curl-sha256"|"--expected-model"=>{
                 let v=it.next().ok_or_else(||invalid("cold review argument value"))?;
                 if values.insert(a.into(),v.clone()).is_some(){return Err(invalid("duplicate cold review argument"));}
             }
-            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--prepare-only|--allow-public-draft-review]"))
+            _=>return Err(invalid("agent-compatible-review --run ABS --capture ABS --curl ABS --curl-sha256 SHA [--expected-model ID] [--previous-split ABS ...] [--prepare-only|--allow-public-draft-review]"))
         }
     }
     if modes.len() != 1 {
@@ -716,5 +722,5 @@ pub(crate) fn cold_review(args: &[OsString]) -> Result<Value> {
         execute,
         CancelToken::default(),
     )?;
-    host.review_retained_public_draft(&run, &capture, execute)
+    host.review_retained_public_draft_chain(&run, &capture, &previous, execute)
 }

@@ -190,7 +190,7 @@ struct ColdReview {
     preview: Vec<u8>,
     receipt: Value,
 }
-fn load(run: &Path, capture: &Path) -> Result<ColdReview> {
+fn load(run: &Path, capture: &Path, previous: &[PathBuf]) -> Result<ColdReview> {
     let r = json_file(&run.join("receipt.json"))?;
     let top = &r["native_draft"];
     let (leaf, docroot) = match top["schema"].as_str() {
@@ -222,14 +222,41 @@ fn load(run: &Path, capture: &Path) -> Result<ColdReview> {
     if hash(&checkpoint) != cp {
         return Err(bad("native checkpoint changed"));
     }
+    let original_cp = cp.to_owned();
+    // Existing chain verifier cold-reconstructs the actual current graph, every
+    // prior native transaction, source binding, subset and occurrence count.
+    // Do not accept a caller-supplied successor or rerun the geometry commands.
+    let (current_cp, current_rev, current_count) = if let Some(last) = previous.last() {
+        let current = crate::reference_runner::component_split::inspect_chain(&docroot, previous)?;
+        let last_raw = read_bounded(&last.join("result.json"), 4 * 1024 * 1024)?;
+        let last_result = strict_json_bounded(&last_raw, 4 * 1024 * 1024)
+            .map_err(|_| bad("invalid current successor receipt"))?;
+        if current["receipt_sha256"] != hash(&last_raw)
+            || current["checkpoint_sha256"] != last_result["successor_checkpoint_sha256"]
+            || current["revision"] != last_result["successor_revision"]
+        {
+            return Err(bad("latest verified successor receipt changed"));
+        }
+        (
+            current["checkpoint_sha256"].clone(),
+            current["revision"].clone(),
+            last_result["world_occurrences_checked"].clone(),
+        )
+    } else {
+        (
+            json!(cp),
+            d["native_revision"].clone(),
+            leaf["actual_occurrence_bounds_checked"].clone(),
+        )
+    };
     let c = json_file(&capture.join("complete.json"))?;
     let preview = read_bounded(&capture.join("preview.png"), 4 * 1024 * 1024)?;
     if c["schema"] != "tomoai.native-preview/1"
         || c["actual_carrier_started"] != true
         || c["project_write_authorized"] != false
-        || c["checkpoint_sha256"] != cp
-        || c["revision"] != d["native_revision"]
-        || c["occurrence_count"] != leaf["actual_occurrence_bounds_checked"]
+        || c["checkpoint_sha256"] != current_cp
+        || c["revision"] != current_rev
+        || c["occurrence_count"] != current_count
         || c["png_sha256"] != hash(&preview)
         || c["png_bytes"] != preview.len()
         || c["report_sha256"]
@@ -283,7 +310,7 @@ fn load(run: &Path, capture: &Path) -> Result<ColdReview> {
     Ok(ColdReview {
         references: refs,
         preview,
-        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":cp,"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
+        receipt: json!({"schema":"tomoai.cold-public-draft-review/1","state":"prepared_local","reference_bindings":bindings,"unavailable_reference_image_sha256":unavailable,"native_preview_sha256":c["png_sha256"],"checkpoint_sha256":current_cp,"original_checkpoint_sha256":original_cp,"verified_previous_splits":previous.len(),"revision":c["revision"],"occurrence_count":c["occurrence_count"],"project_write_authorized":false,"advisory_only":true,"automatic_replay_authorized":false}),
     })
 }
 
@@ -296,6 +323,16 @@ impl CompatibleHost {
         capture: &Path,
         execute: bool,
     ) -> Result<Value> {
+        self.review_retained_public_draft_chain(run, capture, &[], execute)
+    }
+
+    pub fn review_retained_public_draft_chain(
+        &mut self,
+        run: &Path,
+        capture: &Path,
+        previous: &[PathBuf],
+        execute: bool,
+    ) -> Result<Value> {
         if self.run_started
             || self.config.provider.name() != "opencode-go"
             || self.config.model != "deepseek-v4.1-flash"
@@ -304,7 +341,7 @@ impl CompatibleHost {
                 "cold review requires fresh configured documented vision host",
             ));
         }
-        let mut cold = load(run, capture)?;
+        let mut cold = load(run, capture, previous)?;
         let body = draft_review_body(&self.config, &cold.references, &cold.preview)?;
         cold.receipt["request_sha256"] = json!(hash(&body));
         cold.receipt["request_bytes"] = json!(body.len());
