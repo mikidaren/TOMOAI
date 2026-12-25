@@ -185,7 +185,10 @@ fn prepare_storey(h: &VerifiedWorldProfile, r: &RequestProfile) -> Result<Storey
             return Err(bad("three distinct profile storey targets required"));
         }
         let mut candidates = rows(&h.controls["members"])?.iter().filter(|m| {
-            m["prototype"] == r.prototype && m["instance"] == r.instance && m["part"] == t.part
+            m["prototype"] == r.prototype
+                && m["instance"] == r.instance
+                && m["part"] == t.part
+                && m["storey_partitioned"] != true
         });
         let c = candidates
             .next()
@@ -463,6 +466,62 @@ pub(crate) fn run_profile_storey_verified(
     let dir = fs::canonicalize(out).map_err(|_| bad("profile storey output path"))?;
     write_new(&dir.join("request.json"), raw)?;
     let (archives, seed_receipt) = seed_report(&p.seed, native, pin, &dir.join("seed"))?;
+    let proved = prove_storey(h, &p, &archives)?;
+    h.verify_pins()?;
+    if digest_file(native, 256 * 1024 * 1024)? != pin {
+        return Err(bad("profile storey native changed"));
+    }
+    let frozen = dir.join("source.checkpoint.json");
+    write_new(&frozen, &h.current_cp_raw)?;
+    let batch = dir.join("atomic.batch.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":r.revision,"commands":[proved.command]}),
+    )?;
+    let successor = dir.join("successor.checkpoint.json");
+    let report = execute_stage(native, &dir, &batch, Some(&frozen), &successor, 1)?;
+    let bytes = read_bounded(&successor, MAX_CP)?;
+    let cp: Value =
+        serde_json::from_slice(&bytes).map_err(|_| bad("profile storey successor checkpoint"))?;
+    if report["ok"] != true || report["base_revision"] != r.revision || report["command_count"] != 1
+    {
+        return Err(bad("profile storey native atomic receipt"));
+    }
+    facade_pattern::verify_batch_successor(&h.current_cp, &proved.expected, &proved.ids, &cp)?;
+    if verify_air(h, graph(&cp)?, &p, &proved.ids, &proved.air)? != proved.proof {
+        return Err(bad("profile storey successor raw proof differs"));
+    }
+    h.verify_pins()?;
+    let result = storey_receipt(
+        h,
+        &r,
+        &p,
+        &proved,
+        &seed_receipt,
+        &cp,
+        &bytes,
+        true,
+        Some(&digest(raw)),
+    );
+    json_new(&dir.join("result.json"), &result)?;
+    Ok(result)
+}
+
+struct ProvedStorey {
+    expected: Value,
+    command: Value,
+    ids: BTreeSet<String>,
+    relation: Vec<Value>,
+    proof: Value,
+    endpoint_upper: f64,
+    air: Vec<RawLoft>,
+    air_rows: Vec<Value>,
+}
+fn prove_storey(
+    h: &VerifiedWorldProfile,
+    p: &StoreyPlan,
+    archives: &BTreeMap<String, String>,
+) -> Result<ProvedStorey> {
     let mut endpoint_upper = 0f64;
     let mut air = Vec::new();
     for s in &p.seed.seeds {
@@ -514,39 +573,189 @@ pub(crate) fn run_profile_storey_verified(
         )?;
         edits.push(json!({"definition":p.seed.definition,"source_object":source,"expected_entity":t.control["body_id"],"replacements":replacements}));
     }
-    let proof = verify_air(h, &expected, &p, &ids, &air)?;
+    let proof = verify_air(h, &expected, p, &ids, &air)?;
     let command = facade_pattern::atomic_command_rows(g, &edits)?;
-    h.verify_pins()?;
-    if digest_file(native, 256 * 1024 * 1024)? != pin {
-        return Err(bad("profile storey native changed"));
-    }
-    let frozen = dir.join("source.checkpoint.json");
-    write_new(&frozen, &h.current_cp_raw)?;
-    let batch = dir.join("atomic.batch.json");
-    json_new(
-        &batch,
-        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":r.revision,"commands":[command]}),
-    )?;
-    let successor = dir.join("successor.checkpoint.json");
-    let report = execute_stage(native, &dir, &batch, Some(&frozen), &successor, 1)?;
-    let bytes = read_bounded(&successor, MAX_CP)?;
-    let cp: Value =
-        serde_json::from_slice(&bytes).map_err(|_| bad("profile storey successor checkpoint"))?;
-    if report["ok"] != true || report["base_revision"] != r.revision || report["command_count"] != 1
-    {
-        return Err(bad("profile storey native atomic receipt"));
-    }
-    facade_pattern::verify_batch_successor(&h.current_cp, &expected, &ids, &cp)?;
-    if verify_air(h, graph(&cp)?, &p, &ids, &air)? != proof {
-        return Err(bad("profile storey successor raw proof differs"));
-    }
-    h.verify_pins()?;
     let air_rows=p.air.iter().map(|(id,c)|json!({"private_witness":id,"source_world_preimage_bounds_mm":{"min_mm":c.lo,"max_mm":c.hi},"archive_sha256":digest(archives[id].as_bytes())})).collect::<Vec<_>>();
-    let result = json!({"schema":"tomoai.profile-storey-core-revision-result/1","state":"isolated_same_history_profile_storey_core_verified","source_receipt_sha256":h.receipt_sha256,"source_checkpoint_sha256":h.checkpoint_sha256,"source_revision":r.revision,"successor_checkpoint_sha256":digest(&bytes),"successor_revision":cp["revision"],"world_occurrences_checked":proof["actual_world_occurrences"],"new_material_explicitly_authorized":true,"new_material_relations":relation,"raw_world_proof":proof,"seed":seed_receipt,"native_parameter_endpoint_deviation_mm_upper_bound":endpoint_upper,"new_protected_air_private_intervals":air_rows,"source_preimage_shaft":{"min_mm":p.shaft.lo,"max_mm":p.shaft.hi},"source_preimage_portal":{"min_mm":p.portal.lo,"max_mm":p.portal.hi},"profile_station_mapping":p.seed.sections,"native_undo_steps":1,"single_undo":true,"all_unselected_native_rows_preserved":true,"profile_storey_continuation_supported":false,"project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,"circulation_verified":false});
-    json_new(&dir.join("result.json"), &result)?;
-    Ok(result)
+    Ok(ProvedStorey {
+        expected,
+        command,
+        ids,
+        relation,
+        proof,
+        endpoint_upper,
+        air,
+        air_rows,
+    })
+}
+fn storey_receipt(
+    h: &VerifiedWorldProfile,
+    r: &RequestProfile,
+    p: &StoreyPlan,
+    proved: &ProvedStorey,
+    seed_receipt: &Value,
+    cp: &Value,
+    bytes: &[u8],
+    continuation: bool,
+    request_sha: Option<&str>,
+) -> Value {
+    let mut result = json!({"schema":"tomoai.profile-storey-core-revision-result/1","state":"isolated_same_history_profile_storey_core_verified","source_receipt_sha256":h.receipt_sha256,"source_checkpoint_sha256":h.checkpoint_sha256,"source_revision":r.revision,"successor_checkpoint_sha256":digest(&bytes),"successor_revision":cp["revision"],"world_occurrences_checked":proved.proof["actual_world_occurrences"],"new_material_explicitly_authorized":true,"new_material_relations":proved.relation,"raw_world_proof":proved.proof,"seed":seed_receipt,"native_parameter_endpoint_deviation_mm_upper_bound":proved.endpoint_upper,"new_protected_air_private_intervals":proved.air_rows,"source_preimage_shaft":{"min_mm":p.shaft.lo,"max_mm":p.shaft.hi},"source_preimage_portal":{"min_mm":p.portal.lo,"max_mm":p.portal.hi},"profile_station_mapping":p.seed.sections,"native_undo_steps":1,"single_undo":true,"all_unselected_native_rows_preserved":true,"profile_storey_continuation_supported":continuation,"project_write_authorized":false,"source_fidelity_verified":false,"structural_verified":false,"circulation_verified":false});
+
+    if let Some(sha) = request_sha {
+        result["request_sha256"] = json!(sha);
+    }
+    result
 }
 
+/// Cold continuation from a completed actual storey revision. Reuse the
+/// real seed carrier and exact graph/air verifier, do not replay modeling.
+pub(crate) fn replay_profile_storey_successor(
+    mut h: VerifiedWorldProfile,
+    prior: &Path,
+) -> Result<VerifiedWorldProfile> {
+    let dir = fs::canonicalize(prior).map_err(|_| bad("profile storey prior directory"))?;
+    let result_raw = h.pin_local(&dir.join("result.json"), 4 * 1024 * 1024, None)?;
+    let stored: Value = serde_json::from_slice(&result_raw)
+        .map_err(|_| bad("profile storey prior receipt JSON"))?;
+    if stored["schema"] != "tomoai.profile-storey-core-revision-result/1"
+        || stored["state"] != "isolated_same_history_profile_storey_core_verified"
+        || stored["source_checkpoint_sha256"] != h.checkpoint_sha256
+        || stored["source_receipt_sha256"] != h.receipt_sha256
+    {
+        return Err(bad(
+            "profile storey prior does not name current verified head",
+        ));
+    }
+    let source = h.pin_local(
+        &dir.join("source.checkpoint.json"),
+        MAX_CP,
+        Some(&h.checkpoint_sha256.clone()),
+    )?;
+    if source != h.current_cp_raw {
+        return Err(bad("prior profile storey source differs"));
+    }
+    let raw = h.pin_local(
+        &dir.join("request.json"),
+        32768,
+        stored["request_sha256"].as_str(),
+    )?;
+    let r: RequestProfile = serde_json::from_value(
+        crate::request::strict_json_bounded(&raw, 32768)
+            .map_err(|_| bad("prior profile storey request JSON"))?,
+    )
+    .map_err(|_| bad("prior typed profile storey request"))?;
+    let p = prepare_storey(&h, &r)?;
+    let seed_sha = str_key(&stored["seed"], "checkpoint_sha256")?.to_owned();
+    let seed_dir = dir.join("seed");
+    let (archives, seed_receipt) = nominal_recovery::replay_seed_set(&p.seed, |file, cap| {
+        let pin = (file == "master.checkpoint.json").then_some(seed_sha.as_str());
+        h.pin_local(&seed_dir.join(file), cap, pin)
+    })?;
+    if seed_receipt != stored["seed"] {
+        return Err(bad("prior actual seed proof differs"));
+    }
+    let proved = prove_storey(&h, &p, &archives)?;
+    let batch: Value = serde_json::from_slice(&h.pin_local(
+        &dir.join("atomic.batch.json"),
+        16 * 1024 * 1024,
+        None,
+    )?)
+    .map_err(|_| bad("prior profile storey batch JSON"))?;
+    if batch
+        != json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":r.revision,"commands":[proved.command]})
+    {
+        return Err(bad("prior profile storey native batch differs"));
+    }
+    let successor_sha = str_key(&stored, "successor_checkpoint_sha256")?.to_owned();
+    let bytes = h.pin_local(
+        &dir.join("successor.checkpoint.json"),
+        MAX_CP,
+        Some(&successor_sha),
+    )?;
+    let cp: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| bad("prior profile storey successor checkpoint"))?;
+    let carrier: Value =
+        serde_json::from_slice(&h.pin_local(&dir.join("stage-001.stdout.json"), 65536, None)?)
+            .map_err(|_| bad("prior profile storey native receipt"))?;
+    if carrier["ok"] != true
+        || carrier["base_revision"] != r.revision
+        || carrier["command_count"] != 1
+        || carrier["revision"] != cp["revision"]
+    {
+        return Err(bad("prior profile storey native command receipt differs"));
+    }
+    facade_pattern::verify_batch_successor(&h.current_cp, &proved.expected, &proved.ids, &cp)?;
+    if verify_air(&h, graph(&cp)?, &p, &proved.ids, &proved.air)? != proved.proof {
+        return Err(bad("prior profile storey raw proof differs"));
+    }
+    let continuation = stored["profile_storey_continuation_supported"]
+        .as_bool()
+        .ok_or_else(|| bad("prior profile storey continuation declaration"))?;
+    let raw_sha = digest(&raw);
+    let request_sha = stored.get("request_sha256").map(|_| raw_sha.as_str());
+    if storey_receipt(
+        &h,
+        &r,
+        &p,
+        &proved,
+        &seed_receipt,
+        &cp,
+        &bytes,
+        continuation,
+        request_sha,
+    ) != stored
+    {
+        return Err(bad("prior profile storey result receipt differs"));
+    }
+    let retired = p
+        .targets
+        .iter()
+        .map(|t| str_key(&t.control, "object_id").map(str::to_owned))
+        .collect::<Result<BTreeSet<_>>>()?;
+    let mut members = rows(&h.controls["members"])?
+        .iter()
+        .filter(|m| {
+            !m["object_id"]
+                .as_str()
+                .is_some_and(|id| retired.contains(id))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let g = graph(&cp)?;
+    for t in &p.targets {
+        for c in &t.children {
+            let mut row = t.control.clone();
+            let o = unique(&g["objects"], "id", &c.object)?;
+            let b = body(o)?;
+            let raw = str_key(&o["geometry"]["entity"], "archive")?;
+            row["part"] = json!(format!("{}/{}", str_key(&t.control, "part")?, c.name));
+            row["body_id"] = b["id"].clone();
+            row["object_id"] = json!(c.object);
+            row["source_world_nominal_bounds_mm"] = json!({"min_mm":c.cell.lo,"max_mm":c.cell.hi});
+            row["raw_world_stations"] =
+                VerifiedWorldProfile::profile_raw_stations(&b, p.seed.root_translation)?;
+            row["native_archive_sha256"] = json!(digest(raw.as_bytes()));
+            row["storey_partitioned"] = json!(true);
+            members.push(row);
+        }
+    }
+    h.protected_voids.extend(proved.air);
+    if !h.controls.get("profile_raw_material_proof").is_some() {
+        h.controls["profile_raw_material_proof"] = h.controls["raw_material_proof"].clone();
+    }
+    h.controls["raw_material_proof"] = proved.proof;
+    h.controls["members"] = json!(members);
+    h.controls["world_occurrences_checked"] = stored["world_occurrences_checked"].clone();
+    h.controls["world_protected_void_count"] = json!(h.protected_voids.len());
+    h.controls["revision"] = cp["revision"].clone();
+    h.receipt_sha256 = digest(&result_raw);
+    h.checkpoint_sha256 = successor_sha;
+    h.controls["source_receipt_sha256"] = json!(h.receipt_sha256);
+    h.controls["checkpoint_sha256"] = json!(h.checkpoint_sha256);
+    h.current_cp = cp;
+    h.current_cp_raw = bytes;
+    h.verify_pins()?;
+    Ok(h)
+}
 /// Model-visible candidates: two real original floor panels and an actual
 /// through-storey core in one current unique profile definition. Source
 /// parameter coordinates are exposed; UUIDs, paths, raw geometry and hashes
@@ -580,12 +789,16 @@ fn public_member(row: &Value, c: Cell) -> Value {
 pub(crate) fn profile_storey_agent_controls(h: &VerifiedWorldProfile) -> Result<Value> {
     let members = rows(&h.controls["members"])?;
     let mut groups = Vec::new();
-    for core in members.iter().filter(|m| m["role"] == "core") {
+    for core in members
+        .iter()
+        .filter(|m| m["role"] == "core" && m["storey_partitioned"] != true)
+    {
         let co = preimage(core)?;
         let floors = members
             .iter()
             .filter(|m| {
                 m["role"] == "floor"
+                    && m["storey_partitioned"] != true
                     && m["instance"] == core["instance"]
                     && m["prototype"] == core["prototype"]
             })
@@ -764,6 +977,7 @@ pub(crate) fn bind_profile_storey_choice(
             v["prototype"] == c.prototype
                 && v["instance"] == c.instance
                 && v["role"] == role
+                && v["storey_partitioned"] != true
                 && v["part"] == part
         });
         let v = it
@@ -824,6 +1038,13 @@ pub(crate) fn bind_profile_storey_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn profile_storey_fixture() -> Value {
+        let part = |key: &str, role: &str, o: Mm, s: Mm| json!({"key":key,"role":role,"rect":{"origin_mm":o,"size_mm":s},"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Generic adjustable concept","repeats":[]});
+        json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"profile-storey","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,170,160]}],
+            "prototypes":[{"key":"base","extent_mm":[8000,8000,1000],"parts":[part("base","floor",[0,0,0],[8000,8000,1000])],"protected_voids":[]},
+            {"key":"storey","extent_mm":[8000,8000,4000],"parts":[part("west","floor",[0,0,1000],[2750,8000,250]),part("east","floor",[5250,0,1000],[2750,8000,250]),part("core","core",[2750,2750,0],[2500,2500,4000]),part("column","pilotis",[0,0,0],[250,250,1000])],"protected_voids":[]}],
+            "instances":[{"key":"base-a","prototype":"base","group":"base-group","origin_mm":[0,0,0]},{"key":"storey-a","prototype":"storey","group":"storey-group","origin_mm":[0,0,1000]}]})
+    }
     #[test]
     #[ignore = "actual native profile mapped through-core deck and private air, one edit"]
     fn actual_profile_storey_through_core_connected_deck() {
@@ -831,11 +1052,7 @@ mod tests {
         let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
         let root = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_OUT").unwrap());
         fs::create_dir(&root).unwrap();
-        let part = |key: &str, role: &str, o: Mm, s: Mm| json!({"key":key,"role":role,"rect":{"origin_mm":o,"size_mm":s},"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Generic adjustable concept","repeats":[]});
-        let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"profile-storey","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,170,160]}],
-            "prototypes":[{"key":"base","extent_mm":[8000,8000,1000],"parts":[part("base","floor",[0,0,0],[8000,8000,1000])],"protected_voids":[]},
-            {"key":"storey","extent_mm":[8000,8000,4000],"parts":[part("west","floor",[0,0,1000],[2750,8000,250]),part("east","floor",[5250,0,1000],[2750,8000,250]),part("core","core",[2750,2750,0],[2500,2500,4000]),part("column","pilotis",[0,0,0],[250,250,1000])],"protected_voids":[]}],
-            "instances":[{"key":"base-a","prototype":"base","group":"base-group","origin_mm":[0,0,0]},{"key":"storey-a","prototype":"storey","group":"storey-group","origin_mm":[0,0,1000]}]});
+        let layout = profile_storey_fixture();
         let raw = encode(&layout).unwrap();
         let candidate = crate::component_layout::prepare_component_layout(&raw).unwrap();
         let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&candidate).unwrap()),"source_evidence":null});
@@ -1012,6 +1229,196 @@ mod tests {
         println!(
             "{}",
             json!({"model_control_bytes":text.len(),"current_profile_receipt":head.receipt_sha256,"successor_sha":result["successor_checkpoint_sha256"],"raw_proof":result["raw_world_proof"]})
+        );
+    }
+
+    #[test]
+    #[ignore = "actual current post-profile facade cold chain, read-only compact storey selectors"]
+    fn actual_current_profile_storey_selectors_after_facade() {
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap());
+        let draft = path("TOMOAI_PROFILE_COLD_DRAFT");
+        let attempt = path("TOMOAI_PROFILE_COLD_ATTEMPT");
+        let recovered = path("TOMOAI_PROFILE_COLD_RECOVERED");
+        let previous = vec![path("TOMOAI_PROFILE_COLD_PREVIOUS")];
+        let profile_edits = vec![path("TOMOAI_PROFILE_COLD_FACADE")];
+        let manifest = fs::read(recovered.join("seed-manifest.json")).unwrap();
+        let sha = std::env::var("TOMOAI_PROFILE_COLD_MANIFEST_SHA").unwrap();
+        let expected_cp = std::env::var("TOMOAI_PROFILE_COLD_EXPECTED_CP").unwrap();
+        let h = super::super::super::super::load_profile_storey_head(
+            &draft,
+            &previous,
+            &attempt,
+            &recovered,
+            &manifest,
+            &sha,
+            &profile_edits,
+        )
+        .unwrap();
+        assert_eq!(h.checkpoint_sha256, expected_cp);
+        let controls = profile_storey_agent_controls(&h).unwrap();
+        let bytes = encode(&controls).unwrap();
+        assert_eq!(controls["floor_pair_count"], 108);
+        assert_eq!(h.controls["world_occurrences_checked"], 1019);
+        assert!(bytes.len() < 64 * 1024);
+        let s = std::str::from_utf8(&bytes).unwrap();
+        for k in [
+            "object_id",
+            "body_id",
+            "definition_id",
+            "checkpoint_sha256",
+            "source_receipt_sha256",
+            "raw_world_stations",
+            "native_archive_sha256",
+        ] {
+            assert!(!s.contains(k));
+        }
+        h.verify_pins().unwrap();
+        println!(
+            "{}",
+            json!({"actual_revision":h.controls["revision"],"world_occurrences":h.controls["world_occurrences_checked"],"floor_pairs":controls["floor_pair_count"],"core_groups":rows(&controls["groups"]).unwrap().len(),"model_frame_bytes":bytes.len(),"checkpoint_sha256":h.checkpoint_sha256,"read_only":true})
+        );
+    }
+
+    #[test]
+    #[ignore = "actual retained profile storey successor cold replay; preserves genuine new private air"]
+    fn actual_replay_profile_storey_successor_preserves_raw_air() {
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_SOURCE").unwrap());
+        let edit = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_COMPACT_OUT").unwrap());
+        let manifest = fs::read(prior.join("profile/seed-manifest.json")).unwrap();
+        let h = super::super::super::super::load_profile_storey_head(
+            &prior.join("original"),
+            &[],
+            &prior.join("retained"),
+            &prior.join("profile"),
+            &manifest,
+            &digest(&manifest),
+            &[edit.clone()],
+        )
+        .unwrap();
+        assert_eq!(h.controls["world_occurrences_checked"], 21);
+        assert_eq!(h.protected_voids.len(), 5);
+        assert_eq!(h.controls["world_protected_void_count"], 5);
+        assert_eq!(
+            h.current_cp_raw,
+            read_bounded(&edit.join("successor.checkpoint.json"), MAX_CP).unwrap()
+        );
+        assert_eq!(
+            profile_storey_agent_controls(&h).unwrap()["admitted"],
+            false
+        );
+        assert_eq!(
+            rows(&h.controls["members"])
+                .unwrap()
+                .iter()
+                .filter(|m| m["storey_partitioned"] == true)
+                .count(),
+            19
+        );
+        h.verify_pins().unwrap();
+    }
+
+    #[test]
+    #[ignore = "actual two independent profiled storeys, second edit cold after first"]
+    fn actual_second_profile_storey_preserves_first_air() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_PROFILE_STOREY_CHAIN_OUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut layout = profile_storey_fixture();
+        let mut upper = layout["prototypes"][1].clone();
+        upper["key"] = json!("upper");
+        layout["prototypes"].as_array_mut().unwrap().push(upper);
+        layout["instances"].as_array_mut().unwrap().push(json!({"key":"upper-a","prototype":"upper","group":"upper-group","origin_mm":[0,0,5000]}));
+        let raw = encode(&layout).unwrap();
+        let candidate = crate::component_layout::prepare_component_layout(&raw).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&raw),"plan_sha256":digest(&encode(&candidate).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::super::super::super::run_agent_draft(
+            &candidate, &binding, &native, &pin, &draft,
+        )
+        .unwrap();
+        let h = load_chain(&draft, &[]).unwrap();
+        let request = json!({"schema":PROFILE_SCHEMA,"receipt_sha256":h.receipt_sha,"checkpoint_sha256":h.cp_sha,"revision":h.cp["revision"],"instances":["base-a","storey-a","upper-a"],
+            "stations":[{"z_mm":0,"origin_xy_mm":[0,0],"size_xy_mm":[8000,8000]},{"z_mm":1000,"origin_xy_mm":[0,0],"size_xy_mm":[8000,8000]},
+            {"z_mm":5000,"origin_xy_mm":[1000,1000],"size_xy_mm":[6000,6000]},{"z_mm":9000,"origin_xy_mm":[2000,2000],"size_xy_mm":[4000,4000]}],"deform_owned_voids":true,"selected_nominal_concept_reconstruction":true});
+        let p = prepare_profile(&h, &serde_json::from_value(request.clone()).unwrap()).unwrap();
+        assert_eq!(p.changed.len(), 2);
+        let attempt = root.join("retained");
+        fs::create_dir(&attempt).unwrap();
+        let bytes = encode(&request).unwrap();
+        write_new(&attempt.join("request.json"), &bytes).unwrap();
+        let mut files = Vec::new();
+        for (i, (_, p)) in p.changed.iter().enumerate() {
+            let d = attempt.join(format!("seed-{i:02}"));
+            seed_report(p, &native, &pin, &d).unwrap();
+            for (j, _) in planned_seed_batches(p).unwrap().iter().enumerate() {
+                for file in [
+                    format!("nominal-{j:03}.batch.json"),
+                    format!("nominal-{j:03}.checkpoint.json"),
+                    format!("stage-{j:03}.stdout.json"),
+                ] {
+                    files.push(json!({"path":format!("seed-{i:02}/{file}"),"sha256":digest_file(&d.join(file),MAX_CP as u64).unwrap()}));
+                }
+            }
+            files.push(json!({"path":format!("seed-{i:02}/master.checkpoint.json"),"sha256":digest_file(&d.join("master.checkpoint.json"),MAX_CP as u64).unwrap()}));
+        }
+        let manifest=encode(&json!({"schema":"tomoai.world-profile-seed-recovery/1","request_sha256":digest(&bytes),"seed_files":files})).unwrap();
+        let profile = root.join("profile");
+        recover_world_profile(
+            &draft,
+            &[],
+            &attempt,
+            &manifest,
+            &digest(&manifest),
+            &native,
+            &pin,
+            &profile,
+            true,
+        )
+        .unwrap();
+        let mut head = load_world_profile_successor(
+            &draft,
+            &[],
+            &attempt,
+            &profile,
+            &manifest,
+            &digest(&manifest),
+        )
+        .unwrap();
+        let choice = |prototype: &str, instance: &str| json!({"type":"storey_core_revision","prototype":prototype,"instance":instance,"floor_parts":["west","east"],"core_part":"core","shaft":{"origin_mm":[250,250,0],"size_mm":[2000,2000,4000]},"portal":{"origin_mm":[625,0,1250],"size_mm":[1250,250,2250]},"allow_additive_material":true});
+        assert_eq!(
+            profile_storey_agent_controls(&head).unwrap()["floor_pair_count"],
+            2
+        );
+        let first = root.join("first");
+        let first_req = bind_profile_storey_choice(choice("storey", "storey-a"), &head).unwrap();
+        let a =
+            run_profile_storey_verified(&first_req, &head, &native, &pin, &first, true).unwrap();
+        assert_eq!(a["world_occurrences_checked"], 25);
+        head = replay_profile_storey_successor(head, &first).unwrap();
+        assert_eq!(head.protected_voids.len(), 5);
+        assert_eq!(
+            profile_storey_agent_controls(&head).unwrap()["floor_pair_count"],
+            1
+        );
+        assert!(bind_profile_storey_choice(choice("storey", "storey-a"), &head).is_err());
+        let second = root.join("second");
+        let req = bind_profile_storey_choice(choice("upper", "upper-a"), &head).unwrap();
+        let b = run_profile_storey_verified(&req, &head, &native, &pin, &second, true).unwrap();
+        assert_eq!(b["world_occurrences_checked"], 41);
+        assert_eq!(b["native_undo_steps"], 1);
+        assert_eq!(b["raw_world_proof"]["old_protected_void_count"], 5);
+        assert_eq!(b["raw_world_proof"]["protected_air_pairs_checked"], 410);
+        let after = replay_profile_storey_successor(head, &second).unwrap();
+        assert_eq!(after.protected_voids.len(), 10);
+        assert_eq!(
+            profile_storey_agent_controls(&after).unwrap()["admitted"],
+            false
+        );
+        after.verify_pins().unwrap();
+        println!(
+            "{}",
+            json!({"first_revision":a["successor_revision"],"second_revision":b["successor_revision"],"world_occurrences":b["world_occurrences_checked"],"strict_air_pairs":b["raw_world_proof"]["protected_air_pairs_checked"],"first_air_preserved":true})
         );
     }
 }

@@ -44,7 +44,20 @@ pub(crate) fn load_profile_storey_head(
         if !seen.insert(path.clone()) {
             return Err(bad("duplicate previous profile edit directory"));
         }
-        h = facade_pattern::tapered::replay_verified_successor(h, &path)?;
+        let r: Value = crate::request::strict_json_bounded(
+            &read_bounded(&path.join("result.json"), 4 * 1024 * 1024)?,
+            4 * 1024 * 1024,
+        )
+        .map_err(|_| bad("previous profile edit receipt JSON"))?;
+        h = match r["schema"].as_str() {
+            Some("tomoai.tapered-facade-grid-result/1") => {
+                facade_pattern::tapered::replay_verified_successor(h, &path)?
+            }
+            Some("tomoai.profile-storey-core-revision-result/1") => {
+                nominal_taper::replay_profile_storey_successor(h, &path)?
+            }
+            _ => return Err(bad("unsupported previous profile edit receipt")),
+        };
     }
     Ok(h)
 }

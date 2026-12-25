@@ -12,7 +12,8 @@ const PROFILE_SCHEMA: &str = "tomoai.component-tier-world-profile/1";
 mod nominal_profile;
 pub(super) use nominal_profile::run_profile;
 pub(crate) use nominal_profile::{
-    bind_profile_storey_choice, profile_storey_agent_controls, run_profile_storey_verified,
+    bind_profile_storey_choice, profile_storey_agent_controls, replay_profile_storey_successor,
+    run_profile_storey_verified,
 };
 pub(crate) use nominal_profile::{
     inspect_world_profile_successor, load_world_profile_successor, recover_world_profile,
