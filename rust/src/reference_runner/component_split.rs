@@ -3,6 +3,8 @@
 //! historical recipe and no full-document regeneration.
 use super::*;
 use serde::{Deserialize, Serialize};
+#[path = "component_split/facade_pattern.rs"]
+pub mod facade_pattern;
 #[path = "component_split/material.rs"]
 mod material;
 #[path = "component_split/nominal_taper.rs"]
