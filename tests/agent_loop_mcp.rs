@@ -297,7 +297,10 @@ impl LoopHost for Harness {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
             if (28..=30).contains(&self.mode)
-                || matches!(self.mode, 38 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 84 | 85 | 86)
+                || matches!(
+                    self.mode,
+                    38 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 84 | 85 | 86
+                )
             {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
