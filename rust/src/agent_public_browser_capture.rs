@@ -216,6 +216,7 @@ pub(super) struct BrowserImageSearch {
     config: BrowserCaptureConfig,
     root: PathBuf,
     cancel: CancelToken,
+    provider_blocked: bool,
 }
 
 impl BrowserImageSearch {
@@ -229,6 +230,7 @@ impl BrowserImageSearch {
             config: BrowserCaptureConfig::new(executable, pin)?,
             root,
             cancel,
+            provider_blocked: false,
         })
     }
     fn fresh_session(&self) -> Result<(PathBuf, String)> {
@@ -294,14 +296,23 @@ fn bing_preview(url: &str) -> bool {
             .is_some_and(|(_, q)| q.split('&').any(|p| p == "view=detailV2"))
 }
 const BROWSER_SEARCH_DOM: &str = r#"({url:location.href,q:new URL(location.href).searchParams.get("q"),status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),cards:Array.from(document.querySelectorAll("a.iusc")).filter(a=>{let r=a.getBoundingClientRect(),i=a.querySelector("img");return i&&i.complete&&i.naturalWidth>0&&r.width>=80&&r.height>=80&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,12).map(a=>{let m={};try{m=JSON.parse(a.getAttribute("m")||"{}")}catch{};return {title:m.t||a.querySelector("img")?.alt||"",source:m.purl||null,preview:a.href,domain:m.purl?(()=>{try{return new URL(m.purl).hostname}catch{return null}})():null}})})"#;
-const BROWSER_PREVIEW_DOM: &str = r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),visibleImages:Array.from(document.images).filter(i=>{let r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=160&&r.height>=100&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,24).map(i=>({alt:i.alt,width:i.naturalWidth,height:i.naturalHeight,selector:(()=>{let a=[],e=i;while(e){let n=1,p=e;while(p.previousElementSibling){n++;p=p.previousElementSibling}a.unshift(e.tagName.toLowerCase()+":nth-child("+n+")");e=e.parentElement}return a.join(">")})()})),links:Array.from(document.querySelectorAll("a[href]")).filter(a=>{let r=a.getBoundingClientRect();return r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,100).map(a=>a.href)})"#;
+const BROWSER_PREVIEW_DOM: &str = r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,blocked:/verify you are human|access denied|too many requests|captcha challenge|just a moment/i.test(document.title+" "+document.body.innerText.slice(0,1000)),viewport:[innerWidth,innerHeight],visibleImages:Array.from(document.images).filter(i=>{let r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=160&&r.height>=100&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,24).map(i=>({alt:i.alt,width:i.naturalWidth,height:i.naturalHeight,rect:(()=>{let r=i.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})(),selector:(()=>{let a=[],e=i;while(e){let n=1,p=e;while(p.previousElementSibling){n++;p=p.previousElementSibling}a.unshift(e.tagName.toLowerCase()+":nth-child("+n+")");e=e.parentElement}return a.join(">")})()})),links:Array.from(document.querySelectorAll("a[href]")).filter(a=>{let r=a.getBoundingClientRect();return r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0&&r.right>0&&r.left<innerWidth}).slice(0,100).map(a=>a.href)})"#;
 impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
+    fn provider_blocked(&self) -> bool {
+        self.provider_blocked
+    }
     fn search(
         &mut self,
         query: &str,
         deadline: Instant,
     ) -> Result<crate::public_research_mcp::BrowserSearchResult> {
         use crate::public_research_mcp::{BrowserImageLead, BrowserSearchResult};
+        if self.provider_blocked {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "public_browser_provider_blocked_no_replay",
+            ));
+        }
         if query.is_empty() || query.len() > 512 || query.chars().any(char::is_control) {
             return Err(err(
                 ErrorCode::InvalidIntent,
@@ -329,9 +340,11 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
             )?;
             let v = &v["result"];
             let status = v["status"].as_u64().and_then(|n| u16::try_from(n).ok());
-            let blocked = v["blocked"] != false || matches!(status, Some(403 | 429));
+            let blocked = v["blocked"] == true || matches!(status, Some(403 | 429));
+            self.provider_blocked |= blocked;
             let ordinary = fresh
                 && !blocked
+                && v["blocked"] == false
                 && status == Some(200)
                 && v["q"] == query
                 && v["url"]
@@ -393,6 +406,12 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
     ) -> Result<crate::public_research_mcp::BrowserOpenedImage> {
         use crate::public_research_mcp::BrowserOpenedImage;
         use crate::source_receipt::{AcquisitionReceipt, RightsStatement};
+        if self.provider_blocked {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "public_browser_provider_blocked_no_replay",
+            ));
+        }
         let url = &lead.preview_url;
         if !bing_preview(url)
             || !public_url(&lead.page_url)
@@ -426,7 +445,8 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
                 .as_array()
                 .is_some_and(|links| links.iter().any(|l| l == &lead.page_url));
             let status = v["status"].as_u64().and_then(|n| u16::try_from(n).ok());
-            let blocked = v["blocked"] != false || matches!(status, Some(403 | 429));
+            let blocked = v["blocked"] == true || matches!(status, Some(403 | 429));
+            self.provider_blocked |= blocked;
             let selected = v["visibleImages"].as_array().and_then(|images| {
                 let mut matches = images.iter().filter(|i| {
                     i["alt"]
@@ -445,9 +465,19 @@ impl crate::public_research_mcp::BrowserResearchCarrier for BrowserImageSearch {
                 })
             });
             let selected_visible = selected.is_some();
-            let ordinary =
-                fresh && !blocked && status == Some(200) && same && source_link && selected_visible;
-            let receipt = json!({"schema":"tomoai.browser-image-preview-local/1","preview_url_sha256":hash(url.as_bytes()),"publisher_url_sha256":hash(lead.page_url.as_bytes()),"observed_http_status":status,"fresh":fresh,"blocked":blocked,"same_preview_url":same,"visible_publisher_link":source_link,"visible_preview_image":selected_visible,"original_file_downloaded":false});
+            let selected_rect = v["visibleImages"]
+                .as_array()
+                .and_then(|images| images.iter().find(|i| i["selector"].as_str() == selected))
+                .and_then(|i| i.get("rect"))
+                .cloned();
+            let ordinary = fresh
+                && !blocked
+                && v["blocked"] == false
+                && status == Some(200)
+                && same
+                && source_link
+                && selected_visible;
+            let receipt = json!({"schema":"tomoai.browser-image-preview-local/1","preview_url_sha256":hash(url.as_bytes()),"publisher_url_sha256":hash(lead.page_url.as_bytes()),"observed_http_status":status,"fresh":fresh,"blocked":blocked,"same_preview_url":same,"visible_publisher_link":source_link,"visible_preview_image":selected_visible,"viewport_px":v["viewport"],"selected_display_rect_px":selected_rect,"original_file_downloaded":false});
             std::fs::write(
                 dir.join("preview-receipt.json"),
                 serde_json::to_vec(&receipt)
