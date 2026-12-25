@@ -89,7 +89,12 @@ pub(crate) fn run_accepted(
     let scope_ok = if research_checked {
         e["state"] == "research_context_assumption_isolated"
             && e["original_prompt_sha256"] == journal_binding["original_prompt_sha256"]
-            && e["source_pins"].as_array().is_some_and(|x| !x.is_empty())
+            && e["source_pins"].as_array().is_some_and(|x| {
+                !x.is_empty()
+                    || (e["qualitative_visual_observation_admitted"] == true
+                        && e["qualitative_visual_context"]["state"]
+                            == "model_suggested_qualitative_cues")
+            })
             && [
                 "subject_identity_verified",
                 "epoch_verified",

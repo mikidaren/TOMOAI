@@ -1066,6 +1066,23 @@ impl LoopHost for CompatibleHost {
             && !self.cancel.is_cancelled()
             && self.research_goal_sha.as_deref() == Some(sha)
     }
+    fn current_researched_visual_candidate(&self, prompt_sha: &str) -> Option<Value> {
+        if !self.allows_researched_assumption_draft(prompt_sha) {
+            return None;
+        }
+        let receipt = self.public_image_vision_receipt.as_ref()?;
+        let candidate = receipt.get("qualitative_candidate")?;
+        if receipt["state"] != "reply_received"
+            || candidate["state"] != "model_suggested_qualitative_cues"
+            || candidate["observation"]["status"] != "observations"
+            || candidate["binding"]["goal_sha256"] != prompt_sha
+            || candidate["reply_sha256"] != receipt["reply_sha256"]
+            || candidate["disclosure_sha256"] != receipt["disclosure_sha256"]
+        {
+            return None;
+        }
+        Some(candidate.clone())
+    }
     fn recheck_researched_assumption_sources(&self, pins: &[Value]) -> Result<()> {
         if !self.research_isolated || self.cancel.is_cancelled() {
             return Err(err(

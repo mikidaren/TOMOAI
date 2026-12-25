@@ -445,10 +445,13 @@ impl Journal {
                     "isolated concept grant absent",
                 ));
             }
-            host.recheck_researched_assumption_sources(
+            recheck_researched_context(
+                host,
+                prompt,
                 e["source_pins"]
                     .as_array()
                     .ok_or_else(|| invalid("source pins absent"))?,
+                e.get("qualitative_visual_context"),
             )?;
             if !host.allows_researched_assumption_draft(prompt) {
                 return Err(fault(
@@ -566,6 +569,30 @@ impl Journal {
 }
 /// Trusted host transport. An attempt count is not proof a remote model ran.
 /// Implementations must enforce byte, token and in-flight deadlines and never retry.
+fn recheck_researched_context(
+    host: &impl LoopHost,
+    prompt: &str,
+    pins: &[Value],
+    visual: Option<&Value>,
+) -> Result<()> {
+    if !pins.is_empty() {
+        host.recheck_researched_assumption_sources(pins)?;
+    }
+    if let Some(v) = visual {
+        if host.current_researched_visual_candidate(prompt).as_ref() != Some(v) {
+            return Err(fault(
+                ErrorCode::Stale,
+                "current qualitative visual context changed",
+            ));
+        }
+    } else if pins.is_empty() {
+        return Err(fault(
+            ErrorCode::WriteNotAuthorized,
+            "no retained text or current qualitative visual context",
+        ));
+    }
+    Ok(())
+}
 pub trait LoopHost {
     /// Optional owning-host composition. Return a moved, not replayable admission.
     fn take_reference_observation(&mut self) -> Option<ReferenceObservationAdmission> {
@@ -584,6 +611,10 @@ pub trait LoopHost {
     /// Trusted same-request host capability. The model cannot propose or grant it.
     fn allows_researched_assumption_draft(&self, _prompt_sha: &str) -> bool {
         false
+    }
+    /// Only a current owning-host accepted visual observation, never an agent assertion.
+    fn current_researched_visual_candidate(&self, _prompt_sha: &str) -> Option<Value> {
+        None
     }
     fn recheck_researched_assumption_sources(&self, _pins: &[Value]) -> Result<()> {
         Err(fault(
@@ -1586,9 +1617,10 @@ pub fn run_loop(
                 reason: StopReason::NeedEvidence,
             });
         }
+        let visual_context = h.current_researched_visual_candidate(&requested_sha);
         let research_ready = research_eligible
             && !photo_required
-            && !research_pins.is_empty()
+            && (!research_pins.is_empty() || visual_context.is_some())
             && h.allows_researched_assumption_draft(&requested_sha);
         let inline_finish_route = pure_inline_finish_route || research_ready;
         let skill_for_turn = if research_eligible {
@@ -1730,14 +1762,14 @@ pub fn run_loop(
             frame_value["research_evidence_rule"]=json!("After selecting a returned source lead and acquiring HTML, use source_attachments with that acquired lead_id. Select returned PDF or raster leads by media, acquire, then derive_pdf or inspect_image. Numbers are reported lexical candidates with source URL/hash, not measurements; pixels are not physical dimensions. Do not merge unknown subject, date or view. Unresolved dimensions may only be explicit adjustable concept assumptions where the original request permits concept work. Attachments never authorize transfer, interpretation or geometry execution.");
         }
         if research_ready {
-            frame_value["scope"]=json!("Editable assumption-based concept from unverified same-run public lexical context only. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence. Use admitted qualitative visual observations to guide form and appearance, not dimensions. spatial_scope is optional; when absent the concept coverage remains unspecified; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
+            frame_value["scope"]=json!("Editable assumption-based concept from same-run public text or accepted qualitative visual cues. Every recipe value is a reversible conceptual assumption, not identity, measurements, actual building reconstruction or structural certification. Choose generic component_layout with explicit_concept evidence. Use admitted qualitative visual observations to guide form and appearance, not dimensions. spatial_scope is optional; when absent the concept coverage remains unspecified; a dedicated template is available only when the original request explicitly selects it. Coverage is assumed envelope only, not actual building completeness. Public research remains available. If no numeric observations were admitted, all dimensions/counts are adjustable assumptions, not source facts. Do not merge different sources. No reported envelope or photo claim.");
         }
         if research_eligible && provisional_concept_grant {
             frame_value["provisional_reference_scope"] = json!({
-                "editable_concept_only":true,"public_text_context_retained":research_ready,
+                "editable_concept_only":true,"public_text_context_retained":!research_pins.is_empty(),"qualitative_visual_context_admitted":visual_context.is_some(),
                 "photo_requested_as_reference":photo_requested,"photo_observation_verified":false,
                 "visual_likeness_verified":false,"survey_verified":false,
-                "instruction":"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained textual context and admitted descriptive cues. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."
+                "instruction":"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained text or a current host-accepted qualitative visual observation. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."
             });
         }
         if let Some(a) = &admission {
@@ -1957,15 +1989,6 @@ pub fn run_loop(
                 // not a measured photo or an identity assertion. The host
                 // supplies its actual correlation; the model need not echo
                 // source IDs or a numeric certification to build a concept.
-                let visual_context = observations
-                    .iter()
-                    .rev()
-                    .filter_map(|o| o["observation"].get("qualitative_visual_candidate"))
-                    .find(|v| {
-                        v["state"] == "model_suggested_qualitative_cues"
-                            && v["observation"]["status"] == "observations"
-                    })
-                    .cloned();
                 if research_ready && t == PrepareTool::ComponentLayout {
                     let original_argument_sha = hash(&bytes(&a));
                     let dropped_envelope = reported_envelope.take().is_some();
@@ -2058,7 +2081,7 @@ pub fn run_loop(
                         });
                     }
                     source_gate_reminded = true;
-                    observations.push(json!({"status":"source_required_before_draft","message":if provisional_concept_grant {"A provisional reference concept still requires actual retained public text. Search and acquire relevant sources; leads or failed downloads alone are insufficient."} else {"This named public building request requires actual source bytes. A registry entry or local download does not bind the exact building. Supply independent evidence or authorize a separate editable concept."}}));
+                    observations.push(json!({"status":"source_required_before_draft","message":if provisional_concept_grant {"A provisional reference concept needs actual retained public text or a current host-accepted qualitative visual observation. Search and select relevant sources; leads or failed downloads alone are insufficient."} else {"This named public building request requires actual source bytes. A registry entry or local download does not bind the exact building. Supply independent evidence or authorize a separate editable concept."}}));
                     j.events.push(json!({"event":"source_gate_reminder"}));
                     continue;
                 }
@@ -2114,19 +2137,19 @@ pub fn run_loop(
                 let invoked=t.validate(&a,input).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
-                    else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();h.recheck_researched_assumption_sources(&pins)?;let mut binding=json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false});
+                    else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();recheck_researched_context(h,&requested_sha,&pins,visual_context.as_ref())?;let mut binding=json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false});
                         if provisional_concept_grant {
                             binding["provisional_concept_only"]=json!(true);
                             binding["photo_requested_as_reference"]=json!(photo_requested);
                             binding["photo_observation_verified"]=json!(false);
+                            binding["visual_likeness_verified"]=json!(false);
+                        }
                             if let Some(visual) = &visual_context {
                                 binding["qualitative_visual_observation_admitted"] = json!(true);
                                 binding["qualitative_visual_context"] = visual.clone();
                             } else {
                                 binding["qualitative_visual_observation_admitted"] = json!(false);
                             }
-                            binding["visual_likeness_verified"]=json!(false);
-                        }
                         source_binding=Some(binding);}
                     else {
                         source_binding=h.evidence_binding(t,&a)?;
@@ -2362,10 +2385,13 @@ pub fn run_loop(
                         {
                             return Err(invalid("researched inline finish requires current scoped concept permission"));
                         }
-                        h.recheck_researched_assumption_sources(
+                        recheck_researched_context(
+                            h,
+                            &requested_sha,
                             binding["source_pins"]
                                 .as_array()
                                 .ok_or_else(|| invalid("researched source pins absent"))?,
+                            binding.get("qualitative_visual_context"),
                         )?;
                     } else if source_binding != preview_binding {
                         return Err(invalid("inline finish cannot select a source-bound plan"));

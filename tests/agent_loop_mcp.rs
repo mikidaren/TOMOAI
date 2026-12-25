@@ -83,9 +83,18 @@ impl LoopHost for Harness {
         self.research_sha.as_deref() == Some(goal_sha)
     }
 
+    fn current_researched_visual_candidate(&self, goal_sha: &str) -> Option<Value> {
+        if self.mode == 49 && self.calls >= 1 && self.research_sha.as_deref() == Some(goal_sha) {
+            Some(
+                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"model_suggested_qualitative_cues","binding":{"goal_sha256":goal_sha},"observation":{"schema":"tomoai.qualitative-image-reply/2","status":"observations","view":"oblique","structure":["columns"],"surface_appearance":[],"rhythm":"repeated_bays","unknown":["scale_unknown"]},"execution_authorized":false}),
+            )
+        } else {
+            None
+        }
+    }
     fn mcp(&mut self, frame: &[u8], _: Instant) -> Result<Option<Vec<u8>>> {
         let v: Value = serde_json::from_slice(frame).unwrap();
-        if self.mode == 48 && v["params"]["name"] == "tomoai_public_research" {
+        if matches!(self.mode, 48 | 49) && v["params"]["name"] == "tomoai_public_research" {
             // Synthetic receipt with no raw/derived source pins. Real intake,
             // skill and ordinary geometry tools still go through the MCP child.
             assert_eq!(v["params"]["arguments"]["operation"], "acquire");
@@ -168,7 +177,7 @@ impl LoopHost for Harness {
         if v["method"] == "tools/list" {
             let response: Value = serde_json::from_str(&line).unwrap();
             self.catalog = Some(response["result"]["tools"].clone());
-            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48) {
+            if (28..=30).contains(&self.mode) || matches!(self.mode, 38 | 47 | 48 | 49) {
                 let mut response = response;
                 response["result"]["tools"].as_array_mut().unwrap().push(json!({
                     "name":"tomoai_public_research","description":"Synthetic bounded receipt fixture","inputSchema":{"type":"object"}
@@ -225,6 +234,27 @@ impl LoopHost for Harness {
                 }
             }
             return Ok(serde_json::to_vec(&json!({"type":"call","tool":"family_layout","arguments":args,"finish_if_prepared":true})).unwrap());
+        }
+        if self.mode == 49 {
+            let decision = if self.calls == 1 {
+                json!({"type":"call","tool":"public_research","arguments":{"operation":"acquire","lead_id":1}})
+            } else {
+                assert_eq!(
+                    turn["provisional_reference_scope"]["public_text_context_retained"],
+                    false
+                );
+                assert_eq!(
+                    turn["provisional_reference_scope"]["qualitative_visual_context_admitted"],
+                    true
+                );
+                assert!(turn["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["tool"] == "component_layout"));
+                json!({"type":"call","tool":"component_layout","arguments":generated_args(3000),"finish_if_prepared":true})
+            };
+            return Ok(decision.to_string().into_bytes());
         }
         if self.mode == 48 {
             assert_eq!(turn["original"], PHOTO_FALLBACK_WISH);
@@ -662,6 +692,33 @@ fn stale_grant_hard_goal_and_forged_source_arguments_fail_closed() {
         assert_eq!(h.calls, 1);
         assert_eq!(j.mcp_tool_attempts, 2); // ask and skill, never component MCP
     }
+}
+#[test]
+fn current_host_visual_only_admits_real_mcp_editable_concept() {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PHOTO_FALLBACK_WISH.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut h = Harness::new(true, 49);
+    h.research_sha = Some(digest);
+    let mut j = Journal::default();
+    let result = run_loop(
+        &mut h,
+        PHOTO_FALLBACK_WISH,
+        &PrepareTool::WITH_PUBLIC_RESEARCH,
+        &mut j,
+    )
+    .unwrap();
+    let End::PreparedDraft { receipt_id } = result else {
+        panic!(
+            "expected actual local compiler concept draft: {:?}",
+            serde_json::to_value(result).unwrap()
+        );
+    };
+    assert!(j.is_researched_prepared(receipt_id));
+    assert_eq!(j.provider_attempts, 2);
+    assert!(j.local_result(receipt_id).is_some());
 }
 #[test]
 fn named_photo_fallback_keeps_actual_mcp_research_only_until_source_pinned() {
