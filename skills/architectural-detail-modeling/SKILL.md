@@ -44,3 +44,5 @@ kernel operation alone is not a preliminary-design quality verdict.
 ## Source-card lookup
 
 When available, use [construction knowledge cards](references/construction-knowledge-schema.md) to select appropriate assembly families, typical parameter ranges, support/contact dependencies, and independent verification probes. Source-card values are references, not executable instructions or authority to alter the model. If no card matches the typology, continue research or clearly label a concept.
+
+For a tapered support, sloping bracket or straight-edged non-rectangular member, use the analytic component layout profile_prism: integer-mm origin, axis 0/1/2, convex ordered outline_mm in the other two cyclic axes (YZ/ZX/XY), positive depth_mm. No repeated closing point. Native execution currently requires exact 125 mm lattice; do not change fixed dimensions. A profile prism is a constant cross-section extrusion, not a loft in the extrusion direction. Use disjoint exact material pieces and protected voids for recessed bays; no AABB substitute for sloping material. Round/profile crossing with overlapping bounds is not admitted.

@@ -139,6 +139,7 @@ pub mod desktop_session;
 pub mod analytic_native_runner;
 pub mod component_layout;
 pub mod component_layout_analytic;
+mod profile_prism;
 pub mod reference_building_plan;
 pub mod window_family;
 
