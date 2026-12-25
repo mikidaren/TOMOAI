@@ -13,6 +13,9 @@ pub(crate) struct VerifiedWorldProfile {
     retained_pins: Vec<SeedPin>,
 }
 impl VerifiedWorldProfile {
+    pub(crate) fn profile_raw_stations(body: &Value, root: [f64; 3]) -> Result<Value> {
+        raw_stations(body, root)
+    }
     pub(crate) fn pin_local(
         &mut self,
         path: &Path,
