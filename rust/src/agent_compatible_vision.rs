@@ -330,6 +330,7 @@ impl CompatibleHost {
             .research_goal_sha
             .clone()
             .ok_or_else(|| err(ErrorCode::Stale, "public research goal unavailable"))?;
+        let mut vision_boundary_entered = false;
         let result = (|| -> Result<Value> {
             use crate::reference_perception_host::{
                 approve_host_perception, prepare_qualitative_public_image, DisclosureClass,
@@ -383,7 +384,7 @@ impl CompatibleHost {
                 };
                 let bytes = self
                     .public_browser_capture
-                    .as_ref()
+                    .as_mut()
                     .expect("checked")
                     .capture(
                         self.research_root
@@ -424,21 +425,50 @@ impl CompatibleHost {
             let mut a = approve_host_perception(p, |_| {
                 self.public_image_vision_enabled && !self.cancel.is_cancelled()
             })?;
+            vision_boundary_entered = true;
+            self.public_image_vision_receipt = None;
             let observed = self.observe_approved_public_image(&mut a, epoch, &cap)?;
             self.public_image_vision_receipt = Some(json!(observed.receipt()));
             observed.qualitative_observation_for_goal(&goal, epoch)
         })();
         v["qualitative_visual_candidate"] = match result {
             Ok(x) => x,
-            Err(_) => {
-                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":"observation_unavailable_no_replay","execution_authorized":false,"raw_image_included":false})
+            Err(failure) => {
+                let reason = if screenshot && !vision_boundary_entered {
+                    match failure.message.as_str() {
+                        "no_visible_reference_photo" => "no_visible_reference_photo",
+                        "public_page_access_refused_no_replay" => {
+                            "public_page_access_refused_no_replay"
+                        }
+                        "public_page_url_changed" => "public_page_url_changed",
+                        "public_page_navigation_unverified" => "public_page_navigation_unverified",
+                        "public_page_not_ordinary" => "public_page_not_ordinary",
+                        "public_page_already_attempted_no_replay" => {
+                            "public_page_already_attempted_no_replay"
+                        }
+                        "ordinary fresh page not established" => {
+                            "public_browser_fresh_page_unverified"
+                        }
+                        "public browser command refused" => "public_browser_transport_refused",
+                        _ => "public_browser_preflight_unavailable",
+                    }
+                } else {
+                    "observation_unavailable_no_replay"
+                };
+                if !vision_boundary_entered {
+                    self.public_image_vision = Some(cap);
+                    self.public_image_vision_receipt = Some(
+                        json!({"state":"preflight_refused_no_provider_attempt","reason":reason,"different_candidate_allowed":true,"automatic_replay_authorized":false}),
+                    );
+                }
+                if vision_boundary_entered && self.public_image_vision_receipt.is_none() {
+                    self.public_image_vision_receipt = Some(
+                        json!({"state":"observation_outcome_unknown_no_replay","automatic_replay_authorized":false}),
+                    );
+                }
+                json!({"schema":"tomoai.qualitative-visual-candidate/1","state":reason,"different_candidate_allowed":!vision_boundary_entered,"automatic_replay_authorized":false,"execution_authorized":false,"raw_image_included":false})
             }
         };
-        if self.public_image_vision_receipt.is_none() {
-            self.public_image_vision_receipt = Some(
-                json!({"state":"preflight_refused_no_provider_attempt","automatic_replay_authorized":false}),
-            );
-        }
         let bytes = serde_json::to_vec(&r)
             .map_err(|_| err(ErrorCode::Unknown, "local vision reply encoding"))?;
         if bytes.len() > 256 * 1024 {

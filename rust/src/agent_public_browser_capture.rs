@@ -4,11 +4,16 @@ use crate::source_receipt::{SourceLocation, SourceReceipt};
 pub(super) struct BrowserCaptureConfig {
     executable: PathBuf,
     pin: String,
+    attempted_pages: std::collections::BTreeSet<String>,
 }
 impl BrowserCaptureConfig {
     pub(super) fn new(executable: PathBuf, pin: String) -> Result<Self> {
         verify_carrier(&executable, &pin)?;
-        Ok(Self { executable, pin })
+        Ok(Self {
+            executable,
+            pin,
+            attempted_pages: Default::default(),
+        })
     }
     fn command(
         &self,
@@ -96,7 +101,7 @@ impl BrowserCaptureConfig {
         Ok(v["data"].clone())
     }
     pub(super) fn capture(
-        &self,
+        &mut self,
         root: &Path,
         source: &SourceReceipt,
         deadline: Instant,
@@ -129,6 +134,12 @@ impl BrowserCaptureConfig {
                 "public encyclopedia host required",
             ));
         }
+        if !self.attempted_pages.insert(hash(url.as_bytes())) {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "public_page_already_attempted_no_replay",
+            ));
+        }
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| err(ErrorCode::Unknown, "clock unavailable"))?
@@ -157,16 +168,16 @@ impl BrowserCaptureConfig {
             }
             let observed=self.command(&dir,&session,&["eval",r#"({url:location.href,status:performance.getEntriesByType("navigation")[0]?.responseStatus,ordinary:!!document.querySelector("main, article, #content"),blocked:/verify you are human|access denied|too many requests|just a moment|captcha challenge/i.test(document.title+" "+document.body.innerText.slice(0,1000)),visibleImage:Array.from(document.images).some(i=>{const r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>=200&&i.naturalHeight>=120&&r.width>=120&&r.height>=80&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth})})"#],deadline,cancel)?;
             let v = &observed["result"];
-            if v["url"] != *url
-                || v["status"] != 200
-                || v["ordinary"] != true
-                || v["blocked"] != false
-                || v["visibleImage"] != true
-            {
-                return Err(err(
-                    ErrorCode::WriteNotAuthorized,
-                    "ordinary visible public image not established",
-                ));
+            let reason = observed_page_problem(v, url);
+            let metadata = json!({"schema":"tomoai.public-browser-preflight/1","url_sha256":hash(url.as_bytes()),"same_url":v["url"]==*url,"navigation_http_status":v["status"].as_u64(),"ordinary":v["ordinary"].as_bool(),"blocked":v["blocked"].as_bool(),"visible_image":v["visibleImage"].as_bool(),"reason":reason});
+            std::fs::write(
+                dir.join("preflight.json"),
+                serde_json::to_vec(&metadata)
+                    .map_err(|_| err(ErrorCode::Unknown, "browser preflight encoding"))?,
+            )
+            .map_err(|_| err(ErrorCode::Unknown, "browser preflight receipt write failed"))?;
+            if let Some(reason) = reason {
+                return Err(err(ErrorCode::WriteNotAuthorized, reason));
             }
             let path = dir.join("public-page.png");
             let p = path
@@ -188,13 +199,54 @@ impl BrowserCaptureConfig {
             Instant::now() + Duration::from_secs(5),
             &CancelToken::default(),
         );
+        let outcome = match &result {
+            Ok(bytes) => {
+                json!({"state":"screenshot_captured","bytes":bytes.len(),"sha256":hash(bytes)})
+            }
+            Err(f) => json!({"state":"screenshot_not_captured","code":f.code,"reason":f.message}),
+        };
+        let _ = serde_json::to_vec(&outcome)
+            .ok()
+            .and_then(|bytes| std::fs::write(dir.join("capture-outcome.json"), bytes).ok());
         result
     }
 }
 
+fn observed_page_problem(v: &Value, url: &str) -> Option<&'static str> {
+    if v["url"] != url {
+        Some("public_page_url_changed")
+    } else if v["status"] == 403 || v["status"] == 429 || v["blocked"] == true {
+        Some("public_page_access_refused_no_replay")
+    } else if v["status"] != 200 {
+        Some("public_page_navigation_unverified")
+    } else if v["ordinary"] != true || v["blocked"] != false {
+        Some("public_page_not_ordinary")
+    } else if v["visibleImage"] != true {
+        Some("no_visible_reference_photo")
+    } else {
+        None
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distinguish_ordinary_page_without_photo() {
+        let url = "https://en.wikipedia.org/wiki/Example";
+        let mut v =
+            json!({"url":url,"status":200,"ordinary":true,"blocked":false,"visibleImage":false});
+        assert_eq!(
+            observed_page_problem(&v, url),
+            Some("no_visible_reference_photo")
+        );
+        v["visibleImage"] = json!(true);
+        assert_eq!(observed_page_problem(&v, url), None);
+        v["status"] = json!(429);
+        assert_eq!(
+            observed_page_problem(&v, url),
+            Some("public_page_access_refused_no_replay")
+        );
+    }
     #[test]
     #[ignore = "explicit ordinary public browser navigation; no provider call"]
     fn actual_selected_secondary_page_screenshot() {
@@ -209,7 +261,7 @@ mod tests {
         )
         .unwrap();
         let root = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_BROWSER_OUTPUT").unwrap());
-        let config = BrowserCaptureConfig::new(exe, pin).unwrap();
+        let mut config = BrowserCaptureConfig::new(exe, pin).unwrap();
         let bytes = config
             .capture(
                 &root,
