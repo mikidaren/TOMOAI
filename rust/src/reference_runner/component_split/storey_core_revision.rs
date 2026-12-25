@@ -31,9 +31,9 @@ struct Request {
     portal: Air,
 }
 #[derive(Clone, Copy)]
-struct Cell {
-    lo: Mm,
-    hi: Mm,
+pub(super) struct Cell {
+    pub(super) lo: Mm,
+    pub(super) hi: Mm,
 }
 impl Cell {
     fn new(origin: Mm, size: Mm) -> Result<Self> {
@@ -53,26 +53,26 @@ impl Cell {
     fn span(self) -> Result<Span> {
         Span::checked(q3(self.lo)?, q3(self.hi)?)
     }
-    fn area(self) -> i128 {
+    pub(super) fn area(self) -> i128 {
         (self.hi[0] - self.lo[0]) as i128 * (self.hi[1] - self.lo[1]) as i128
     }
-    fn volume(self) -> i128 {
+    pub(super) fn volume(self) -> i128 {
         self.area() * (self.hi[2] - self.lo[2]) as i128
     }
-    fn contains(self, b: Self) -> bool {
+    pub(super) fn contains(self, b: Self) -> bool {
         (0..3).all(|k| self.lo[k] <= b.lo[k] && self.hi[k] >= b.hi[k])
     }
-    fn intersection(self, b: Self) -> Option<Self> {
+    pub(super) fn intersection(self, b: Self) -> Option<Self> {
         let lo = std::array::from_fn(|k| self.lo[k].max(b.lo[k]));
         let hi = std::array::from_fn(|k| self.hi[k].min(b.hi[k]));
         (0..3).all(|k| lo[k] < hi[k]).then_some(Self { lo, hi })
     }
-    fn face(self, b: Self) -> bool {
+    pub(super) fn face(self, b: Self) -> bool {
         let dx: Mm = std::array::from_fn(|k| self.hi[k].min(b.hi[k]) - self.lo[k].max(b.lo[k]));
         dx.iter().filter(|v| **v == 0).count() == 1 && dx.iter().filter(|v| **v > 0).count() == 2
     }
 }
-fn envelope(cells: &[Cell]) -> Result<Cell> {
+pub(super) fn envelope(cells: &[Cell]) -> Result<Cell> {
     if cells.is_empty() {
         return Err(bad("no storey cells"));
     }
@@ -81,13 +81,13 @@ fn envelope(cells: &[Cell]) -> Result<Cell> {
         hi: std::array::from_fn(|k| cells.iter().map(|c| c.hi[k]).max().unwrap()),
     })
 }
-fn disjoint(cells: &[Cell]) -> bool {
+pub(super) fn disjoint(cells: &[Cell]) -> bool {
     cells
         .iter()
         .enumerate()
         .all(|(i, a)| cells[..i].iter().all(|b| a.intersection(*b).is_none()))
 }
-fn connected(cells: &[Cell]) -> bool {
+pub(super) fn connected(cells: &[Cell]) -> bool {
     let mut seen = BTreeSet::from([0usize]);
     loop {
         let before = seen.len();
@@ -217,26 +217,78 @@ fn prepare(h: &Head, r: &Request) -> Result<Plan> {
     let core = core[0];
     let shaft = Cell::new(add(core.old.lo, r.shaft.origin_mm)?, r.shaft.size_mm)?;
     let portal = Cell::new(add(core.old.lo, r.portal.origin_mm)?, r.portal.size_mm)?;
-    let deck = envelope(&floor.iter().map(|p| p.old).collect::<Vec<_>>())?;
-    let floor_cells = floor
+    let bounds = |c: Cell| (c.lo, c.hi);
+    validate_storey_cells(
+        [bounds(floor[0].old), bounds(floor[1].old)],
+        bounds(core.old),
+        [
+            floor[0].cells.iter().copied().map(bounds).collect(),
+            floor[1].cells.iter().copied().map(bounds).collect(),
+        ],
+        core.cells.iter().copied().map(bounds).collect(),
+        bounds(shaft),
+        bounds(portal),
+    )?;
+    Ok(Plan {
+        targets,
+        definition: def.unwrap(),
+        shaft,
+        portal,
+    })
+}
+pub(super) fn from_bounds((lo, hi): (Mm, Mm)) -> Result<Cell> {
+    if (0..3).any(|k| {
+        lo[k] >= hi[k]
+            || !(-(1_i64 << 26)..=(1_i64 << 26)).contains(&lo[k])
+            || !(-(1_i64 << 26)..=(1_i64 << 26)).contains(&hi[k])
+    }) {
+        return Err(bad("positive bounded integer preimage cell required"));
+    }
+    Ok(Cell { lo, hi })
+}
+
+/// Pure preimage topology and occupancy partition; no native admission or
+/// coordinate-lattice assertion. Vertical and actual sloped station mapping
+/// must independently prove their material/void geometry after this check.
+pub(crate) fn validate_storey_cells(
+    old_floors: [(Mm, Mm); 2],
+    old_core: (Mm, Mm),
+    new_floors: [Vec<(Mm, Mm)>; 2],
+    new_core: Vec<(Mm, Mm)>,
+    shaft: (Mm, Mm),
+    portal: (Mm, Mm),
+) -> Result<()> {
+    let [a, b] = old_floors;
+    let old_floors = [from_bounds(a)?, from_bounds(b)?];
+    let old_core = from_bounds(old_core)?;
+    let [a, b] = new_floors;
+    let new_floors = [
+        a.into_iter().map(from_bounds).collect::<Result<Vec<_>>>()?,
+        b.into_iter().map(from_bounds).collect::<Result<Vec<_>>>()?,
+    ];
+    let new_core = new_core
+        .into_iter()
+        .map(from_bounds)
+        .collect::<Result<Vec<_>>>()?;
+    let shaft = from_bounds(shaft)?;
+    let portal = from_bounds(portal)?;
+    let deck = envelope(&old_floors)?;
+    let floor_cells = new_floors.into_iter().flatten().collect::<Vec<_>>();
+    if old_floors
         .iter()
-        .flat_map(|t| t.cells.iter().copied())
-        .collect::<Vec<_>>();
-    if floor
-        .iter()
-        .any(|p| p.old.lo[2] != deck.lo[2] || p.old.hi[2] != deck.hi[2])
-        || core.old.lo[2] != deck.hi[2]
+        .any(|p| p.lo[2] != deck.lo[2] || p.hi[2] != deck.hi[2])
+        || old_core.lo[2] != deck.hi[2]
         || shaft.lo[2] != deck.lo[2]
-        || shaft.hi[2] != core.old.hi[2]
+        || shaft.hi[2] != old_core.hi[2]
         || (0..2).any(|k| {
-            shaft.lo[k] <= core.old.lo[k]
-                || shaft.hi[k] >= core.old.hi[k]
+            shaft.lo[k] <= old_core.lo[k]
+                || shaft.hi[k] >= old_core.hi[k]
                 || shaft.lo[k] <= deck.lo[k]
                 || shaft.hi[k] >= deck.hi[k]
         })
-        || !core.old.contains(portal)
-        || portal.lo[2] != core.old.lo[2]
-        || portal.hi[2] >= core.old.hi[2]
+        || !old_core.contains(portal)
+        || portal.lo[2] != old_core.lo[2]
+        || portal.hi[2] >= old_core.hi[2]
         || !shaft.face(portal)
         || shaft.intersection(portal).is_some()
     {
@@ -246,8 +298,8 @@ fn prepare(h: &Head, r: &Request) -> Result<Plan> {
     }
     // Portal reaches one exterior core side through its wall, not merely an inner pocket.
     if !(0..2).any(|k| {
-        portal.lo[k] == core.old.lo[k] && portal.hi[k] == shaft.lo[k]
-            || portal.hi[k] == core.old.hi[k] && portal.lo[k] == shaft.hi[k]
+        portal.lo[k] == old_core.lo[k] && portal.hi[k] == shaft.lo[k]
+            || portal.hi[k] == old_core.hi[k] && portal.lo[k] == shaft.hi[k]
     }) {
         return Err(bad("portal does not cross an exterior core wall"));
     }
@@ -266,25 +318,22 @@ fn prepare(h: &Head, r: &Request) -> Result<Plan> {
         ));
     }
     let shaft_core = shaft
-        .intersection(core.old)
+        .intersection(old_core)
         .ok_or_else(|| bad("shaft missing original core"))?;
-    if core.cells.iter().any(|p| {
-        !core.old.contains(*p)
-            || p.intersection(shaft).is_some()
-            || p.intersection(portal).is_some()
-    }) || core.cells.iter().map(|p| p.volume()).sum::<i128>()
-        != core.old.volume() - shaft_core.volume() - portal.volume()
+    if !disjoint(&new_core)
+        || new_core.iter().any(|p| {
+            !old_core.contains(*p)
+                || p.intersection(shaft).is_some()
+                || p.intersection(portal).is_some()
+        })
+        || new_core.iter().map(|p| p.volume()).sum::<i128>()
+            != old_core.volume() - shaft_core.volume() - portal.volume()
     {
         return Err(bad(
             "core cells must preserve all material outside shaft and portal",
         ));
     }
-    Ok(Plan {
-        targets,
-        definition: def.unwrap(),
-        shaft,
-        portal,
-    })
+    Ok(())
 }
 fn verify_world_air(h: &Head, g: &Value, p: &Plan) -> Result<Value> {
     if g["unit_system"] != 4
