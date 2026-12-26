@@ -172,6 +172,7 @@ pub mod parametric_building;
 pub mod parametric_building_native;
 
 pub mod local_pdf_drawing;
+pub mod local_pdf_scan_agent;
 pub mod native_preview_capture;
 pub mod native_reference_document;
 pub mod reference_visual_revision;
