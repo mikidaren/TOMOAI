@@ -25,7 +25,8 @@ pub use reference_observation::{
     ReferenceViewRole, ReviewedReferenceView,
 };
 
-const FRAME: usize = 64 * 1024;
+pub const DEFAULT_PROVIDER_FRAME_BYTES: usize = 64 * 1024;
+pub const MAX_PROVIDER_FRAME_BYTES: usize = 1024 * 1024;
 const MCP_REPLY: usize = crate::mcp::MAX_AGENT_MCP_REPLY_BYTES;
 pub(crate) const REPLY: usize = 512 * 1024;
 const MAX_TURNS: usize = 12;
@@ -241,7 +242,7 @@ pub enum End {
     PreparedDraft { receipt_id: u32 },
     LocalCadDraft { receipt: Value },
     Stopped { reason: StopReason },
-    BudgetExhausted,
+    BudgetExhausted { reason: &'static str },
 }
 #[derive(Default, Serialize)]
 pub struct Journal {
@@ -508,10 +509,10 @@ impl Journal {
                 "researched concept needs current trusted host recheck",
             ));
         }
-        if let Some(e) = source_evidence
-            .as_ref()
-            .filter(|e| e["state"] == "source_informed_editable_concept")
-        {
+        if let Some(e) = source_evidence.as_ref().filter(|e| {
+            e["state"] == "source_informed_editable_concept"
+                || e["state"] == "local_image_reference_concept"
+        }) {
             if !context
                 .is_some_and(|(run, epoch)| e["run_sha256"] == run && e["host_epoch"] == epoch)
             {
@@ -646,6 +647,11 @@ pub trait LoopHost {
             "no trusted research context verifier",
         ))
     }
+    /// Owning host binds explicitly authorized local image bytes to this exact
+    /// fresh isolated concept. This is not observed/verified measured geometry.
+    fn local_reference_image_binding(&self, _prompt_sha: &str) -> Option<Value> {
+        None
+    }
     fn allows_isolated_assumption_preview(&self, _prompt_sha: &str) -> bool {
         false
     }
@@ -657,6 +663,12 @@ pub trait LoopHost {
     /// reservations for replies whose provider usage was unavailable.
     fn remaining_provider_token_budget(&self) -> Option<u64> {
         None
+    }
+    fn context_compaction_token_target(&self) -> Option<u64> {
+        None
+    }
+    fn provider_frame_byte_limit(&self) -> usize {
+        DEFAULT_PROVIDER_FRAME_BYTES
     }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
         if public_research {
@@ -1330,6 +1342,22 @@ pub fn run_loop(
     // public concept wish. The owning host must have explicitly enabled public
     // research and isolated concept execution for this exact original text.
     let requested_sha = hash(input.as_bytes());
+    let local_image_binding = h.local_reference_image_binding(&requested_sha);
+    let local_image_concept = local_image_binding.as_ref().is_some_and(|v| {
+        v["state"] == "local_image_reference_concept"
+            && v["original_prompt_sha256"] == requested_sha
+            && v["only_supplied_images"] == true
+            && v["public_research_authorized"] == false
+            && v["image_count"]
+                .as_u64()
+                .is_some_and(|n| (1..=6).contains(&n))
+            && !allowed.contains(&PrepareTool::PublicResearch)
+            && !hard_field_measurement(input)
+            && !forbids_concept_assumptions(input)
+    });
+    if local_image_binding.is_some() && !local_image_concept {
+        return Err(invalid("local image concept scope not admitted"));
+    }
     let host_public_concept_grant = !provisional_reference_concept(input)
         && !explicit_researched_assumption_goal(input)
         && allowed.contains(&PrepareTool::PublicResearch)
@@ -1342,7 +1370,8 @@ pub fn run_loop(
     if host_public_concept_grant {
         j.events.push(json!({"event":"host_public_concept_intent_admitted","original_prompt_sha256":requested_sha,"local_route":route,"identity_verified":false,"measurement_verified":false,"project_write_authorized":false}));
     }
-    let local_cad = !host_public_concept_grant
+    let local_cad = !local_image_concept
+        && !host_public_concept_grant
         && route == "goal_intake"
         && a["outcome"]["goal"]["goalKind"] == "cad_reconstruction"
         && a["outcome"]["goal"]["source"] == "local_cad";
@@ -1371,12 +1400,14 @@ pub fn run_loop(
 
     let reference_goal =
         route == "goal_intake" && a["outcome"]["goal"]["goalKind"] == "reference_reconstruction";
-    let natural_subject = if explicitly_offline || host_public_concept_grant {
+    let natural_subject = if local_image_concept || explicitly_offline || host_public_concept_grant
+    {
         None
     } else {
         crate::reference_public_discovery::natural_adjustable_subject(input)?
     };
-    let media_subject = !explicitly_offline
+    let media_subject = !local_image_concept
+        && !explicitly_offline
         && crate::reference_public_discovery::public_media_reference_subject(input).is_some();
     let natural_public_intent = host_public_concept_grant
         || (natural_subject.is_some() || media_subject)
@@ -1413,7 +1444,8 @@ pub fn run_loop(
         || (provisional_concept_grant && (named_clarification || natural_public_intent));
     let named_public_reference =
         named_clarification || reference_goal || named_concept_research || natural_public_intent;
-    let admission = if !natural_public_intent
+    let admission = if !local_image_concept
+        && !natural_public_intent
         && (named_clarification || reference_goal)
         && reference_observation::explicit_source_concept(input)
     {
@@ -1432,11 +1464,12 @@ pub fn run_loop(
         });
     }
     let observed_concept = admission.is_some();
-    let assumption_preview = !natural_public_intent
-        && !observed_concept
-        && (reference_goal || named_clarification)
-        && h.allows_isolated_assumption_preview(&requested_sha)
-        && admits_assumption_preview(input);
+    let assumption_preview = local_image_concept
+        || !natural_public_intent
+            && !observed_concept
+            && (reference_goal || named_clarification)
+            && h.allows_isolated_assumption_preview(&requested_sha)
+            && admits_assumption_preview(input);
     let needs_independent_binding =
         named_public_reference && !assumption_preview && !observed_concept;
     if needs_independent_binding && !allowed.contains(&PrepareTool::PublicResearch) {
@@ -1446,12 +1479,12 @@ pub fn run_loop(
             reason: StopReason::NeedEvidence,
         });
     }
-    let preview_binding = assumption_preview.then(|| json!({
+    let preview_binding = local_image_binding.clone().or_else(|| assumption_preview.then(|| json!({
         "state":"isolated_assumption_preview", "original_prompt_sha256":requested_sha,
         "named_target_context_only":true, "named_reconstruction_completed":false,
         "identity_verified":false, "measurement_verified":false,
         "source_material_used":false,"asset_egress_authorized":false,"project_write_authorized":false
-    }));
+    })));
     if let Some(binding) = &preview_binding {
         j.events
             .push(json!({"event":"host_admitted_assumption_preview","binding":binding}));
@@ -1480,6 +1513,7 @@ pub fn run_loop(
     }
     match route {
         "goal_intake" | "unrecognized" | "concept_draft_intake" => {}
+        "goal_clarify" | "focus_question" | "local_clarify" if local_image_concept => {}
         "goal_clarify"
             if named_public_clarification
                 || assumption_preview
@@ -1668,7 +1702,9 @@ pub fn run_loop(
     };
     for turn_index in 0..turn_budget {
         if Instant::now() >= deadline {
-            return Ok(End::BudgetExhausted);
+            return Ok(End::BudgetExhausted {
+                reason: "task_deadline",
+            });
         }
         if admission
             .as_ref()
@@ -1992,6 +2028,14 @@ pub fn run_loop(
                 "instruction":if visual_concept_ready {"Actual public image observations are accepted. Use any complementary views as optional concept guidance; one usable image suffices and building may proceed now. Qualitative cues guide appearance, not verified identity or measured dimensions."}else{"Look for relevant ordinary public architecture photos or other useful public references through offered tools, then use actual retained text or a current host-accepted qualitative visual observation. If no usable visual evidence, proceed only with a provisional adjustable concept once actual public text is retained; record the visual gap. Do not claim a photo was seen or original appearance reconstructed."}
             });
         }
+        if local_image_concept {
+            frame_value["local_reference_images"] = json!({"image_count":local_image_binding.as_ref().unwrap()["image_count"],"order":"same ordered image_url parts in this request","only_supplied_images":true,"public_research":false});
+            frame_value["scope"]=json!("Use ONLY the supplied images and the user's request. Inspect all distinct views yourself. No online search, source facts, external reference dimensions or prefilled building answers. Relative proportions, visible relations, repetitions and colors are qualitative evidence; all physical dimensions and unresolved quantities are explicit adjustable assumptions. Preserve separate editable native components. Do not assert measured fidelity or hidden interiors.");
+            frame_value["workflow_rule"]=json!("Build the recognizable complete editable image-informed concept. Use only the offered generic tools; after a known compiler rejection return a distinct corrected plan using its actual error. Do not claim a draft exists before a verified native result.");
+            if let Some(instructions) = frame_value["builtinSkill"]["instructions"].as_str() {
+                frame_value["builtinSkill"]["instructions"]=json!(instructions.replace("Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline.","Choose otherwise unknown dimensions solely as explicit adjustable image-informed concept assumptions; preserve a common centerline."));
+            }
+        }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
             frame_value["scope"]=json!("This is only a source-informed editable concept. Use the admitted qualitative cues, not raw images or verified dimensions. Keep evidence kind explicit_concept and unresolved forms explicit; no identity, permission, or as-built assertions.");
@@ -2035,10 +2079,64 @@ pub fn run_loop(
         }
         frame_value["remaining_task_seconds"] =
             json!(deadline.saturating_duration_since(Instant::now()).as_secs());
+        let frame_limit = h
+            .provider_frame_byte_limit()
+            .clamp(DEFAULT_PROVIDER_FRAME_BYTES, MAX_PROVIDER_FRAME_BYTES);
+        frame_value["provider_frame_byte_limit"] = json!(frame_limit);
+        if let Some(target) = h.context_compaction_token_target() {
+            // A conservative text reservation, not a tokenizer or billed usage.
+            // Keep the actual source/admission context and latest correction;
+            // older rejected attempts are advisory only and remain in the journal.
+            frame_value["context_compaction_target_tokens"] = json!(target);
+            frame_value["context_token_estimate_method"] =
+                json!("utf8_bytes_plus_1024_text_reservation_not_measured");
+            let mut removed = 0usize;
+            while (bytes(&frame_value).len() as u64).saturating_add(1024) > target {
+                let Some(rows) = frame_value["observations"].as_array_mut() else {
+                    break;
+                };
+                let is_rejection = |v: &Value| {
+                    matches!(
+                        v["status"].as_str(),
+                        Some(
+                            "rejected"
+                                | "rejected_decision_shape"
+                                | "identical_tool_repetition_not_executed"
+                        )
+                    )
+                };
+                let Some(last) = rows.iter().rposition(is_rejection) else {
+                    break;
+                };
+                let Some(index) = rows[..last].iter().position(is_rejection) else {
+                    break;
+                };
+                rows.remove(index);
+                removed += 1;
+            }
+            if removed > 0 {
+                frame_value["older_rejected_attempts_compacted"] = json!(removed);
+                j.events.push(json!({"event":"model_context_compacted","older_rejections_removed":removed,"target_estimated_tokens":target,"model_source_evidence_removed":false}));
+            }
+        }
         let frame = bytes(&frame_value);
         provider_bytes += frame.len();
-        if frame.len() > FRAME || provider_bytes > TOTAL_PROVIDER_BYTES {
-            return Ok(End::BudgetExhausted);
+        if frame.len() > frame_limit || provider_bytes > TOTAL_PROVIDER_BYTES {
+            let reason = if frame.len() > frame_limit {
+                "provider_frame_bytes"
+            } else {
+                "total_provider_bytes"
+            };
+            j.events.push(json!({"event":"local_budget_exhausted","reason":reason,"attempted_frame_bytes":frame.len(),"frame_byte_limit":frame_limit,"total_provider_bytes":provider_bytes,"remaining_provider_token_budget":h.remaining_provider_token_budget(),"remaining_task_seconds":deadline.saturating_duration_since(Instant::now()).as_secs()}));
+            return Ok(End::BudgetExhausted { reason });
+        }
+        if local_image_concept
+            && h.local_reference_image_binding(&requested_sha) != local_image_binding
+        {
+            return Err(fault(
+                ErrorCode::Stale,
+                "local image reference scope changed",
+            ));
         }
         if observed_concept && !h.allow_reference_observation_payload(&frame)
             || !h.allow_provider_payload(&frame)
@@ -2049,7 +2147,7 @@ pub fn run_loop(
         }
         j.provider_attempts += 1;
         j.events
-            .push(json!({"event":"provider_attempt","input_sha256":hash(&frame)}));
+            .push(json!({"event":"provider_attempt","input_sha256":hash(&frame),"frame_bytes":frame.len(),"frame_byte_limit":frame_limit}));
         let collection_turn = public_required && !source_ready;
         let decision_deadline = if collection_turn {
             source_deadline
@@ -2551,7 +2649,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":if concept_draft {correction_arguments(&a,&args_sha)} else {a}}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":correction_arguments(&a,&args_sha)}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -2581,7 +2679,9 @@ pub fn run_loop(
                         return Err(fault(ErrorCode::Unknown,"MCP prepared concept differs from local compiler or required scope; receipt not selectable"));
                     }
                     if Instant::now() >= deadline {
-                        return Ok(End::BudgetExhausted);
+                        return Ok(End::BudgetExhausted {
+                            reason: "task_deadline",
+                        });
                     }
                 }
                 let (candidate, mut observation) = summarize(t, &result, source_binding.as_ref())?;
@@ -2764,7 +2864,9 @@ pub fn run_loop(
                         ));
                     }
                     if Instant::now() >= deadline {
-                        return Ok(End::BudgetExhausted);
+                        return Ok(End::BudgetExhausted {
+                            reason: "task_deadline",
+                        });
                     }
                 }
                 if candidate {
@@ -2785,7 +2887,9 @@ pub fn run_loop(
             }
         }
     }
-    Ok(End::BudgetExhausted)
+    Ok(End::BudgetExhausted {
+        reason: "decision_turn_limit",
+    })
 }
 
 /// A secondary description may unlock only an explicitly requested concept.

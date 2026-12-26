@@ -23,7 +23,7 @@ use std::{
 #[path = "agent_compatible_storey.rs"]
 mod storey;
 
-const MAX_FRAME: usize = 64 * 1024;
+const MAX_FRAME: usize = crate::agent_loop::DEFAULT_PROVIDER_FRAME_BYTES;
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 64 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
@@ -100,6 +100,9 @@ pub struct CompatibleConfig {
     key: Option<String>,
     timeout: Duration,
     max_output_tokens: Option<u64>,
+    max_context_bytes: usize,
+    max_task_tokens: Option<u64>,
+    context_compaction_tokens: Option<u64>,
     non_streaming: bool,
 }
 fn model_id(s: &str) -> bool {
@@ -143,6 +146,9 @@ impl CompatibleConfig {
             key: credential,
             timeout: Duration::from_secs(timeout_seconds),
             max_output_tokens: None,
+            max_context_bytes: MAX_FRAME,
+            max_task_tokens: None,
+            context_compaction_tokens: None,
             non_streaming: false,
         })
     }
@@ -198,10 +204,56 @@ impl CompatibleConfig {
         self.max_output_tokens = Some(limit);
         Ok(self)
     }
+    /// Operator-selected text context budget. Other input, native and image caps
+    /// are unchanged; the task token allowance still accounts for request input.
+    pub fn with_max_context_bytes(mut self, limit: usize) -> Result<Self> {
+        if !(MAX_FRAME..=crate::agent_loop::MAX_PROVIDER_FRAME_BYTES).contains(&limit) {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "text context byte ceiling must be 65536..1048576",
+            ));
+        }
+        self.max_context_bytes = limit;
+        Ok(self)
+    }
     /// Explicit complete JSON text planning responses; never an automatic retry.
     pub fn with_non_streaming(mut self) -> Self {
         self.non_streaming = true;
         self
+    }
+    pub fn with_max_task_tokens(mut self, limit: u64) -> Result<Self> {
+        if !(1..=2_000_000).contains(&limit) {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "task token ceiling must be 1..2000000",
+            ));
+        }
+        self.max_task_tokens = Some(limit);
+        Ok(self)
+    }
+    pub fn with_context_compaction_tokens(mut self, target: u64) -> Result<Self> {
+        if !(1024..=1_000_000).contains(&target)
+            || self
+                .provider_context_window_tokens()
+                .is_some_and(|window| target > window)
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "context compaction target exceeds supported range",
+            ));
+        }
+        self.context_compaction_tokens = Some(target);
+        Ok(self)
+    }
+    fn context_target_tokens(&self) -> Option<u64> {
+        self.context_compaction_tokens
+    }
+    // Advertised OpenCode Go model catalog, not a live capability probe.
+    // No speculative context limit for arbitrary provider/model combinations.
+    fn provider_context_window_tokens(&self) -> Option<u64> {
+        (matches!(self.provider, CompatibleProvider::OpenCodeGo)
+            && self.model == "deepseek-v4.1-flash")
+            .then_some(1_000_000)
     }
     fn provider_output_limit(&self) -> u64 {
         if self.large_deepseek() {
@@ -215,11 +267,13 @@ impl CompatibleConfig {
             .unwrap_or_else(|| self.provider_output_limit())
     }
     fn total_limit(&self) -> u64 {
-        if self.large_deepseek() {
-            MAX_TOTAL
-        } else {
-            80_000
-        }
+        self.max_task_tokens.unwrap_or_else(|| {
+            if self.large_deepseek() {
+                MAX_TOTAL
+            } else {
+                80_000
+            }
+        })
     }
     fn credential_ready(&self) -> bool {
         self.provider.is_local() || self.key.is_some()
@@ -247,18 +301,23 @@ fn turn_output_limit(config: &CompatibleConfig, exact: &[u8], remaining: u64) ->
                 !offers.is_empty() && offers.iter().all(|o| o["tool"] == "public_research")
             });
     let input_reserve = exact.len() as u64 + 1024;
+    let window_output = config
+        .provider_context_window_tokens()
+        .map_or(u64::MAX, |window| window.saturating_sub(input_reserve));
     if source_only {
         16_384u64
             .min(config.output_limit())
+            .min(window_output)
             .min(remaining.saturating_sub(input_reserve + config.output_limit()))
     } else {
         config
             .output_limit()
+            .min(window_output)
             .min(remaining.saturating_sub(input_reserve))
     }
 }
 fn body(config: &CompatibleConfig, exact: &[u8], remaining: u64) -> Result<Vec<u8>> {
-    if exact.len() > MAX_FRAME {
+    if exact.len() > config.max_context_bytes {
         return Err(err(
             ErrorCode::LimitExceeded,
             "compatible provider frame budget",
@@ -849,6 +908,7 @@ pub struct CompatibleHost {
     public_image_vision_attempted_images: std::collections::BTreeSet<String>,
     public_draft_review_enabled: bool,
     public_draft_review_refs: Vec<(String, Vec<u8>)>,
+    local_reference_images: Option<local_images::LocalImages>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -895,6 +955,7 @@ impl CompatibleHost {
             public_image_vision_attempted_images: Default::default(),
             public_draft_review_enabled: false,
             public_draft_review_refs: Vec::new(),
+            local_reference_images: None,
         })
     }
 
@@ -905,7 +966,7 @@ impl CompatibleHost {
         root: &Path,
         pdf: Option<(&Path, &str)>,
     ) -> Result<()> {
-        if self.run_started || self.research_requested {
+        if self.run_started || self.research_requested || self.local_reference_images.is_some() {
             return Err(err(
                 ErrorCode::InvalidIntent,
                 "research is configured once before the run",
@@ -1363,8 +1424,23 @@ impl CompatibleHost {
         {
             return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"retained_public_reference_stale","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"execution_authorized":false,"automatic_replay_authorized":false});
         }
+        let local_image_binding = self.local_reference_image_binding(&hash(prompt.as_bytes()));
+        if self.local_reference_images.is_some()
+            && (local_image_binding.is_none()
+                || isolated.is_none()
+                || researched_grant
+                || self.research_requested
+                || self.cancel.is_cancelled())
+        {
+            return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"local_reference_images_scope_refused","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+        }
         let mut j = Journal::default();
-        let allowed = if self.research_goal_sha.is_some() {
+        let allowed = if local_image_binding.is_some() {
+            &[
+                PrepareTool::ComponentLayout,
+                PrepareTool::AnalyticComponentLayout,
+            ][..]
+        } else if self.research_goal_sha.is_some() {
             &PrepareTool::WITH_PUBLIC_RESEARCH[..]
         } else {
             &PrepareTool::ALL[..]
@@ -1400,7 +1476,17 @@ impl CompatibleHost {
                     && complete_streams
                     && !self.cancel.is_cancelled() =>
             {
-                let executed = if j.is_researched_prepared(id) {
+                let executed = if local_image_binding.is_some() {
+                    let sha = hash(prompt.as_bytes());
+                    if self.local_reference_image_binding(&sha) != local_image_binding {
+                        Err(err(
+                            ErrorCode::Stale,
+                            "local image reference binding changed",
+                        ))
+                    } else {
+                        j.execute_observed_prepared_isolated(id, &sha, 1, native, pin, out)
+                    }
+                } else if j.is_researched_prepared(id) {
                     if !self.research_isolated {
                         Err(err(
                             ErrorCode::WriteNotAuthorized,
@@ -1460,11 +1546,26 @@ impl CompatibleHost {
         if let Some(retained) = &self.retained_public_reference {
             result["retained_public_reference"] = retained.receipt().clone();
         }
+        if let Some(binding) = local_image_binding {
+            result["local_reference_images"] = binding;
+        }
         result
     }
 }
 
 impl LoopHost for CompatibleHost {
+    fn local_reference_image_binding(&self, sha: &str) -> Option<Value> {
+        if self.cancel.is_cancelled() || self.research_requested || !self.allow_text {
+            return None;
+        }
+        self.local_reference_images.as_ref()?.binding(sha)
+    }
+    fn context_compaction_token_target(&self) -> Option<u64> {
+        self.config.context_target_tokens()
+    }
+    fn provider_frame_byte_limit(&self) -> usize {
+        self.config.max_context_bytes
+    }
     fn remaining_provider_token_budget(&self) -> Option<u64> {
         Some(self.config.total_limit().saturating_sub(self.budget_used()))
     }
@@ -1609,7 +1710,7 @@ impl LoopHost for CompatibleHost {
             && self.budget_used() < self.config.total_limit()
             && self.receipts.len() < MAX_PROVIDER_BOUNDARY_ATTEMPTS
             && !self.cancel.is_cancelled()
-            && exact.len() <= MAX_FRAME
+            && exact.len() <= self.config.max_context_bytes
             && self.retained_public_reference.as_ref().is_none_or(|r| {
                 self.research_goal_sha
                     .as_ref()
@@ -1627,7 +1728,39 @@ impl LoopHost for CompatibleHost {
         verify_carrier(&self.curl, &self.curl_pin)?;
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
         let body = body(&self.config, exact, remaining)?;
-        self.send_compatible_body(body, deadline, max_reply)
+        let body = if let Some(images) = &self.local_reference_images {
+            images.append(body)?
+        } else {
+            body
+        };
+        let before = self.receipts.len();
+        let result = self.send_compatible_body(body, deadline, max_reply);
+        if let (Some(images), Some(receipt)) =
+            (&self.local_reference_images, self.receipts.get_mut(before))
+        {
+            receipt["request_kind"] = json!("local_reference_image_planning");
+            receipt["local_reference_image_count"] = images.receipt()["image_count"].clone();
+            receipt["local_reference_image_sha256"] = json!(images.receipt()["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["encoded_sha256"].clone())
+                .collect::<Vec<_>>());
+        }
+        if self.receipts.len() == before + 1 {
+            let receipt = &mut self.receipts[before];
+            receipt["text_context_bytes"] = json!(exact.len());
+            receipt["text_context_byte_limit"] = json!(self.config.max_context_bytes);
+            if let Some(target) = self.config.context_target_tokens() {
+                receipt["context_compaction_target_estimated_tokens"] = json!(target);
+                receipt["text_context_conservative_estimate"] = json!(exact.len() as u64 + 1024);
+                receipt["text_context_estimate_basis"] =
+                    json!("utf8_bytes_plus_1024_not_measured_tokens");
+                receipt["provider_context_window_tokens"] =
+                    json!(self.config.provider_context_window_tokens());
+            }
+        }
+        result
     }
 }
 
@@ -1652,7 +1785,16 @@ impl CompatibleHost {
             .or_else(|| parsed["max_completion_tokens"].as_u64())
             .filter(|v| *v > 0 && *v <= self.config.output_limit() && *v <= remaining)
             .ok_or_else(|| err(ErrorCode::LimitExceeded, "compatible request output budget"))?;
-        let input_reservation = body.len() as u64 + 1024;
+        // Encoded image data size is a transport-byte measurement, not token
+        // usage. Unknown image tokenization cannot be estimated from base64.
+        // Hold the remaining allowance only if the service supplies no usage;
+        // a completed same-call draft can finish, but no new provider turn can.
+        let local_multimodal = self.local_reference_images.is_some();
+        let unreported_reservation = if local_multimodal {
+            remaining
+        } else {
+            output_limit.saturating_add(body.len() as u64 + 1024)
+        };
         let start = Instant::now();
         let deadline = deadline.min(start + self.config.timeout);
         if deadline <= start || self.cancel.is_cancelled() {
@@ -1693,8 +1835,14 @@ impl CompatibleHost {
         }
 
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
-            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":output_limit.saturating_add(input_reservation),
+            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":unreported_reservation,
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
+        if local_multimodal {
+            receipt["unreported_reservation_basis"] =
+                json!("remaining_allowance_held_if_usage_unavailable_image_tokenization_unknown");
+            receipt["image_token_usage_known"] = json!(false);
+            receipt["request_bytes_are_not_tokens"] = json!(true);
+        }
         if !streaming {
             receipt["response_protocol"] = json!("complete_json");
         }
@@ -1952,6 +2100,8 @@ impl CompatibleHost {
 
 #[path = "agent_public_browser_capture.rs"]
 mod browser_capture;
+#[path = "agent_compatible_local_images.rs"]
+mod local_images;
 #[path = "agent_compatible_profile_material.rs"]
 mod profile_material;
 #[path = "agent_compatible_vision.rs"]
@@ -1961,6 +2111,67 @@ pub use vision::DocumentedVisionCapability;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_large_task_budget_respects_advertised_context_window() {
+        let config = CompatibleConfig::new(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            None,
+            1200,
+        )
+        .unwrap()
+        .with_max_task_tokens(2_000_000)
+        .unwrap()
+        .with_context_compaction_tokens(150_000)
+        .unwrap()
+        .with_max_output_tokens(100_000)
+        .unwrap()
+        .with_max_context_bytes(1_048_576)
+        .unwrap();
+        let frame = serde_json::to_vec(&json!({"context":"x".repeat(150_000)})).unwrap();
+        let req: Value =
+            serde_json::from_slice(&body(&config, &frame, config.total_limit()).unwrap()).unwrap();
+        assert_eq!(config.total_limit(), 2_000_000);
+        assert_eq!(config.context_target_tokens(), Some(150_000));
+        assert_eq!(req["max_tokens"], 100_000);
+        assert_eq!(config.provider_context_window_tokens(), Some(1_000_000));
+        let near_window = serde_json::to_vec(&json!({"context":"x".repeat(950_000)})).unwrap();
+        assert_eq!(
+            turn_output_limit(&config, &near_window, 2_000_000),
+            1_000_000 - near_window.len() as u64 - 1024
+        );
+    }
+
+    #[test]
+    fn configured_text_context_allows_large_frame_without_changing_token_limits() {
+        let config = CompatibleConfig::new(
+            CompatibleProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            None,
+            1200,
+        )
+        .unwrap();
+        let frame = serde_json::to_vec(
+            &json!({"schema":"tomoai.agent-turn/1","context":"x".repeat(96*1024)}),
+        )
+        .unwrap();
+        assert_eq!(
+            body(&config, &frame, config.total_limit())
+                .unwrap_err()
+                .code,
+            ErrorCode::LimitExceeded
+        );
+        let config = config.with_max_context_bytes(256 * 1024).unwrap();
+        let req: Value =
+            serde_json::from_slice(&body(&config, &frame, config.total_limit()).unwrap()).unwrap();
+        assert_eq!(
+            req["messages"][1]["content"].as_str().unwrap().as_bytes(),
+            frame
+        );
+        assert_eq!(config.total_limit(), 1_000_000);
+        assert_eq!(req["max_tokens"], 200_000);
+    }
 
     fn event(v: Value) -> Vec<u8> {
         format!("data: {}\r\n\r\n", v).into_bytes()

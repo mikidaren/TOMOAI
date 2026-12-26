@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -168,7 +168,11 @@ struct Parsed {
     curl_pin: String,
     timeout: u64,
     max_output_tokens: Option<u64>,
+    max_context_bytes: Option<usize>,
+    max_task_tokens: Option<u64>,
+    context_compaction_tokens: Option<u64>,
     non_streaming: bool,
+    local_reference_images: Vec<(PathBuf, String)>,
     allow_text: bool,
     allow_public_image_vision: bool,
     allow_public_draft_review: bool,
@@ -204,11 +208,31 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     let mut values = BTreeMap::<String, OsString>::new();
     let mut switches = BTreeSet::<String>::new();
     let mut previous_splits = Vec::new();
+    let mut local_reference_images = Vec::new();
     let mut previous_profile_edits = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or_else(|| invalid(USAGE))?;
         match flag {
+            "--local-reference-image" => {
+                let path = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
+                let sha = it
+                    .next()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| invalid("local image SHA required"))?;
+                if !path.is_absolute()
+                    || local_reference_images.len() >= 6
+                    || sha.len() != 64
+                    || !sha
+                        .bytes()
+                        .all(|x| x.is_ascii_digit() || (b'a'..=b'f').contains(&x))
+                {
+                    return Err(invalid(
+                        "one to six absolute SHA-pinned local reference image files required",
+                    ));
+                }
+                local_reference_images.push((path, sha.to_owned()));
+            }
             "--previous-profile-edit" => {
                 let supplied = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
                 if !split || !supplied.is_absolute() || previous_profile_edits.len() >= 8 {
@@ -240,7 +264,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                         .map_err(|_| invalid("previous split directory unavailable"))?,
                 );
             }
-            "--non-streaming"
+            "--allow-local-reference-image-vision"
+            | "--non-streaming"
             | "--allow-public-text"
             | "--allow-public-image-vision"
             | "--allow-public-draft-review"
@@ -263,6 +288,9 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--curl-sha256"
             | "--timeout-seconds"
             | "--max-output-tokens"
+            | "--max-context-bytes"
+            | "--max-task-tokens"
+            | "--context-compaction-tokens"
             | "--local-port"
             | "--cancel-file"
             | "--native-cli"
@@ -350,6 +378,37 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "output token ceiling only for fresh build, within selected provider/model limit",
         ));
     }
+    let max_context_bytes = values
+        .get("--max-context-bytes")
+        .map(|s| {
+            let n = integer(
+                s.to_str()
+                    .ok_or_else(|| invalid("invalid text context byte ceiling"))?,
+            )?;
+            if !build || refinement || !(65536..=1048576).contains(&n) {
+                return Err(invalid(
+                    "text context byte ceiling only for fresh build, 65536..1048576",
+                ));
+            }
+            Ok(n as usize)
+        })
+        .transpose()?;
+    let token_ceiling = |name: &str, min: u64, max: u64| -> Result<Option<u64>> {
+        values
+            .get(name)
+            .map(|s| {
+                let n = integer(s.to_str().ok_or_else(|| invalid("invalid token budget"))?)?;
+                if !build || refinement || !(min..=max).contains(&n) {
+                    return Err(invalid(
+                        "token budget only for fresh build, within configured limit",
+                    ));
+                }
+                Ok(n)
+            })
+            .transpose()
+    };
+    let max_task_tokens = token_ceiling("--max-task-tokens", 1, 2_000_000)?;
+    let context_compaction_tokens = token_ceiling("--context-compaction-tokens", 1024, 1_000_000)?;
     let expected_model = values
         .get("--expected-model")
         .map(|v| {
@@ -548,6 +607,23 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             ));
         }
     }
+    let local_image_grant = switches.contains("--allow-local-reference-image-vision");
+    if local_image_grant != !local_reference_images.is_empty()
+        || local_image_grant
+            && (!build
+                || refinement
+                || !switches.contains("--allow-public-text")
+                || research_enabled
+                || researched_grant
+                || reuse_public_reference.is_some()
+                || allow_public_image_vision
+                || switches.contains("--allow-public-draft-review")
+                || !(matches!(provider, CompatibleProvider::OpenCodeGo)
+                    && model == "deepseek-v4.1-flash"
+                    || matches!(provider, CompatibleProvider::Local { .. })))
+    {
+        return Err(invalid("local reference image grant requires fresh isolated build, selected documented model, no public research/vision/reuse"));
+    }
     let allow_public_draft_review = switches.contains("--allow-public-draft-review");
     if allow_public_draft_review
         && (!build
@@ -722,7 +798,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         curl_pin,
         timeout,
         max_output_tokens,
+        max_context_bytes,
+        max_task_tokens,
+        context_compaction_tokens,
         non_streaming: switches.contains("--non-streaming"),
+        local_reference_images,
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
         allow_public_draft_review,
@@ -791,6 +871,15 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     if let Some(limit) = p.max_output_tokens {
         config = config.with_max_output_tokens(limit)?;
     }
+    if let Some(limit) = p.max_context_bytes {
+        config = config.with_max_context_bytes(limit)?;
+    }
+    if let Some(limit) = p.max_task_tokens {
+        config = config.with_max_task_tokens(limit)?;
+    }
+    if let Some(target) = p.context_compaction_tokens {
+        config = config.with_context_compaction_tokens(target)?;
+    }
     if p.non_streaming {
         config = config.with_non_streaming();
     }
@@ -808,6 +897,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     };
     let token = CancelToken::default();
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
+    if !p.local_reference_images.is_empty() {
+        host.enable_local_reference_images(text, &p.local_reference_images)?;
+    }
     if let Some(r) = p.research {
         host.enable_public_research_with_pdf(
             text,

@@ -37,14 +37,14 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 
 - Exact convex profile extrusion: actual native triangular/tapered supports, 2 source bodies / 4 placed, 2 voids, 1 shared Block. Explicit visual concept path reached real MCP/native with simulated model and vision only. Two-station rectangular taper now has true continuous closed geometry, actual native 16m³ and separate 0.75m³ slab. No unrestricted freeform loft.
 
-- Real tower: 7 text +1 vision, 125,708 tokens /564.212s;821 B-RePs. Atomic recovery rev832/21.36MB,8 definitions/roots,3 Groups, exact preserved archives and Undo/Redo. No replay. Visual review 2,942 tokens/58.583s: crude step silhouette/crown/facade.
+- Prior tower: 125,708 tokens/564.212s,821 native B-RePs; atomic recovery rev832,8 definitions/roots,3 Groups, exact archives and Undo/Redo. Visual fidelity insufficient.
 
-- Tower live edit: 13,749 tokens, 821→855; 4096px detail. Live profile 13,492 tokens; retained 834 seeds, 442 raw overlaps <2e-11 mm (concept 1nm), one actual native rev833→834, cold Undo/Redo exact, visibly continuous waist/crown; no extra model call. Interior/crown/facade fidelity pending.
+- Tower live revisions: 821 to855 to1019 occurrences; taper/facade edits native and cold Undo/Redo verified, no replay. Visual review found dark facade and weak crown/bands.
 
-- Live facade 34,632 tokens, 855 to 1019 native. Real visual review 3,217 tokens: dark facade, weak crown/bands. Semantic storey 12,378 tokens: 1031 native/4124 strict air/one Undo, cold redo. Palette 3,821 tokens:208 material refs, geometry unchanged, actual visual advice bound to native history. Exterior not initial-design.
-- Rounded alternative 22:53: retained public cues, 80k output cap; HTTP200/curl0 15.661s, incomplete SSE, 43,749 received bytes; 0 admitted/new geometry, tokens unknown. Raw response not retained, missing marker unknown.
-- `--non-streaming` text planning opt-in, vision stays SSE, no replay. Real Go 23:19 HTTP200 complete JSON:57,037 tokens/204.227s, valid decision; analytic MCP error not recognized, no native draft, old args hash only. Fixed actual error feedback: local two-round fixture63.37s, distinct corrected plan,5 native occurrences/1 void/PNG; not tower. Ordinary noun pairs no longer mistaken for paths.
-- Staged exterior 23:43: three valid HTTP200 complete JSON replies,190,097 tokens/851.308s; no native output. Rejected decision shape, nonbinary corner scale, then uncertified band separation; correction budget exhausted. P14 local default619/0/145, all-features621/0/161 (pass/fail/ignored); fmt/handoff green, exact remote CI pending.
+- Semantic storey 12,378 tokens,1031 native/4124 strict air/one Undo; palette3,821 tokens,208 material refs, geometry unchanged. Exterior still not preliminary-design fidelity.
+- Six local images only: first actual Go request HTTP503 after425.349s, usage unknown/no draft/no replay. New explicit 2M task,100k output,150k estimated text compaction; actual usage authoritative, encoded image bytes not tokens. Local six-image correction fixture produced native5 occurrences/1 void/PNG; not the case model.
+- Actual six-image run: five HTTP200 replies,231,346 reported tokens/1057.313s API,19m22s wall; same six originals each call, zero public search. Three pre-write geometry rejections, then admitted analytic plan: rev130,86 source bodies/113 occurrences,12 definitions,15 instances,4 Groups,8 materials; real 1200x600 four-view PNG5.383s. Recognizable massing, missing interlocking bracket/beams; not preliminary-design fidelity, survey or structural proof. Local default622/0/146, all-features624/0/162, fmt/handoff green.
+- Prior exterior attempts: incomplete SSE (HTTP200, usage unknown); complete JSON 57,037 tokens/204.227s exposed missing analytic MCP error feedback. After fix three replies/190,097 tokens, compiler rejected geometry; no native draft.
 
 ## 下一步
 

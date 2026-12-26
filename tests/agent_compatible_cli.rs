@@ -4434,6 +4434,16 @@ fn run_rounded_corner_composition(moving: bool, correction: bool) {
 #[test]
 #[ignore = "actual retained public reference run, local fresh analytic planning offer; no remote or native edit"]
 fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
+    run_reuse_public_reference(false);
+}
+
+#[test]
+#[ignore = "actual retained public reference, local large analytic correction protocol, no remote calls or writes"]
+fn actual_cli_reuse_public_reference_bounds_large_corrections() {
+    run_reuse_public_reference(true);
+}
+
+fn run_reuse_public_reference(corrections: bool) {
     let path = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
     let prior = path("TOMOAI_REUSE_PRIOR_RUN");
     let root = path("TOMOAI_REUSE_TEST_OUT");
@@ -4472,90 +4482,193 @@ fn actual_cli_reuse_public_reference_offers_fresh_analytic_plan() {
         "--reuse-public-reference-run".into(),
         prior.clone().into_os_string(),
     ]);
+    if corrections {
+        a.extend([
+            "--max-context-bytes".into(),
+            "262144".into(),
+            "--max-task-tokens".into(),
+            "2000000".into(),
+            "--context-compaction-tokens".into(),
+            "150000".into(),
+        ]);
+    }
     let frame_path = root.join("fresh-analytic-frame.json");
     let expected_prompt = prompt.clone();
     let server = thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        let mut s = loop {
-            match listener.accept() {
-                Ok((s, _)) => break s,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    thread::sleep(Duration::from_millis(20))
+        for round in 0..if corrections { 3 } else { 1 } {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let mut s = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("missing reused reference fresh plan: {e}"),
                 }
-                Err(e) => panic!("missing reused reference fresh plan: {e}"),
+            };
+            s.set_nonblocking(false).unwrap();
+            let (f, request, request_bytes) = request_body_with_schema(&s, "tomoai.agent-turn/1");
+            if corrections {
+                assert_eq!(f["context_compaction_target_tokens"], 150000);
             }
-        };
-        let (f, request, request_bytes) = request_body_with_schema(&s, "tomoai.agent-turn/1");
-        assert_eq!(request["max_tokens"], 24_576);
-        assert!(request["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("max output per call is 24576"));
-        fs::write(
-            frame_path.with_file_name("request-byte-count.txt"),
-            request_bytes.to_string(),
-        )
-        .unwrap();
-        assert_eq!(f["original"], expected_prompt);
-        let offers = f["offers"].as_array().unwrap();
-        assert!(!offers.iter().any(|o| o["tool"] == "public_research"));
-        let tool = offers
-            .iter()
-            .find(|o| o["tool"] == "analytic_component_layout")
-            .expect("actual fresh analytic offer");
-        assert!(
-            tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
-                ["items"]["properties"]["shape"]["oneOf"]
-                .as_array()
+            assert_eq!(request["max_tokens"], 24_576);
+            assert_eq!(
+                f["provider_frame_byte_limit"],
+                if corrections { 262144 } else { 65536 }
+            );
+            assert!(request["messages"][0]["content"]
+                .as_str()
                 .unwrap()
+                .contains("max output per call is 24576"));
+            fs::write(
+                frame_path.with_file_name(if corrections {
+                    format!("request-byte-count-{round}.txt")
+                } else {
+                    "request-byte-count.txt".into()
+                }),
+                request_bytes.to_string(),
+            )
+            .unwrap();
+            assert_eq!(f["original"], expected_prompt);
+            let offers = f["offers"].as_array().unwrap();
+            assert!(!offers.iter().any(|o| o["tool"] == "public_research"));
+            let tool = offers
                 .iter()
-                .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
-        );
-        let v = &f["admitted_visual_context"];
-        assert_eq!(v["binding"], original_observation["binding"]);
-        assert_eq!(v["observation"], original_observation["observation"]);
-        assert_eq!(
-            v["retained_reference_scope"]["state"],
-            "reused_prior_public_observation"
-        );
-        assert_eq!(
-            v["retained_reference_scope"]["new_visual_observation"],
-            false
-        );
-        assert_ne!(
-            v["retained_reference_scope"]["current_goal_sha256"],
-            v["binding"]["goal_sha256"]
-        );
-        assert!(!f.to_string().contains("agent-candidate.json"));
-        fs::write(frame_path, serde_json::to_vec(&f).unwrap()).unwrap();
-        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
-        let decision = json!({"type":"stop","reason":"need_user_choice"});
-        let data = format!(
-            "{}data: {}\n\ndata: [DONE]\n\n",
-            chunk(&decision.to_string(), json!("stop")),
-            usage
-        );
-        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+                .find(|o| o["tool"] == "analytic_component_layout")
+                .expect("actual fresh analytic offer");
+            assert!(
+                tool["inputSchema"]["properties"]["prototypes"]["items"]["properties"]["parts"]
+                    ["items"]["properties"]["shape"]["oneOf"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["properties"]["kind"]["const"] == "rounded_corner_band_loft")
+            );
+            let v = &f["admitted_visual_context"];
+            assert_eq!(v["binding"], original_observation["binding"]);
+            assert_eq!(v["observation"], original_observation["observation"]);
+            assert_eq!(
+                v["retained_reference_scope"]["state"],
+                "reused_prior_public_observation"
+            );
+            assert_eq!(
+                v["retained_reference_scope"]["new_visual_observation"],
+                false
+            );
+            assert_ne!(
+                v["retained_reference_scope"]["current_goal_sha256"],
+                v["binding"]["goal_sha256"]
+            );
+            assert!(!f.to_string().contains("agent-candidate.json"));
+            fs::write(
+                if corrections {
+                    frame_path.with_file_name(format!("fresh-analytic-frame-{round}.json"))
+                } else {
+                    frame_path.clone()
+                },
+                serde_json::to_vec(&f).unwrap(),
+            )
+            .unwrap();
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":16,"total_tokens":46}});
+            let decision = if corrections && round < 2 {
+                let mut arguments: Value =
+                    serde_json::from_str(include_str!("fixtures/rounded-corner-component.json"))
+                        .unwrap();
+                let parts = arguments["prototypes"][0]["parts"].as_array_mut().unwrap();
+                parts[0]["shape"]["top_inner_radius_mm"] = json!(875 + 125 * round);
+                let template = parts[1].clone();
+                for i in 0..90 {
+                    let mut p = template.clone();
+                    p["key"] = json!(format!("zz{i:03}"));
+                    p["photo_region_note"] =
+                        json!("concept assumption for a repeated member. ".repeat(5));
+                    parts.push(p);
+                }
+                assert!(serde_json::to_vec(&arguments).unwrap().len() > 32_768);
+                json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true})
+            } else {
+                json!({"type":"stop","reason":"need_user_choice"})
+            };
+            if corrections {
+                let rejected: Vec<_> = f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|v| {
+                        v["status"] == "rejected" && v["tool"] == "analytic_component_layout"
+                    })
+                    .collect();
+                assert_eq!(rejected.len(), round);
+                for v in rejected {
+                    assert!(v["message"].as_str().unwrap().contains("corner band"));
+                    assert_eq!(v["previous_arguments"]["truncated"], true);
+                    assert!(serde_json::to_vec(&v["previous_arguments"]).unwrap().len() <= 2048);
+                }
+                assert!(serde_json::to_vec(&f).unwrap().len() <= 65_536);
+                assert!(
+                    f["remaining_provider_token_budget_including_reservations"]
+                        .as_u64()
+                        .unwrap()
+                        > 1_900_000
+                );
+            }
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
     });
     let (rc, r) = invoke(child(&a), &prompt);
     server.join().unwrap();
     fs::write(root.join("agent-receipt.json"), r.to_string()).unwrap();
     assert_eq!(rc, 0, "{r}");
     assert_eq!(r["mode"], "loopback_response", "{r}");
-    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(
+        r["provider_boundary_attempts"],
+        if corrections { 3 } else { 1 }
+    );
     assert_eq!(
         r["provider_http_receipts"][0]["requested_output_token_ceiling"],
         24_576
     );
-    let observed: usize = fs::read_to_string(root.join("request-byte-count.txt"))
+    for (i, receipt) in r["provider_http_receipts"]
+        .as_array()
         .unwrap()
-        .parse()
-        .unwrap();
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(
+            receipt["text_context_byte_limit"],
+            if corrections { 262144 } else { 65536 }
+        );
+        let file_name = if corrections {
+            format!("fresh-analytic-frame-{i}.json")
+        } else {
+            "fresh-analytic-frame.json".into()
+        };
+        assert_eq!(
+            receipt["text_context_bytes"],
+            fs::metadata(root.join(file_name)).unwrap().len()
+        );
+    }
+    let observed: usize = fs::read_to_string(root.join(if corrections {
+        "request-byte-count-0.txt"
+    } else {
+        "request-byte-count.txt"
+    }))
+    .unwrap()
+    .parse()
+    .unwrap();
     assert_eq!(r["provider_http_receipts"][0]["request_bytes"], observed);
-    assert_eq!(r["provider_http_receipts"][0]["task_token_ceiling"], 80_000);
+    assert_eq!(
+        r["provider_http_receipts"][0]["task_token_ceiling"],
+        if corrections { 2_000_000 } else { 80_000 }
+    );
     assert_eq!(r["actual_remote_model_calls"], 0);
     assert_eq!(r["visual_provider_boundary_attempts"], 0);
     assert_eq!(
