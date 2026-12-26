@@ -26,7 +26,7 @@ use tomoai_core::{
 };
 
 pub(crate) const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--compare-local-reference-run ABS --compare-local-reference-sha256 SHA (prior isolated draft + preview, new revision output)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--compare-local-reference-run ABS --compare-local-reference-sha256 SHA (initial isolated draft + original image identity)] [--compare-current-capture ABS --compare-current-capture-sha256 SHA (verified current successor visual comparison, with ordered --previous-split)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub(crate) fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -174,6 +174,7 @@ struct Parsed {
     non_streaming: bool,
     local_reference_images: Vec<(PathBuf, String)>,
     local_reference_comparison: Option<(PathBuf, String)>,
+    local_current_capture: Option<(PathBuf, String)>,
     allow_text: bool,
     allow_public_image_vision: bool,
     allow_public_draft_review: bool,
@@ -294,6 +295,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--max-context-bytes"
             | "--compare-local-reference-run"
             | "--compare-local-reference-sha256"
+            | "--compare-current-capture"
+            | "--compare-current-capture-sha256"
             | "--max-task-tokens"
             | "--context-compaction-tokens"
             | "--local-port"
@@ -719,7 +722,6 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     let allow_grouped_member_revision = switches.contains("--allow-grouped-member-revision");
     if allow_grouped_member_revision
         && (!split
-            || !previous_splits.is_empty()
             || !previous_profile_edits.is_empty()
             || switches.contains("--allow-facade-pattern")
             || switches.contains("--allow-material-groups")
@@ -728,6 +730,35 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     {
         return Err(invalid("grouped member revision requires a flat selected draft and explicit compatible native feature"));
     }
+    let local_current_capture = match (
+        values.get("--compare-current-capture"),
+        values.contains_key("--compare-current-capture-sha256"),
+    ) {
+        (None, false) => None,
+        (Some(p), true) if image_split && !previous_splits.is_empty() => {
+            let p = PathBuf::from(p);
+            if !p.is_absolute() {
+                return Err(invalid("absolute current capture required"));
+            }
+            let path = fs::canonicalize(p).map_err(|_| invalid("current capture unavailable"))?;
+            let overlaps = |other: &Path| other.starts_with(&path) || path.starts_with(other);
+            if build_args.as_ref().is_some_and(|b| overlaps(&b.output))
+                || preview_out.as_ref().is_some_and(|p| overlaps(p))
+                || cancel_file.as_ref().is_some_and(|p| overlaps(p))
+            {
+                return Err(invalid("new outputs must be outside current capture"));
+            }
+            Some((
+                path,
+                pin(&values, "--compare-current-capture-sha256")?.to_owned(),
+            ))
+        }
+        _ => {
+            return Err(invalid(
+                "paired current capture only for explicit successor image split",
+            ))
+        }
+    };
     if image_split {
         let prior = local_reference_comparison.as_ref().ok_or_else(|| {
             invalid("same prior local image run comparison required for isolated image edit")
@@ -737,11 +768,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             .ok_or_else(|| invalid("selected draft required"))?;
         if fs::canonicalize(prior.0.join("native")).ok().as_ref() != Some(selected)
             || !allow_grouped_member_revision
-            || !previous_splits.is_empty()
+            || (previous_splits.is_empty() != local_current_capture.is_none())
             || !previous_profile_edits.is_empty()
         {
             return Err(invalid(
-                "image split requires exact selected prior native draft and grouped edit grant",
+                "image split requires exact initial draft and a pinned current capture for successor edits",
             ));
         }
     }
@@ -873,6 +904,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         non_streaming: switches.contains("--non-streaming"),
         local_reference_images,
         local_reference_comparison,
+        local_current_capture,
         allow_text: switches.contains("--allow-public-text"),
         allow_public_image_vision,
         allow_public_draft_review,
@@ -975,6 +1007,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
         host.enable_local_reference_images(text, &p.local_reference_images)?;
         if let Some((run, pin)) = &p.local_reference_comparison {
             host.enable_local_reference_comparison(run, pin)?;
+        }
+        if let Some((capture, pin)) = &p.local_current_capture {
+            host.enable_local_current_capture(capture, pin)?;
         }
     }
     if let Some(r) = p.research {

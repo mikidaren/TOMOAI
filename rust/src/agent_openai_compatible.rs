@@ -1216,7 +1216,10 @@ impl CompatibleHost {
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
             let controls=if split {component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?}else{inspect_current(draft)?};
             let local_image_binding=self.local_reference_image_binding(&hash(prompt.as_bytes()));
-            if self.local_reference_images.is_some() && (!split || !self.allow_grouped_member_revision || !previous.is_empty() || local_image_binding.as_ref().is_none_or(|b|b["comparison"]["checkpoint_sha256"]!=controls["checkpoint_sha256"])) {
+            if self.local_reference_images.is_some() && (!split || !self.allow_grouped_member_revision || local_image_binding.as_ref().is_none_or(|b|{
+                let c=&b["comparison"];
+                c["checkpoint_sha256"]!=controls["checkpoint_sha256"] || if previous.is_empty(){c["state"]!="verified_prior_isolated_draft_for_revision_only"}else{c["state"]!="verified_current_successor_for_revision_only" || c["revision"]!=controls["revision"] || c["occurrence_count"]!=controls["verified_world_occurrence_count"]}
+            })) {
                 return Err(err(ErrorCode::Stale,"exact selected current draft and local image comparison must agree"));
             }
             let mut offered_controls=controls.clone();

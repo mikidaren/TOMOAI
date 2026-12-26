@@ -621,8 +621,11 @@ fn prove(
 // chart is a real accepted command but no history change. Retained command
 // bytes stay unchanged; count the exact expected non-noop revisions.
 fn seed_revision(p: &Planned) -> Result<usize> {
+    seed_revision_commands(&p.commands)
+}
+fn seed_revision_commands(commands: &[Value]) -> Result<usize> {
     let mut revisions = 0;
-    for c in &p.commands {
+    for c in commands {
         if c["type"] == "set_placement" {
             let v = &c["placement"];
             if xyz(&v["origin"])? == [0., 0., 0.]
@@ -659,25 +662,114 @@ pub(super) fn run(
     fs::create_dir(out).map_err(|_| bad("fresh grouped revision directory"))?;
     let dir = fs::canonicalize(out).map_err(|_| bad("grouped revision directory"))?;
     write_new(&dir.join("request.json"), raw)?;
-    let seed = if p.commands.is_empty() {
-        None
-    } else {
-        let batch = dir.join("seeds.batch.json");
-        let cp = dir.join("seeds.checkpoint.json");
-        json_new(
-            &batch,
-            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":p.commands}),
-        )?;
-        let result = execute_stage(native, &dir, &batch, None, &cp, 0)?;
+    let seed = run_seed_stages(&p, native, pin, &dir)?;
+    finish(raw, &h, &r, &p, seed.as_deref(), native, pin, &dir)
+}
+// Native CLI batch command cap is 256. Keep each exact create+placement
+// pair in one stage and preserve the original complete command list for review.
+// All stages are private seed history; the live source still has ONE edit.
+const SEED_STAGE_COMMANDS: usize = 256;
+fn run_seed_stages(p: &Planned, native: &Path, pin: &str, dir: &Path) -> Result<Option<Vec<u8>>> {
+    if p.commands.is_empty() {
+        return Ok(None);
+    }
+    if p.commands.len() % 2 != 0
+        || p.commands.chunks_exact(2).any(|pair| {
+            pair[0]["type"] != "box_bounds_mm"
+                || pair[1]["type"] != "set_placement"
+                || pair[0]["id"] != pair[1]["entity"]
+        })
+    {
+        return Err(bad(
+            "grouped seed commands must be complete create/placement pairs",
+        ));
+    }
+    let batch = dir.join("seeds.batch.json");
+    let final_cp = dir.join("seeds.checkpoint.json");
+    json_new(
+        &batch,
+        &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":p.commands}),
+    )?;
+    if p.commands.len() <= SEED_STAGE_COMMANDS {
+        let result = execute_stage(native, dir, &batch, None, &final_cp, 0)?;
         if result["ok"] != true
-            || result["revision"] != seed_revision(&p)?
+            || result["revision"] != seed_revision(p)?
             || result["command_count"] != p.commands.len()
         {
             return Err(bad("grouped native seeds incomplete"));
         }
-        Some(read_bounded(&cp, MAX_CP)?)
-    };
-    finish(raw, &h, &r, &p, seed.as_deref(), native, pin, &dir)
+        return Ok(Some(read_bounded(&final_cp, MAX_CP)?));
+    }
+    let stages = dir.join("seed-stages");
+    fs::create_dir(&stages).map_err(|_| bad("fresh grouped seed stage directory"))?;
+    let mut previous: Option<PathBuf> = None;
+    let mut previous_sha: Option<String> = None;
+    let mut revision = 0usize;
+    let mut records = Vec::new();
+    let count = p.commands.len().div_ceil(SEED_STAGE_COMMANDS);
+    for (index, commands) in p.commands.chunks(SEED_STAGE_COMMANDS).enumerate() {
+        if digest_file(native, 256 * 1024 * 1024)? != pin {
+            return Err(bad("native pin changed during grouped seed staging"));
+        }
+        if let (Some(path), Some(sha)) = (&previous, &previous_sha) {
+            if digest(&read_bounded(path, MAX_CP)?) != *sha {
+                return Err(bad("grouped seed predecessor changed"));
+            }
+        }
+        let stage_batch = stages.join(format!("stage-{index:03}.batch.json"));
+        let next = if index + 1 == count {
+            final_cp.clone()
+        } else {
+            stages.join(format!("stage-{index:03}.checkpoint.json"))
+        };
+        json_new(
+            &stage_batch,
+            &json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":commands}),
+        )?;
+        let next_revision = revision
+            .checked_add(seed_revision_commands(commands)?)
+            .ok_or_else(|| bad("grouped seed revision overflow"))?;
+        let result = execute_stage(
+            native,
+            &stages,
+            &stage_batch,
+            previous.as_deref(),
+            &next,
+            index,
+        )?;
+        if result["ok"] != true
+            || result["base_revision"] != revision
+            || result["revision"] != next_revision
+            || result["command_count"] != commands.len()
+        {
+            return Err(bad("grouped seed stage completion differs"));
+        }
+        let raw = read_bounded(&next, MAX_CP)?;
+        let cp: Value =
+            serde_json::from_slice(&raw).map_err(|_| bad("grouped seed stage checkpoint"))?;
+        if cp["revision"] != next_revision
+            || raw_archives(&cp)?.len()
+                != p.commands[..((index + 1) * SEED_STAGE_COMMANDS).min(p.commands.len())].len() / 2
+        {
+            return Err(bad("grouped seed stage archive coverage differs"));
+        }
+        let sha = digest(&raw);
+        let report = read_bounded(&stages.join(format!("stage-{index:03}.stdout.json")), 65536)?;
+        records.push(json!({"stage":index,"command_count":commands.len(),"base_revision":revision,"revision":next_revision,"input_checkpoint_sha256":previous_sha,"output_checkpoint_sha256":sha,"batch_sha256":digest(&read_bounded(&stage_batch,8*1024*1024)?),"receipt_sha256":digest(&report)}));
+        previous = Some(next);
+        previous_sha = Some(sha);
+        revision = next_revision;
+    }
+    let raw = read_bounded(&final_cp, MAX_CP)?;
+    let final_sha = digest(&raw);
+    if revision != seed_revision(p)? || previous_sha.as_deref() != Some(final_sha.as_str()) {
+        return Err(bad("grouped final seed stage differs"));
+    }
+    json_new(
+        &stages.join("complete.json"),
+        &json!({"schema":"tomoai.grouped-seed-stages/1","total_commands":p.commands.len(),"stage_count":count,"final_revision":revision,"final_checkpoint_sha256":final_sha,"stages":records,"source_document_started":false}),
+    )?;
+    Ok(Some(raw))
 }
 fn finish(
     raw: &[u8],
@@ -1081,5 +1173,69 @@ mod contact_tests {
         );
         let next = load_chain(&draft, &[out]).unwrap();
         assert_eq!(next.placed, 2);
+    }
+}
+
+#[cfg(test)]
+mod seed_stage_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual native grouped seed batch over 256 commands; no model"]
+    fn actual_multiple_seed_stages_one_source_edit() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_GROUPED_STAGES_OUT").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        fs::create_dir(&root).unwrap();
+        let part = |key: &str, o: Mm, s: Mm| json!({"key":key,"role":"wall","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"material":"stone","basis":"explicit_concept_assumption","photo_region_note":"generic concept"});
+        let input = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"batch-example","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[150,150,150]}],"prototypes":[{"key":"frame","extent_mm":[129000,3000,1000],"parts":[part("a",[0,0,0],[43000,1000,1000]),part("b",[43000,0,0],[43000,1000,1000]),part("c",[86000,0,0],[43000,1000,1000]),part("keep",[0,2000,0],[1000,1000,1000])],"protected_voids":[]}],"instances":[{"key":"frame-a","prototype":"frame","group":"a","origin_mm":[0,0,0]}]});
+        let args = encode(&input).unwrap();
+        let candidate = crate::component_layout::prepare_component_layout(&args).unwrap();
+        let binding = json!({"tool":"component_layout","receipt_id":1,"arguments_sha256":digest(&args),"plan_sha256":digest(&encode(&candidate).unwrap()),"source_evidence":null});
+        let draft = root.join("original");
+        super::super::super::run_agent_draft(&candidate, &binding, &native, &pin, &draft).unwrap();
+        let h = load_chain(&draft, &[]).unwrap();
+        let controls = super::super::inspect_chain(&draft, &[]).unwrap();
+        let rp=(0..43).map(|i|json!({"key":format!("block-{i:02}"),"origin_mm":[i*1000,0,0],"size_mm":[1000,1000,1000]})).collect::<Vec<_>>();
+        let targets = ["a", "b", "c"].map(
+            |part| json!({"prototype":"frame","part":part,"repeat_indices":[0],"replacements":rp}),
+        );
+        let choice = json!({"type":"revise_grouped_members","targets":targets});
+        let raw = bind(&encode(&choice).unwrap(), &controls).unwrap();
+        let out = root.join("successor");
+        let r = run_chain_local(&raw, &draft, &[], &native, &pin, &out, true).unwrap();
+        assert_eq!(r["selected_members"], 3);
+        assert_eq!(r["replacement_members"], 129);
+        assert_eq!(r["world_occurrences_checked"], 130);
+        assert_eq!(r["native_undo_steps"], 1);
+        let s: Value =
+            serde_json::from_slice(&fs::read(out.join("seed-stages/complete.json")).unwrap())
+                .unwrap();
+        assert_eq!(s["total_commands"], 258);
+        assert_eq!(s["stage_count"], 2);
+        assert_eq!(s["stages"][0]["command_count"], 256);
+        assert_eq!(s["stages"][1]["command_count"], 2);
+        assert_eq!(
+            s["stages"][0]["output_checkpoint_sha256"],
+            s["stages"][1]["input_checkpoint_sha256"]
+        );
+        assert_eq!(s["final_checkpoint_sha256"], r["seed_sha256"]);
+        let after = load_chain(&draft, &[out.clone()]).unwrap();
+        assert_eq!(after.placed, 130);
+        let g = graph(&h.cp).unwrap();
+        let ng = graph(&after.cp).unwrap();
+        let keep = rows(&controls["grouped_member_controls"])
+            .unwrap()
+            .iter()
+            .find(|x| x["part"] == "keep")
+            .unwrap();
+        let kid = str_key(keep, "object_id").unwrap();
+        assert_eq!(object(g, kid).unwrap(), object(ng, kid).unwrap());
+        assert_eq!(g["instances"], ng["instances"]);
+        assert_eq!(g["groups"], ng["groups"]);
+        assert_eq!(g["materials"], ng["materials"]);
+        assert_eq!(
+            read_bounded(&draft.join("document/master.checkpoint.json"), MAX_CP).unwrap(),
+            h.cp_raw
+        );
     }
 }
