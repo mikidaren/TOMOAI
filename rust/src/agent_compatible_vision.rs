@@ -61,7 +61,7 @@ impl DocumentedVisionCapability {
 
 // Strict standard padded base64 without a new dependency. Input is already
 // decoded and bounded by the owning perception host before this is called.
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
