@@ -1629,7 +1629,16 @@ impl CompatibleHost {
             return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"local_reference_images_scope_refused","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
         }
         let mut j = Journal::default();
-        let allowed = if local_image_binding.is_some() {
+        let allowed = if local_image_binding
+            .as_ref()
+            .is_some_and(|v| v["cad_drawing"]["schema"] == "tomoai.local-cad-drawing-context/1")
+        {
+            &[
+                PrepareTool::ComponentLayout,
+                PrepareTool::AnalyticComponentLayout,
+                PrepareTool::CadRegion,
+            ][..]
+        } else if local_image_binding.is_some() {
             &[
                 PrepareTool::ComponentLayout,
                 PrepareTool::AnalyticComponentLayout,
@@ -1672,7 +1681,15 @@ impl CompatibleHost {
             {
                 let executed = if local_image_binding.is_some() {
                     let sha = hash(prompt.as_bytes());
-                    if self.local_reference_image_binding(&sha) != local_image_binding {
+                    if local_image_binding.as_ref().is_some_and(|v| {
+                        v["cad_drawing"]["schema"] == "tomoai.local-cad-drawing-context/1"
+                    }) && self.mcp.recheck_local_cad_region().is_err()
+                    {
+                        Err(err(
+                            ErrorCode::Stale,
+                            "local CAD source changed before native execution",
+                        ))
+                    } else if self.local_reference_image_binding(&sha) != local_image_binding {
                         Err(err(
                             ErrorCode::Stale,
                             "local image reference binding changed",
@@ -1922,6 +1939,7 @@ impl LoopHost for CompatibleHost {
         verify_carrier(&self.curl, &self.curl_pin)?;
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
         let body = body(&self.config, exact, remaining)?;
+        self.admit_pending_cad_query_image()?;
         let body = if let Some(images) = &self.local_reference_images {
             images.append(body)?
         } else {
@@ -1934,6 +1952,11 @@ impl LoopHost for CompatibleHost {
         {
             receipt["request_kind"] = json!("local_reference_image_planning");
             receipt["local_reference_image_count"] = images.receipt()["image_count"].clone();
+            if let Some(zoom) = images.cad_query_image_receipt() {
+                receipt["cad_query_image"] = zoom.clone();
+                receipt["request_image_count"] =
+                    json!(images.receipt()["image_count"].as_u64().unwrap_or(0) + 1);
+            }
             receipt["local_reference_image_sha256"] = json!(images.receipt()["images"]
                 .as_array()
                 .into_iter()
@@ -2694,3 +2717,6 @@ mod tests {
 mod local_dwg;
 #[path = "agent_compatible_dxf.rs"]
 mod local_dxf;
+
+#[path = "agent_compatible_dwg_architecture.rs"]
+mod local_dwg_architecture;

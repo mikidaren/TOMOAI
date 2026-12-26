@@ -123,6 +123,7 @@ struct Server {
     state: State,
     research: Option<crate::public_research_mcp::Session>,
     pdf: Option<crate::local_pdf_drawing::PdfPageReview>,
+    cad_region: Option<crate::local_cad_region::CadRegionSession>,
 }
 impl Server {
     fn dispatch(&mut self, raw: Value) -> Option<Value> {
@@ -223,6 +224,8 @@ impl Server {
                             || v["name"] == FACADE_TOOL
                             || v["name"] == REFERENCE_SESSION_TOOL
                             || (v["name"] == crate::local_pdf_drawing::TOOL && self.pdf.is_some())
+                            || (v["name"] == crate::local_cad_region::TOOL
+                                && self.cad_region.is_some())
                             || (v["name"] == crate::public_research_mcp::TOOL
                                 && self.research.is_some())
                             || v["name"] == FAMILY_LAYOUT_TOOL
@@ -235,6 +238,22 @@ impl Server {
                             || v["name"] == DESKTOP_PLAN_TOOL)
                         && v["arguments"].is_object()
                 }) {
+                    if v["name"] == crate::local_cad_region::TOOL {
+                        let body = match self
+                            .cad_region
+                            .as_mut()
+                            .expect("host-bound CAD region")
+                            .query(&v["arguments"])
+                        {
+                            Ok(r) => {
+                                json!({"content":[{"type":"text","text":"Actual local native CAD region evidence; source units, not verified building scale."}],"structuredContent":r,"isError":false})
+                            }
+                            Err(e) => {
+                                json!({"content":[{"type":"text","text":e.message}],"isError":true})
+                            }
+                        };
+                        return Some(response(id, body));
+                    }
                     if v["name"] == crate::local_pdf_drawing::TOOL {
                         let body = match crate::local_pdf_drawing::call(
                             self.pdf.as_ref().expect("host-selected PDF"),
@@ -452,6 +471,11 @@ impl Server {
                 tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema_for_browser(self.research.as_ref().is_some_and(|s|s.browser_research_enabled())),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
             }
         }
+        if method == "tools/list" && self.cad_region.is_some() {
+            if let Some(tools) = result["result"]["tools"].as_array_mut() {
+                tools.push(json!({"name":crate::local_cad_region::TOOL,"description":"Read an actual host-selected DWG region in raw source XY, exact supported curve rows, decoded annotation text, or a genuine native regional visual zoom appended to the next request. Page numeric/text rows with next_offset. No writes, paths, measured scale or claim of full coverage.","inputSchema":crate::local_cad_region::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            }
+        }
         if method == "tools/list" && self.pdf.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
                 tools.push(json!({"name":crate::local_pdf_drawing::TOOL,"description":"Inspect host-selected PDF page paper-space line evidence and text; prepare selected native reference lines with explicit scale assumption. No execution, measured scale or external disclosure.","inputSchema":crate::local_pdf_drawing::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -559,6 +583,29 @@ fn serve_frames(
 #[derive(Default)]
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
+    pub(crate) fn with_local_cad_region(
+        session: crate::local_cad_region::CadRegionSession,
+    ) -> Self {
+        Self(Server {
+            cad_region: Some(session),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn take_cad_region_image(&mut self) -> Option<(std::path::PathBuf, String, Value)> {
+        self.0.cad_region.as_mut()?.take_query_image()
+    }
+    pub(crate) fn recheck_local_cad_region(&self) -> crate::types::Result<()> {
+        self.0
+            .cad_region
+            .as_ref()
+            .ok_or_else(|| {
+                crate::types::Fault::new(
+                    crate::types::ErrorCode::Stale,
+                    "CAD source context absent",
+                )
+            })?
+            .recheck()
+    }
     /// Host-selected, locally reviewed document. No remote disclosure is implied.
     pub fn with_local_pdf(review: crate::local_pdf_drawing::PdfPageReview) -> Self {
         Self(Server {
@@ -571,6 +618,7 @@ impl LocalAgentMcp {
             state: State::New,
             research: Some(session),
             pdf: None,
+            cad_region: None,
         })
     }
     pub(crate) fn recheck_researched_assumption_sources(

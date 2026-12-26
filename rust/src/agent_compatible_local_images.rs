@@ -12,6 +12,7 @@ pub(super) struct LocalImages {
     images: Vec<Image>,
     receipt: Value,
     comparison: Option<Vec<u8>>,
+    cad_query_image: Option<(Image, Value)>,
 }
 pub(super) fn decode_png(raw: &[u8]) -> Result<(usize, usize, Vec<u8>, &'static str)> {
     let bad = || {
@@ -95,6 +96,7 @@ impl LocalImages {
         Ok(Self {
             images,
             comparison: None,
+            cad_query_image: None,
             receipt: json!({"schema":"tomoai.local-reference-images/1","state":"local_image_reference_concept","original_prompt_sha256":hash(prompt.as_bytes()),"run_sha256":hash(prompt.as_bytes()),"host_epoch":1,"images":rows,"image_count":files.len(),"only_supplied_images":true,"public_research_authorized":false,"identity_verified":false,"measurement_verified":false,"visual_likeness_verified":false,"project_write_authorized":false}),
         })
     }
@@ -315,6 +317,56 @@ impl LocalImages {
         self.comparison = Some(image);
         Ok(())
     }
+    /// Only the trusted owning host attaches native drawing evidence for these exact image bytes.
+    pub(super) fn bind_cad_drawing(&mut self, context: Value) -> Result<()> {
+        if self.receipt.get("cad_drawing").is_some()
+            || context["schema"] != "tomoai.local-cad-drawing-context/1"
+            || context["images"].as_array().map(Vec::len)
+                != self.receipt["images"].as_array().map(Vec::len)
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "CAD drawing image context mismatch",
+            ));
+        }
+        self.receipt["cad_drawing"] = context;
+        Ok(())
+    }
+    pub(super) fn bind_cad_query_image(
+        &mut self,
+        path: &Path,
+        pin: &str,
+        metadata: Value,
+    ) -> Result<()> {
+        if self.receipt["cad_drawing"]["schema"] != "tomoai.local-cad-drawing-context/1" {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "CAD regional image requires current drawing grant",
+            ));
+        }
+        let raw = crate::public_source_acquisition::bounded_file(path, MAX_IMAGE_BYTES)?;
+        if hash(&raw) != pin {
+            return Err(err(ErrorCode::Stale, "CAD query image bytes changed"));
+        }
+        let (w, h, pixels, format) = decode_png(&raw)?;
+        if metadata["transport"]["decoded_rgb_sha256"] != hash(&pixels)
+            || metadata["transport"]["pixel_dimensions"] != json!([w, h])
+            || format != "rgb8"
+        {
+            return Err(err(ErrorCode::Stale, "CAD query pixel identity differs"));
+        }
+        self.cad_query_image = Some((
+            Image {
+                media: "image/png",
+                raw,
+            },
+            metadata,
+        ));
+        Ok(())
+    }
+    pub(super) fn cad_query_image_receipt(&self) -> Option<&Value> {
+        self.cad_query_image.as_ref().map(|(_, r)| r)
+    }
     pub(super) fn binding(&self, sha: &str) -> Option<Value> {
         (self.receipt["original_prompt_sha256"] == sha).then(|| self.receipt.clone())
     }
@@ -335,6 +387,10 @@ impl LocalImages {
                 super::vision::base64(&image.raw)
             );
             content.push(json!({"type":"image_url","image_url":{"url":uri}}));
+        }
+        if let Some((image, metadata)) = &self.cad_query_image {
+            content.push(json!({"type":"text","text":format!("Latest actual source-space CAD regional zoom requested by the model; same local DWG, not a new building source: {}",metadata)}));
+            content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",super::vision::base64(&image.raw))}}));
         }
         if let Some(image) = &self.comparison {
             let label = if self.receipt["comparison"]["view"] == "ground" {
