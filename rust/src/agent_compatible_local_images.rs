@@ -126,7 +126,10 @@ impl LocalImages {
             || r["native_preview"]["completion_verified"] != true
             || binding["source_evidence"]["state"] != "local_image_reference_concept"
             || binding["source_evidence"]["images"] != self.receipt["images"]
-            || binding["tool"] != "analytic_component_layout"
+            || !matches!(
+                binding["tool"].as_str(),
+                Some("analytic_component_layout" | "component_layout")
+            )
             || draft["project_write_authorized"] != false
         {
             return Err(bad());
@@ -137,7 +140,13 @@ impl LocalImages {
         }
         let c: Value =
             crate::request::strict_json_bounded(&candidate, 4 * 1024 * 1024).map_err(|_| bad())?;
-        if c["schema"] != "tomoai.component-layout-analytic-plan/1"
+        let analytic = binding["tool"] == "analytic_component_layout";
+        if c["schema"]
+            != if analytic {
+                "tomoai.component-layout-analytic-plan/1"
+            } else {
+                "tomoai.component-layout-plan/1"
+            }
             || c["evidence"]["state"] != "explicit_concept"
         {
             return Err(bad());
@@ -165,19 +174,50 @@ impl LocalImages {
         }
         let (w, h, _, _) = decode_png(&image)?;
         let m = &c["document_manifest_template"];
-        let roles = c["body_provenance"]
-            .as_array()
-            .ok_or_else(bad)?
-            .iter()
-            .map(|b| json!({"body":b["body"],"role":b["role"]}))
-            .collect::<Vec<_>>();
-        // Actual nominal first-draft geometry, not evidence about the building.
-        // Keep source dimension/shape relationships, omit prior prose.
-        let structure = json!({"native_bodies":c["native_bodies"],"roles":roles,"prototypes":m["prototypes"],"groups":m["groups"],"materials":m["materials"],"material_bindings":m["bindings"],"protected_voids":c["world_protected_voids"]});
-        if structure.to_string().len() > 64 * 1024 {
+        // Actual nominal geometry, not evidence about the building. Keep
+        // shape/occurrence relationships, roles, prototypes and materials;
+        // do not carry prior model prose or external evidence.
+        let structure = if analytic {
+            let roles = c["body_provenance"]
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .map(|b| json!({"body":b["body"],"role":b["role"]}))
+                .collect::<Vec<_>>();
+            json!({"native_bodies":c["native_bodies"],"roles":roles,"prototypes":m["prototypes"],"groups":m["groups"],"materials":m["materials"],"material_bindings":m["bindings"],"protected_voids":c["world_protected_voids"]})
+        } else {
+            let rects = c["world_components"]
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .map(|x| {
+                    json!([
+                        x["instance"],
+                        x["definition_body"],
+                        x["group"],
+                        x["bounds_mm"]["origin_mm"],
+                        x["bounds_mm"]["size_mm"]
+                    ])
+                })
+                .collect::<Vec<_>>();
+            let roles = c["assembly_plan"]["components"]
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .map(|x| json!([x["id"], x["role"]]))
+                .collect::<Vec<_>>();
+            let bindings = m["bindings"]
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .map(|x| json!([x["body"], x["material"]]))
+                .collect::<Vec<_>>();
+            json!({"world_rect_fields":["instance","definition_body","group","origin_mm","size_mm"],"world_rect_rows":rects,"role_fields":["body","role"],"roles":roles,"prototypes":m["prototypes"],"groups":m["groups"],"materials":m["materials"],"material_binding_fields":["body","material"],"material_bindings":bindings,"protected_voids":c["world_protected_voids"]})
+        };
+        if structure.to_string().len() > 128 * 1024 {
             return Err(err(
                 ErrorCode::LimitExceeded,
-                "prior draft comparison structure exceeds 64 KiB",
+                "prior draft comparison structure exceeds 128 KiB",
             ));
         }
         self.receipt["comparison"] = json!({"state":"verified_prior_isolated_draft_for_revision_only","not_architectural_source":true,"same_id_edit":false,"preserve_prior":true,"prior_receipt_sha256":pin,"checkpoint_sha256":hash(&cp),"candidate_sha256":hash(&candidate),"preview_sha256":hash(&image),"preview_dimensions_px":[w,h],"image_is_after_original_sources":true,"prior_structure":structure});
