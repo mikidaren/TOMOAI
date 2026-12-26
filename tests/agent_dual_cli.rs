@@ -12,7 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 fn digest(b: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(b))
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 fn receive(l: &TcpListener) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(240);
@@ -74,9 +77,9 @@ fn images(v: &Value) -> Vec<String> {
         .filter_map(|x| x["image_url"]["url"].as_str().map(str::to_owned))
         .collect()
 }
-fn respond(mut s: TcpStream, value: Value, usage: bool) {
-    let chunk = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":"fixture","choices":[{"index":0,"delta":{"content":value.to_string()},"finish_reason":"stop"}]});
-    let tokens = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+fn respond(mut s: TcpStream, value: Value, usage: bool, model: &str) {
+    let chunk = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":model,"choices":[{"index":0,"delta":{"content":value.to_string()},"finish_reason":"stop"}]});
+    let tokens = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":model,"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
     let events = format!(
         "data: {chunk}\n\n{}data: [DONE]\n\n",
         if usage {
@@ -129,6 +132,9 @@ fn run_fixture(unknown: bool) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     l.set_nonblocking(true).unwrap();
     let port = l.local_addr().unwrap().port();
+    let review_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    review_listener.set_nonblocking(true).unwrap();
+    let review_port = review_listener.local_addr().unwrap().port();
     let server_out = out.clone();
     let server = thread::spawn(move || {
         let s = receive(&l);
@@ -146,9 +152,11 @@ fn run_fixture(unknown: bool) {
             s,
             json!({"type":"call","tool":"component_layout","arguments":recipe(),"finish_if_prepared":true}),
             true,
+            "fixture",
         );
-        let s = receive(&l);
+        let s = receive(&review_listener);
         let b = body(&s);
+        assert_eq!(b["model"], "supervisor-fixture");
         let f = text(&b);
         assert_eq!(f["original_task"], GOAL);
         assert!(b.get("tools").is_none());
@@ -166,12 +174,16 @@ fn run_fixture(unknown: bool) {
             s,
             json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null}),
             !unknown,
+            "supervisor-fixture",
         );
         if unknown {
             // The process must terminate without a third carrier request.
             l.set_nonblocking(true).unwrap();
             let until = Instant::now() + Duration::from_secs(2);
             while Instant::now() < until {
+                assert!(
+                    matches!(review_listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+                );
                 match l.accept() {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(20))
@@ -197,9 +209,11 @@ fn run_fixture(unknown: bool) {
             s,
             json!({"type":"revise_grouped_members","targets":[{"prototype":"frame","part":"panel","repeat_indices":[0],"replacements":[{"key":"narrow","origin_mm":[0,0,0],"size_mm":[750,500,1000]}]}]}),
             true,
+            "fixture",
         );
-        let s = receive(&l);
+        let s = receive(&review_listener);
         let b = body(&s);
+        assert_eq!(b["model"], "supervisor-fixture");
         let f = text(&b);
         let si2 = images(&b);
         assert_eq!(f["original_task"], GOAL);
@@ -218,6 +232,30 @@ fn run_fixture(unknown: bool) {
             orig["revision"].as_u64().unwrap() + 1
         );
         assert_eq!(f["current_revision"], next["revision"]);
+        let original_doc = &previous.last().unwrap()["document"];
+        let updated_doc = &newer.last().unwrap()["document"];
+        let before_objects = original_doc["objects"].as_array().unwrap();
+        let after_objects = updated_doc["objects"].as_array().unwrap();
+        assert_eq!(before_objects.len(), 2);
+        assert_eq!(after_objects.len(), 2);
+        let preserved = before_objects
+            .iter()
+            .filter(|x| after_objects.contains(x))
+            .count();
+        assert_eq!(preserved, 1);
+        let removed = before_objects
+            .iter()
+            .find(|x| !after_objects.iter().any(|y| y["id"] == x["id"]))
+            .unwrap();
+        let added = after_objects
+            .iter()
+            .find(|x| !before_objects.iter().any(|y| y["id"] == x["id"]))
+            .unwrap();
+        assert!(removed["name"].as_str().unwrap().contains("panel"));
+        assert_ne!(removed["id"], added["id"]);
+        for field in ["instances", "groups", "materials", "layers"] {
+            assert_eq!(original_doc[field], updated_doc[field]);
+        }
         assert_eq!(
             read(&server_out.join("round-02/native/result.json"))["single_undo"],
             true
@@ -226,6 +264,7 @@ fn run_fixture(unknown: bool) {
             s,
             json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
             true,
+            "supervisor-fixture",
         );
     });
     let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
@@ -237,6 +276,12 @@ fn run_fixture(unknown: bool) {
         "fixture",
         "--local-port",
         &port.to_string(),
+        "--supervisor-provider",
+        "local",
+        "--supervisor-model",
+        "supervisor-fixture",
+        "--supervisor-local-port",
+        &review_port.to_string(),
         "--timeout-seconds",
         "120",
         "--max-rounds",

@@ -1,0 +1,21 @@
+# 快速建模与双 Agent 监督建模
+
+- 快速：继续使用已有 `agent-compatible-build`，不会因升级自动触发监督调用。
+- 专业：显式选用 `agent-compatible-dual-build`。用户只需提供一次原始建模目标与可选参考图；建模 Agent 负责现有 MCP / TOMO3D 原生工具，监督 Agent 只读原始目标、参考图和当前真实原生预览，返回接受、局部纠正、需要用户决定。局部改模沿同一文档历史接续，保留其他构件，禁止把整栋重建当作局部改动。
+- 模型独立选择：默认是同一个所选模型的独立新监督会话。用户也可以指定不同的 `--supervisor-provider NAME --supervisor-model ID`。独立模型需有实际可用的对应 API 配置；非已知 Go DeepSeek 多模态路由需由操作者核实模型文档并显式提供 `--supervisor-vision-documentation HTTPS`，不自动探测或降级到另一个模型。Astra API 端点与账户此处未验证。
+
+查看产品 CLI 的实际参数：
+
+```text
+tomoai agent-compatible-dual-build --help
+```
+
+宿主将用户输入的原始 UTF-8 任务送入 stdin，并提供已选 provider/model、curl 和 TOMO3D native 路径及 SHA，独立新输出目录 `--out`，以及显式 `--allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review`。选定参考图片时使用 `--allow-local-reference-image-vision --local-reference-image ABS SHA`（1–6 个）；无参考图仍可审查文字目标与原生预览，但不能宣称照片相似性。双模式目前不自动网络搜集参考资料。图像、原始任务和生成预览仅发送给明确选中的服务，不上传原生检查点或项目文件。
+
+`--max-rounds 1..8` 计数监督次数（最多再执行 rounds−1 次局改）；例如 3 次监督、总计 `--max-task-tokens 1000000 --time-budget-seconds 1800`，另可设置每次输出上限。两路累计实际报告的 token；预算耗尽、用量未知、未验证的传输、不能继续、需要用户决定或已接受即停止，不自动重放。图像输入 token 数由服务实际报告，不能在发送前假装精确已知；已经启动的本机原生事务可在期限后完成，绝不因此发起下一次模型调用。
+
+最后 `complete.json` 包含停止原因、最近一次经验证的原生检查点/PNG、总已报告 token 与完整性、简短监督意见。每轮 `receipt.json` 和 `supervisor.json` 保留详细过程；前一稿不覆盖。监督接受只是视觉/意图建议，不是测绘、结构证明或项目写入许可。当前实证范围为支持的孤立概念组件编排和原生 grouped member 局改，不宣称任意解析曲面或现有用户工程均可自动编辑。
+
+## 已执行的本机端到端验收
+
+两个独立 localhost 接收器使用不同模型 ID，真实 CLI→MCP→TOMO3D 初建、原生 PNG→监督纠正→同历史一次局部原生更新→新 PNG→监督接受：2 闭合 B-Rep 出现次数，原生 rev8→9，一次 Undo，一未选构件的完整原生记录保持，四次 localhost 回复累计报告 520 tokens；未调用远端模型。缺失监督 token 回执的负例保留初始原生模型和 PNG，停止且不发送第三次请求。这证明产品编排、双角色及真实内核联动，而非真实模型的建筑质量评估；还需实际经用户授权的双远端服务测试。

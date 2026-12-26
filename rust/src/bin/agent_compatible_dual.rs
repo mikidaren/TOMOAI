@@ -24,18 +24,114 @@ use tomoai_core::{
     types::{ErrorCode, Fault, Result},
 };
 
-const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..7200 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
+const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..7200 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
 pub(crate) fn dual_help() -> Value {
     json!({"schema":"tomoai.compatible-dual-help/1","usage":USAGE,
         "scope":"Explicit isolated concept build and independent read-only preview supervision. Revisions use current native grouped component edit, not whole-model rebuild. Original goal and authorized references are kept; automatic rounds share one reported-token ceiling and wall-time window.",
         "rounds":"max-rounds counts supervisor reviews; at most max-rounds-1 edits after the initial build",
         "acceptance":"model advisory acceptance, not measured geometry likeness or project write",
         "reference_scope":"optional explicitly pinned local reference images only; no web acquisition in dual mode yet",
+        "supervisor_selection":"Defaults to the selected builder model in a fresh independent session. Explicit supervisor provider/model select a separate service with no fallback. Remote vision requires known Go DeepSeek capability or operator-verified model documentation; no Astra endpoint is assumed.",
         "budget":"provider-reported total tokens; image tokenization may be unknown before a call, no further calls after missing usage or overrun. A started native operation may finish after wall deadline; no further provider calls.",
         "single_agent_default_unchanged":true,"actual_provider_calls":0})
 }
 
+struct SupervisorSelection {
+    provider: CompatibleProvider,
+    model: String,
+    expected: Option<String>,
+    documentation: Option<String>,
+}
+fn supervisor_selection(values: &BTreeMap<String, OsString>) -> Result<SupervisorSelection> {
+    let explicit = values.contains_key("--supervisor-provider")
+        || values.contains_key("--supervisor-model")
+        || values.contains_key("--supervisor-local-port")
+        || values.contains_key("--supervisor-expected-model");
+    let (provider_key, model_key, port_key, expected_key) = if explicit {
+        (
+            "--supervisor-provider",
+            "--supervisor-model",
+            "--supervisor-local-port",
+            "--supervisor-expected-model",
+        )
+    } else {
+        ("--provider", "--model", "--local-port", "--expected-model")
+    };
+    let provider_name = super::text(values, provider_key)?;
+    let model = super::text(values, model_key)?.to_owned();
+    let port = opt_num(values, port_key, 1, 65535)?;
+    let provider = match provider_name {
+        "openai" => CompatibleProvider::OpenAi,
+        "deepseek" => CompatibleProvider::DeepSeek,
+        "gemini" => CompatibleProvider::Gemini,
+        "openrouter" => CompatibleProvider::OpenRouter,
+        "opencode" => CompatibleProvider::OpenCode,
+        "opencode-go" => CompatibleProvider::OpenCodeGo,
+        "local" => CompatibleProvider::Local {
+            port: port.ok_or_else(|| invalid("explicit supervisor loopback port required"))? as u16,
+        },
+        _ => return Err(invalid("unknown supervisor provider")),
+    };
+    if !matches!(provider, CompatibleProvider::Local { .. }) && port.is_some() {
+        return Err(invalid("supervisor port requires local provider"));
+    }
+    let expected = values
+        .get(expected_key)
+        .map(|x| {
+            x.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("supervisor expected model"))
+        })
+        .transpose()?;
+    let documentation = values
+        .get("--supervisor-vision-documentation")
+        .map(|x| {
+            x.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("supervisor vision documentation"))
+        })
+        .transpose()?;
+    let documentation = match (provider, documentation) {
+        (CompatibleProvider::Local { .. }, None) => None,
+        (CompatibleProvider::Local { .. }, Some(_)) => {
+            return Err(invalid(
+                "loopback does not require remote vision documentation",
+            ))
+        }
+        (CompatibleProvider::OpenCodeGo, None) if model == "deepseek-v4.1-flash" => {
+            Some("https://opencode.ai/docs/console/api/models/".into())
+        }
+        (_, Some(s))
+            if s.starts_with("https://") && s.len() <= 2048 && !s.chars().any(char::is_control) =>
+        {
+            Some(s)
+        }
+        _ => {
+            return Err(invalid(
+                "explicit operator-reviewed supervisor vision documentation required",
+            ))
+        }
+    };
+    // Validate model identity and configuration without reading credentials or calling any service.
+    let mut cfg = CompatibleConfig::new(provider, &model, None, 1)?;
+    if let Some(v) = expected.as_deref() {
+        cfg = cfg.with_expected_model(v)?;
+    }
+    if let Some(doc) = documentation.as_deref() {
+        let _ = DocumentedVisionCapability::review(&cfg, 1, doc, |p, m, d| {
+            p == provider.name() && m == model && d == doc
+        })?;
+    }
+    Ok(SupervisorSelection {
+        provider,
+        model,
+        expected,
+        documentation,
+    })
+}
+
 struct Options {
+    supervisor: SupervisorSelection,
     common: Vec<OsString>,
     refs: Vec<(PathBuf, String)>,
     root: PathBuf,
@@ -87,6 +183,11 @@ fn options(args: &[OsString]) -> Result<Options> {
             | "--time-budget-seconds"
             | "--max-output-tokens"
             | "--max-context-bytes"
+            | "--supervisor-provider"
+            | "--supervisor-model"
+            | "--supervisor-local-port"
+            | "--supervisor-expected-model"
+            | "--supervisor-vision-documentation"
             | "--cancel-file" => {
                 let v = it.next().ok_or_else(|| invalid(USAGE))?.clone();
                 if values.insert(flag.to_owned(), v.clone()).is_some() {
@@ -188,6 +289,7 @@ fn options(args: &[OsString]) -> Result<Options> {
         }
     }
     Ok(Options {
+        supervisor: supervisor_selection(&values)?,
         common,
         refs,
         root,
@@ -202,7 +304,10 @@ fn options(args: &[OsString]) -> Result<Options> {
     })
 }
 fn hash(b: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(b))
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 fn file_pin(p: &Path, cap: u64) -> Result<String> {
     let m = fs::symlink_metadata(p).map_err(|_| invalid("dual artifact missing"))?;
@@ -226,7 +331,7 @@ fn file_pin(p: &Path, cap: u64) -> Result<String> {
     if total != m.len() {
         return Err(invalid("dual artifact changed"));
     }
-    Ok(format!("{:x}", d.finalize()))
+    Ok(d.finalize().iter().map(|x| format!("{x:02x}")).collect())
 }
 fn persist(p: &Path, v: &Value) -> Result<String> {
     let b = serde_json::to_vec(v).map_err(|_| invalid("dual receipt encoding"))?;
@@ -241,23 +346,22 @@ fn persist(p: &Path, v: &Value) -> Result<String> {
     Ok(hash(&b))
 }
 fn usage(v: &Value) -> Option<u64> {
-    if v["token_usage_complete"] == true {
-        v["total_reported_tokens"].as_u64()
+    v["total_reported_tokens"].as_u64().or_else(|| {
+        (v["provider_boundary_attempts"].as_u64() == Some(0)
+            || v["actual_provider_attempts"].as_u64() == Some(0))
+        .then_some(0)
+    })
+}
+fn charge(used: &mut u64, total: u64, tokens: Option<u64>, complete: bool) -> Option<&'static str> {
+    if let Some(n) = tokens {
+        *used = used.saturating_add(n);
+    }
+    if tokens.is_none() || !complete {
+        Some("usage_unknown")
+    } else if *used >= total {
+        Some("token_budget")
     } else {
         None
-    }
-}
-fn charge(used: &mut u64, total: u64, tokens: Option<u64>) -> Option<&'static str> {
-    match tokens {
-        None => Some("usage_unknown"),
-        Some(n) => {
-            *used = used.saturating_add(n);
-            if *used >= total {
-                Some("token_budget")
-            } else {
-                None
-            }
-        }
     }
 }
 struct Watch {
@@ -335,7 +439,7 @@ fn build_args(
         if !o.refs.is_empty() {
             append(&mut args, "--compare-local-reference-run", initial);
             args.extend(["--compare-local-reference-sha256".into(), receipt.into()]);
-            if let Some((capture, pin)) = current {
+            if let Some((capture, pin)) = current.filter(|_| !previous.is_empty()) {
                 append(&mut args, "--compare-current-capture", capture);
                 args.extend(["--compare-current-capture-sha256".into(), pin.into()]);
             }
@@ -371,6 +475,7 @@ fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<N
         if result["outcome"]["state"] != "verified_native_refinement"
             || result["actual_native_document_edited"] != true
             || d["project_write_authorized"] != false
+            || d["new_full_document_generated"] != false
         {
             return Ok(None);
         }
@@ -526,14 +631,6 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 break;
             }
         };
-        if !matches!(p.provider, CompatibleProvider::Local { .. })
-            && !(matches!(p.provider, CompatibleProvider::OpenCodeGo)
-                && p.model == "deepseek-v4.1-flash")
-        {
-            history.push(json!({"round":i+1,"builder_fault":"dual visual supervision is only admitted for the documented OpenCode Go model or explicitly configured local loopback"}));
-            stop = "supervisor_capability_unavailable";
-            break;
-        }
         let rem = o.total - used;
         let timeout = p.timeout.min(
             deadline
@@ -546,6 +643,7 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
             output: o.output_tokens,
             context: o.context,
         };
+        let stage_start = Instant::now();
         eprintln!("dual-agent round {}: building", i + 1);
         let result = match run_controlled(&a, prompt.as_bytes(), watch.token.clone(), Some(budget))
         {
@@ -561,9 +659,12 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
         if i == 0 {
             initial_receipt = Some(receipt_pin.clone());
         }
-        let builder_stop = charge(&mut used, o.total, usage(&result));
+        let builder_complete = result["token_usage_complete"] == true
+            || usage(&result) == Some(0)
+                && result["provider_boundary_attempts"].as_u64() == Some(0);
+        let builder_stop = charge(&mut used, o.total, usage(&result), builder_complete);
         unknown_usage |= builder_stop == Some("usage_unknown");
-        let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result)});
+        let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result),"builder_elapsed_ms":stage_start.elapsed().as_millis(),"builder_boundary_attempts":result["provider_boundary_attempts"],"builder_mode":result["mode"]});
         match native(&result, &dir, latest.as_ref()) {
             Ok(Some(n)) => {
                 latest = Some(n);
@@ -600,14 +701,30 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
             stop = "token_budget";
             break;
         }
-        let timeout = timeout.min(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs()
-                .max(1),
-        );
-        let config_result = CompatibleConfig::from_selected_env(p.provider, &p.model, timeout)
-            .and_then(|c| c.with_max_task_tokens(o.total - used));
+        let timeout = timeout
+            .min(
+                if matches!(
+                    o.supervisor.provider,
+                    CompatibleProvider::OpenCode | CompatibleProvider::OpenCodeGo
+                ) && o.supervisor.model == "deepseek-v4.1-flash"
+                {
+                    1800
+                } else {
+                    480
+                },
+            )
+            .min(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs()
+                    .max(1),
+            );
+        let config_result = CompatibleConfig::from_selected_env(
+            o.supervisor.provider,
+            &o.supervisor.model,
+            timeout,
+        )
+        .and_then(|c| c.with_max_task_tokens(o.total - used));
         let mut config = match config_result {
             Ok(c) => c,
             Err(e) => {
@@ -617,26 +734,40 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 break;
             }
         };
-        if let Some(m) = p.expected_model.as_deref() {
-            config = config.with_expected_model(m)?;
-        }
-        if p.non_streaming {
-            config = config.with_non_streaming();
-        }
-        let vision = if matches!(p.provider, CompatibleProvider::OpenCodeGo)
-            && p.model == "deepseek-v4.1-flash"
-        {
-            Some(DocumentedVisionCapability::review(
-                &config,
-                1,
-                "https://opencode.ai/docs/console/api/models/",
-                |provider, model, _| provider == "opencode-go" && model == "deepseek-v4.1-flash",
-            )?)
-        } else {
-            None
+        let setup = (|| -> Result<_> {
+            if let Some(m) = o.supervisor.expected.as_deref() {
+                config = config.with_expected_model(m)?;
+            }
+            if p.non_streaming {
+                config = config.with_non_streaming();
+            }
+            let vision = if let Some(doc) = o.supervisor.documentation.as_deref() {
+                Some(DocumentedVisionCapability::review(
+                    &config,
+                    1,
+                    doc,
+                    |provider, model, d| {
+                        provider == o.supervisor.provider.name()
+                            && model == o.supervisor.model
+                            && d == doc
+                    },
+                )?)
+            } else {
+                None
+            };
+            let supervisor =
+                CompatibleHost::new(config, p.curl, p.curl_pin, true, watch.token.clone())?;
+            Ok((supervisor, vision))
+        })();
+        let (mut supervisor, vision) = match setup {
+            Ok(v) => v,
+            Err(e) => {
+                stage["supervisor_fault"] = json!(e);
+                history.push(stage);
+                stop = "supervisor_unavailable";
+                break;
+            }
         };
-        let mut supervisor =
-            CompatibleHost::new(config, p.curl, p.curl_pin, true, watch.token.clone())?;
         let candidate = SupervisorCandidate {
             checkpoint: n.cp.clone(),
             checkpoint_sha256: n.sha.clone(),
@@ -651,6 +782,7 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
             stop = s;
             break;
         }
+        let stage_start = Instant::now();
         eprintln!("dual-agent round {}: independent review", i + 1);
         let review =
             match supervisor.supervise_once(goal, &o.refs, &candidate, true, vision.as_ref()) {
@@ -666,14 +798,16 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
         let review_value =
             serde_json::to_value(&review).map_err(|_| invalid("supervisor review encoding"))?;
         let review_pin = persist(&dir.join("supervisor.json"), &review_value)?;
-        let review_tokens = review_value["provider_receipt"]["reported_usage"]["total_tokens"]
-            .as_u64()
-            .filter(|_| review_value["provider_receipt"]["usage_complete"] == true);
-        let review_stop = charge(&mut used, o.total, review_tokens);
+        let review_tokens =
+            review_value["provider_receipt"]["reported_usage"]["total_tokens"].as_u64();
+        let review_complete = review_value["provider_receipt"]["usage_complete"] == true;
+        let review_stop = charge(&mut used, o.total, review_tokens, review_complete);
         unknown_usage |= review_stop == Some("usage_unknown");
         stage["supervisor_receipt"] = json!(dir.join("supervisor.json"));
         stage["supervisor_receipt_sha256"] = json!(review_pin);
         stage["supervisor_decision"] = review_value["decision"].clone();
+        stage["supervisor_mode"] = review_value["mode"].clone();
+        stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());
         last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);
         history.push(stage);
@@ -729,7 +863,7 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
         "actual_geometry_generated":latest.is_some(),
         "stage_receipts":history,"reported_tokens":used,"token_usage_complete":!unknown_usage,
         "total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":started.elapsed().as_millis(),
-        "max_rounds":o.rounds,"automatic_replay_authorized":false,"project_write_authorized":false,
+        "max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,
         "scope":"isolated native concept; independent model review is advisory, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
@@ -741,10 +875,10 @@ mod tests {
     #[test]
     fn shared_budget_refuses_unknown_or_exhausted_usage() {
         let mut n = 20;
-        assert_eq!(charge(&mut n, 100, Some(40)), None);
+        assert_eq!(charge(&mut n, 100, Some(40), true), None);
         assert_eq!(n, 60);
-        assert_eq!(charge(&mut n, 100, None), Some("usage_unknown"));
+        assert_eq!(charge(&mut n, 100, None, false), Some("usage_unknown"));
         assert_eq!(n, 60);
-        assert_eq!(charge(&mut n, 100, Some(40)), Some("token_budget"));
+        assert_eq!(charge(&mut n, 100, Some(40), true), Some("token_budget"));
     }
 }

@@ -104,6 +104,7 @@ pub struct CompatibleConfig {
     max_task_tokens: Option<u64>,
     context_compaction_tokens: Option<u64>,
     non_streaming: bool,
+    stop_after_unreported_usage: bool,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -150,6 +151,7 @@ impl CompatibleConfig {
             max_task_tokens: None,
             context_compaction_tokens: None,
             non_streaming: false,
+            stop_after_unreported_usage: false,
         })
     }
 
@@ -219,6 +221,12 @@ impl CompatibleConfig {
     /// Explicit complete JSON text planning responses; never an automatic retry.
     pub fn with_non_streaming(mut self) -> Self {
         self.non_streaming = true;
+        self
+    }
+    /// Shared multi-agent budget: a resolved but unreported call reserves the
+    /// rest of the task allowance. Standalone agent behavior is unchanged.
+    pub fn with_stop_after_unreported_usage(mut self) -> Self {
+        self.stop_after_unreported_usage = true;
         self
     }
     pub fn with_max_task_tokens(mut self, limit: u64) -> Result<Self> {
@@ -1847,8 +1855,16 @@ impl CompatibleHost {
         // usage. Unknown image tokenization cannot be estimated from base64.
         // Hold the remaining allowance only if the service supplies no usage;
         // a completed same-call draft can finish, but no new provider turn can.
-        let local_multimodal = self.local_reference_images.is_some() || parsed["messages"].as_array().is_some_and(|messages| messages.iter().any(|message| message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"]=="image_url"))));
-        let unreported_reservation = if local_multimodal {
+        let local_multimodal = self.local_reference_images.is_some()
+            || parsed["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["content"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(|part| part["type"] == "image_url"))
+                })
+            });
+        let unreported_reservation = if local_multimodal || self.config.stop_after_unreported_usage
+        {
             remaining
         } else {
             output_limit.saturating_add(body.len() as u64 + 1024)

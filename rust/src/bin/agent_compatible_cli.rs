@@ -1015,7 +1015,9 @@ fn run_controlled(
         None
     };
     if let Some(b) = budget {
-        config = config.with_max_task_tokens(b.total)?;
+        config = config
+            .with_max_task_tokens(b.total)?
+            .with_stop_after_unreported_usage();
         if let Some(output) = b.output {
             config = config.with_max_output_tokens(output.min(b.total))?;
         }
