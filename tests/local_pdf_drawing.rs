@@ -193,3 +193,108 @@ fn actual_pdf_mcp_native_lines_and_scan_render() {
         root.display()
     );
 }
+
+#[test]
+#[ignore = "requires explicit local PDF carriers, curl and TOMO3D"]
+fn actual_pdf_agent_invokes_mcp_and_native_lines() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        time::Duration,
+    };
+    use tomoai_core::agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+    };
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let cairo = path("TOMOAI_PDF_CAIRO");
+    let txt = path("TOMOAI_PDF_TEXT");
+    let native = path("TOMOAI_PDF_NATIVE");
+    let curl = path("TOMOAI_PDF_CURL");
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-pdf-agent-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let source = root.join("vector.pdf");
+    fs::write(&source, pdf(false)).unwrap();
+    let pin = hash(&source);
+    let review = tomoai_core::local_pdf_drawing::review_page(
+        &source,
+        &pin,
+        1,
+        &cairo,
+        &hash(&cairo),
+        &txt,
+        &hash(&txt),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        for turn in 0..2 {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut reader = BufReader::new(&s);
+            let mut len = 0;
+            loop {
+                let mut l = String::new();
+                reader.read_line(&mut l).unwrap();
+                if l == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = l.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut b = vec![0; len];
+            reader.read_exact(&mut b).unwrap();
+            let req: Value = serde_json::from_slice(&b).unwrap();
+            let frame: Value =
+                serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(frame["offers"][0]["tool"], "local_pdf_drawing");
+            let decision = if turn == 0 {
+                json!({"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"inspect","offset":0,"limit":8}})
+            } else {
+                let observed = &frame["observations"][0];
+                assert_eq!(observed["line_count"], 4);
+                let ids = observed["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l["id"].clone())
+                    .collect::<Vec<_>>();
+                json!({"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"prepare_lines","line_ids":ids,"scale_denominator":frame["host_declared_scale_denominator"]}})
+            };
+            drop(reader);
+            let body=json!({"object":"chat.completion","id":"fixture","model":"pdf-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        }
+    });
+    let cfg = CompatibleConfig::new(CompatibleProvider::Local { port }, "pdf-fixture", None, 60)
+        .unwrap()
+        .with_non_streaming();
+    let mut host =
+        CompatibleHost::new(cfg, curl.clone(), hash(&curl), true, CancelToken::default()).unwrap();
+    let out = root.join("native");
+    let result=host.run_local_pdf_agent("Read my selected PDF drawing and import its four visible boundary reference lines using the supplied nominal scale.",review,true,Some(100),Some((&native,&hash(&native),&out)));
+    assert_eq!(
+        result["state"], "isolated_native_lines_verified",
+        "{result}"
+    );
+    assert_eq!(result["actual_remote_model_calls"], 0);
+    assert_eq!(result["actual_provider_attempts"], 2);
+    assert_eq!(result["total_reported_tokens"], 260);
+    assert_eq!(result["native_result"]["actual_editable_line_count"], 4);
+    assert_eq!(hash(&source), pin);
+    server.join().unwrap();
+    println!(
+        "actual embedded-compatible PDF Agent->MCP->native: {}",
+        root.display()
+    );
+}

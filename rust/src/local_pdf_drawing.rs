@@ -30,7 +30,7 @@ pub struct PaperLine {
     pub start_pt: [f64; 2],
     pub end_pt: [f64; 2],
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PdfPageReview {
     pub schema: &'static str,
     pub source_sha256: String,
