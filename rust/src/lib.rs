@@ -132,6 +132,7 @@ pub mod provider_usage;
 
 pub mod simple_box_intent;
 
+pub mod desktop_agent_embedded;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_agent_run;
 pub mod desktop_plan;

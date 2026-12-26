@@ -1,0 +1,341 @@
+//! In-process TOMOAI planning in the native desktop host. The existing exact
+//! native CLI and HTTP carrier remain bounded tools; no TOMOAI subprocess.
+use crate::{
+    agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+    },
+    desktop_agent_run::DesktopAgentGrant,
+    native_preview_capture::capture_local_preview,
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+};
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn unknown(s: &str) -> Fault {
+    Fault::new(ErrorCode::Unknown, s)
+}
+#[derive(Clone)]
+pub struct DesktopEmbeddedConfig {
+    pub native: PathBuf,
+    pub native_sha: String,
+    pub curl: PathBuf,
+    pub curl_sha: String,
+    pub provider: CompatibleProvider,
+    pub model: String,
+    pub pdf: Option<(PathBuf, String)>,
+    pub timeout_seconds: u64,
+    pub max_task_tokens: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+}
+#[derive(Clone, Debug)]
+pub enum DesktopAttachmentKind {
+    Image,
+    Pdf,
+    Dwg,
+    Dxf,
+}
+#[derive(Clone, Debug)]
+pub struct DesktopAttachment {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub kind: DesktopAttachmentKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopSourceContext {
+    pub document_id: String,
+    pub revision: u64,
+    pub selection_ids: Vec<String>,
+}
+#[derive(Clone)]
+pub enum DesktopAgentMode {
+    Quick,
+    Professional,
+}
+#[derive(Clone)]
+pub struct DesktopAgentOptions {
+    pub mode: DesktopAgentMode,
+    pub source_context: Option<DesktopSourceContext>,
+    pub attachments: Vec<DesktopAttachment>,
+    pub allow_image_vision: bool,
+}
+impl Default for DesktopAgentOptions {
+    fn default() -> Self {
+        Self {
+            mode: DesktopAgentMode::Quick,
+            source_context: None,
+            attachments: Vec::new(),
+            allow_image_vision: false,
+        }
+    }
+}
+pub struct EmbeddedDesktopAgentRun {
+    root: PathBuf,
+    cancel: CancelToken,
+    rx: Receiver<Result<Value>>,
+    terminal: Option<Value>,
+    source: Option<DesktopSourceContext>,
+}
+fn write_new(p: &Path, v: &Value) -> Result<()> {
+    let mut o = OpenOptions::new();
+    o.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(p)
+        .map_err(|_| unknown("desktop run receipt unavailable"))?;
+    f.write_all(&serde_json::to_vec(v).map_err(|_| unknown("desktop receipt encoding"))?)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| unknown("desktop run receipt publication"))
+}
+impl EmbeddedDesktopAgentRun {
+    pub fn start(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+    ) -> Result<Self> {
+        if !matches!(o.mode, DesktopAgentMode::Quick) {
+            return Err(bad(
+                "embedded professional orchestration not yet available; no quick fallback",
+            ));
+        }
+        if !g.public_text
+            || !g.isolated_draft
+            || g.researched_concept && !g.public_research
+            || c.pdf.is_some() && !g.public_research
+            || prompt.trim().is_empty()
+            || prompt.encode_utf16().count() > 2048
+            || prompt.len() > 8192
+        {
+            return Err(bad(
+                "explicit bounded isolated concept and text grant required",
+            ));
+        }
+        if o.attachments.len() > 6
+            || o.allow_image_vision != !o.attachments.is_empty()
+            || (!o.attachments.is_empty() && g.public_research)
+        {
+            return Err(bad(
+                "separate local image disclosure and public research scopes required",
+            ));
+        }
+        if let Some(s) = &o.source_context {
+            if s.document_id.is_empty() || s.document_id.len() > 256 || !s.selection_ids.is_empty()
+            {
+                return Err(bad("selected existing geometry requires native desktop-session preview; no replacement by isolated draft"));
+            }
+        }
+        if !root.is_absolute()
+            || !c.native.is_absolute()
+            || digest_file(&c.native, 256 * 1024 * 1024)? != c.native_sha
+        {
+            return Err(bad(
+                "trusted new workspace and installed native carrier required",
+            ));
+        }
+        let mut images = Vec::new();
+        for a in &o.attachments {
+            if !matches!(a.kind, DesktopAttachmentKind::Image) {
+                return Err(bad("PDF/DWG/DXF need local recognition and explicit projection; not silently ignored"));
+            }
+            if !a.path.is_absolute() || digest_file(&a.path, 4 * 1024 * 1024)? != a.sha256 {
+                return Err(bad("selected attachment pin differs"));
+            }
+            images.push((a.path.clone(), a.sha256.clone()));
+        }
+        // The selected provider is configured in TOMOAI, directly in this
+        // process, before any actual model request. No model receives paths.
+        let mut config =
+            CompatibleConfig::from_selected_env(c.provider, &c.model, c.timeout_seconds)?;
+        if let Some(n) = c.max_task_tokens {
+            config = config.with_max_task_tokens(n)?;
+        }
+        if let Some(n) = c.max_output_tokens {
+            config = config.with_max_output_tokens(n)?;
+        }
+        let token = CancelToken::default();
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(root)
+            .map_err(|_| bad("new host-owned run directory required"))?;
+        let root = fs::canonicalize(root).map_err(|_| bad("run directory unavailable"))?;
+        write_new(
+            &root.join("started.json"),
+            &json!({"state":"started_unknown_no_replay","project_write_authorized":false,"orchestration":"embedded_tomoai_core"}),
+        )?;
+        let work = root.clone();
+        let cancel = token.clone();
+        let native = c.native.clone();
+        let pin = c.native_sha.clone();
+        let prompt = prompt.to_owned();
+        let researched = g.researched_concept;
+        let preview = g.preview;
+        let public_research = g.public_research;
+        let pdf = c.pdf.clone();
+        let curl = c.curl.clone();
+        let curl_pin = c.curl_sha.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let r = (|| -> Result<Value> {
+                // Native research authorities are thread-local. Construct the
+                // real MCP/CompatibleHost in its worker, not Send it across.
+                let mut host = CompatibleHost::new(config, curl, curl_pin, true, cancel.clone())?;
+                if !images.is_empty() {
+                    host.enable_local_reference_images(&prompt, &images)?;
+                }
+                if public_research {
+                    fs::create_dir(work.join("research")).map_err(|_| bad("research directory"))?;
+                    host.enable_public_research_with_pdf(
+                        &prompt,
+                        &work.join("research"),
+                        pdf.as_ref().map(|(p, s)| (p.as_path(), s.as_str())),
+                    )?;
+                }
+                let draft = work.join("draft");
+                let mut report = if researched {
+                    host.run_researched_isolated(&prompt, &native, &pin, &draft)
+                } else {
+                    host.run_isolated(&prompt, &native, &pin, &draft)
+                };
+                let mut status = project_native(&report, &draft)?;
+                if preview && !cancel.is_cancelled() && status["checkpoint_leaf"].is_string() {
+                    let cp = work.join(status["checkpoint_leaf"].as_str().unwrap());
+                    match capture_local_preview(
+                        &cp,
+                        status["checkpoint_sha256"].as_str().unwrap(),
+                        &native,
+                        &pin,
+                        &work.join("preview"),
+                        status["native_revision"].as_u64().unwrap(),
+                        status["occurrence_count"].as_u64().unwrap(),
+                        true,
+                    ) {
+                        Ok(p) => {
+                            status["preview_leaf"] = json!("preview/preview.png");
+                            status["preview_sha256"] = p["png_sha256"].clone();
+                            status["native_preview_state"] = json!("captured");
+                            report["native_preview"] =
+                                json!({"state":"captured","completion_verified":true,"receipt":p});
+                        }
+                        Err(e) => {
+                            status["native_preview_state"] = json!("not_verified");
+                            status["preview_fault"] = json!(e);
+                        }
+                    }
+                }
+                write_new(&work.join("receipt.json"), &report)?;
+                Ok(status)
+            })();
+            let _ = tx.send(r);
+        });
+        Ok(Self {
+            root,
+            cancel: token,
+            rx,
+            terminal: None,
+            source: o.source_context.clone(),
+        })
+    }
+    pub fn cancel(&mut self) -> Result<()> {
+        if self.terminal.is_some() || self.cancel.is_cancelled() {
+            return Err(bad("run terminal or already cancelling"));
+        }
+        self.cancel.cancel();
+        write_new(
+            &self.root.join("cancel.json"),
+            &json!({"state":"cancellation_requested"}),
+        )
+    }
+    pub fn source_matches(&self, current: &DesktopSourceContext) -> bool {
+        self.source.as_ref() == Some(current)
+    }
+    pub fn poll(&mut self) -> Value {
+        if let Some(v) = &self.terminal {
+            return v.clone();
+        }
+        let mut v = match self.rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"project_write_authorized":false,"automatic_replay_authorized":false})
+            }
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => json!({"state":"unknown_no_replay","fault":e}),
+            Err(TryRecvError::Disconnected) => json!({"state":"unknown_no_replay"}),
+        };
+        if let Some(c) = &self.source {
+            v["source_context"] = json!({"document_id":c.document_id,"revision":c.revision,"selection_ids":c.selection_ids});
+        }
+        v["project_write_authorized"] = json!(false);
+        v["automatic_replay_authorized"] = json!(false);
+        self.terminal = Some(v.clone());
+        v
+    }
+}
+fn project_native(r: &Value, draft: &Path) -> Result<Value> {
+    let top = &r["native_draft"];
+    let mut s = json!({"state":"finished_without_verified_draft","orchestration":"embedded_tomoai_core","provider_mode":r["mode"],
+        "reported_tokens":r["total_reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,
+        "provider_boundary_attempts":r["provider_boundary_attempts"],"actual_remote_model_calls":r["actual_remote_model_calls"],
+        "source_clarification":r["mcp_journal"]["source_clarification"],"local_clarification":r["mcp_journal"]["local_clarification"],
+        "checkpoint_leaf":null,"preview_leaf":null,"native_preview_state":"not_started",
+        "project_write_authorized":false,"automatic_replay_authorized":false});
+    if r["actual_geometry_generated"] != true
+        || top["state"] != "isolated_native_document_verified"
+        || top["project_write_authorized"] != false
+    {
+        if r["actual_geometry_generated"].is_null() || r["mode"] == "provider_attempt_unverified" {
+            s["state"] = json!("unknown_no_replay");
+        }
+        return Ok(s);
+    }
+    let (leaf, rel) = match top["schema"].as_str() {
+        Some("tomoai.agent-isolated-draft/1") => (top, "document/master.checkpoint.json"),
+        Some("tomoai.parametric-building-isolated-result/1") => (
+            &top["native_result"],
+            "native/document/master.checkpoint.json",
+        ),
+        _ => return Err(unknown("unsupported verified native result")),
+    };
+    let n = &leaf["native_document"];
+    let cp = draft.join(rel);
+    let sha = n["native_checkpoint_sha256"]
+        .as_str()
+        .ok_or_else(|| unknown("native checkpoint pin missing"))?;
+    if leaf["state"] != "isolated_native_document_verified"
+        || n["native_graph_verified"] != true
+        || n["actual_native_document_written"] != true
+        || digest_file(&cp, 128 * 1024 * 1024)? != sha
+    {
+        return Err(unknown(
+            "native receipt differs from actual isolated checkpoint",
+        ));
+    }
+    let rev = n["native_revision"]
+        .as_u64()
+        .ok_or_else(|| unknown("native revision missing"))?;
+    let count = leaf["actual_occurrence_bounds_checked"]
+        .as_u64()
+        .ok_or_else(|| unknown("native occurrences missing"))?;
+    s["state"] = json!("isolated_native_draft_verified");
+    s["checkpoint_leaf"] = json!(format!("draft/{rel}"));
+    s["checkpoint_sha256"] = json!(sha);
+    s["native_revision"] = json!(rev);
+    s["occurrence_count"] = json!(count);
+    Ok(s)
+}
