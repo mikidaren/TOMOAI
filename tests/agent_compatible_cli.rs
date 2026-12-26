@@ -4345,11 +4345,7 @@ fn run_rounded_corner_composition(moving: bool, correction: bool) {
     let proof = &n["analytic_occurrence_proof"];
     assert_eq!(
         proof["footprint_method"],
-        if moving {
-            "exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"
-        } else {
-            "exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"
-        }
+        "exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs"
     );
     assert_eq!(
         proof["native_graph"]["native_definition_count"],
