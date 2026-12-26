@@ -1110,7 +1110,13 @@ fn reference_skill_selected_and_loaded_by_real_cli_and_mcp_without_authority() {
     let loaded = read(2);
     assert_eq!(loaded["descriptor"], a["skill"]);
     assert_eq!(loaded["stages"].as_array().unwrap().len(), 6);
-    assert_eq!(loaded["descriptor"]["version"], "9");
+    assert_eq!(loaded["descriptor"]["version"], "10");
+    assert!(loaded["instructions"].as_str().unwrap().contains(
+        include_str!(
+            "../skills/reference-architecture-modeling/references/construction-relationships.md"
+        )
+        .trim()
+    ));
     assert!(loaded["references"]
         .as_array()
         .unwrap()

@@ -1230,7 +1230,7 @@ impl CompatibleHost {
                 if let Some(offers)=frame["offers"].as_array_mut(){offers.retain(|v|v=="revise_grouped_members"||v=="stop");}
                 if let Some(choices)=frame["reply_contract"]["exactly_one_json_object"].as_array_mut(){choices.retain(|v|v["type"]=="revise_grouped_members"||v["type"]=="stop");}
                 frame["scope"]=frame["grouped_member_scope"].clone();
-                frame["local_image_edit_context"]=json!({"original_image_count":b["image_count"],"only_supplied_images":true,"no_public_research":true,"current_preview_is_comparison_only":true,"instruction":"Compare ONLY the supplied original images with the separately labelled current native preview. Make a bounded local grouped member edit using actual offered logical selections, preserve unselected geometry and source history. No whole rebuild, no outside source or measured claims."});
+                frame["local_image_edit_context"]=json!({"original_image_count":b["image_count"],"only_supplied_images":true,"no_public_research":true,"current_preview_is_comparison_only":true,"instruction":"Compare ONLY the supplied original images with the separately labelled current native preview. Make a bounded local grouped member edit using actual offered logical selections, preserve unselected geometry and source history. No whole rebuild, no outside source or measured claims.","construction_relationship_method":crate::reference_skill::CONSTRUCTION_RELATIONSHIPS.trim()});
                 packet=serde_json::to_vec(&frame).map_err(|_|err(ErrorCode::Unknown,"local image edit frame encoding"))?;
             }
             let deadline=Instant::now()+self.config.timeout;
@@ -1366,6 +1366,11 @@ impl CompatibleHost {
         if let Some(images) = &self.local_reference_images {
             let b = images.receipt();
             result["local_image_edit_context"] = json!({"source_image_count":b["image_count"],"current_checkpoint_sha256":b["comparison"]["checkpoint_sha256"],"current_preview_sha256":b["comparison"]["preview_sha256"],"same_draft_local_edit":true,"public_research_authorized":false});
+            if b["comparison"]["view"] == "ground" {
+                result["local_image_edit_context"]["current_comparison_view"] = json!("ground");
+                result["local_image_edit_context"]["current_comparison_camera"] =
+                    b["comparison"]["camera"].clone();
+            }
         }
         result
     }

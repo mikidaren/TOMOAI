@@ -1748,12 +1748,12 @@ pub fn run_loop(
         let inline_finish_route = pure_inline_finish_route || research_ready;
         let skill_for_turn = if research_eligible || visual_concept_ready {
             if research_ready {
-                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE) }})
+                json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE,reference_skill::CONSTRUCTION_RELATIONSHIPS.trim()) }})
             } else {
                 json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"research-concept/1","instructions":RESEARCH_CONCEPT_RULES})
             }
         } else if concept_draft || assumption_preview || observed_concept {
-            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE) }})
+            json!({"id":skill["id"],"sha256":skill["sha256"],"projection":"concept-decision/1","instructions":if family_only { FAMILY_CONCEPT_RULES.to_owned() } else { format!("{} {} {}", CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE,reference_skill::CONSTRUCTION_RELATIONSHIPS.trim()) }})
         } else if turn_index == 0 {
             skill.clone()
         } else {

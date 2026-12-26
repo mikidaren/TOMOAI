@@ -38,9 +38,20 @@ fn pin_read(
         return Err(bad("pinned predecessor artifact changed"));
     }
     let bytes = b.len();
+    // A verified source may also be retained byte-for-byte by a successor.
+    // Count unique content in the chain budget, not repeated frozen copies.
+    // Each individual path still has its own pin and is rehashed on recheck.
+    let mut unique = BTreeSet::new();
+    unique.insert((sha.as_str(), bytes));
     let total = pins
         .iter()
-        .try_fold(bytes, |n, p| n.checked_add(p.bytes))
+        .try_fold(bytes, |n, p| {
+            if unique.insert((p.sha.as_str(), p.bytes)) {
+                n.checked_add(p.bytes)
+            } else {
+                Some(n)
+            }
+        })
         .ok_or_else(|| bad("parameter chain input cap"))?;
     if total > 256 * 1024 * 1024 {
         return Err(bad("parameter chain input cap"));

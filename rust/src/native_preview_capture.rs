@@ -47,7 +47,12 @@ impl NativePreviewSpec {
             "top" => "top",
             "right" => "right",
             "iso" => "iso",
-            _ => return Err(bad("native view must be 4view, front, top, right or iso")),
+            "ground" => "ground",
+            _ => {
+                return Err(bad(
+                    "native view must be 4view, front, top, right, iso or ground",
+                ))
+            }
         };
         if !(8..=4096).contains(&width)
             || !(8..=4096).contains(&height)
@@ -69,6 +74,26 @@ impl NativePreviewSpec {
     pub fn dimensions(self) -> (u32, u32) {
         (self.width, self.height)
     }
+}
+/// Observe the native renderer's perspective-camera metadata. This is not a
+/// calibrated correspondence to an architectural source photograph.
+pub(crate) fn is_ground_camera(c: &Value) -> bool {
+    let vector = |key: &str, n: usize| {
+        c[key].as_array().is_some_and(|a| {
+            a.len() == n && a.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
+        })
+    };
+    c["projection"] == "perspective"
+        && c["camera_fit"] == "whole_model_ground_preset"
+        && c["coordinate_frame"] == "renderer_rebased_metres"
+        && c["depth_representation"] == "reciprocal_camera_depth"
+        && c["focal_pixels"]
+            .as_f64()
+            .is_some_and(|v| v.is_finite() && v > 0.)
+        && ["eye", "forward", "right", "up"]
+            .iter()
+            .all(|key| vector(key, 3))
+        && vector("film_center", 2)
 }
 fn error(c: ErrorCode, s: &str) -> Fault {
     Fault::new(c, s)
@@ -373,7 +398,7 @@ pub fn capture_local_preview_with_spec(
     } else {
         MAX_NATIVE_PREVIEW_PNG_BYTES
     };
-    let args = [
+    let mut args = vec![
         "render-exact",
         "checkpoint.json",
         "--out",
@@ -392,6 +417,9 @@ pub fn capture_local_preview_with_spec(
         "light",
         "--assembly-view",
     ];
+    if spec.view == "ground" {
+        args.extend(["--style", "shaded"]);
+    }
     let argv = serde_json::to_vec(&args).map_err(|_| unknown("render argv"))?;
     let started = json!({"schema":"tomoai.native-preview-started/1","checkpoint_sha256":checkpoint_pin,"renderer_sha256":renderer_pin,"revision":revision,"occurrence_count":expected_visible,"invocation_argv":args,"invocation_argv_sha256":sha(&argv),"actual_carrier_started":false});
     let started_bytes = serde_json::to_vec(&started).map_err(|_| unknown("render reservation"))?;
@@ -477,6 +505,8 @@ pub fn capture_local_preview_with_spec(
         || r["out"] != "preview.png"
         || r["profile"] != "bounded_native_document_translation_assembly"
         || r["views"] != spec.view
+        || (spec.view == "ground"
+            && (r["display_style"] != "shaded" || !is_ground_camera(&r["camera"])))
         || r["gpu"] != false
         || w != spec.width as usize
         || h != spec.height as usize
@@ -507,6 +537,10 @@ pub fn capture_local_preview_with_spec(
     let mut c = json!({"schema":"tomoai.native-preview/1","checkpoint_sha256":checkpoint_pin,"renderer_sha256":renderer_pin,"revision":revision,"occurrence_count":expected_visible,"report_sha256":sha(&report),"png_sha256":sha(&png),"png_bytes":png.len(),"width":w,"height":h,"started_sha256":sha(&started_bytes),"invocation_argv_sha256":sha(&argv),"actual_carrier_started":true,"native_render_elapsed_ms":process_elapsed_ms,"execution_authorized":false,"per_view_camera_verified":false,"semantic_visual_match_verified":false,"model_egress_authorized":false,"project_write_authorized":false});
     if spec != NativePreviewSpec::default() {
         c["view"] = json!(spec.view);
+    }
+    if spec.view == "ground" {
+        c["camera"] = r["camera"].clone();
+        c["display_style"] = r["display_style"].clone();
     }
     // Retain immutable source, copied checkpoint, invocation and outputs; remove only this owned executable copy after successful hash/exit.
     fs::remove_file(&carrier).map_err(|_| unknown("staged renderer cleanup failed"))?;

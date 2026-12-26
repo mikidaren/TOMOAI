@@ -781,6 +781,7 @@ impl LoopHost for Harness {
             assert_eq!(offered.len(), 1);
             assert_eq!(offered[0]["tool"], "component_layout");
             assert_eq!(turn["builtinSkill"]["projection"], "concept-decision/1");
+            assert!(turn["builtinSkill"]["instructions"].as_str().unwrap().contains(include_str!("../skills/reference-architecture-modeling/references/construction-relationships.md").trim()));
             if self.calls == 1 {
                 let catalog = self.catalog.as_ref().unwrap().as_array().unwrap();
                 let full_skill =

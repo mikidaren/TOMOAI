@@ -250,11 +250,12 @@ impl LocalImages {
             return Err(bad());
         }
         let c: Value = crate::request::strict_json_bounded(&raw, 64 * 1024).map_err(|_| bad())?;
+        let view = c.get("view").and_then(Value::as_str).unwrap_or("4view");
         if c["schema"] != "tomoai.native-preview/1"
             || c["actual_carrier_started"] != true
             || c["project_write_authorized"] != false
             || c["model_egress_authorized"] != false
-            || c.get("view").is_some_and(|v| v != "4view")
+            || !matches!(view, "4view" | "ground")
         {
             return Err(bad());
         }
@@ -272,7 +273,12 @@ impl LocalImages {
         let b: Value =
             crate::request::strict_json_bounded(&started, 64 * 1024).map_err(|_| bad())?;
         if r["ok"] != true
-            || r["views"] != "4view"
+            || r["views"] != view
+            || (view == "ground"
+                && (c["display_style"] != "shaded"
+                    || r["display_style"] != "shaded"
+                    || c["camera"] != r["camera"]
+                    || !crate::native_preview_capture::is_ground_camera(&c["camera"])))
             || r["body_count"] != c["occurrence_count"]
             || r["assembly"]["occurrence_body_count"] != c["occurrence_count"]
             || b["checkpoint_sha256"] != c["checkpoint_sha256"]
@@ -301,6 +307,11 @@ impl LocalImages {
         }
         let prior = self.receipt["comparison"].clone();
         self.receipt["comparison"] = json!({"state":"verified_current_successor_for_revision_only","not_architectural_source":true,"preserve_prior":true,"initial_receipt_sha256":prior["prior_receipt_sha256"],"initial_checkpoint_sha256":prior["checkpoint_sha256"],"current_capture_sha256":pin,"checkpoint_sha256":c["checkpoint_sha256"],"revision":c["revision"],"occurrence_count":c["occurrence_count"],"preview_sha256":c["png_sha256"],"preview_dimensions_px":[w,h],"image_is_after_original_sources":true});
+        if view == "ground" {
+            self.receipt["comparison"]["view"] = json!("ground");
+            self.receipt["comparison"]["camera"] = c["camera"].clone();
+            self.receipt["comparison"]["display_style"] = c["display_style"].clone();
+        }
         self.comparison = Some(image);
         Ok(())
     }
@@ -326,7 +337,12 @@ impl LocalImages {
             content.push(json!({"type":"image_url","image_url":{"url":uri}}));
         }
         if let Some(image) = &self.comparison {
-            content.push(json!({"type":"text","text":"The following image is the prior generated native four-view preview: a comparison target to improve, NOT an architectural source. Compare with the earlier original source images."}));
+            let label = if self.receipt["comparison"]["view"] == "ground" {
+                "The following image is the current generated native ground-perspective preview: a comparison target to improve, NOT an architectural source photograph. Compare with the earlier original source images; this is a model camera, not a calibrated photo."
+            } else {
+                "The following image is the prior generated native four-view preview: a comparison target to improve, NOT an architectural source. Compare with the earlier original source images."
+            };
+            content.push(json!({"type":"text","text":label}));
             content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",super::vision::base64(image))}}));
         }
         body["messages"][1]["content"] = json!(content);
