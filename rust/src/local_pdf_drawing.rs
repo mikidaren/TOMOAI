@@ -195,14 +195,17 @@ fn run(tool: &Path, pin: &str, source: &Path, page: u32, kind: &str) -> Result<V
     }
     let mut c = Command::new(tool);
     configure_research_process(&mut c, false, |k| std::env::var_os(k));
-    let page = page.to_string();
-    c.args(["-f", &page, "-l", &page, kind]);
-    if kind == "-png" {
-        c.args(["-singlefile", "-scale-to", "1600"]);
+    if kind == "pdfinfo" {
+        c.env("LC_ALL", "C").arg(source);
+    } else {
+        let page = page.to_string();
+        c.args(["-f", &page, "-l", &page, kind]);
+        if kind == "-png" {
+            c.args(["-singlefile", "-scale-to", "1600"]);
+        }
+        c.arg(source).arg("-");
     }
-    c.arg(source)
-        .arg("-")
-        .stdin(Stdio::null())
+    c.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = c.spawn().map_err(|_| bad("PDF carrier launch"))?;
@@ -238,6 +241,40 @@ fn run(tool: &Path, pin: &str, source: &Path, page: u32, kind: &str) -> Result<V
         return Err(bad("PDF carrier failed or output cap"));
     }
     Ok(b)
+}
+/// Actual selected local PDF page count, via an explicitly pinned pdfinfo executable.
+/// No document metadata or content is returned to the model by this function.
+pub fn inspect_pdf_page_count(
+    source: &Path,
+    expected_sha: &str,
+    pdfinfo_path: &Path,
+    pdfinfo_sha: &str,
+) -> Result<u32> {
+    if !source.is_absolute() {
+        return Err(bad("absolute PDF required"));
+    }
+    let raw = bounded_file(source, 128 * 1024 * 1024)?;
+    if !raw.starts_with(b"%PDF-") || hash(&raw) != expected_sha {
+        return Err(bad("PDF source pin mismatch"));
+    }
+    let info = run(pdfinfo_path, pdfinfo_sha, source, 0, "pdfinfo")?;
+    if hash(&bounded_file(source, 128 * 1024 * 1024)?) != expected_sha {
+        return Err(bad("PDF source changed"));
+    }
+    let info = std::str::from_utf8(&info).map_err(|_| bad("PDF page count output"))?;
+    let mut pages = info
+        .lines()
+        .filter_map(|l| l.strip_prefix("Pages:"))
+        .map(|v| v.trim().parse::<u32>());
+    let count = pages
+        .next()
+        .and_then(|v| v.ok())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| bad("PDF page count unavailable"))?;
+    if pages.next().is_some() {
+        return Err(bad("ambiguous PDF page count"));
+    }
+    Ok(count)
 }
 /// Host-selected PDF and executables only. No network, no source scale inference.
 pub fn review_page(

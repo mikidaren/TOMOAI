@@ -57,6 +57,33 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("local-pdf-pages") {
+        let result = (|| -> tomoai_core::types::Result<Value> {
+            let bad = || {
+                Fault::new(
+                    ErrorCode::InvalidIntent,
+                    "local-pdf-pages PDF_ABS SHA PDFINFO_ABS SHA",
+                )
+            };
+            if args.len() != 5 {
+                return Err(bad());
+            }
+            let v = |i: usize| args[i].to_str().ok_or_else(bad);
+            let count = tomoai_core::local_pdf_drawing::inspect_pdf_page_count(
+                std::path::Path::new(&args[1]),
+                v(2)?,
+                std::path::Path::new(&args[3]),
+                v(4)?,
+            )?;
+            Ok(
+                json!({"schema":"tomoai.local-pdf-page-count/1","source_sha256":v(2)?,"page_count":count,"provider_calls":0}),
+            )
+        })();
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
     if args.first().and_then(|s| s.to_str()) == Some("local-pdf-render") {
         let result = (|| -> tomoai_core::types::Result<Value> {
             let bad = || {

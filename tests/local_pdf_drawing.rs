@@ -388,3 +388,63 @@ fn run_pdf_agent_fixture(embedded: bool) {
         root.display()
     );
 }
+
+#[test]
+#[ignore = "requires actual pinned pdfinfo"]
+fn actual_pdf_page_count_local_only() {
+    let info = PathBuf::from(std::env::var_os("TOMOAI_PDF_INFO").expect("TOMOAI_PDF_INFO"));
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-pdf-pagecount-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let one = root.join("one.pdf");
+    fs::write(&one, pdf(false)).unwrap();
+    let count = tomoai_core::local_pdf_drawing::inspect_pdf_page_count(
+        &one,
+        &hash(&one),
+        &info,
+        &hash(&info),
+    )
+    .unwrap();
+    assert_eq!(count, 1);
+    let objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 216] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 216] >>".to_vec(),
+    ];
+    let mut b = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(b.len());
+        b.extend(format!("{} 0 obj\n", i + 1).as_bytes());
+        b.extend(o);
+        b.extend(b"\nendobj\n");
+    }
+    let x = b.len();
+    b.extend(b"xref\n0 5\n0000000000 65535 f \n");
+    for n in offsets {
+        b.extend(format!("{n:010} 00000 n \n").as_bytes());
+    }
+    b.extend(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n").as_bytes());
+    let two = root.join("two.pdf");
+    fs::write(&two, b).unwrap();
+    let pin = hash(&two);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
+    c.arg("local-pdf-pages")
+        .arg(&two)
+        .arg(&pin)
+        .arg(&info)
+        .arg(hash(&info));
+    let receipt: Value = serde_json::from_slice(&output(c, None)).unwrap();
+    assert_eq!(receipt["page_count"], 2);
+    assert_eq!(receipt["source_sha256"], pin);
+    assert_eq!(receipt["provider_calls"], 0);
+    assert_eq!(hash(&two), pin);
+    println!("actual local PDF page counts 1,2: {}", root.display());
+}
