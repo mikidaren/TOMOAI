@@ -33,3 +33,26 @@ project's native revision unchanged. Compare the existing CLI and the desktop
 runner with the same controlled local provider fixture. This is a software
 transport test, not an external model benchmark. Then verify in the actual
 desktop and configured provider. No mock GUI or simulated model is live evidence.
+
+
+## Embedded native sidebar entry
+
+The product entry is `desktop_agent_embedded::EmbeddedDesktopAgentRun`. The trusted
+native owner supplies pinned kernel/curl carriers, selected credential configuration,
+actual document snapshot, explicit attachment paths and byte pins, and user grants.
+No external TOMOAI CLI process is launched. The existing CLI remains a compatibility
+adapter to the same Rust professional orchestration. The worker returns a pinned
+isolated native result/preview, not a replacement active document. The native owner
+may continue editing during the run; compare the actual current snapshot before any
+new native preview transaction. Selected existing-geometry requests are not routed
+to isolated draft generation: use the typed desktop-session proposal and native owner
+preview/confirm mechanism. Open new draft, only by user action, remains distinct from
+applying geometry to the current document. Full assembly append/application requires
+the native owner transaction, not checkpoint substitution.
+
+Quick and professional modes are both explicit. Professional additionally selects a
+supervisor and budget; it uses the identical in-process #137 implementation, with
+cancel signal checked by that loop. Local PDF/DWG recognition remains a separate
+source admission; unrecognized raw attachments are refused instead of silently
+ignored. Tests use real local endpoint fixtures and pinned native B-Rep/PNG evidence,
+not live remote-model or actual desktop UI inference claims.

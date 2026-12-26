@@ -116,9 +116,11 @@ fn make_ref(p: &Path) {
 const GOAL:&str="Model an editable generic concept assembly with two separate rectangular panel and post components from the supplied image; keep the post while refining the panel. This is an adjustable concept, not an as-built survey.";
 const FEEDBACK: &str =
     "Narrow the panel from 1000 mm to 750 mm; retain the post and other geometry.";
-fn run_fixture(unknown: bool) {
+fn run_fixture(unknown: bool, embedded: bool) {
     let root =
-        PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap()).join(if unknown {
+        PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap()).join(if embedded {
+            "embedded-professional"
+        } else if unknown {
             "unknown-usage"
         } else {
             "revise-accept"
@@ -135,7 +137,11 @@ fn run_fixture(unknown: bool) {
     let review_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     review_listener.set_nonblocking(true).unwrap();
     let review_port = review_listener.local_addr().unwrap().port();
-    let server_out = out.clone();
+    let server_out = if embedded {
+        out.join("professional")
+    } else {
+        out.clone()
+    };
     let server = thread::spawn(move || {
         let s = receive(&l);
         let b = body(&s);
@@ -271,6 +277,95 @@ fn run_fixture(unknown: bool) {
             "supervisor-fixture",
         );
     });
+    if embedded {
+        use tomoai_core::{
+            agent_provider::compatible::CompatibleProvider, desktop_agent_embedded::*,
+            desktop_agent_run::DesktopAgentGrant,
+        };
+        let config = DesktopEmbeddedConfig {
+            native: PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap()),
+            native_sha: std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap(),
+            curl: PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap()),
+            curl_sha: std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap(),
+            provider: CompatibleProvider::Local { port },
+            model: "fixture".into(),
+            pdf: None,
+            timeout_seconds: 120,
+            max_task_tokens: None,
+            max_output_tokens: Some(1000),
+        };
+        let grant = DesktopAgentGrant {
+            public_text: true,
+            public_research: false,
+            researched_concept: false,
+            isolated_draft: true,
+            preview: true,
+        };
+        let source = DesktopSourceContext {
+            document_id: "native-host-test".into(),
+            revision: 8,
+            selection_ids: vec![],
+        };
+        let options = DesktopAgentOptions {
+            mode: DesktopAgentMode::Professional(DesktopProfessionalOptions {
+                supervisor_provider: CompatibleProvider::Local { port: review_port },
+                supervisor_model: "supervisor-fixture".into(),
+                supervisor_vision_documentation: None,
+                rounds: 2,
+                max_task_tokens: 80000,
+                time_budget_seconds: 600,
+                allow_supervisor_review: true,
+            }),
+            source_context: Some(source.clone()),
+            attachments: vec![DesktopAttachment {
+                path: reference,
+                sha256: reference_pin,
+                kind: DesktopAttachmentKind::Image,
+            }],
+            allow_image_vision: true,
+        };
+        let mut run =
+            EmbeddedDesktopAgentRun::start(&config, &grant, &options, &out, GOAL).unwrap();
+        assert!(run.source_matches(&source));
+        let mut changed = source.clone();
+        changed.revision += 1;
+        assert!(!run.source_matches(&changed));
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let status = loop {
+            let v = run.poll();
+            if v["state"] != "running" {
+                break v;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(25));
+        };
+        fs::write(
+            root.join("status.json"),
+            serde_json::to_vec(&status).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            status["state"], "isolated_native_draft_verified",
+            "{status}"
+        );
+        assert_eq!(status["orchestration"], "embedded_tomoai_core");
+        assert_eq!(status["cli_reported_state"], "supervisor_accepted");
+        assert_eq!(status["supervisor_accepted"], true);
+        assert_eq!(status["reported_tokens"], 520);
+        assert_eq!(
+            status["checkpoint_sha256"],
+            digest(&fs::read(out.join(status["checkpoint_leaf"].as_str().unwrap())).unwrap())
+        );
+        assert_eq!(
+            status["preview_sha256"],
+            digest(&fs::read(out.join(status["preview_leaf"].as_str().unwrap())).unwrap())
+        );
+        assert_eq!(status["project_write_authorized"], false);
+        assert_eq!(status["native_revision"], 9);
+        assert_eq!(run.poll(), status);
+        server.join().unwrap();
+        return;
+    }
     let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
     c.args([
         "agent-compatible-dual-build",
@@ -364,12 +459,12 @@ fn run_fixture(unknown: bool) {
 #[test]
 #[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
 fn actual_dual_preview_to_same_history_revision_and_accept() {
-    run_fixture(false);
+    run_fixture(false, false);
 }
 #[test]
 #[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
 fn actual_dual_unknown_supervisor_usage_retains_model_without_replay() {
-    run_fixture(true);
+    run_fixture(true, false);
 }
 
 // A real valid analytic native draft cannot be continued by the flat grouped
@@ -494,4 +589,10 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
     assert!(out.join("round-01/preview/preview.png").is_file());
     assert!(!out.join("round-02").exists());
     server.join().unwrap();
+}
+
+#[test]
+#[ignore = "actual in-process professional worker; two independent local provider fixtures and native B-Rep"]
+fn actual_embedded_professional_same_history() {
+    run_fixture(false, true);
 }

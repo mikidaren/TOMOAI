@@ -1,6 +1,13 @@
 //! Two independent agent roles over the existing isolated native build/edit route.
 //! No project write, automatic transport replay, or generation of replacement documents.
 use super::{fresh_path, integer, invalid, parse, pin, required, run_controlled, DualBudget};
+use crate::{
+    agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        DocumentedVisionCapability, SupervisorCandidate, SupervisorReview,
+    },
+    types::{ErrorCode, Fault, Result},
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,16 +23,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tomoai_core::{
-    agent_provider::compatible::{
-        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
-        DocumentedVisionCapability, SupervisorCandidate, SupervisorReview,
-    },
-    types::{ErrorCode, Fault, Result},
-};
 
 const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..7200 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
-pub(crate) fn dual_help() -> Value {
+pub fn dual_help() -> Value {
     json!({"schema":"tomoai.compatible-dual-help/1","usage":USAGE,
         "scope":"Explicit isolated concept build and independent read-only preview supervision. Revisions use current native grouped component edit, not whole-model rebuild. Original goal and authorized references are kept; automatic rounds share one reported-token ceiling and wall-time window.",
         "rounds":"max-rounds counts supervisor reviews; at most max-rounds-1 edits after the initial build",
@@ -588,7 +588,7 @@ fn correction(original: &str, r: &SupervisorReview) -> Result<String> {
     }
     Ok(prompt)
 }
-pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
+pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
     let goal = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 original goal required"))?;
     if raw.len() > super::MAX_INPUT
         || goal.trim().is_empty()
@@ -721,7 +721,7 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
                         "verified initial recipe does not support grouped local revision",
                     ));
                 }
-                let controls = tomoai_core::reference_runner::component_split::inspect_chain(
+                let controls = crate::reference_runner::component_split::inspect_chain(
                     &dir.join("native"),
                     &[],
                 )?;

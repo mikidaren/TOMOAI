@@ -1,4 +1,4 @@
-mod agent_compatible_cli;
+use tomoai_core::agent_compatible_cli;
 mod knowledge_catalog_cli;
 mod knowledge_import_cli;
 use serde::Serialize;

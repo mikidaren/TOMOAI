@@ -58,7 +58,17 @@ pub struct DesktopSourceContext {
 #[derive(Clone)]
 pub enum DesktopAgentMode {
     Quick,
-    Professional,
+    Professional(DesktopProfessionalOptions),
+}
+#[derive(Clone)]
+pub struct DesktopProfessionalOptions {
+    pub supervisor_provider: CompatibleProvider,
+    pub supervisor_model: String,
+    pub supervisor_vision_documentation: Option<String>,
+    pub rounds: u64,
+    pub max_task_tokens: u64,
+    pub time_budget_seconds: u64,
+    pub allow_supervisor_review: bool,
 }
 #[derive(Clone)]
 pub struct DesktopAgentOptions {
@@ -107,11 +117,20 @@ impl EmbeddedDesktopAgentRun {
         root: &Path,
         prompt: &str,
     ) -> Result<Self> {
-        if !matches!(o.mode, DesktopAgentMode::Quick) {
-            return Err(bad(
-                "embedded professional orchestration not yet available; no quick fallback",
-            ));
-        }
+        let professional = match &o.mode {
+            DesktopAgentMode::Quick => None,
+            DesktopAgentMode::Professional(p) => {
+                if !p.allow_supervisor_review
+                    || !g.preview
+                    || g.public_research
+                    || g.researched_concept
+                    || c.pdf.is_some()
+                {
+                    return Err(bad("professional mode requires explicit supervisor/preview grant and local concept references"));
+                }
+                Some(p.clone())
+            }
+        };
         if !g.public_text
             || !g.isolated_draft
             || g.researched_concept && !g.public_research
@@ -191,9 +210,23 @@ impl EmbeddedDesktopAgentRun {
         let pdf = c.pdf.clone();
         let curl = c.curl.clone();
         let curl_pin = c.curl_sha.clone();
+        let professional_args = professional
+            .as_ref()
+            .map(|p| professional_args(c, p, &root, &images));
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let r = (|| -> Result<Value> {
+                if let Some(args) = professional_args {
+                    if cancel.is_cancelled() {
+                        return Err(bad("professional run cancelled before start"));
+                    }
+                    // Same library entry as CLI; the trusted typed desktop
+                    // configuration supplies all options. No process spawn.
+                    let report = crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?;
+                    let status = project_professional(&report, &work)?;
+                    write_new(&work.join("receipt.json"), &report)?;
+                    return Ok(status);
+                }
                 // Native research authorities are thread-local. Construct the
                 // real MCP/CompatibleHost in its worker, not Send it across.
                 let mut host = CompatibleHost::new(config, curl, curl_pin, true, cancel.clone())?;
@@ -286,6 +319,113 @@ impl EmbeddedDesktopAgentRun {
         self.terminal = Some(v.clone());
         v
     }
+}
+fn professional_args(
+    c: &DesktopEmbeddedConfig,
+    p: &DesktopProfessionalOptions,
+    root: &Path,
+    images: &[(PathBuf, String)],
+) -> Vec<std::ffi::OsString> {
+    use std::ffi::OsString;
+    let mut args: Vec<OsString> = vec![
+        "agent-compatible-dual-build".into(),
+        "--provider".into(),
+        c.provider.name().into(),
+        "--model".into(),
+        c.model.clone().into(),
+        "--curl".into(),
+        c.curl.as_os_str().into(),
+        "--curl-sha256".into(),
+        c.curl_sha.clone().into(),
+        "--native-cli".into(),
+        c.native.as_os_str().into(),
+        "--native-sha256".into(),
+        c.native_sha.clone().into(),
+        "--out".into(),
+        root.join("professional").into_os_string(),
+        "--cancel-file".into(),
+        root.join("cancel.json").into_os_string(),
+        "--allow-public-text".into(),
+        "--allow-isolated-draft".into(),
+        "--allow-public-component-controls".into(),
+        "--allow-grouped-member-revision".into(),
+        "--allow-supervisor-review".into(),
+        "--supervisor-provider".into(),
+        p.supervisor_provider.name().into(),
+        "--supervisor-model".into(),
+        p.supervisor_model.clone().into(),
+        "--max-rounds".into(),
+        p.rounds.to_string().into(),
+        "--max-task-tokens".into(),
+        p.max_task_tokens.to_string().into(),
+        "--time-budget-seconds".into(),
+        p.time_budget_seconds.to_string().into(),
+        "--timeout-seconds".into(),
+        c.timeout_seconds.to_string().into(),
+    ];
+    if let CompatibleProvider::Local { port } = c.provider {
+        args.extend(["--local-port".into(), port.to_string().into()]);
+    }
+    if let CompatibleProvider::Local { port } = p.supervisor_provider {
+        args.extend(["--supervisor-local-port".into(), port.to_string().into()]);
+    }
+    if let Some(doc) = &p.supervisor_vision_documentation {
+        args.extend(["--supervisor-vision-documentation".into(), doc.into()]);
+    }
+    if let Some(n) = c.max_output_tokens {
+        args.extend(["--max-output-tokens".into(), n.to_string().into()]);
+    }
+    if !images.is_empty() {
+        args.push("--allow-local-reference-image-vision".into());
+        for (path, pin) in images {
+            args.extend([
+                "--local-reference-image".into(),
+                path.as_os_str().into(),
+                pin.into(),
+            ]);
+        }
+    }
+    args
+}
+fn project_professional(r: &Value, root: &Path) -> Result<Value> {
+    let latest = &r["latest_verified_native"];
+    let artifact = |path: &Value, pin: &Value, cap: u64| -> Option<String> {
+        let path = Path::new(path.as_str()?);
+        let actual = fs::canonicalize(path).ok()?;
+        let base = fs::canonicalize(root).ok()?;
+        let rel = actual.strip_prefix(base).ok()?;
+        if !fs::symlink_metadata(path).ok()?.is_file()
+            || digest_file(&actual, cap).ok()? != pin.as_str()?
+        {
+            return None;
+        }
+        Some(rel.to_str()?.replace('\\', "/"))
+    };
+    let cp = if r["actual_geometry_generated"] == true && r["project_write_authorized"] == false {
+        artifact(
+            &latest["checkpoint"],
+            &latest["checkpoint_sha256"],
+            128 * 1024 * 1024,
+        )
+    } else {
+        None
+    };
+    let png = if cp.is_some() {
+        artifact(
+            &latest["preview"],
+            &latest["preview_sha256"],
+            16 * 1024 * 1024,
+        )
+    } else {
+        None
+    };
+    Ok(
+        json!({"state":if cp.is_some(){"isolated_native_draft_verified"}else if r["actual_geometry_generated"]==true{"unknown_no_replay"}else{"finished_without_verified_draft"},
+        "orchestration":"embedded_tomoai_core","professional_mode":true,"cli_reported_state":r["state"],"supervisor_accepted":r["supervisor_accepted"]==true,"last_supervisor_review":r["last_supervisor_review"],
+        "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],
+        "preview_leaf":png,"preview_sha256":if png.is_some(){latest["preview_sha256"].clone()}else{Value::Null},"native_preview_state":if png.is_some(){"captured"}else{"not_verified"},
+        "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"project_write_authorized":false,"automatic_replay_authorized":false}),
+    )
 }
 fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     let top = &r["native_draft"];
