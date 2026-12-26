@@ -1173,3 +1173,60 @@ fn fixed_corner_taper_and_concentric_radial_pairs_are_exactly_classified() {
             && e.message.contains("bottom [1500,2000] top [1200,1600]")
     );
 }
+
+#[test]
+#[ignore = "actual pinned native concentric rounded bands and affine station neighbors"]
+fn actual_native_disjoint_rounded_station_assembly() {
+    use std::{fs, path::PathBuf};
+    use tomoai_core::{
+        analytic_native_runner::{run_analytic_native, verify_analytic_occurrences, AnalyticBody},
+        reference_document_assembly::run as run_document_assembly,
+    };
+    let binary = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+    let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+    let root = PathBuf::from(std::env::var_os("TOMOAI_CURVED_PROOF_OUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let band = |i, o, ti, to| json!({"kind":"rounded_corner_band_loft","center_mm":[0,0],"base_mm":0,"height_mm":2000,"inner_radius_mm":i,"outer_radius_mm":o,"top_inner_radius_mm":ti,"top_outer_radius_mm":to,"quadrant":0});
+    let outer = band(1500, 2000, 750, 1000);
+    let inner = band(1250, 1500, 625, 750);
+    let neighbor = json!({"kind":"rectangular_loft","origin_mm":[2000,0,0],"bottom_size_mm":[500,500],"top_offset_mm":[-1000,0],"top_size_mm":[500,500],"height_mm":2000});
+    let plan = plan(&req(
+        vec![
+            part("outer", outer),
+            part("inner", inner),
+            part("neighbor", neighbor),
+        ],
+        vec![],
+    ))
+    .unwrap();
+    let bodies: Vec<AnalyticBody> = serde_json::from_value(plan["native_bodies"].clone()).unwrap();
+    tomoai_core::analytic_native_runner::preflight_analytic_plan(&plan).unwrap();
+    let stage = root.join("stage");
+    let doc = root.join("document");
+    let created = run_analytic_native(&bodies, &binary, &pin, &stage).unwrap();
+    let mut manifest = plan["document_manifest_template"].clone();
+    manifest["checkpoint_sha256"] = created["checkpoint_sha256"].clone();
+    run_document_assembly(
+        &serde_json::to_vec(&manifest).unwrap(),
+        &stage.join("master.checkpoint.json"),
+        &binary,
+        &pin,
+        &doc,
+    )
+    .unwrap();
+    let proof = verify_analytic_occurrences(
+        &fs::read(doc.join("master.checkpoint.json")).unwrap(),
+        &fs::read(stage.join("master.checkpoint.json")).unwrap(),
+        &plan,
+    )
+    .unwrap();
+    assert_eq!(proof["verified_world_component_count"], 3);
+    assert_eq!(proof["positive_material_overlap_count"], 0);
+    assert_eq!(proof["native_graph"]["native_definition_count"], 1);
+    assert_eq!(proof["native_graph"]["native_instance_count"], 1);
+    fs::write(
+        root.join("verification.json"),
+        serde_json::to_vec_pretty(&proof).unwrap(),
+    )
+    .unwrap();
+}
