@@ -40,8 +40,21 @@ pub struct DesktopEmbeddedConfig {
 pub enum DesktopAttachmentKind {
     Image,
     Pdf,
+    PdfPage(DesktopPdfPageOptions),
     Dwg,
     Dxf,
+}
+/// Operator-selected local page, nominal scale and approved derived-text
+/// disclosure. Parser paths are trusted installation configuration.
+#[derive(Clone, Debug)]
+pub struct DesktopPdfPageOptions {
+    pub page: u32,
+    pub scale: Option<u32>,
+    pub allow_derived_text: bool,
+    pub cairo: PathBuf,
+    pub cairo_sha: String,
+    pub text: PathBuf,
+    pub text_sha: String,
 }
 #[derive(Clone, Debug)]
 pub struct DesktopAttachment {
@@ -143,8 +156,13 @@ impl EmbeddedDesktopAgentRun {
                 "explicit bounded isolated concept and text grant required",
             ));
         }
+        let image_count = o
+            .attachments
+            .iter()
+            .filter(|a| matches!(a.kind, DesktopAttachmentKind::Image))
+            .count();
         if o.attachments.len() > 6
-            || o.allow_image_vision != !o.attachments.is_empty()
+            || o.allow_image_vision != (image_count > 0)
             || (!o.attachments.is_empty() && g.public_research)
         {
             return Err(bad(
@@ -166,14 +184,24 @@ impl EmbeddedDesktopAgentRun {
             ));
         }
         let mut images = Vec::new();
+        let mut selected_pdf = None;
         for a in &o.attachments {
-            if !matches!(a.kind, DesktopAttachmentKind::Image) {
-                return Err(bad("PDF/DWG/DXF need local recognition and explicit projection; not silently ignored"));
+            if !a.path.is_absolute() {
+                return Err(bad("explicit local attachment path required"));
             }
-            if !a.path.is_absolute() || digest_file(&a.path, 4 * 1024 * 1024)? != a.sha256 {
-                return Err(bad("selected attachment pin differs"));
+            match &a.kind{
+                DesktopAttachmentKind::Image=>{
+                    if digest_file(&a.path,4*1024*1024)?!=a.sha256{return Err(bad("selected image pin differs"));}
+                    images.push((a.path.clone(),a.sha256.clone()));
+                }
+                DesktopAttachmentKind::PdfPage(opts)=>{
+                    if o.attachments.len()!=1||professional.is_some()||o.allow_image_vision||g.public_research||opts.page==0{
+                        return Err(bad("select one PDF page and its separate local recognition/derived-text scope"));
+                    }
+                    selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
+                }
+                _=>return Err(bad("raw PDF/DWG/DXF need an explicit recognized source projection, not silently ignored")),
             }
-            images.push((a.path.clone(), a.sha256.clone()));
         }
         // The selected provider is configured in TOMOAI, directly in this
         // process, before any actual model request. No model receives paths.
@@ -240,6 +268,29 @@ impl EmbeddedDesktopAgentRun {
                         &work.join("research"),
                         pdf.as_ref().map(|(p, s)| (p.as_path(), s.as_str())),
                     )?;
+                }
+                if let Some((source, source_sha, pdf_opts)) = selected_pdf {
+                    let review = crate::local_pdf_drawing::review_page(
+                        &source,
+                        &source_sha,
+                        pdf_opts.page,
+                        &pdf_opts.cairo,
+                        &pdf_opts.cairo_sha,
+                        &pdf_opts.text,
+                        &pdf_opts.text_sha,
+                    )?;
+                    // Retain only the locally observed page and separately
+                    // authorized nominal reference lines. No PDF bytes sent.
+                    let report = host.run_local_pdf_agent(
+                        &prompt,
+                        review,
+                        pdf_opts.allow_derived_text,
+                        pdf_opts.scale,
+                        Some((&native, &pin, &work.join("draft"))),
+                    );
+                    let status = project_pdf(&report, &work)?;
+                    write_new(&work.join("receipt.json"), &report)?;
+                    return Ok(status);
                 }
                 let draft = work.join("draft");
                 let mut report = if researched {
@@ -426,6 +477,38 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
         "preview_leaf":png,"preview_sha256":if png.is_some(){latest["preview_sha256"].clone()}else{Value::Null},"native_preview_state":if png.is_some(){"captured"}else{"not_verified"},
         "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"project_write_authorized":false,"automatic_replay_authorized":false}),
     )
+}
+fn project_pdf(r: &Value, root: &Path) -> Result<Value> {
+    let n = &r["native_result"];
+    let mut s = json!({"state":"finished_without_verified_draft","orchestration":"embedded_tomoai_core","provider_mode":r["mode"],
+        "cli_reported_state":r["state"],"reported_tokens":r["total_reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,
+        "provider_boundary_attempts":r["actual_provider_attempts"],"actual_remote_model_calls":r["actual_remote_model_calls"],"checkpoint_leaf":null,
+        "preview_leaf":null,"native_preview_state":"not_started","geometry_kind":"pdf_reference_lines","three_dimensional_model":false,"project_write_authorized":false});
+    if r["state"] == "isolated_native_lines_verified"
+        && n["schema"] == "tomoai.local-pdf-native-lines/1"
+        && n["state"] == "isolated_native_reference_lines_verified"
+        && n["actual_geometry_generated"] == true
+    {
+        let sha = n["checkpoint_sha256"]
+            .as_str()
+            .ok_or_else(|| unknown("PDF native checkpoint pin missing"))?;
+        if digest_file(
+            &root.join("draft/master.checkpoint.json"),
+            128 * 1024 * 1024,
+        )? != sha
+        {
+            return Err(unknown("PDF native checkpoint differs"));
+        }
+        s["state"] = json!("isolated_native_draft_verified");
+        s["checkpoint_leaf"] = json!("draft/master.checkpoint.json");
+        s["checkpoint_sha256"] = json!(sha);
+        s["native_revision"] = n["revision"].clone();
+        s["occurrence_count"] = n["actual_editable_line_count"].clone();
+        s["source_sha256"] = n["source_sha256"].clone();
+        s["source_page"] = n["page"].clone();
+        s["scale_verified"] = json!(false);
+    }
+    Ok(s)
 }
 fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     let top = &r["native_draft"];

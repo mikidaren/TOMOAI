@@ -197,6 +197,14 @@ fn actual_pdf_mcp_native_lines_and_scan_render() {
 #[test]
 #[ignore = "requires explicit local PDF carriers, curl and TOMO3D"]
 fn actual_pdf_agent_invokes_mcp_and_native_lines() {
+    run_pdf_agent_fixture(false);
+}
+#[test]
+#[ignore = "actual embedded desktop PDF carrier/native selected reference lines"]
+fn actual_embedded_pdf_agent_invokes_native_lines() {
+    run_pdf_agent_fixture(true);
+}
+fn run_pdf_agent_fixture(embedded: bool) {
     use std::{
         io::{BufRead, BufReader, Read},
         net::TcpListener,
@@ -272,10 +280,92 @@ fn actual_pdf_agent_invokes_mcp_and_native_lines() {
                 json!({"type":"call","tool":"local_pdf_drawing","arguments":{"operation":"prepare_lines","line_ids":ids,"scale_denominator":frame["host_declared_scale_denominator"]}})
             };
             drop(reader);
-            let body=json!({"object":"chat.completion","id":"fixture","model":"pdf-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
-            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            if req["stream"] == true {
+                let chunk = json!({"object":"chat.completion.chunk","id":"pdf-fixture","model":"pdf-fixture","choices":[{"index":0,"delta":{"content":decision.to_string()},"finish_reason":"stop"}]});
+                let usage = json!({"object":"chat.completion.chunk","id":"pdf-fixture","model":"pdf-fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+                let b = format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+                write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",b.len(),b).unwrap();
+            } else {
+                let body=json!({"object":"chat.completion","id":"fixture","model":"pdf-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
+                write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            }
         }
     });
+    if embedded {
+        use tomoai_core::{desktop_agent_embedded::*, desktop_agent_run::DesktopAgentGrant};
+        let config = DesktopEmbeddedConfig {
+            native: native.clone(),
+            native_sha: hash(&native),
+            curl: curl.clone(),
+            curl_sha: hash(&curl),
+            provider: CompatibleProvider::Local { port },
+            model: "pdf-fixture".into(),
+            pdf: None,
+            timeout_seconds: 60,
+            max_task_tokens: Some(10000),
+            max_output_tokens: Some(1000),
+        };
+        let grant = DesktopAgentGrant {
+            public_text: true,
+            public_research: false,
+            researched_concept: false,
+            isolated_draft: true,
+            preview: false,
+        };
+        let options = DesktopAgentOptions {
+            mode: DesktopAgentMode::Quick,
+            source_context: None,
+            attachments: vec![DesktopAttachment {
+                path: source.clone(),
+                sha256: pin.clone(),
+                kind: DesktopAttachmentKind::PdfPage(DesktopPdfPageOptions {
+                    page: 1,
+                    scale: Some(100),
+                    allow_derived_text: true,
+                    cairo: cairo.clone(),
+                    cairo_sha: hash(&cairo),
+                    text: txt.clone(),
+                    text_sha: hash(&txt),
+                }),
+            }],
+            allow_image_vision: false,
+        };
+        let host_out = root.join("embedded");
+        let mut run=EmbeddedDesktopAgentRun::start(&config,&grant,&options,&host_out,"Read my selected PDF drawing and import its four visible boundary reference lines using the supplied nominal scale.").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        let status = loop {
+            let v = run.poll();
+            if v["state"] != "running" {
+                break v;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        assert_eq!(
+            status["state"], "isolated_native_draft_verified",
+            "{status}"
+        );
+        assert_eq!(status["orchestration"], "embedded_tomoai_core");
+        assert_eq!(status["geometry_kind"], "pdf_reference_lines");
+        assert_eq!(status["three_dimensional_model"], false);
+        assert_eq!(status["reported_tokens"], 260);
+        assert_eq!(status["occurrence_count"], 4);
+        assert_eq!(status["actual_remote_model_calls"], 0);
+        assert_eq!(status["scale_verified"], false);
+        assert_eq!(
+            status["checkpoint_sha256"],
+            hash(&host_out.join(status["checkpoint_leaf"].as_str().unwrap()))
+        );
+        assert_eq!(hash(&source), pin);
+        std::fs::write(
+            root.join("embedded-status.json"),
+            serde_json::to_vec(&status).unwrap(),
+        )
+        .unwrap();
+        server.join().unwrap();
+        println!("Actual desktop embedded PDF: {}", root.display());
+        return;
+    }
     let cfg = CompatibleConfig::new(CompatibleProvider::Local { port }, "pdf-fixture", None, 60)
         .unwrap()
         .with_non_streaming();
