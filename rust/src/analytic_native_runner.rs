@@ -1161,13 +1161,30 @@ pub fn verify_analytic_occurrences(
     need(voids.len() <= 1024, "analytic protected void witness limit")?;
     let mut void_ids = BTreeSet::new();
     for row in voids {
-        let instance = st(&row["instance"])?;
         let index = row["void_index"]
             .as_u64()
             .ok_or_else(|| fail("void witness ID absent"))?;
+        let instance = match row.get("scope") {
+            Some(v) if v == "world" => {
+                need(
+                    row.get("instance").is_none(),
+                    "world clear volume must not carry an instance ID",
+                )?;
+                None
+            }
+            None => {
+                let id = st(&row["instance"])?;
+                need(
+                    admitted_instances.contains(id),
+                    "unknown declared clear volume instance",
+                )?;
+                Some(id)
+            }
+            _ => return Err(fail("unknown declared clear volume scope")),
+        };
         need(
-            admitted_instances.contains(instance) && void_ids.insert((instance, index)),
-            "unknown or duplicate declared clear volume",
+            void_ids.insert((instance, index)),
+            "duplicate declared clear volume",
         )?;
         let shape: AnalyticShape = serde_json::from_value(row["shape"].clone())
             .map_err(|_| fail("invalid declared clear volume"))?;
@@ -1188,7 +1205,7 @@ pub fn verify_analytic_occurrences(
         "native_graph":structural,"actual_world_components":rows,
         "verified_world_component_count":world.len(),"verified_clear_declared_void_count":voids.len(),
         "positive_material_overlap_count":0,"protected_void_intrusion_count":0,
-        "footprint_method":if world.iter().copied().any(crate::component_layout_analytic::moving_rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft"&&!v["shape"]["scale_datum_mm"].is_null()) {"exact_affine_station_separating_planes_for_curved_pairs_and_existing_planar_proofs"} else if world.iter().copied().any(crate::component_layout_analytic::rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft") {"exact_separating_coordinate_plane_for_curved_pairs_and_existing_planar_proofs"} else {"exact_integer_positive_volume"},
+        "footprint_method":if world.iter().copied().any(crate::component_layout_analytic::rounded_band)||voids.iter().any(|v|v["shape"]["kind"]=="rounded_corner_band_loft") {crate::component_layout_analytic::ROUNDED_FOOTPRINT_METHOD} else {"exact_integer_positive_volume"},
         "native_occurrence_takeoff_supported":false,
         "project_write_authorized":false,"survey_verified":false
     }))

@@ -2036,6 +2036,13 @@ pub fn run_loop(
                 frame_value["builtinSkill"]["instructions"]=json!(instructions.replace("Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline.","Choose otherwise unknown dimensions solely as explicit adjustable image-informed concept assumptions; preserve a common centerline."));
             }
         }
+        if local_image_concept
+            && local_image_binding
+                .as_ref()
+                .is_some_and(|b| b["comparison"]["not_architectural_source"] == true)
+        {
+            frame_value["prior_revision_rule"]=json!("The prior isolated native draft structure in the host binding and its separately labelled final image are a comparison target to revise, not an additional building source. Keep appropriate prior geometry and improve actual visible discrepancies using ONLY original reference images as evidence. Produce a new complete editable native draft, not an in-place or same-ID edit; previous version is preserved. Material choices remain explicit nominal assumptions.");
+        }
         if let Some(a) = &admission {
             frame_value["reference_observation"] = a.projection().clone();
             frame_value["scope"]=json!("This is only a source-informed editable concept. Use the admitted qualitative cues, not raw images or verified dimensions. Keep evidence kind explicit_concept and unresolved forms explicit; no identity, permission, or as-built assertions.");
