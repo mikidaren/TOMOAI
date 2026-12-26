@@ -352,6 +352,10 @@ fn run_fixture(unknown: bool, embedded: bool) {
         assert_eq!(status["cli_reported_state"], "supervisor_accepted");
         assert_eq!(status["supervisor_accepted"], true);
         assert_eq!(status["reported_tokens"], 520);
+        assert_eq!(status["provider_mode"], "loopback_response");
+        assert_eq!(status["provider_boundary_attempts"], 4);
+        assert_eq!(status["actual_remote_model_calls"], 0);
+        assert_eq!(status["role_stages"].as_array().unwrap().len(), 4);
         assert_eq!(
             status["checkpoint_sha256"],
             digest(&fs::read(out.join(status["checkpoint_leaf"].as_str().unwrap())).unwrap())

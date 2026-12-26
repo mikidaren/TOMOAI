@@ -71,3 +71,15 @@ unsupported entities remain reported, not silently imported. A verified authored
 reference checkpoint includes `append_eligible: true`; a loose verified result
 cannot enable live Apply. Actual append, preview, revision and Undo remain the
 native owner's transaction, separate from the isolated authoring history.
+
+The desktop timeout is a total task wall budget. A provider-specific per-call
+ceiling is selected within that budget; the worker cancels further provider
+activity at expiration, but an already-started isolated native operation may
+finish. The terminal status retains any actually verified artifact and identifies
+`deadline_reached`; it does not silently retry. Professional uses the shared
+builder/supervisor deadline and exposes actual role receipt modes and attempts.
+For a scanned PDF, vector extraction can report no admitted lines. An explicit
+image-recognition grant on the selected page enables only the actual locally
+rendered page PNG as model input; the resulting native model is an adjustable
+visual concept, not surveyed or vector-extracted geometry. Without that grant,
+no model call is started for the scan.

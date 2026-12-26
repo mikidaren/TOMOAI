@@ -681,7 +681,7 @@ pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 && result["provider_boundary_attempts"].as_u64() == Some(0);
         let builder_stop = charge(&mut used, o.total, usage(&result), builder_complete);
         unknown_usage |= builder_stop == Some("usage_unknown");
-        let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result),"builder_elapsed_ms":stage_start.elapsed().as_millis(),"builder_boundary_attempts":result["provider_boundary_attempts"],"builder_mode":result["mode"]});
+        let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result),"builder_elapsed_ms":stage_start.elapsed().as_millis(),"builder_boundary_attempts":result["provider_boundary_attempts"],"builder_actual_remote_model_calls":result["actual_remote_model_calls"],"builder_mode":result["mode"]});
         match native(&result, &dir, latest.as_ref()) {
             Ok(Some(n)) => {
                 latest = Some(n);
@@ -862,6 +862,10 @@ pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
         stage["supervisor_receipt_sha256"] = json!(review_pin);
         stage["supervisor_decision"] = review_value["decision"].clone();
         stage["supervisor_mode"] = review_value["mode"].clone();
+        stage["supervisor_boundary_attempts"] =
+            json!(u64::from(review_value["provider_receipt"].is_object()));
+        stage["supervisor_actual_remote_model_calls"] =
+            review_value["provider_receipt"]["actual_remote_model_calls"].clone();
         stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());
         last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);

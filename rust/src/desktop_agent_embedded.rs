@@ -15,11 +15,12 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU8, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        mpsc::{self, Receiver, Sender, TryRecvError},
         Arc,
     },
     thread,
+    time::Duration,
 };
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -36,6 +37,7 @@ pub struct DesktopEmbeddedConfig {
     pub provider: CompatibleProvider,
     pub model: String,
     pub pdf: Option<(PathBuf, String)>,
+    /// Desktop task wall budget, not a per-provider-call timeout.
     pub timeout_seconds: u64,
     pub max_task_tokens: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -116,7 +118,43 @@ pub struct EmbeddedDesktopAgentRun {
     rx: Receiver<Result<Value>>,
     terminal: Option<Value>,
     phase: Arc<AtomicU8>,
+    deadline_reached: Arc<AtomicBool>,
     source: Option<DesktopSourceContext>,
+}
+fn provider_call_timeout(c: &DesktopEmbeddedConfig) -> Result<u64> {
+    if !(1..=7200).contains(&c.timeout_seconds) {
+        return Err(bad("desktop task wall budget must be 1..7200 seconds"));
+    }
+    let max = if matches!(
+        c.provider,
+        CompatibleProvider::OpenCodeGo | CompatibleProvider::OpenCode
+    ) && c.model == "deepseek-v4.1-flash"
+    {
+        1800
+    } else {
+        480
+    };
+    Ok(c.timeout_seconds.min(max))
+}
+/// Cancels the actual shared provider token at the user-selected wall deadline.
+/// Native isolated work already started may finish; no additional provider turn.
+struct WallClock(Sender<()>);
+impl Drop for WallClock {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+fn task_wall(cancel: CancelToken, seconds: u64, expired: Arc<AtomicBool>) -> WallClock {
+    let (done, wait) = mpsc::channel();
+    thread::spawn(move || {
+        if let Err(mpsc::RecvTimeoutError::Timeout) =
+            wait.recv_timeout(Duration::from_secs(seconds))
+        {
+            expired.store(true, Ordering::Release);
+            cancel.cancel();
+        }
+    });
+    WallClock(done)
 }
 fn write_new(p: &Path, v: &Value) -> Result<()> {
     let mut o = OpenOptions::new();
@@ -172,8 +210,11 @@ impl EmbeddedDesktopAgentRun {
             .iter()
             .filter(|a| matches!(a.kind, DesktopAttachmentKind::Image))
             .count();
+        let pdf_image_grant = o.attachments.len() == 1
+            && matches!(o.attachments[0].kind, DesktopAttachmentKind::PdfPage(_));
         if o.attachments.len() > 6
-            || o.allow_image_vision != (image_count > 0)
+            || (image_count > 0 && !o.allow_image_vision)
+            || (o.allow_image_vision && image_count == 0 && !pdf_image_grant)
             || (!o.attachments.is_empty() && g.public_research)
         {
             return Err(bad(
@@ -207,7 +248,7 @@ impl EmbeddedDesktopAgentRun {
                     images.push((a.path.clone(),a.sha256.clone()));
                 }
                 DesktopAttachmentKind::PdfPage(opts)=>{
-                    if o.attachments.len()!=1||professional.is_some()||o.allow_image_vision||g.public_research||opts.page==0{
+                    if o.attachments.len()!=1||professional.is_some()||g.public_research||opts.page==0{
                         return Err(bad("select one PDF page and its separate local recognition/derived-text scope"));
                     }
                     selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
@@ -224,7 +265,7 @@ impl EmbeddedDesktopAgentRun {
         // The selected provider is configured in TOMOAI, directly in this
         // process, before any actual model request. No model receives paths.
         let mut config =
-            CompatibleConfig::from_selected_env(c.provider, &c.model, c.timeout_seconds)?;
+            CompatibleConfig::from_selected_env(c.provider, &c.model, provider_call_timeout(c)?)?;
         if let Some(n) = c.max_task_tokens {
             config = config.with_max_task_tokens(n)?;
         }
@@ -253,9 +294,20 @@ impl EmbeddedDesktopAgentRun {
         let researched = g.researched_concept;
         let preview = g.preview;
         let public_research = g.public_research;
+        let scan_vision = o.allow_image_vision;
         let pdf = c.pdf.clone();
         let curl = c.curl.clone();
         let curl_pin = c.curl_sha.clone();
+        let deadline_reached = Arc::new(AtomicBool::new(false));
+        let wall = if professional.is_none() {
+            Some(task_wall(
+                cancel.clone(),
+                c.timeout_seconds,
+                Arc::clone(&deadline_reached),
+            ))
+        } else {
+            None
+        };
         let professional_args = professional
             .as_ref()
             .map(|p| professional_args(c, p, &root, &images));
@@ -263,6 +315,7 @@ impl EmbeddedDesktopAgentRun {
         let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
+            let _wall = wall;
             let r = (|| -> Result<Value> {
                 if let Some(args) = professional_args {
                     if cancel.is_cancelled() {
@@ -302,6 +355,48 @@ impl EmbeddedDesktopAgentRun {
                     )?;
                     let review_stats = json!({"page":review.page,"line_count":review.lines.len(),"other_path_count":review.other_path_count,
                         "raster_or_image_count":review.raster_or_image_count,"scale_verified":false});
+                    if review.lines.is_empty() && review.raster_or_image_count > 0 {
+                        use crate::local_pdf_scan_agent::{run_pdf_scan_agent, PdfScanAgentPaths};
+                        worker_phase.store(1, Ordering::Relaxed);
+                        let scan = run_pdf_scan_agent(
+                            &mut host,
+                            &prompt,
+                            &review,
+                            pdf_opts.scale,
+                            scan_vision,
+                            true,
+                            PdfScanAgentPaths {
+                                pdf: &source,
+                                cairo: &pdf_opts.cairo,
+                                cairo_sha: &pdf_opts.cairo_sha,
+                                image_out: &work.join("pdf-page.png"),
+                                native: &native,
+                                native_sha: &pin,
+                                draft_out: &work.join("draft"),
+                            },
+                        )?;
+                        let mut status = if scan["native_report"].is_object() {
+                            project_native(&scan["native_report"], &work.join("draft"))?
+                        } else {
+                            json!({"state":"finished_without_verified_draft","actual_remote_model_calls":0,"provider_boundary_attempts":0,"reported_tokens":0,"token_usage_complete":true,"orchestration":"embedded_tomoai_core","native_preview_state":"not_started","project_write_authorized":false,"automatic_replay_authorized":false})
+                        };
+                        status["cli_reported_state"] = scan["state"].clone();
+                        status["source_sha256"] = scan["source_sha256"].clone();
+                        status["source_page"] = scan["page"].clone();
+                        status["drawing_review"] = review_stats;
+                        status["geometry_kind"] = json!("pdf_scan_visual_concept");
+                        status["scale_verified"] = json!(false);
+                        status["vector_geometry_extracted"] = json!(false);
+                        status["append_eligible"] =
+                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["source_image_sha256"] =
+                            scan["local_page_image"]["image_sha256"].clone();
+                        if scan["state"] == "needs_scan_vision" {
+                            status["message"]=json!("This PDF page is image-only for the vector parser; explicitly approve raster-image recognition or choose a vector PDF page.");
+                        }
+                        write_new(&work.join("receipt.json"), &scan)?;
+                        return Ok(status);
+                    }
                     // Retain only the locally observed page and separately
                     // authorized nominal reference lines. No PDF bytes sent.
                     worker_phase.store(1, Ordering::Relaxed);
@@ -375,6 +470,7 @@ impl EmbeddedDesktopAgentRun {
                 write_new(&work.join("receipt.json"), &report)?;
                 Ok(status)
             })();
+            drop(_wall);
             let _ = tx.send(r);
         });
         Ok(Self {
@@ -383,6 +479,7 @@ impl EmbeddedDesktopAgentRun {
             rx,
             terminal: None,
             phase,
+            deadline_reached,
             source: o.source_context.clone(),
         })
     }
@@ -413,9 +510,9 @@ impl EmbeddedDesktopAgentRun {
         // Reuse the existing strict desktop-session parser before launch.
         let _ = crate::desktop_session::review(raw_packet)?;
         let mut config = if allow_selected_text {
-            CompatibleConfig::from_selected_env(c.provider, &c.model, c.timeout_seconds)?
+            CompatibleConfig::from_selected_env(c.provider, &c.model, provider_call_timeout(c)?)?
         } else {
-            CompatibleConfig::new(c.provider, &c.model, None, c.timeout_seconds)?
+            CompatibleConfig::new(c.provider, &c.model, None, provider_call_timeout(c)?)?
         }
         .with_non_streaming();
         if let Some(n) = c.max_task_tokens {
@@ -446,7 +543,14 @@ impl EmbeddedDesktopAgentRun {
         let phase = Arc::new(AtomicU8::new(0));
         let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
+        let deadline_reached = Arc::new(AtomicBool::new(false));
+        let wall = task_wall(
+            cancel.clone(),
+            c.timeout_seconds,
+            Arc::clone(&deadline_reached),
+        );
         thread::spawn(move || {
+            let _wall = wall;
             let result = (|| -> Result<Value> {
                 let mut host = CompatibleHost::new(
                     config,
@@ -468,6 +572,7 @@ impl EmbeddedDesktopAgentRun {
                     "project_write_authorized":false,"automatic_replay_authorized":false}),
                 )
             })();
+            drop(_wall);
             let _ = tx.send(result);
         });
         Ok(Self {
@@ -476,6 +581,7 @@ impl EmbeddedDesktopAgentRun {
             rx,
             terminal: None,
             phase,
+            deadline_reached,
             source: Some(source.clone()),
         })
     }
@@ -498,7 +604,7 @@ impl EmbeddedDesktopAgentRun {
         }
         let mut v = match self.rx.try_recv() {
             Err(TryRecvError::Empty) => {
-                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false})
+                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false})
             }
             Ok(Ok(v)) => v,
             Ok(Err(e)) => json!({"state":"unknown_no_replay","fault":e}),
@@ -510,6 +616,10 @@ impl EmbeddedDesktopAgentRun {
         v["project_write_authorized"] = json!(false);
         v["automatic_replay_authorized"] = json!(false);
         v["phase"] = json!("terminal");
+        v["deadline_reached"] = json!(
+            self.deadline_reached.load(Ordering::Acquire)
+                || v["cli_reported_state"] == "time_budget"
+        );
         self.terminal = Some(v.clone());
         v
     }
@@ -555,7 +665,10 @@ fn professional_args(
         "--time-budget-seconds".into(),
         p.time_budget_seconds.to_string().into(),
         "--timeout-seconds".into(),
-        c.timeout_seconds.to_string().into(),
+        provider_call_timeout(c)
+            .expect("validated desktop task budget")
+            .to_string()
+            .into(),
     ];
     if let CompatibleProvider::Local { port } = c.provider {
         args.extend(["--local-port".into(), port.to_string().into()]);
@@ -580,6 +693,43 @@ fn professional_args(
         }
     }
     args
+}
+fn professional_role_status(r: &Value) -> Value {
+    let Some(stages) = r["stage_receipts"].as_array() else {
+        return json!({});
+    };
+    let mut rows = Vec::new();
+    let mut attempts = Some(0u64);
+    let mut remote = Some(0u64);
+    let mut modes = std::collections::BTreeSet::new();
+    for stage in stages {
+        for role in ["builder", "supervisor"] {
+            let mode_key = format!("{role}_mode");
+            let count_key = format!("{role}_boundary_attempts");
+            let remote_key = format!("{role}_actual_remote_model_calls");
+            let fault_key = format!("{role}_fault");
+            if stage[&mode_key].is_null() && stage[&fault_key].is_null() {
+                continue;
+            }
+            let mode = stage[&mode_key].as_str();
+            if let Some(m) = mode {
+                modes.insert(m);
+            }
+            let count = stage[&count_key].as_u64();
+            let remote_count = stage[&remote_key].as_u64();
+            attempts = attempts.zip(count).and_then(|(a, b)| a.checked_add(b));
+            remote = remote.zip(remote_count).and_then(|(a, b)| a.checked_add(b));
+            rows.push(json!({"round":stage["round"],"role":role,"mode":mode,"provider_boundary_attempts":count,"actual_remote_model_calls":remote_count}));
+        }
+    }
+    let mode = if modes.len() == 1 {
+        modes.first().copied()
+    } else if modes.len() > 1 {
+        Some("mixed")
+    } else {
+        None
+    };
+    json!({"provider_mode":mode,"provider_boundary_attempts":attempts,"actual_remote_model_calls":remote,"role_stages":rows})
 }
 fn project_professional(r: &Value, root: &Path) -> Result<Value> {
     let latest = &r["latest_verified_native"];
@@ -613,12 +763,13 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
     } else {
         None
     };
+    let role = professional_role_status(r);
     Ok(
         json!({"state":if cp.is_some(){"isolated_native_draft_verified"}else if r["actual_geometry_generated"]==true{"unknown_no_replay"}else{"finished_without_verified_draft"},
         "orchestration":"embedded_tomoai_core","professional_mode":true,"cli_reported_state":r["state"],"supervisor_accepted":r["supervisor_accepted"]==true,"last_supervisor_review":r["last_supervisor_review"],
         "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],
         "preview_leaf":png,"preview_sha256":if png.is_some(){latest["preview_sha256"].clone()}else{Value::Null},"native_preview_state":if png.is_some(){"captured"}else{"not_verified"},
-        "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"project_write_authorized":false,"automatic_replay_authorized":false}),
+        "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"provider_mode":role["provider_mode"],"provider_boundary_attempts":role["provider_boundary_attempts"],"actual_remote_model_calls":role["actual_remote_model_calls"],"role_stages":role["role_stages"],"project_write_authorized":false,"automatic_replay_authorized":false}),
     )
 }
 fn project_dwg(r: &Value, root: &Path) -> Result<Value> {
@@ -779,4 +930,46 @@ fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     s["native_revision"] = json!(rev);
     s["occurrence_count"] = json!(count);
     Ok(s)
+}
+
+#[cfg(test)]
+mod desktop_budget_tests {
+    use super::*;
+    #[test]
+    fn task_budget_separates_provider_max_and_cancels_worker() {
+        let mut c = DesktopEmbeddedConfig {
+            native: PathBuf::new(),
+            native_sha: String::new(),
+            curl: PathBuf::new(),
+            curl_sha: String::new(),
+            provider: CompatibleProvider::DeepSeek,
+            model: "test".into(),
+            pdf: None,
+            timeout_seconds: 1800,
+            max_task_tokens: None,
+            max_output_tokens: None,
+        };
+        assert_eq!(provider_call_timeout(&c).unwrap(), 480);
+        c.provider = CompatibleProvider::OpenCodeGo;
+        c.model = "deepseek-v4.1-flash".into();
+        assert_eq!(provider_call_timeout(&c).unwrap(), 1800);
+        c.timeout_seconds = 0;
+        assert!(provider_call_timeout(&c).is_err());
+        let token = CancelToken::default();
+        let expired = Arc::new(AtomicBool::new(false));
+        let wall = task_wall(token.clone(), 1, Arc::clone(&expired));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !token.is_cancelled() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(expired.load(Ordering::Acquire));
+        drop(wall);
+        let stopped = CancelToken::default();
+        let stopped_expired = Arc::new(AtomicBool::new(false));
+        drop(task_wall(stopped.clone(), 1, Arc::clone(&stopped_expired)));
+        thread::sleep(Duration::from_millis(1100));
+        assert!(!stopped.is_cancelled());
+        assert!(!stopped_expired.load(Ordering::Acquire));
+    }
 }

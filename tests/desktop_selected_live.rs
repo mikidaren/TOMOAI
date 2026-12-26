@@ -181,3 +181,99 @@ fn run_scope(embedded: bool) {
         reply.join().unwrap();
     }
 }
+
+#[test]
+#[ignore = "actual embedded wall deadline with stalled localhost HTTP provider"]
+fn embedded_selected_task_deadline_stops_carrier() {
+    use tomoai_core::desktop_agent_embedded::*;
+    let curl =
+        PathBuf::from(std::env::var_os("TOMOAI_SELECTED_CURL").expect("TOMOAI_SELECTED_CURL"));
+    let pin = Sha256::digest(std::fs::read(&curl).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut r = BufReader::new(&stream);
+        let mut n = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(r.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                if k.eq_ignore_ascii_case("content-length") {
+                    n = v.trim().parse().unwrap();
+                }
+            }
+        }
+        let mut raw = vec![0; n];
+        r.read_exact(&mut raw).unwrap();
+        assert!(!raw.is_empty());
+        drop(r);
+        std::thread::sleep(Duration::from_secs(4));
+        let _ =
+            stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n");
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    });
+    let config = DesktopEmbeddedConfig {
+        native: PathBuf::new(),
+        native_sha: String::new(),
+        curl,
+        curl_sha: pin,
+        provider: CompatibleProvider::Local { port },
+        model: "selected-fixture".into(),
+        pdf: None,
+        timeout_seconds: 2,
+        max_task_tokens: Some(10000),
+        max_output_tokens: Some(1000),
+    };
+    let raw = serde_json::to_vec(&packet(
+        "Slide the highlighted solid six hundred millimetres along the positive world X axis.",
+        false,
+    ))
+    .unwrap();
+    let source = DesktopSourceContext {
+        document_id: "private-fixture-document".into(),
+        revision: 12,
+        selection_ids: vec!["selected-fixture-id".into()],
+    };
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-selected-deadline-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let start = std::time::Instant::now();
+    let mut run =
+        EmbeddedDesktopAgentRun::start_selected(&config, &source, &raw, true, &root).unwrap();
+    let status = loop {
+        let r = run.poll();
+        if r["state"] != "running" && r["state"] != "cancellation_requested" {
+            break r;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "wall budget was not enforced: {status}"
+    );
+    assert_eq!(status["deadline_reached"], true, "{status}");
+    assert_ne!(status["state"], "selected_proposal_ready");
+    assert_eq!(status["provider_boundary_attempts"], 1);
+    assert_eq!(status["project_write_authorized"], false);
+    server.join().unwrap();
+}

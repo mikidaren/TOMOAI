@@ -470,3 +470,106 @@ fn actual_pdf_page_count_local_only() {
     assert_eq!(hash(&two), pin);
     println!("actual local PDF page counts 1,2: {}", root.display());
 }
+
+#[test]
+#[ignore = "actual pinned local PDF parser and embedded scan-only admission"]
+fn embedded_scan_page_stops_before_provider() {
+    use tomoai_core::{
+        agent_provider::compatible::CompatibleProvider, desktop_agent_embedded::*,
+        desktop_agent_run::DesktopAgentGrant,
+    };
+    let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+    let cairo = path("TOMOAI_PDF_CAIRO");
+    let txt = path("TOMOAI_PDF_TEXT");
+    let native = path("TOMOAI_PDF_NATIVE");
+    let curl = path("TOMOAI_PDF_CURL");
+    let parent = std::env::temp_dir().join(format!(
+        "tomoai-pdf-scan-embedded-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&parent).unwrap();
+    let source = parent.join("scan.pdf");
+    fs::write(&source, pdf(true)).unwrap();
+    let pin = hash(&source);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let config = DesktopEmbeddedConfig {
+        native_sha: hash(&native),
+        native,
+        curl_sha: hash(&curl),
+        curl,
+        provider: CompatibleProvider::Local {
+            port: listener.local_addr().unwrap().port(),
+        },
+        model: "scan-fixture".into(),
+        pdf: None,
+        timeout_seconds: 60,
+        max_task_tokens: Some(10000),
+        max_output_tokens: Some(1000),
+    };
+    let grant = DesktopAgentGrant {
+        public_text: true,
+        public_research: false,
+        researched_concept: false,
+        isolated_draft: true,
+        preview: false,
+    };
+    let options = DesktopAgentOptions {
+        mode: DesktopAgentMode::Quick,
+        source_context: None,
+        attachments: vec![DesktopAttachment {
+            path: source.clone(),
+            sha256: pin.clone(),
+            kind: DesktopAttachmentKind::PdfPage(DesktopPdfPageOptions {
+                page: 1,
+                scale: Some(100),
+                allow_derived_text: true,
+                cairo_sha: hash(&cairo),
+                cairo,
+                text_sha: hash(&txt),
+                text: txt,
+            }),
+        }],
+        allow_image_vision: false,
+    };
+    let root = parent.join("run");
+    let mut run = EmbeddedDesktopAgentRun::start(
+        &config,
+        &grant,
+        &options,
+        &root,
+        "Recognize the selected scanned drawing.",
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let status = loop {
+        let r = run.poll();
+        if r["state"] != "running" {
+            break r;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert_eq!(
+        status["cli_reported_state"], "needs_scan_vision",
+        "{status}"
+    );
+    assert_eq!(status["provider_boundary_attempts"], 0);
+    assert_eq!(status["drawing_review"]["line_count"], 0);
+    assert!(
+        status["drawing_review"]["raster_or_image_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(!root.join("draft").exists());
+    assert_eq!(hash(&source), pin);
+}
