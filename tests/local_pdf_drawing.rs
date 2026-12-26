@@ -350,6 +350,9 @@ fn run_pdf_agent_fixture(embedded: bool) {
         assert_eq!(status["three_dimensional_model"], false);
         assert_eq!(status["reported_tokens"], 260);
         assert_eq!(status["occurrence_count"], 4);
+        assert_eq!(status["native_revision"], 7);
+        assert_eq!(status["append_eligible"], true);
+        assert_eq!(status["drawing_review"]["imported_line_count"], 4);
         assert_eq!(status["actual_remote_model_calls"], 0);
         assert_eq!(status["scale_verified"], false);
         assert_eq!(

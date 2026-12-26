@@ -56,3 +56,18 @@ cancel signal checked by that loop. Local PDF/DWG recognition remains a separate
 source admission; unrecognized raw attachments are refused instead of silently
 ignored. Tests use real local endpoint fixtures and pinned native B-Rep/PNG evidence,
 not live remote-model or actual desktop UI inference claims.
+The typed `start_selected` route accepts the exact host-owned `desktop-session/1`
+packet and snapshot; the provider receives only the constrained planning frame.
+A `selected_proposal_ready` status is a request for actual native owner preview,
+not execution. Selection, plane and revision must still be checked at confirmation.
+
+Quick supports one explicitly selected PDF page (`PdfPage`, supplied nominal
+scale and pinned local Poppler tools) or DWG (`DwgReference`, declared or explicit
+units). `inspect_pdf_page_count` can resolve a single page before selection.
+The owner grants only derived drawing observations; raw source bytes and local
+paths stay local. The PDF result is editable native reference lines, not a 3D model.
+DWG supports the admitted exact curve subset and the typed extrusion operation;
+unsupported entities remain reported, not silently imported. A verified authored
+reference checkpoint includes `append_eligible: true`; a loose verified result
+cannot enable live Apply. Actual append, preview, revision and Undo remain the
+native owner's transaction, separate from the isolated authoring history.
