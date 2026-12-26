@@ -13,7 +13,7 @@ pub(super) struct LocalImages {
     receipt: Value,
     comparison: Option<Vec<u8>>,
 }
-fn decode_png(raw: &[u8]) -> Result<(usize, usize, Vec<u8>, &'static str)> {
+pub(super) fn decode_png(raw: &[u8]) -> Result<(usize, usize, Vec<u8>, &'static str)> {
     let bad = || {
         err(
             ErrorCode::InvalidIntent,

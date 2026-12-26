@@ -1,0 +1,497 @@
+//! Two local protocol roles, actual CLI/MCP/native build and same-history edit.
+//! No remote inference, no building-name preset, no synthetic native checkpoint.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+fn digest(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+fn receive(l: &TcpListener) -> TcpStream {
+    let deadline = Instant::now() + Duration::from_secs(240);
+    loop {
+        match l.accept() {
+            Ok((s, _)) => {
+                s.set_nonblocking(false).unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                return s;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(15))
+            }
+            Err(e) => panic!("dual localhost receiver: {e}"),
+        }
+    }
+}
+fn body(s: &TcpStream) -> Value {
+    let mut r = BufReader::new(s);
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        assert_ne!(r.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                length = Some(v.trim().parse::<usize>().unwrap());
+            }
+        }
+    }
+    let len = length.unwrap();
+    assert!(len < 8 * 1024 * 1024);
+    let mut data = vec![0; len];
+    r.read_exact(&mut data).unwrap();
+    serde_json::from_slice(&data).unwrap()
+}
+fn text(v: &Value) -> Value {
+    let content = &v["messages"][1]["content"];
+    if let Some(s) = content.as_str() {
+        return serde_json::from_str(s).unwrap();
+    }
+    serde_json::from_str(
+        content
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|x| x["text"].as_str().filter(|s| s.starts_with('{')))
+            .unwrap(),
+    )
+    .unwrap()
+}
+fn images(v: &Value) -> Vec<String> {
+    v["messages"][1]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x["image_url"]["url"].as_str().map(str::to_owned))
+        .collect()
+}
+fn respond(mut s: TcpStream, value: Value, usage: bool, model: &str) {
+    let chunk = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":model,"choices":[{"index":0,"delta":{"content":value.to_string()},"finish_reason":"stop"}]});
+    let tokens = json!({"object":"chat.completion.chunk","id":"dual-loopback","model":model,"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+    let events = format!(
+        "data: {chunk}\n\n{}data: [DONE]\n\n",
+        if usage {
+            format!("data: {tokens}\n\n")
+        } else {
+            String::new()
+        }
+    );
+    write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",events.len(),events).unwrap();
+}
+fn recipe() -> Value {
+    let part = |key: &str, origin, size| json!({"key":key,"role":"other","material":"wood","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic local reference; adjustable dimensions."});
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"generic-frame","evidence":{"kind":"explicit_concept"},"materials":[{"key":"wood","rgb":[150,110,80]}],"prototypes":[{"key":"frame","extent_mm":[3000,500,1000],"parts":[part("panel",[0,0,0],[1000,500,1000]),part("post",[2000,0,0],[500,500,1000])],"protected_voids":[]}],"instances":[{"key":"assembly","prototype":"frame","group":"frame","origin_mm":[0,0,0]}]})
+}
+fn read(p: &Path) -> Value {
+    serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
+}
+fn make_ref(p: &Path) {
+    let f = fs::File::create(p).unwrap();
+    let mut e = png::Encoder::new(f, 16, 16);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    let data = (0..16 * 16)
+        .flat_map(|i| {
+            if i % 16 < 4 || i % 16 > 11 {
+                [150, 110, 80]
+            } else {
+                [230, 230, 230]
+            }
+        })
+        .collect::<Vec<_>>();
+    e.write_header().unwrap().write_image_data(&data).unwrap();
+}
+const GOAL:&str="Model an editable generic concept assembly with two separate rectangular panel and post components from the supplied image; keep the post while refining the panel. This is an adjustable concept, not an as-built survey.";
+const FEEDBACK: &str =
+    "Narrow the panel from 1000 mm to 750 mm; retain the post and other geometry.";
+fn run_fixture(unknown: bool) {
+    let root =
+        PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap()).join(if unknown {
+            "unknown-usage"
+        } else {
+            "revise-accept"
+        });
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let out = root.join("run");
+    let reference = root.join("reference.png");
+    make_ref(&reference);
+    let reference_pin = digest(&fs::read(&reference).unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let review_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    review_listener.set_nonblocking(true).unwrap();
+    let review_port = review_listener.local_addr().unwrap().port();
+    let server_out = out.clone();
+    let server = thread::spawn(move || {
+        let s = receive(&l);
+        let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
+        let f = text(&b);
+        assert_eq!(f["original"], GOAL);
+        assert!(f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tool"] == "component_layout"));
+        let refs = images(&b);
+        assert_eq!(refs.len(), 1);
+        respond(
+            s,
+            json!({"type":"call","tool":"component_layout","arguments":recipe(),"finish_if_prepared":true}),
+            true,
+            "fixture",
+        );
+        let s = receive(&review_listener);
+        let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
+        assert_eq!(b["model"], "supervisor-fixture");
+        let f = text(&b);
+        assert_eq!(f["original_task"], GOAL);
+        assert!(b.get("tools").is_none());
+        assert!(f.get("offers").is_none());
+        let si = images(&b);
+        assert_eq!(si.len(), 2);
+        assert_eq!(si[0], refs[0]);
+        let source = server_out.join("round-01/native/document/master.checkpoint.json");
+        let original = fs::read(&source).unwrap();
+        let orig = read(&source);
+        let preview = read(&server_out.join("round-01/preview/complete.json"));
+        assert_eq!(preview["checkpoint_sha256"], digest(&original));
+        assert_eq!(f["current_revision"], orig["revision"]);
+        respond(
+            s,
+            json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null}),
+            !unknown,
+            "supervisor-fixture",
+        );
+        if unknown {
+            // The process must terminate without a third carrier request.
+            l.set_nonblocking(true).unwrap();
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                assert!(
+                    matches!(review_listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+                );
+                match l.accept() {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20))
+                    }
+                    _ => panic!("unknown usage triggered another request"),
+                }
+            }
+            return;
+        }
+        let s = receive(&l);
+        let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
+        let f = text(&b);
+        assert!(f.to_string().contains(FEEDBACK));
+        assert!(f.to_string().contains(GOAL));
+        assert_eq!(images(&b), si);
+        let groups = f["grouped_members"].as_array().unwrap();
+        let panel = groups
+            .iter()
+            .find(|g| g["prototype"] == "frame" && g["part"] == "panel")
+            .unwrap();
+        assert_eq!(panel["members"].as_array().unwrap().len(), 1);
+        respond(
+            s,
+            json!({"type":"revise_grouped_members","targets":[{"prototype":"frame","part":"panel","repeat_indices":[0],"replacements":[{"key":"narrow","origin_mm":[0,0,0],"size_mm":[750,500,1000]}]}]}),
+            true,
+            "fixture",
+        );
+        let s = receive(&review_listener);
+        let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
+        assert_eq!(b["model"], "supervisor-fixture");
+        let f = text(&b);
+        let si2 = images(&b);
+        assert_eq!(f["original_task"], GOAL);
+        assert!(b.get("tools").is_none());
+        assert_eq!(si2.len(), 2);
+        assert_eq!(si2[0], refs[0]);
+        assert_ne!(si2[1], si[1]);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        let next = read(&server_out.join("round-02/native/successor.checkpoint.json"));
+        let previous = orig["edits"].as_array().unwrap();
+        let newer = next["edits"].as_array().unwrap();
+        assert_eq!(previous.len() + 1, newer.len());
+        assert_eq!(&newer[..previous.len()], previous);
+        assert_eq!(
+            next["revision"].as_u64().unwrap(),
+            orig["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(f["current_revision"], next["revision"]);
+        let original_doc = &previous.last().unwrap()["document"];
+        let updated_doc = &newer.last().unwrap()["document"];
+        let before_objects = original_doc["objects"].as_array().unwrap();
+        let after_objects = updated_doc["objects"].as_array().unwrap();
+        assert_eq!(before_objects.len(), 2);
+        assert_eq!(after_objects.len(), 2);
+        let preserved = before_objects
+            .iter()
+            .filter(|x| after_objects.contains(x))
+            .count();
+        assert_eq!(preserved, 1);
+        let removed = before_objects
+            .iter()
+            .find(|x| !after_objects.iter().any(|y| y["id"] == x["id"]))
+            .unwrap();
+        let added = after_objects
+            .iter()
+            .find(|x| !before_objects.iter().any(|y| y["id"] == x["id"]))
+            .unwrap();
+        assert!(removed["name"].as_str().unwrap().contains("panel"));
+        assert_ne!(removed["id"], added["id"]);
+        for field in ["instances", "groups", "materials", "layers"] {
+            assert_eq!(original_doc[field], updated_doc[field]);
+        }
+        assert_eq!(
+            read(&server_out.join("round-02/native/result.json"))["single_undo"],
+            true
+        );
+        respond(
+            s,
+            json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
+            true,
+            "supervisor-fixture",
+        );
+    });
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
+    c.args([
+        "agent-compatible-dual-build",
+        "--provider",
+        "local",
+        "--model",
+        "fixture",
+        "--local-port",
+        &port.to_string(),
+        "--supervisor-provider",
+        "local",
+        "--supervisor-model",
+        "supervisor-fixture",
+        "--supervisor-local-port",
+        &review_port.to_string(),
+        "--timeout-seconds",
+        "120",
+        "--max-rounds",
+        "2",
+        "--max-output-tokens",
+        "1000",
+        "--max-task-tokens",
+        "80000",
+        "--time-budget-seconds",
+        "600",
+        "--allow-public-text",
+        "--allow-isolated-draft",
+        "--allow-public-component-controls",
+        "--allow-grouped-member-revision",
+        "--allow-supervisor-review",
+        "--allow-local-reference-image-vision",
+    ])
+    .arg("--curl")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
+    .arg("--curl-sha256")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL_SHA").unwrap())
+    .arg("--native-cli")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap())
+    .arg("--native-sha256")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_SHA256").unwrap())
+    .arg("--out")
+    .arg(&out)
+    .arg("--local-reference-image")
+    .arg(&reference)
+    .arg(reference_pin)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    for key in [
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENCODE_API_KEY",
+    ] {
+        c.env_remove(key);
+    }
+    let mut child = c.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(GOAL.as_bytes())
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let value: Value = serde_json::from_slice(&result.stdout)
+        .unwrap_or_else(|e| panic!("{e}; stderr {}", String::from_utf8_lossy(&result.stderr)));
+    fs::write(root.join("result.json"), &result.stdout).unwrap();
+    assert!(
+        result.status.success(),
+        "{value}; stderr {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        value["state"],
+        if unknown {
+            "usage_unknown"
+        } else {
+            "supervisor_accepted"
+        },
+        "{value}"
+    );
+    assert_eq!(value["actual_geometry_generated"], true);
+    assert_eq!(value["reported_tokens"], if unknown { 130 } else { 520 });
+    assert_eq!(
+        value["stage_receipts"].as_array().unwrap().len(),
+        if unknown { 1 } else { 2 }
+    );
+    server.join().unwrap();
+}
+#[test]
+#[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
+fn actual_dual_preview_to_same_history_revision_and_accept() {
+    run_fixture(false);
+}
+#[test]
+#[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
+fn actual_dual_unknown_supervisor_usage_retains_model_without_replay() {
+    run_fixture(true);
+}
+
+// A real valid analytic native draft cannot be continued by the flat grouped
+// editor. Keep its actual checkpoint and PNG, without purchasing a review.
+#[test]
+#[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
+fn actual_dual_unsupported_analytic_initial_retained_without_review() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let root = PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap())
+        .join("unsupported-analytic");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let out = root.join("run");
+    let reference = root.join("reference.png");
+    make_ref(&reference);
+    let reference_pin = digest(&fs::read(&reference).unwrap());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let done = Arc::new(AtomicBool::new(false));
+    let worker_done = done.clone();
+    let server = thread::spawn(move || {
+        let s = receive(&l);
+        let b = body(&s);
+        let f = text(&b);
+        assert!(f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["tool"] == "analytic_component_layout"));
+        let plan = json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"round-plinth","evidence":{"kind":"explicit_concept"},
+          "materials":[{"key":"stone","rgb":[100,110,120]}],"prototypes":[{"key":"plinth","local_min_mm":[-500,-500,0],"extent_mm":[1000,1000,500],"parts":[{"key":"round","role":"other","material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Adjustable generic circular plinth.","shape":{"kind":"disk_prism","center_mm":[0,0],"base_mm":0,"height_mm":500,"radius_mm":250},"repeats":[]}],"protected_voids":[]}],"instances":[{"key":"one","prototype":"plinth","group":"base","origin_mm":[0,0,0]}]});
+        let preflight = tomoai_core::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&plan).unwrap(),
+        );
+        assert!(preflight.is_ok(), "{:?}", preflight.err());
+        respond(
+            s,
+            json!({"type":"call","tool":"analytic_component_layout","arguments":plan,"finish_if_prepared":true}),
+            true,
+            "fixture",
+        );
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while !worker_done.load(Ordering::Acquire) && Instant::now() < deadline {
+            match l.accept() {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                _ => panic!(
+                    "unsupported valid analytic initial draft crossed another provider boundary"
+                ),
+            }
+        }
+    });
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
+    c.args([
+        "agent-compatible-dual-build",
+        "--provider",
+        "local",
+        "--model",
+        "fixture",
+        "--local-port",
+        &port.to_string(),
+        "--timeout-seconds",
+        "120",
+        "--max-rounds",
+        "2",
+        "--max-task-tokens",
+        "80000",
+        "--time-budget-seconds",
+        "600",
+        "--allow-public-text",
+        "--allow-isolated-draft",
+        "--allow-public-component-controls",
+        "--allow-grouped-member-revision",
+        "--allow-supervisor-review",
+        "--allow-local-reference-image-vision",
+    ])
+    .arg("--curl")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
+    .arg("--curl-sha256")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL_SHA").unwrap())
+    .arg("--native-cli")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap())
+    .arg("--native-sha256")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_SHA256").unwrap())
+    .arg("--out")
+    .arg(&out)
+    .arg("--local-reference-image")
+    .arg(&reference)
+    .arg(reference_pin)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    for key in [
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENCODE_API_KEY",
+    ] {
+        c.env_remove(key);
+    }
+    let mut child = c.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"Create an editable native conceptual circular disk plinth, with radius and height treated as adjustable concept assumptions. Do not search.").unwrap();
+    let r = child.wait_with_output().unwrap();
+    done.store(true, Ordering::Release);
+    let v: Value = serde_json::from_slice(&r.stdout).unwrap();
+    fs::write(root.join("result.json"), &r.stdout).unwrap();
+    assert!(r.status.success(), "{v}");
+    assert_eq!(v["state"], "local_revision_unsupported", "{v}");
+    assert_eq!(v["actual_geometry_generated"], true);
+    assert_eq!(v["reported_tokens"], 130);
+    assert_eq!(v["stage_receipts"][0]["local_revision_supported"], false);
+    assert!(v["stage_receipts"][0].get("supervisor_receipt").is_none());
+    assert!(out
+        .join("round-01/native/document/master.checkpoint.json")
+        .is_file());
+    assert!(out.join("round-01/preview/preview.png").is_file());
+    assert!(!out.join("round-02").exists());
+    server.join().unwrap();
+}

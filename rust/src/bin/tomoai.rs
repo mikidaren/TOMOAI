@@ -57,6 +57,14 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("agent-compatible-dual-build") {
+        if args.len() == 2 && args[1] == "--help" {
+            std::process::exit(emit(&agent_compatible_cli::dual_help(), 0));
+        }
+        std::process::exit(raw_mode(agent_compatible_cli::MAX_INPUT, |raw| {
+            agent_compatible_cli::run_dual(&args, raw)
+        }));
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-compatible-review") {
         if args.len() == 2 && args[1] == "--help" {
             std::process::exit(emit(
