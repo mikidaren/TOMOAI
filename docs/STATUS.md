@@ -2,7 +2,7 @@
 
 本页只记录当前接力入口、真实验收和下一验证目标；完整历史在对应 PR。全仓同时最多一个开放 PR（含 Draft）。
 
-## 用户要求
+## 用户动作
 
 TOMOAI 负责真实模型、Agent、Skill、来源与 MCP 建模决策；TOMO3D 自研 Rust 精确内核负责原生几何、文档、预览/确认和历史。用户给自然语言及明确选定资料，尽量不需要手工列对象 ID 或编写配方。支持任意建筑中可表达的构件、楼层、墙、窗洞、材料、Block/Group；不得用 Mesh/STEP 替代可编辑原生交付。图纸不完整或单位未知时可生成明确可调整的概念假设，不得伪称测绘、结构或施工认证。原文件和当前工程未经独立确认不得改写。
 
@@ -12,7 +12,7 @@ TOMOAI 负责真实模型、Agent、Skill、来源与 MCP 建模决策；TOMO3D 
 - **DWG 建筑概念新入口**：[DWG-ARCHITECTURAL-CONCEPT.md](DWG-ARCHITECTURAL-CONCEPT.md)。用户选择一份图纸并授权派生数据/图片识别。原始 DWG 留本机，实际 TOMO3D 源图呈现及真实区域缩放图、单位/像素映射、分页原生曲线与解码标注提供给模型。Agent 自主通过 `cad_region` 请求区域图像/几何/标注；由原有 `component_layout` / `analytic_component_layout` 和 native verifier 生成可编辑孤立草案，而非只导入参考线或拉伸单一轮廓。显示用展开块/曲线不能冒称精确源句柄；无单位保持未知或明确名义单位，成果是概念不是测绘。
 - 新入口实际本地 synthetic DWG 验收 1/1，161.02 s，四次真实 localhost 协议响应/520 fixture tokens；原生投影→模型选择真实区域图像→真实解码标注页→真实曲线页→MCP→四个原生闭体，rev10。五张 PNG 原图 18,006,690 B，无损传输重编码 36,469 B，逐像素验证；源 DWG 不变，原字节及本机路径不出站，远端模型调用 0。真实用户图纸重建质量尚待盲测，不将此 fixture 视为建筑识别效果。
 - Professional 双 Agent 已真实本地走 builder→native preview→独立 supervisor→同历史局部修改；四次协议调用/520 fixture tokens，rev8→9，最终预览与冷档验证；监督仅建议、不替代原生确认。实际双远端模型尚待用户授权。
-- 早期真实模型样本曾生成中国馆六图概念及连续局部编辑，V5 rev366/437 occurrences/398 closed B-RePs；真实初设建筑保真不足，不把质量问题视为完成。完整各轮证据及主线边界见[上一接力点](https://github.com/mikidaren/TOMOAI/blob/e437e6d/docs/STATUS.md)。
+- 早期真实模型样本曾生成中国馆六图概念及连续局部编辑，V5 rev366/437 occurrences/398 closed B-RePs；真实初设建筑保真不足，不把质量问题视为完成。完整各轮证据及主线边界见[上一接力点](https://github.com/mikidaren/TOMOAI/blob/e437e6d9a4f3968b4071c5aadf6470fe2ec33e4c/docs/STATUS.md)。
 - 本机知识卡 20 册568卡可结构化检索，24个3DM绑定；严格正式入库仍受权利等未知限制，不冒称可编辑导入或授权外发。保留明确用户选卡门禁。
 
 ## 下一步
