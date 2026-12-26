@@ -386,6 +386,9 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let out = root.join("run");
+    let reference = root.join("reference.png");
+    make_ref(&reference);
+    let reference_pin = digest(&fs::read(&reference).unwrap());
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     l.set_nonblocking(true).unwrap();
     let port = l.local_addr().unwrap().port();
@@ -442,6 +445,7 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
         "--allow-public-component-controls",
         "--allow-grouped-member-revision",
         "--allow-supervisor-review",
+        "--allow-local-reference-image-vision",
     ])
     .arg("--curl")
     .arg(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
@@ -453,6 +457,9 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
     .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_SHA256").unwrap())
     .arg("--out")
     .arg(&out)
+    .arg("--local-reference-image")
+    .arg(&reference)
+    .arg(reference_pin)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -469,7 +476,6 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
     child.stdin.take().unwrap().write_all(b"Create an editable native conceptual circular disk plinth, with radius and height treated as adjustable concept assumptions. Do not search.").unwrap();
     let r = child.wait_with_output().unwrap();
     done.store(true, Ordering::Release);
-    server.join().unwrap();
     let v: Value = serde_json::from_slice(&r.stdout).unwrap();
     fs::write(root.join("result.json"), &r.stdout).unwrap();
     assert!(r.status.success(), "{v}");
@@ -483,4 +489,5 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
         .is_file());
     assert!(out.join("round-01/preview/preview.png").is_file());
     assert!(!out.join("round-02").exists());
+    server.join().unwrap();
 }
