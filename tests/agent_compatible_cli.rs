@@ -137,6 +137,14 @@ fn request_body_with_protocol(
     schema: &str,
     streaming: bool,
 ) -> (Value, Value, usize) {
+    request_body_with_protocol_limit(s, schema, streaming, 128 * 1024)
+}
+fn request_body_with_protocol_limit(
+    s: &TcpStream,
+    schema: &str,
+    streaming: bool,
+    limit: usize,
+) -> (Value, Value, usize) {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut r = BufReader::new(s);
     let mut line = String::new();
@@ -156,7 +164,7 @@ fn request_body_with_protocol(
         }
     }
     let n = len.unwrap();
-    assert!(n < 128 * 1024);
+    assert!(n < limit);
     let mut body = vec![0; n];
     r.read_exact(&mut body).unwrap();
     let req: Value = serde_json::from_slice(&body).unwrap();
@@ -166,8 +174,14 @@ fn request_body_with_protocol(
     } else {
         assert!(req.get("stream_options").is_none());
     }
-    let frame: Value =
-        serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let content = &req["messages"][1]["content"];
+    let frame: Value = serde_json::from_str(
+        content
+            .as_str()
+            .or_else(|| content[0]["text"].as_str())
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(frame["schema"], schema);
     (frame, req, n)
 }
@@ -4779,4 +4793,189 @@ fn actual_cli_grouped_corrects_known_binding_then_native() {
     assert_eq!(r["outcome"]["native_successor"]["single_undo"], true);
     assert!(out.join("successor.checkpoint.json").is_file());
     assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+#[ignore = "pinned local native/curl; generic image-guided actual build and subsequent visual grouped STOP; no remote model"]
+fn actual_cli_construction_relationship_method_reaches_both_visual_frames() {
+    use sha2::{Digest, Sha256};
+    let hash = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let method = include_str!(
+        "../skills/reference-architecture-modeling/references/construction-relationships.md"
+    )
+    .trim();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let root = PathBuf::from(std::env::var_os("TOMOAI_RELATION_METHOD_ROOT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let source = root.join("synthetic-source.png");
+    let mut image = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut image, 2, 2);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header()
+            .unwrap()
+            .write_image_data(&[90; 12])
+            .unwrap();
+    }
+    fs::write(&source, &image).unwrap();
+    let source_pin = hash(&image);
+    let draft = root.join("native");
+    let preview = root.join("preview");
+    let mut next_leaf = root.file_name().unwrap().to_os_string();
+    next_leaf.push("-next");
+    let successor = root.with_file_name(next_leaf);
+    let prompt="Build an editable generic architectural assembly concept using only the supplied image. No public research; dimensions are adjustable concept assumptions.";
+    let common = |port| {
+        let mut a = loopback_args(port);
+        let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+        a[timeout + 1] = "120".into();
+        a.extend([
+            "--non-streaming".into(),
+            "--allow-local-reference-image-vision".into(),
+            "--local-reference-image".into(),
+            source.clone().into_os_string(),
+            source_pin.clone().into(),
+            "--native-cli".into(),
+            native.clone().into_os_string(),
+            "--native-sha256".into(),
+            pin.clone().into(),
+            "--allow-isolated-draft".into(),
+        ]);
+        a
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = common(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-build".into();
+    a.extend([
+        "--out".into(),
+        draft.clone().into_os_string(),
+        "--allow-local-render".into(),
+        "--preview-out".into(),
+        preview.clone().into_os_string(),
+    ]);
+    let receive = |l: TcpListener| {
+        let d = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            match l.accept() {
+                Ok((s, _)) => {
+                    s.set_nonblocking(false).unwrap();
+                    break s;
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < d =>
+                {
+                    thread::sleep(Duration::from_millis(15))
+                }
+                Err(e) => panic!("construction fixture: {e}"),
+            }
+        }
+    };
+    let reply = |mut s: TcpStream, decision: Value| {
+        let body=json!({"object":"chat.completion","id":"local-construction-fixture","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+    };
+    let server = thread::spawn(move || {
+        let s = receive(l);
+        let (f, body, n) =
+            request_body_with_protocol_limit(&s, "tomoai.agent-turn/1", false, 8 * 1024 * 1024);
+        assert!(f["builtinSkill"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains(method));
+        assert_eq!(body["messages"][1]["content"].as_array().unwrap().len(), 2);
+        assert!(f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tool"] == "component_layout"));
+        assert!(!f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tool"] == "public_research"));
+        println!("fresh frame body bytes: {n}");
+        let part = |key: &str, origin, size| json!({"key":key,"role":"other","material":"wood","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic generic orthogonal assembly; not measured."});
+        let args = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"grid","evidence":{"kind":"explicit_concept"},"materials":[{"key":"wood","rgb":[150,110,80]}],"prototypes":[{"key":"grid","extent_mm":[4000,4000,500],"parts":[part("x-a",[0,1000,0],[4000,250,250]),part("x-b",[0,2750,0],[4000,250,250]),part("y-a",[1000,0,250],[250,4000,250]),part("y-b",[2750,0,250],[250,4000,250])],"protected_voids":[]}],"instances":[{"key":"assembly","prototype":"grid","group":"frame","origin_mm":[0,0,0]}]});
+        reply(
+            s,
+            json!({"type":"call","tool":"component_layout","arguments":args,"finish_if_prepared":true}),
+        );
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1, "{r}");
+    server.join().unwrap();
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["actual_geometry_generated"], true, "{r}");
+    assert_eq!(r["native_preview"]["completion_verified"], true);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    let raw = serde_json::to_vec(&r).unwrap();
+    fs::write(root.join("receipt.json"), &raw).unwrap();
+    let cp = draft.join("document/master.checkpoint.json");
+    let before = fs::read(&cp).unwrap();
+    let cp_sha = hash(&before);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = common(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--out".into(),
+        successor.clone().into_os_string(),
+        "--allow-public-component-controls".into(),
+        "--allow-grouped-member-revision".into(),
+        "--compare-local-reference-run".into(),
+        root.clone().into_os_string(),
+        "--compare-local-reference-sha256".into(),
+        hash(&raw).into(),
+    ]);
+    let server = thread::spawn(move || {
+        let s = receive(l);
+        let (f, body, n) = request_body_with_protocol_limit(
+            &s,
+            "tomoai.component-split-turn/1",
+            false,
+            8 * 1024 * 1024,
+        );
+        assert_eq!(
+            f["local_image_edit_context"]["construction_relationship_method"],
+            method
+        );
+        assert_eq!(f["offers"], json!(["stop", "revise_grouped_members"]));
+        assert_eq!(body["messages"][1]["content"].as_array().unwrap().len(), 4);
+        println!("grouped visual frame body bytes: {n}");
+        reply(
+            s,
+            json!({"type":"stop","reason":"ambiguous_or_unsupported"}),
+        );
+    });
+    let (rc, r) = invoke(child(&a), prompt);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["provider_boundary_attempts"], 1, "{r}");
+    server.join().unwrap();
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 1);
+    assert_eq!(r["outcome"]["state"], "need_user_choice");
+    assert_eq!(r["actual_native_document_edited"], false);
+    assert_eq!(
+        r["local_image_edit_context"]["current_checkpoint_sha256"],
+        cp_sha
+    );
+    assert!(!successor.exists());
+    assert_eq!(fs::read(cp).unwrap(), before);
+    fs::write(
+        root.join("visual-edit-stop.json"),
+        serde_json::to_vec(&r).unwrap(),
+    )
+    .unwrap();
 }

@@ -1588,7 +1588,7 @@ fn main() {
                 )),
             }
         } else {
-            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::InvalidIntent,"capture-native-preview-local --checkpoint ABS --checkpoint-sha256 SHA --renderer ABS --renderer-sha256 SHA --out NEW --revision N --occurrences N --allow-local-render [--view 4view|front|top|right|iso --width N --height N]"))
+            Err(tomoai_core::types::Fault::new(tomoai_core::types::ErrorCode::InvalidIntent,"capture-native-preview-local --checkpoint ABS --checkpoint-sha256 SHA --renderer ABS --renderer-sha256 SHA --out NEW --revision N --occurrences N --allow-local-render [--view 4view|front|top|right|iso|ground --width N --height N]"))
         };
         std::process::exit(match result {
             Ok(v) => emit(&v, 0),

@@ -6,8 +6,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const ID: &str = "reference-architecture-modeling";
-pub const VERSION: &str = "9";
+pub const VERSION: &str = "10";
 const BODY: &str = include_str!("../../skills/reference-architecture-modeling/SKILL.md");
+pub(crate) const CONSTRUCTION_RELATIONSHIPS: &str = include_str!(
+    "../../skills/reference-architecture-modeling/references/construction-relationships.md"
+);
 const REFERENCE: &str =
     include_str!("../../skills/reference-architecture-modeling/references/host-workflow.md");
 
@@ -48,7 +51,7 @@ pub fn load_skill(id: &str) -> Result<Value> {
             "unknown built-in skill id",
         ));
     }
-    let instructions = format!("{BODY}\n{WISH_BODY}\n{DETAIL_BODY}");
+    let instructions = format!("{BODY}\n{CONSTRUCTION_RELATIONSHIPS}\n{WISH_BODY}\n{DETAIL_BODY}");
     let digest = Sha256::digest(
         format!("{instructions}\n{REFERENCE}\n{PUBLIC_METHODS}\n{SOURCE_PACK}\n{DETAIL_CARDS}")
             .as_bytes(),
