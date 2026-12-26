@@ -57,6 +57,80 @@ fn raw_mode<T: Serialize>(
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("local-pdf-render") {
+        let result = (|| -> tomoai_core::types::Result<Value> {
+            let bad = || {
+                Fault::new(
+                    ErrorCode::InvalidIntent,
+                    "local-pdf-render PDF_ABS SHA PAGE PDFTOCAIRO_ABS SHA OUT_PNG_ABS",
+                )
+            };
+            if args.len() != 7 {
+                return Err(bad());
+            }
+            let v = |i: usize| args[i].to_str().ok_or_else(bad);
+            tomoai_core::local_pdf_drawing::render_page(
+                std::path::Path::new(&args[1]),
+                v(2)?,
+                v(3)?.parse().map_err(|_| bad())?,
+                std::path::Path::new(&args[4]),
+                v(5)?,
+                std::path::Path::new(&args[6]),
+            )
+        })();
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("local-pdf-drawing" | "local-pdf-drawing-mcp")
+    ) {
+        let usage = "local-pdf-drawing PDF_ABS SHA PAGE PDFTOCAIRO_ABS SHA PDFTOTEXT_ABS SHA [SCALE_DENOMINATOR LINE_ID ...]";
+        let result = (|| -> tomoai_core::types::Result<Value> {
+            let bad = || Fault::new(ErrorCode::InvalidIntent, usage);
+            if args.len() < 8 {
+                return Err(bad());
+            }
+            let v = |i: usize| args[i].to_str().ok_or_else(bad);
+            let page = v(3)?.parse::<u32>().map_err(|_| bad())?;
+            let reviewed = tomoai_core::local_pdf_drawing::review_page(
+                std::path::Path::new(&args[1]),
+                v(2)?,
+                page,
+                std::path::Path::new(&args[4]),
+                v(5)?,
+                std::path::Path::new(&args[6]),
+                v(7)?,
+            )?;
+            if args[0] == "local-pdf-drawing-mcp" {
+                if args.len() != 8 {
+                    return Err(bad());
+                }
+                std::process::exit(
+                    tomoai_core::mcp::serve_local_pdf(
+                        reviewed,
+                        io::stdin().lock(),
+                        io::stdout().lock(),
+                    )
+                    .unwrap_or(1),
+                );
+            }
+            if args.len() == 8 {
+                return serde_json::to_value(reviewed).map_err(|_| bad());
+            }
+            let scale = v(8)?.parse::<u32>().map_err(|_| bad())?;
+            let ids = (9..args.len())
+                .map(|i| v(i)?.parse::<usize>().map_err(|_| bad()))
+                .collect::<tomoai_core::types::Result<Vec<_>>>()?;
+            tomoai_core::local_pdf_drawing::prepare_lines(&reviewed, &ids, scale)
+        })();
+        std::process::exit(match result {
+            Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
     if args.first().and_then(|s| s.to_str()) == Some("agent-compatible-dual-build") {
         if args.len() == 2 && args[1] == "--help" {
             std::process::exit(emit(&agent_compatible_cli::dual_help(), 0));

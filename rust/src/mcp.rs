@@ -122,6 +122,7 @@ enum State {
 struct Server {
     state: State,
     research: Option<crate::public_research_mcp::Session>,
+    pdf: Option<crate::local_pdf_drawing::PdfPageReview>,
 }
 impl Server {
     fn dispatch(&mut self, raw: Value) -> Option<Value> {
@@ -221,6 +222,7 @@ impl Server {
                             || v["name"] == ROOF_GRID_TOOL
                             || v["name"] == FACADE_TOOL
                             || v["name"] == REFERENCE_SESSION_TOOL
+                            || (v["name"] == crate::local_pdf_drawing::TOOL && self.pdf.is_some())
                             || (v["name"] == crate::public_research_mcp::TOOL
                                 && self.research.is_some())
                             || v["name"] == FAMILY_LAYOUT_TOOL
@@ -233,6 +235,20 @@ impl Server {
                             || v["name"] == DESKTOP_PLAN_TOOL)
                         && v["arguments"].is_object()
                 }) {
+                    if v["name"] == crate::local_pdf_drawing::TOOL {
+                        let body = match crate::local_pdf_drawing::call(
+                            self.pdf.as_ref().expect("host-selected PDF"),
+                            &v["arguments"],
+                        ) {
+                            Ok(r) => {
+                                json!({"content":[{"type":"text","text":"Local PDF drawing evidence; paper space, not verified model scale."}],"structuredContent":r,"isError":false})
+                            }
+                            Err(e) => {
+                                json!({"content":[{"type":"text","text":e.message}],"isError":true})
+                            }
+                        };
+                        return Some(response(id, body));
+                    }
                     if v["name"] == crate::public_research_mcp::TOOL {
                         let receipt = self
                             .research
@@ -436,6 +452,11 @@ impl Server {
                 tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema_for_browser(self.research.as_ref().is_some_and(|s|s.browser_research_enabled())),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
             }
         }
+        if method == "tools/list" && self.pdf.is_some() {
+            if let Some(tools) = result["result"]["tools"].as_array_mut() {
+                tools.push(json!({"name":crate::local_pdf_drawing::TOOL,"description":"Inspect host-selected PDF page paper-space line evidence and text; prepare selected native reference lines with explicit scale assumption. No execution, measured scale or external disclosure.","inputSchema":crate::local_pdf_drawing::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            }
+        }
         Some(result)
     }
 }
@@ -447,6 +468,17 @@ fn write_frame(out: &mut impl Write, value: &Value) -> std::io::Result<()> {
 /// Run on the caller's stdio only; bound frame length before accumulation.
 pub fn serve(input: impl BufRead, out: impl Write) -> std::io::Result<i32> {
     let mut server = Server::default();
+    serve_frames(input, out, |v| server.dispatch(v))
+}
+pub fn serve_local_pdf(
+    review: crate::local_pdf_drawing::PdfPageReview,
+    input: impl BufRead,
+    out: impl Write,
+) -> std::io::Result<i32> {
+    let mut server = Server {
+        pdf: Some(review),
+        ..Default::default()
+    };
     serve_frames(input, out, |v| server.dispatch(v))
 }
 fn large_layout_frame(value: &Value) -> bool {
@@ -527,10 +559,18 @@ fn serve_frames(
 #[derive(Default)]
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
+    /// Host-selected, locally reviewed document. No remote disclosure is implied.
+    pub fn with_local_pdf(review: crate::local_pdf_drawing::PdfPageReview) -> Self {
+        Self(Server {
+            pdf: Some(review),
+            ..Default::default()
+        })
+    }
     pub fn with_public_research(session: crate::public_research_mcp::Session) -> Self {
         Self(Server {
             state: State::New,
             research: Some(session),
+            pdf: None,
         })
     }
     pub(crate) fn recheck_researched_assumption_sources(
