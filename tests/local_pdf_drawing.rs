@@ -381,6 +381,25 @@ fn run_pdf_agent_fixture(embedded: bool) {
     assert_eq!(result["actual_provider_attempts"], 2);
     assert_eq!(result["total_reported_tokens"], 260);
     assert_eq!(result["native_result"]["actual_editable_line_count"], 4);
+    let n = &result["native_result"];
+    assert_eq!(n["append_eligible"], true, "{n}");
+    assert_eq!(n["reference_lines_checkpoint"]["revision"], 4);
+    assert_eq!(n["native_checkpoint"]["revision"], 7);
+    assert_eq!(n["authored_reference"]["native_geometry_preserved"], true);
+    assert_eq!(
+        n["authored_reference"]["root_bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let raw: Value =
+        serde_json::from_slice(&fs::read(out.join("master.checkpoint.json")).unwrap()).unwrap();
+    let authored: Value =
+        serde_json::from_slice(&fs::read(out.join("authored/authored.checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(raw["snapshots"], authored["snapshots"]);
+    assert_eq!(raw["current"], authored["current"]);
     assert_eq!(hash(&source), pin);
     server.join().unwrap();
     println!(

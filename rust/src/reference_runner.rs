@@ -1880,7 +1880,45 @@ pub(crate) fn run_local_pdf_lines(
             return Err(bad("PDF native line endpoints differ"));
         }
     }
-    let result = json!({"schema":"tomoai.local-pdf-native-lines/1","state":"isolated_native_reference_lines_verified","source_sha256":review.source_sha256,"page":review.page,"checkpoint_sha256":digest(&raw),"revision":rows.len(),"actual_editable_line_count":rows.len(),"actual_geometry_generated":true,"scale_verified":false,"project_write_authorized":false,"three_dimensional_model":false});
+    let raw_sha = digest(&raw);
+    let mut result = json!({"schema":"tomoai.local-pdf-native-lines/1","state":"isolated_native_reference_lines_verified","source_sha256":review.source_sha256,"page":review.page,"checkpoint_sha256":raw_sha,"revision":rows.len(),"reference_lines_checkpoint":{"path":cp,"sha256":raw_sha,"revision":rows.len()},"actual_editable_line_count":rows.len(),"actual_geometry_generated":true,"scale_verified":false,"project_write_authorized":false,"three_dimensional_model":false,"append_eligible":false});
+    json_new(&dir.join("reference-lines-result.json"), &result)?;
+    // Add the existing verified curves as authored roots; do not recreate geometry.
+    use crate::native_reference_document::{
+        author_loose_reference_checkpoint, LooseReferenceRoot, ReferenceEntityKind,
+    };
+    let roots = rows
+        .iter()
+        .map(|r| LooseReferenceRoot {
+            entity_id: r["id"]
+                .as_str()
+                .expect("locally compiled line ID")
+                .to_owned(),
+            kind: ReferenceEntityKind::Curve,
+            layer_label: format!("PDF page {}", review.page),
+            layer_rgb: None,
+        })
+        .collect::<Vec<_>>();
+    match author_loose_reference_checkpoint(
+        &cp,
+        &raw_sha,
+        rows.len() as u64,
+        &roots,
+        native,
+        pin,
+        &dir.join("authored"),
+    ) {
+        Ok(authored) => {
+            result["native_checkpoint"] = authored["native_checkpoint"].clone();
+            result["checkpoint_sha256"] = authored["native_checkpoint"]["sha256"].clone();
+            result["revision"] = authored["native_checkpoint"]["revision"].clone();
+            result["authored_reference"] = authored;
+            result["append_eligible"] = json!(true);
+        }
+        Err(e) => {
+            result["authoring_fault"] = json!(e);
+        }
+    }
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
