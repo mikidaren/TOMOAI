@@ -248,7 +248,7 @@ fn run_fixture(embedded: bool) {
             model: "scan-fixture".into(),
             pdf: None,
             timeout_seconds: 120,
-            max_task_tokens: Some(10000),
+            max_task_tokens: Some(80000),
             max_output_tokens: Some(1000),
         };
         let grant = DesktopAgentGrant {
