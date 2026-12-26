@@ -14,7 +14,7 @@ const REPORT_LIMIT: usize = 8 * 1024 * 1024;
 fn bad(s: &str) -> crate::types::Fault {
     err(ErrorCode::InvalidIntent, s)
 }
-fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -22,20 +22,21 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .and_then(|mut f| f.write_all(bytes))
         .map_err(|_| bad("cannot publish isolated DWG artifact"))
 }
-fn native_json(native: &Path, cwd: &Path, args: &[&OsStr]) -> Result<Value> {
+pub(super) fn native_json(native: &Path, cwd: &Path, args: &[&OsStr]) -> Result<Value> {
     let b = native_stdout(native, cwd, args, REPORT_LIMIT)?;
-    strict_json_bounded(&b, REPORT_LIMIT).map_err(|_| bad("invalid native DWG receipt"))
+    strict_json_bounded(&b, REPORT_LIMIT).map_err(|_| bad("invalid native drawing receipt"))
 }
-fn rpc(m: &mut DwgReferenceMcp, method: &str, params: Value) -> Result<Value> {
+pub(super) fn rpc(m: &mut DwgReferenceMcp, method: &str, params: Value) -> Result<Value> {
     let request =
         serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
-            .map_err(|_| bad("DWG MCP encode"))?;
+            .map_err(|_| bad("Drawing MCP encode"))?;
     let v = m
         .exchange(&request)?
-        .ok_or_else(|| bad("DWG MCP response missing"))?;
-    let r = strict_json_bounded(&v, REPORT_LIMIT).map_err(|_| bad("DWG MCP response invalid"))?;
+        .ok_or_else(|| bad("Drawing MCP response missing"))?;
+    let r =
+        strict_json_bounded(&v, REPORT_LIMIT).map_err(|_| bad("Drawing MCP response invalid"))?;
     if r["error"].is_object() || r["result"]["isError"] == true {
-        return Err(bad("DWG MCP refused current selection"));
+        return Err(bad("Drawing MCP refused current selection"));
     }
     Ok(r["result"].clone())
 }
