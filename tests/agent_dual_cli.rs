@@ -405,6 +405,10 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
             .any(|o| o["tool"] == "analytic_component_layout"));
         let plan = json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"round-plinth","evidence":{"kind":"explicit_concept"},
           "materials":[{"key":"stone","rgb":[100,110,120]}],"prototypes":[{"key":"plinth","local_min_mm":[-500,-500,0],"extent_mm":[1000,1000,500],"parts":[{"key":"round","role":"other","material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Adjustable generic circular plinth.","shape":{"kind":"disk_prism","center_mm":[0,0],"base_mm":0,"height_mm":500,"radius_mm":250},"repeats":[]}],"protected_voids":[]}],"instances":[{"key":"one","prototype":"plinth","group":"base","origin_mm":[0,0,0]}]});
+        let preflight = tomoai_core::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&plan).unwrap(),
+        );
+        assert!(preflight.is_ok(), "{:?}", preflight.err());
         respond(
             s,
             json!({"type":"call","tool":"analytic_component_layout","arguments":plan,"finish_if_prepared":true}),
