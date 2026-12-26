@@ -14,7 +14,11 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+        Arc,
+    },
     thread,
 };
 fn bad(s: &str) -> Fault {
@@ -111,6 +115,7 @@ pub struct EmbeddedDesktopAgentRun {
     cancel: CancelToken,
     rx: Receiver<Result<Value>>,
     terminal: Option<Value>,
+    phase: Arc<AtomicU8>,
     source: Option<DesktopSourceContext>,
 }
 fn write_new(p: &Path, v: &Value) -> Result<()> {
@@ -254,6 +259,8 @@ impl EmbeddedDesktopAgentRun {
         let professional_args = professional
             .as_ref()
             .map(|p| professional_args(c, p, &root, &images));
+        let phase = Arc::new(AtomicU8::new(0));
+        let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let r = (|| -> Result<Value> {
@@ -263,6 +270,7 @@ impl EmbeddedDesktopAgentRun {
                     }
                     // Same library entry as CLI; the trusted typed desktop
                     // configuration supplies all options. No process spawn.
+                    worker_phase.store(2, Ordering::Relaxed);
                     let report = crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?;
                     let status = project_professional(&report, &work)?;
                     write_new(&work.join("receipt.json"), &report)?;
@@ -296,6 +304,7 @@ impl EmbeddedDesktopAgentRun {
                         "raster_or_image_count":review.raster_or_image_count,"scale_verified":false});
                     // Retain only the locally observed page and separately
                     // authorized nominal reference lines. No PDF bytes sent.
+                    worker_phase.store(1, Ordering::Relaxed);
                     let report = host.run_local_pdf_agent(
                         &prompt,
                         review,
@@ -313,6 +322,7 @@ impl EmbeddedDesktopAgentRun {
                     return Ok(status);
                 }
                 if let Some((path, source_sha, opts)) = selected_dwg {
+                    worker_phase.store(1, Ordering::Relaxed);
                     let report = host.run_local_dwg_agent(
                         &prompt,
                         &path,
@@ -328,6 +338,7 @@ impl EmbeddedDesktopAgentRun {
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }
+                worker_phase.store(1, Ordering::Relaxed);
                 let draft = work.join("draft");
                 let mut report = if researched {
                     host.run_researched_isolated(&prompt, &native, &pin, &draft)
@@ -336,6 +347,7 @@ impl EmbeddedDesktopAgentRun {
                 };
                 let mut status = project_native(&report, &draft)?;
                 if preview && !cancel.is_cancelled() && status["checkpoint_leaf"].is_string() {
+                    worker_phase.store(3, Ordering::Relaxed);
                     let cp = work.join(status["checkpoint_leaf"].as_str().unwrap());
                     match capture_local_preview(
                         &cp,
@@ -370,6 +382,7 @@ impl EmbeddedDesktopAgentRun {
             cancel: token,
             rx,
             terminal: None,
+            phase,
             source: o.source_context.clone(),
         })
     }
@@ -430,6 +443,8 @@ impl EmbeddedDesktopAgentRun {
         let raw = raw_packet.to_vec();
         let curl = c.curl.clone();
         let curl_pin = c.curl_sha.clone();
+        let phase = Arc::new(AtomicU8::new(0));
+        let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = (|| -> Result<Value> {
@@ -440,6 +455,7 @@ impl EmbeddedDesktopAgentRun {
                     allow_selected_text,
                     cancel.clone(),
                 )?;
+                worker_phase.store(4, Ordering::Relaxed);
                 let review = host.run_selected_scope(&raw, allow_selected_text)?;
                 write_new(&work.join("receipt.json"), &review)?;
                 let ready =
@@ -459,6 +475,7 @@ impl EmbeddedDesktopAgentRun {
             cancel: token,
             rx,
             terminal: None,
+            phase,
             source: Some(source.clone()),
         })
     }
@@ -481,7 +498,7 @@ impl EmbeddedDesktopAgentRun {
         }
         let mut v = match self.rx.try_recv() {
             Err(TryRecvError::Empty) => {
-                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"project_write_authorized":false,"automatic_replay_authorized":false})
+                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false})
             }
             Ok(Ok(v)) => v,
             Ok(Err(e)) => json!({"state":"unknown_no_replay","fault":e}),
@@ -492,6 +509,7 @@ impl EmbeddedDesktopAgentRun {
         }
         v["project_write_authorized"] = json!(false);
         v["automatic_replay_authorized"] = json!(false);
+        v["phase"] = json!("terminal");
         self.terminal = Some(v.clone());
         v
     }
