@@ -2692,3 +2692,5 @@ mod tests {
 }
 #[path = "agent_compatible_dwg.rs"]
 mod local_dwg;
+#[path = "agent_compatible_dxf.rs"]
+mod local_dxf;

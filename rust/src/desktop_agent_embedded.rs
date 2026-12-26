@@ -50,6 +50,7 @@ pub enum DesktopAttachmentKind {
     Dwg,
     DwgReference(DesktopDwgReferenceOptions),
     Dxf,
+    DxfReference(DesktopDxfReferenceOptions),
 }
 /// Operator-selected local page, nominal scale and approved derived-text
 /// disclosure. Parser paths are trusted installation configuration.
@@ -68,6 +69,8 @@ pub struct DesktopDwgReferenceOptions {
     pub explicit_units: Option<String>,
     pub allow_derived_text: bool,
 }
+/// DXF uses the same explicit physical-unit and derived-text admission.
+pub type DesktopDxfReferenceOptions = DesktopDwgReferenceOptions;
 #[derive(Clone, Debug)]
 pub struct DesktopAttachment {
     pub path: PathBuf,
@@ -237,7 +240,7 @@ impl EmbeddedDesktopAgentRun {
         }
         let mut images = Vec::new();
         let mut selected_pdf = None;
-        let mut selected_dwg = None;
+        let mut selected_cad = None;
         for a in &o.attachments {
             if !a.path.is_absolute() {
                 return Err(bad("explicit local attachment path required"));
@@ -253,11 +256,11 @@ impl EmbeddedDesktopAgentRun {
                     }
                     selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
                 }
-                DesktopAttachmentKind::DwgReference(opts)=>{
+                DesktopAttachmentKind::DwgReference(opts)|DesktopAttachmentKind::DxfReference(opts)=>{
                     if o.attachments.len()!=1||professional.is_some()||o.allow_image_vision||g.public_research{
-                        return Err(bad("select one DWG and its separate derived-reference scope"));
+                        return Err(bad("select one DWG/DXF and its separate derived-reference scope"));
                     }
-                    selected_dwg=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
+                    selected_cad=Some((a.path.clone(),a.sha256.clone(),opts.clone(),matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))));
                 }
                 _=>return Err(bad("raw PDF/DWG/DXF need an explicit recognized source projection, not silently ignored")),
             }
@@ -416,20 +419,34 @@ impl EmbeddedDesktopAgentRun {
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }
-                if let Some((path, source_sha, opts)) = selected_dwg {
+                if let Some((path, source_sha, opts, dxf)) = selected_cad {
                     worker_phase.store(1, Ordering::Relaxed);
-                    let report = host.run_local_dwg_agent(
-                        &prompt,
-                        &path,
-                        &source_sha,
-                        opts.explicit_units.as_deref(),
-                        &native,
-                        &pin,
-                        &work.join("draft"),
-                        opts.allow_derived_text,
-                        true,
-                    );
-                    let status = project_dwg(&report, &work)?;
+                    let report = if dxf {
+                        host.run_local_dxf_agent(
+                            &prompt,
+                            &path,
+                            &source_sha,
+                            opts.explicit_units.as_deref(),
+                            &native,
+                            &pin,
+                            &work.join("draft"),
+                            opts.allow_derived_text,
+                            true,
+                        )
+                    } else {
+                        host.run_local_dwg_agent(
+                            &prompt,
+                            &path,
+                            &source_sha,
+                            opts.explicit_units.as_deref(),
+                            &native,
+                            &pin,
+                            &work.join("draft"),
+                            opts.allow_derived_text,
+                            true,
+                        )
+                    };
+                    let status = project_cad_reference(&report, &work, dxf)?;
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }
@@ -772,47 +789,66 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
         "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"provider_mode":role["provider_mode"],"provider_boundary_attempts":role["provider_boundary_attempts"],"actual_remote_model_calls":role["actual_remote_model_calls"],"role_stages":role["role_stages"],"project_write_authorized":false,"automatic_replay_authorized":false}),
     )
 }
-fn project_dwg(r: &Value, root: &Path) -> Result<Value> {
+fn project_cad_reference(r: &Value, root: &Path, dxf: bool) -> Result<Value> {
     let n = &r["outcome"];
     let mut s = json!({"state":"finished_without_verified_draft","orchestration":"embedded_tomoai_core","provider_mode":r["mode"],
         "cli_reported_state":n["state"],"reported_tokens":r["total_reported_tokens"],"provider_boundary_attempts":r["provider_boundary_attempts"],
         "actual_remote_model_calls":r["actual_remote_model_calls"],"token_usage_complete":r["provider_http_receipts"].as_array().is_some_and(|a|a.iter().all(|v|v["usage_complete"]==true)),
-        "checkpoint_leaf":null,"preview_leaf":null,"native_preview_state":"not_started","geometry_kind":"dwg_reference_curves",
+        "checkpoint_leaf":null,"preview_leaf":null,"native_preview_state":"not_started","geometry_kind":if dxf {"dxf_reference_curves"} else {"dwg_reference_curves"},
         "source_whole_file_imported":false,"project_write_authorized":false});
-    if r["schema"] == "tomoai.compatible-dwg-run/1"
-        && n["state"] == "verified_native_dwg_draft"
+    if r["schema"]
+        == (if dxf {
+            "tomoai.compatible-dxf-run/1"
+        } else {
+            "tomoai.compatible-dwg-run/1"
+        })
+        && n["state"]
+            == (if dxf {
+                "verified_native_dxf_draft"
+            } else {
+                "verified_native_dwg_draft"
+            })
         && n["source_unchanged"] == true
     {
         let cp = &n["native_checkpoint"];
         let path = Path::new(
             cp["path"]
                 .as_str()
-                .ok_or_else(|| unknown("DWG native path missing"))?,
+                .ok_or_else(|| unknown("Drawing native path missing"))?,
         );
-        let actual = fs::canonicalize(path).map_err(|_| unknown("DWG checkpoint unavailable"))?;
-        let root = fs::canonicalize(root).map_err(|_| unknown("DWG draft root unavailable"))?;
+        let actual =
+            fs::canonicalize(path).map_err(|_| unknown("Drawing checkpoint unavailable"))?;
+        let root = fs::canonicalize(root).map_err(|_| unknown("Drawing draft root unavailable"))?;
         let rel = actual
             .strip_prefix(&root)
-            .map_err(|_| unknown("DWG checkpoint outside host workspace"))?;
+            .map_err(|_| unknown("Drawing checkpoint outside host workspace"))?;
         let sha = cp["sha256"]
             .as_str()
-            .ok_or_else(|| unknown("DWG native pin missing"))?;
+            .ok_or_else(|| unknown("Drawing native pin missing"))?;
         if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
             || digest_file(&actual, 128 * 1024 * 1024)? != sha
         {
-            return Err(unknown("DWG native checkpoint pin differs"));
+            return Err(unknown("Drawing native checkpoint pin differs"));
         }
         s["state"] = json!("isolated_native_draft_verified");
         s["checkpoint_leaf"] = json!(rel
             .to_str()
-            .ok_or_else(|| unknown("DWG path encoding"))?
+            .ok_or_else(|| unknown("Drawing path encoding"))?
             .replace('\\', "/"));
         s["checkpoint_sha256"] = json!(sha);
         s["native_revision"] = cp["revision"].clone();
         s["geometry_kind"] = json!(if n["actual_geometry_generated"] == true {
-            "dwg_reference_and_native_solid"
+            if dxf {
+                "dxf_reference_and_native_solid"
+            } else {
+                "dwg_reference_and_native_solid"
+            }
         } else {
-            "dwg_reference_curves"
+            if dxf {
+                "dxf_reference_curves"
+            } else {
+                "dwg_reference_curves"
+            }
         });
         s["source_sha256"] = n["source_sha256"].clone();
         s["native_reference_curves_imported"] = n["native_reference_curves_imported"].clone();
@@ -822,7 +858,11 @@ fn project_dwg(r: &Value, root: &Path) -> Result<Value> {
         s["source_bindings"] = n["source_bindings"].clone();
         s["append_eligible"] =
             json!(n["authored_document"]["native_checkpoint"] == n["native_checkpoint"]);
-        s["drawing_review"] = json!({"imported_curve_count":n["native_reference_curves_imported"],"unselected_or_unsupported_count":n["unselected_or_unsupported_source_count"]});
+        if dxf {
+            s["drawing_review"] = json!({"imported_curve_count":n["native_reference_curves_imported"],"unselected_native_curve_count":n["unselected_native_curve_count"],"omitted_source_records":n["omitted_source_records"],"omitted_session_segments":n["omitted_session_segments"],"source_insunits":r["source_observation"]["source_insunits"],"resolved_units":r["source_observation"]["resolved_units"]});
+        } else {
+            s["drawing_review"] = json!({"imported_curve_count":n["native_reference_curves_imported"],"unselected_or_unsupported_count":n["unselected_or_unsupported_source_count"]});
+        }
     }
     Ok(s)
 }
