@@ -292,6 +292,8 @@ impl EmbeddedDesktopAgentRun {
                         &pdf_opts.text,
                         &pdf_opts.text_sha,
                     )?;
+                    let review_stats = json!({"page":review.page,"line_count":review.lines.len(),"other_path_count":review.other_path_count,
+                        "raster_or_image_count":review.raster_or_image_count,"scale_verified":false});
                     // Retain only the locally observed page and separately
                     // authorized nominal reference lines. No PDF bytes sent.
                     let report = host.run_local_pdf_agent(
@@ -301,7 +303,12 @@ impl EmbeddedDesktopAgentRun {
                         pdf_opts.scale,
                         Some((&native, &pin, &work.join("draft"))),
                     );
-                    let status = project_pdf(&report, &work)?;
+                    let mut status = project_pdf(&report, &work)?;
+                    status["drawing_review"] = review_stats;
+                    if status["state"] == "isolated_native_draft_verified" {
+                        status["drawing_review"]["imported_line_count"] =
+                            status["occurrence_count"].clone();
+                    }
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }
@@ -364,6 +371,94 @@ impl EmbeddedDesktopAgentRun {
             rx,
             terminal: None,
             source: o.source_context.clone(),
+        })
+    }
+    /// Current-document planning only. The native owner constructed the
+    /// actual desktop-session packet and selected IDs; no ID comes from the
+    /// model. A ready result still requires a real owner preview lease and
+    /// final user confirmation against the current complete snapshot.
+    pub fn start_selected(
+        c: &DesktopEmbeddedConfig,
+        source: &DesktopSourceContext,
+        raw_packet: &[u8],
+        allow_selected_text: bool,
+        root: &Path,
+    ) -> Result<Self> {
+        let packet =
+            crate::request::strict_json_bounded(raw_packet, crate::desktop_session::MAX_INPUT)
+                .map_err(|_| bad("invalid selected session packet"))?;
+        let snap = &packet["snapshot"];
+        if packet["schema"] != "tomoai.desktop-session/1"
+            || snap["document"] != source.document_id
+            || snap["revision"] != source.revision
+            || snap["selectionCount"].as_u64() != Some(source.selection_ids.len() as u64)
+            || source.selection_ids.len() > 1
+            || !root.is_absolute()
+        {
+            return Err(bad("selected request differs from actual owner snapshot"));
+        }
+        // Reuse the existing strict desktop-session parser before launch.
+        let _ = crate::desktop_session::review(raw_packet)?;
+        let mut config = if allow_selected_text {
+            CompatibleConfig::from_selected_env(c.provider, &c.model, c.timeout_seconds)?
+        } else {
+            CompatibleConfig::new(c.provider, &c.model, None, c.timeout_seconds)?
+        };
+        if let Some(n) = c.max_task_tokens {
+            config = config.with_max_task_tokens(n)?;
+        }
+        if let Some(n) = c.max_output_tokens {
+            config = config.with_max_output_tokens(n)?;
+        }
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(root)
+            .map_err(|_| bad("fresh selected run directory required"))?;
+        let root = fs::canonicalize(root).map_err(|_| bad("selected run root unavailable"))?;
+        write_new(
+            &root.join("started.json"),
+            &json!({"state":"selected_plan_started","project_write_authorized":false,"orchestration":"embedded_tomoai_core"}),
+        )?;
+        let work = root.clone();
+        let token = CancelToken::default();
+        let cancel = token.clone();
+        let raw = raw_packet.to_vec();
+        let curl = c.curl.clone();
+        let curl_pin = c.curl_sha.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = (|| -> Result<Value> {
+                let mut host = CompatibleHost::new(
+                    config,
+                    curl,
+                    curl_pin,
+                    allow_selected_text,
+                    cancel.clone(),
+                )?;
+                let review = host.run_selected_scope(&raw, allow_selected_text)?;
+                write_new(&work.join("receipt.json"), &review)?;
+                let ready =
+                    !cancel.is_cancelled() && review["proposal"]["kind"] == "host_preview_required";
+                Ok(
+                    json!({"state":if ready{"selected_proposal_ready"}else if cancel.is_cancelled(){"selected_cancelled"}else{"selected_not_ready"},
+                    "orchestration":"embedded_tomoai_core","selected_review":review,"native_preview_state":"not_started",
+                    "reported_tokens":review["total_reported_tokens"],"provider_boundary_attempts":review["provider_boundary_attempts"],
+                    "token_usage_complete":review["token_usage_complete"],"actual_remote_model_calls":review["actual_remote_model_calls"],
+                    "project_write_authorized":false,"automatic_replay_authorized":false}),
+                )
+            })();
+            let _ = tx.send(result);
+        });
+        Ok(Self {
+            root,
+            cancel: token,
+            rx,
+            terminal: None,
+            source: Some(source.clone()),
         })
     }
     pub fn cancel(&mut self) -> Result<()> {
@@ -555,6 +650,7 @@ fn project_dwg(r: &Value, root: &Path) -> Result<Value> {
             n["unselected_or_unsupported_source_count"].clone();
         s["cold_query_count"] = n["cold_query_count"].clone();
         s["source_bindings"] = n["source_bindings"].clone();
+        s["drawing_review"] = json!({"imported_curve_count":n["native_reference_curves_imported"],"unselected_or_unsupported_count":n["unselected_or_unsupported_source_count"]});
     }
     Ok(s)
 }
