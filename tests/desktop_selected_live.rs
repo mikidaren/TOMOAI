@@ -15,6 +15,14 @@ fn packet(input: &str, empty: bool) -> Value {
 #[test]
 #[ignore = "actual localhost compatible transport, requires approved pinned curl"]
 fn selected_scope_live_provider_proposes_existing_host_actions() {
+    run_scope(false);
+}
+#[test]
+#[ignore = "actual embedded selected session provider requires approved pinned curl"]
+fn embedded_selected_owner_scope_proposal() {
+    run_scope(true);
+}
+fn run_scope(embedded: bool) {
     let curl =
         PathBuf::from(std::env::var_os("TOMOAI_SELECTED_CURL").expect("TOMOAI_SELECTED_CURL"));
     let pin = Sha256::digest(std::fs::read(&curl).unwrap())
@@ -22,7 +30,8 @@ fn selected_scope_live_provider_proposes_existing_host_actions() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let cases=[("Slide the highlighted solid six hundred millimetres along the positive world X axis.",false,json!({"operation":"move","delta_mm":[600.,0.,0.]}),"move"),("Replicate the highlighted solid with a world-X step of one metre, for five including the original.",false,json!({"operation":"array_linear","step_mm":[1000.,0.,0.],"total_including_source":5}),"array_linear"),("Construct a cuboid two metres wide, three metres deep and four metres tall.",true,json!({"operation":"simple_box","width_m":2.,"depth_m":3.,"height_m":4.}),"simple_box"),("Punch a 1500 by 1500 mm rectangle through this wall, 900 mm from left and 1200 from base.",false,json!({"operation":"create_planar_wall_opening_mm","left_mm":900,"bottom_mm":1200,"width_mm":1500,"height_mm":1500}),"create_planar_wall_opening_mm")];
-    for (prompt, empty, decision, expected) in cases {
+    for (prompt, empty, decision, expected) in cases.into_iter().take(if embedded { 1 } else { 4 })
+    {
         let raw = serde_json::to_vec(&packet(prompt, empty)).unwrap();
         let local = tomoai_core::desktop_session::review(&raw).unwrap();
         assert_eq!(
@@ -69,6 +78,78 @@ fn selected_scope_live_provider_proposes_existing_host_actions() {
             let body=json!({"object":"chat.completion","id":"fixture","model":"selected-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
             write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         });
+        if embedded {
+            use tomoai_core::desktop_agent_embedded::{
+                DesktopEmbeddedConfig, DesktopSourceContext, EmbeddedDesktopAgentRun,
+            };
+            let parent = std::env::temp_dir().join(format!(
+                "tomoai-selected-embedded-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let config = DesktopEmbeddedConfig {
+                native: PathBuf::new(),
+                native_sha: String::new(),
+                curl: curl.clone(),
+                curl_sha: pin.clone(),
+                provider: CompatibleProvider::Local { port },
+                model: "selected-fixture".into(),
+                pdf: None,
+                timeout_seconds: 60,
+                max_task_tokens: Some(10000),
+                max_output_tokens: Some(1000),
+            };
+            let source = DesktopSourceContext {
+                document_id: "private-fixture-document".into(),
+                revision: 12,
+                selection_ids: vec!["actual-selected-fixture-id".into()],
+            };
+            let mut stale = source.clone();
+            stale.revision += 1;
+            assert!(
+                EmbeddedDesktopAgentRun::start_selected(&config, &stale, &raw, true, &parent)
+                    .is_err()
+            );
+            assert!(!parent.exists());
+            let mut worker =
+                EmbeddedDesktopAgentRun::start_selected(&config, &source, &raw, true, &parent)
+                    .unwrap();
+            assert!(worker.source_matches(&source));
+            assert!(!worker.source_matches(&stale));
+            let deadline = std::time::Instant::now() + Duration::from_secs(90);
+            let status = loop {
+                let r = worker.poll();
+                if r["state"] != "running" {
+                    break r;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(25));
+            };
+            assert_eq!(status["state"], "selected_proposal_ready", "{status}");
+            assert_eq!(
+                status["selected_review"]["proposal"]["intent"]["operation"],
+                expected
+            );
+            assert_eq!(
+                status["selected_review"]["proposal"]["expected_context"],
+                packet(prompt, empty)["snapshot"]
+            );
+            assert_eq!(status["project_write_authorized"], false);
+            assert_eq!(status["selected_review"]["native_invocations"], 0);
+            assert_eq!(status["actual_remote_model_calls"], 0);
+            assert_eq!(status["provider_boundary_attempts"], 1);
+            std::fs::write(
+                parent.join("status.json"),
+                serde_json::to_vec(&status).unwrap(),
+            )
+            .unwrap();
+            println!("Actual embedded selected scope: {}", parent.display());
+            reply.join().unwrap();
+            continue;
+        }
         let cfg = CompatibleConfig::new(
             CompatibleProvider::Local { port },
             "selected-fixture",

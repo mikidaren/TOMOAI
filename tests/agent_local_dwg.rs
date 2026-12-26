@@ -134,6 +134,8 @@ fn run_fixture(embedded: bool) {
         assert_eq!(r["actual_remote_model_calls"], 0);
         assert_eq!(r["provider_boundary_attempts"], 1);
         assert_eq!(r["reported_tokens"], 40);
+        assert_eq!(r["native_revision"], 5);
+        assert_eq!(r["append_eligible"], true);
         assert_eq!(r["native_reference_curves_imported"], 2);
         assert_eq!(r["geometry_kind"], "dwg_reference_and_native_solid");
         assert_eq!(r["source_whole_file_imported"], false);

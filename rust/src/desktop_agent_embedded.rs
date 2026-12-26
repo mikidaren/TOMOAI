@@ -403,7 +403,8 @@ impl EmbeddedDesktopAgentRun {
             CompatibleConfig::from_selected_env(c.provider, &c.model, c.timeout_seconds)?
         } else {
             CompatibleConfig::new(c.provider, &c.model, None, c.timeout_seconds)?
-        };
+        }
+        .with_non_streaming();
         if let Some(n) = c.max_task_tokens {
             config = config.with_max_task_tokens(n)?;
         }
@@ -650,6 +651,8 @@ fn project_dwg(r: &Value, root: &Path) -> Result<Value> {
             n["unselected_or_unsupported_source_count"].clone();
         s["cold_query_count"] = n["cold_query_count"].clone();
         s["source_bindings"] = n["source_bindings"].clone();
+        s["append_eligible"] =
+            json!(n["authored_document"]["native_checkpoint"] == n["native_checkpoint"]);
         s["drawing_review"] = json!({"imported_curve_count":n["native_reference_curves_imported"],"unselected_or_unsupported_count":n["unselected_or_unsupported_source_count"]});
     }
     Ok(s)
@@ -668,15 +671,36 @@ fn project_pdf(r: &Value, root: &Path) -> Result<Value> {
         let sha = n["checkpoint_sha256"]
             .as_str()
             .ok_or_else(|| unknown("PDF native checkpoint pin missing"))?;
-        if digest_file(
-            &root.join("draft/master.checkpoint.json"),
-            128 * 1024 * 1024,
-        )? != sha
+        let cp = if n["append_eligible"] == true {
+            if n["native_checkpoint"]["sha256"] != sha
+                || n["native_checkpoint"]["revision"] != n["revision"]
+            {
+                return Err(unknown("PDF authored checkpoint receipt differs"));
+            }
+            PathBuf::from(
+                n["native_checkpoint"]["path"]
+                    .as_str()
+                    .ok_or_else(|| unknown("PDF authored checkpoint path missing"))?,
+            )
+        } else {
+            root.join("draft/master.checkpoint.json")
+        };
+        let actual = fs::canonicalize(&cp).map_err(|_| unknown("PDF checkpoint unavailable"))?;
+        let root = fs::canonicalize(root).map_err(|_| unknown("PDF draft root unavailable"))?;
+        let rel = actual
+            .strip_prefix(root)
+            .map_err(|_| unknown("PDF checkpoint outside host workspace"))?;
+        if !fs::symlink_metadata(&cp).is_ok_and(|m| m.is_file())
+            || digest_file(&actual, 128 * 1024 * 1024)? != sha
         {
             return Err(unknown("PDF native checkpoint differs"));
         }
         s["state"] = json!("isolated_native_draft_verified");
-        s["checkpoint_leaf"] = json!("draft/master.checkpoint.json");
+        s["append_eligible"] = json!(n["append_eligible"] == true);
+        s["checkpoint_leaf"] = json!(rel
+            .to_str()
+            .ok_or_else(|| unknown("PDF path encoding"))?
+            .replace('\\', "/"));
         s["checkpoint_sha256"] = json!(sha);
         s["native_revision"] = n["revision"].clone();
         s["occurrence_count"] = n["actual_editable_line_count"].clone();
