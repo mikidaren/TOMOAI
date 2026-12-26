@@ -252,6 +252,102 @@ fn invalid_or_unknown_shape_is_not_flattened_or_inferred() {
     assert!(prepare_analytic_component_layout(raw.as_bytes()).is_err());
 }
 
+// Two independently placed levels share one editable Block; the clear
+// shaft is explicitly world-scoped, while the second post steps towards -Y.
+fn local_repair_fixture() -> Value {
+    let mut post = part("post", rect([0, -500, 0], [500, 500, 2000]));
+    post["repeats"] = json!([{"axis":1,"count":2,"pitch_mm":-1500}]);
+    json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"shared-levels","evidence":{"kind":"explicit_concept"},"materials":[{"key":"brick","rgb":[1,2,3]}],
+        "prototypes":[{"key":"level","local_min_mm":[0,-2000,0],"extent_mm":[2000,2000,2000],"parts":[post],"protected_voids":[]}],
+        "instances":[{"key":"lower","prototype":"level","group":"floor-0","origin_mm":[1000,1000,0]},{"key":"upper","prototype":"level","group":"floor-1","origin_mm":[1000,1000,2000]}],
+        "world_protected_voids":[rect([2000,-500,0],[500,500,4000])]})
+}
+#[test]
+fn local_repeat_and_clear_volume_scope_are_actionable_for_both_layouts() {
+    let r = local_repair_fixture();
+    let p = plan(&r).unwrap();
+    assert_eq!(p["native_bodies"].as_array().unwrap().len(), 2);
+    let rows = p["world_components"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    let actual = rows
+        .iter()
+        .map(|v| v["shape"]["origin_mm"].clone())
+        .collect::<Vec<_>>();
+    for pos in [
+        [1000, 500, 0],
+        [1000, -1000, 0],
+        [1000, 500, 2000],
+        [1000, -1000, 2000],
+    ] {
+        assert!(actual.contains(&json!(pos)), "{actual:?}");
+    }
+    assert_eq!(p["world_protected_voids"].as_array().unwrap().len(), 1);
+    assert_eq!(p["world_protected_voids"][0]["scope"], "world");
+    assert_eq!(
+        p["world_protected_voids"][0]["shape"],
+        r["world_protected_voids"][0]
+    );
+    assert!(p["world_protected_voids"][0].get("instance").is_none());
+    tomoai_core::analytic_native_runner::preflight_analytic_plan(&p).unwrap();
+    let mut wrong = r.clone();
+    wrong["prototypes"][0]["protected_voids"] = json!([rect([1000, -1500, 0], [500, 500, 4000])]);
+    wrong
+        .as_object_mut()
+        .unwrap()
+        .remove("world_protected_voids");
+    let e = plan(&wrong).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidIntent);
+    assert!(
+        e.message.contains("prototype 'level' protected void 0")
+            && e.message.contains("top-level world_protected_voids")
+            && e.message.contains("world=local+instance.origin_mm")
+    );
+    let mut wrong = r.clone();
+    wrong["prototypes"][0]["parts"][0]["repeats"][0]["pitch_mm"] = json!(1500);
+    let e = plan(&wrong).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidIntent);
+    assert!(
+        e.message.contains("repeat 1: axis y actual [1000, 1500]")
+            && e.message.contains("max count 1")
+            && e.message.contains("signed pitch 1500")
+    );
+    let mut wrong = r.clone();
+    wrong["world_protected_voids"][0] = rect([1000, 500, 1500], [500, 500, 1000]);
+    no_way(&wrong, "protected void intrusion");
+    let mut wrong = r.clone();
+    wrong["world_protected_voids"] = Value::Null;
+    assert!(plan(&wrong).is_err());
+    let mut wrong = r.clone();
+    wrong["prototypes"][0]["parts"][0]["repeats"][0]["pitch_mm"] = json!(0);
+    assert!(plan(&wrong).is_err());
+    let schema = analytic_layout_schema();
+    assert!(schema["properties"]["world_protected_voids"].is_object());
+    assert!(!schema["required"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("world_protected_voids")));
+    // Ordinary orthogonal tool has the same signed local part repeat and
+    // clear local-vs-world error; no world-scope addition to /1.
+    let mut orth = r.clone();
+    orth["schema"] = json!("tomoai.component-layout/1");
+    orth.as_object_mut()
+        .unwrap()
+        .remove("world_protected_voids");
+    let part = &mut orth["prototypes"][0]["parts"][0];
+    let shape = part.as_object_mut().unwrap().remove("shape").unwrap();
+    part["rect"] = json!({"origin_mm":shape["origin_mm"],"size_mm":shape["size_mm"]});
+    let old = tomoai_core::component_layout::prepare_component_layout(orth.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(old["world_components"].as_array().unwrap().len(), 4);
+    orth["prototypes"][0]["parts"][0]["repeats"][0]["pitch_mm"] = json!(1500);
+    let e = tomoai_core::component_layout::prepare_component_layout(orth.to_string().as_bytes())
+        .unwrap_err();
+    assert!(
+        e.message.contains("repeat 1: axis y actual [1000, 1500]")
+            && e.message.contains("max count 1")
+    );
+}
+
 // The following transport/host integration uses a fixture-authored provider decision.
 // It does not measure live provider inference or autonomous building reconstruction.
 mod transport {
@@ -450,6 +546,108 @@ mod transport {
             .as_str()
             .unwrap()
             .contains("protected void intrusion"));
+    }
+
+    #[test]
+    fn actual_mcp_corrects_local_array_and_cross_block_clear_volume() {
+        let mut h = Harness::new(0);
+        h.frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"scope-repair","version":"1"}}})).unwrap();
+        h.frame(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        let catalog = h
+            .frame(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
+            .unwrap();
+        let schema = &catalog["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == TOOL)
+            .unwrap()["inputSchema"];
+        assert!(schema["properties"]["world_protected_voids"].is_object());
+        let fixed = local_repair_fixture();
+        let mut bad = fixed.clone();
+        bad["prototypes"][0]["parts"][0]["repeats"][0]["pitch_mm"] = json!(1500);
+        let rejected = h.direct(3, bad);
+        assert_eq!(rejected["result"]["isError"], true);
+        assert!(rejected["result"]["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("max count 1"));
+        let good = h.direct(4, fixed);
+        assert_eq!(good["result"]["isError"], false);
+        let plan = &good["result"]["structuredContent"];
+        assert_eq!(plan["world_protected_voids"][0]["scope"], "world");
+        assert_eq!(plan["world_components"].as_array().unwrap().len(), 4);
+        assert_eq!(plan["execution_authorized"], false);
+    }
+    #[test]
+    #[ignore = "requires pinned actual native CLI; no provider/model calls"]
+    fn actual_native_signed_array_and_world_clear_volume_cold_proof() {
+        use tomoai_core::analytic_native_runner::{
+            run_analytic_native, verify_analytic_occurrences, AnalyticBody,
+        };
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let root = PathBuf::from(std::env::var_os("TOMOAI_SCOPE_REPAIR_PROOF_OUT").unwrap());
+        fs::create_dir(&root).unwrap();
+        let plan = plan(&local_repair_fixture()).unwrap();
+        let bodies: Vec<AnalyticBody> =
+            serde_json::from_value(plan["native_bodies"].clone()).unwrap();
+        let stage = root.join("stage");
+        let graph = root.join("graph");
+        let created = run_analytic_native(&bodies, &native, &pin, &stage).unwrap();
+        let mut manifest = plan["document_manifest_template"].clone();
+        manifest["checkpoint_sha256"] = created["checkpoint_sha256"].clone();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+            .arg("run-reference-document-assembly")
+            .arg("--checkpoint")
+            .arg(stage.join("master.checkpoint.json"))
+            .arg("--native-cli")
+            .arg(&native)
+            .arg("--native-sha256")
+            .arg(&pin)
+            .arg("--out")
+            .arg(&graph)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            result.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+
+        let stage_cp = fs::read(stage.join("master.checkpoint.json")).unwrap();
+        let graph_cp = fs::read(graph.join("master.checkpoint.json")).unwrap();
+        let proof = verify_analytic_occurrences(&graph_cp, &stage_cp, &plan).unwrap();
+        assert_eq!(proof["verified_world_component_count"], 4);
+        assert_eq!(proof["verified_clear_declared_void_count"], 1);
+        assert_eq!(proof["native_graph"]["native_definition_count"], 1);
+        assert_eq!(proof["native_graph"]["native_instance_count"], 2);
+        let mut forged = plan.clone();
+        forged["world_protected_voids"][0]["shape"] = rect([1000, 500, 1500], [500, 500, 1000]);
+        assert!(verify_analytic_occurrences(&graph_cp, &stage_cp, &forged).is_err());
+        let mut forged = plan.clone();
+        forged["world_protected_voids"][0]["instance"] = json!("lower");
+        assert!(verify_analytic_occurrences(&graph_cp, &stage_cp, &forged).is_err());
+        fs::write(
+            root.join("proof.json"),
+            serde_json::to_vec_pretty(&proof).unwrap(),
+        )
+        .unwrap();
+        println!(
+            "actual native world-protected shaft proof: {}",
+            root.display()
+        );
     }
 
     #[test]

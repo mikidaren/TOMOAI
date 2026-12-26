@@ -145,6 +145,8 @@ struct Request {
     materials: Vec<Material>,
     prototypes: Vec<Prototype>,
     instances: Vec<Instance>,
+    #[serde(default)]
+    world_protected_voids: Vec<AnalyticShape>,
 }
 
 fn bad(s: impl Into<String>) -> Fault {
@@ -790,12 +792,12 @@ fn repeat_offsets(part: &Part, max: usize, label: &str) -> Result<Vec<V3>> {
     repeats.sort_by_key(|r| r.axis);
     if repeats.len() > 2
         || repeats.windows(2).any(|w| w[0].axis == w[1].axis)
-        || repeats
-            .iter()
-            .any(|r| r.axis > 2 || !(2..=32).contains(&r.count) || !valid_length(r.pitch_mm))
+        || repeats.iter().any(|r| {
+            r.axis > 2 || !(2..=32).contains(&r.count) || (!bounded(r.pitch_mm) || r.pitch_mm == 0)
+        })
     {
         return Err(bad(format!(
-            "{label}: invalid independent positive orthogonal repeats"
+            "{label}: invalid independent signed nonzero orthogonal repeats"
         )));
     }
     if repeats.iter().map(|r| r.count as usize).product::<usize>() > max {
@@ -824,6 +826,8 @@ fn named(v: &Value) -> bool {
         && v["evidence"].is_object()
         && rows(&v["materials"]).is_some()
         && rows(&v["instances"]).is_some()
+        && v.get("world_protected_voids")
+            .is_none_or(|a| rows(a).is_some())
         && rows(&v["prototypes"]).is_some_and(|ps| {
             ps.iter().all(|p| {
                 rows(&p["protected_voids"]).is_some()
@@ -874,6 +878,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if !(1..=32).contains(&r.materials.len())
         || !(1..=16).contains(&r.prototypes.len())
         || !(1..=128).contains(&r.instances.len())
+        || r.world_protected_voids.len() > 32
     {
         return Err(capped("analytic prototype, instance or material budget"));
     }
@@ -915,7 +920,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         stage[0] = staged.high[0];
         for (i, s) in p.protected_voids.iter().enumerate() {
             let note = format!("{label} protected void {i}");
-            s.bounds(&note)?.within(local, &note)?;
+            s.bounds(&note)?.within(local,&note).map_err(|e|Fault::new(e.code,format!("{}; prototype protected_voids are local and repeated per instance; world=local+instance.origin_mm. A clear volume intentionally spanning Blocks belongs in top-level world_protected_voids (explicit world coordinates), not this prototype.",e.message)))?;
         }
         p.parts.sort_by(|a, b| a.key.cmp(&b.key));
         let mut seen = BTreeSet::new();
@@ -933,14 +938,28 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
                     "{part_label}: invalid material, basis, key or description"
                 )));
             }
-            a.shape.bounds(&part_label)?.within(local, &part_label)?;
+            let base = a.shape.bounds(&part_label)?.within(local, &part_label)?;
             for (i, d) in repeat_offsets(a, CAP - native.len(), &part_label)?
                 .into_iter()
                 .enumerate()
             {
                 let occurrence = format!("{part_label} repeat {i}");
-                let (shape, bounds) = a.shape.move_checked(d, &occurrence)?;
-                bounds.within(local, &occurrence)?;
+                let explain = |e: Fault| {
+                    let hints = a
+                        .repeats
+                        .iter()
+                        .filter_map(|r| {
+                            crate::component_layout::repeat_repair_hint(
+                                base.low, base.high, local.low, local.high, r.axis, r.count,
+                                r.pitch_mm,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    Fault::new(e.code, format!("{}; {}", e.message, hints))
+                };
+                let (shape, bounds) = a.shape.move_checked(d, &occurrence).map_err(explain)?;
+                bounds.within(local, &occurrence).map_err(explain)?;
                 let (native_shape, stage_bounds) = shape.move_checked(delta, &occurrence)?;
                 stage_bounds.within(staged, &occurrence)?;
                 let id = format!("p{}-{}-{}-{i:03}-000-000", p.key.len(), p.key, a.key);
@@ -1013,6 +1032,23 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
             world.push(next);
             world_rows.push(json!({"instance":i.key,"definition_body":id,"group":i.group,"shape":shape,"bounds_mm":bounds.json()}));
         }
+    }
+    // Explicit world clear volumes are not copied into every prototype. They
+    // protect all placed material, including a shaft through multiple Blocks.
+    if protected.len() + r.world_protected_voids.len() > CAP {
+        return Err(capped("expanded analytic solid or void budget"));
+    }
+    for (idx, shape) in r.world_protected_voids.iter().copied().enumerate() {
+        let label = format!("world protected void {idx}");
+        let bounds = shape.bounds(&label)?;
+        protected.push(Placed {
+            label,
+            shape,
+            bounds,
+        });
+        protected_rows.push(
+            json!({"scope":"world","void_index":idx,"shape":shape,"bounds_mm":bounds.json()}),
+        );
     }
     for a in &world {
         for v in &protected {
@@ -1104,19 +1140,27 @@ pub fn analytic_layout_schema() -> Value {
         bands["properties"]["quadrant"]["description"]=json!("0:+X to +Y; counterclockwise quarter turns. Same exact binary top scale for radii and optional common datum. Curved pairs require exact separating planes.");
         shape
     };
-    let repeat = obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":s}));
+    let repeat = obj(
+        json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":{"oneOf":[int(-LIMIT,-1),int(1,LIMIT)],"description":"Signed nonzero local mm step; negative walks toward lower coordinates. Base repeat 0; last=base+(count-1)*pitch."}}),
+    );
     let part = obj(
         json!({"key":k,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},
         "material":k,"basis":{"enum":["explicit_concept_assumption","reference_image_estimate"]},"photo_region_note":{"type":"string","minLength":1,"maxLength":256},"shape":shape,"repeats":arr(repeat,0,2)}),
     );
     let mut prototype = obj(
-        json!({"key":k,"extent_mm":positive,"parts":arr(part,1,256),"protected_voids":arr(shape,0,32)}),
+        json!({"key":k,"extent_mm":positive,"parts":arr(part,1,256),"protected_voids":arr(shape.clone(),0,32)}),
     );
-    prototype["properties"]["local_min_mm"] = json!({"type":"array","items":c,"minItems":3,"maxItems":3,"description":"Optional lower bound; default zero. Instance origin placed at local zero."});
-    let instance = obj(json!({"key":k,"prototype":k,"group":k,"origin_mm":xyz}));
+    prototype["properties"]["local_min_mm"] = json!({"type":"array","items":c,"minItems":3,"maxItems":3,"description":"Optional prototype-local lower bound, default zero. Envelope = local_min_mm..local_min_mm+extent_mm, contains every local part/repeat/void. Instance origin places local zero, not lower bound; world=local+origin_mm."});
+    prototype["properties"]["extent_mm"]["description"]=json!("Positive local envelope SIZE, not maximum world coordinate. Envelope high=local_min_mm+extent_mm.");
+    let mut instance = obj(json!({"key":k,"prototype":k,"group":k,"origin_mm":xyz}));
+    instance["properties"]["origin_mm"]["description"]=json!("World position of prototype LOCAL ZERO. world=local+origin_mm; not the position of local_min_mm.");
     let material = obj(json!({"key":k,"rgb":arr(int(0,255),3,3)}));
     let evidence = json!({"oneOf":[obj(json!({"kind":{"const":"explicit_concept"}})),obj(json!({"kind":{"const":"declared_photo"},"source_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,96}$"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}))]});
-    obj(
+    prototype["properties"]["protected_voids"]["description"]=json!("Prototype-local clear shapes, copied per instance and inside local envelope. Not world coordinates. Use top-level world_protected_voids for a shaft spanning Blocks.");
+    let mut request = obj(
         json!({"schema":{"const":"tomoai.component-layout/2"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":k,"evidence":evidence,"materials":arr(material,1,32),"prototypes":arr(prototype,1,16),"instances":arr(instance,1,128)}),
-    )
+    );
+    request["properties"]["world_protected_voids"] = arr(shape, 0, 32);
+    request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
+    request
 }

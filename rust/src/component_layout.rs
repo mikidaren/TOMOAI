@@ -512,17 +512,55 @@ struct Seed {
     local_min: V3,
     voids: Vec<Rect>,
 }
+/// Explain a failed explicit local part array without changing its geometry.
+/// Axis, count and signed pitch are already validated; all arithmetic is bounded.
+pub(crate) fn repeat_repair_hint(
+    low: V3,
+    high: V3,
+    domain_low: V3,
+    domain_high: V3,
+    axis: usize,
+    count: u8,
+    pitch: i64,
+) -> Option<String> {
+    if axis > 2 || count < 2 || pitch == 0 {
+        return None;
+    }
+    let k = axis;
+    let last = i128::from(pitch) * i128::from(count - 1);
+    let array_low = i128::from(low[k]) + last.min(0);
+    let array_high = i128::from(high[k]) + last.max(0);
+    if array_low >= i128::from(domain_low[k]) && array_high <= i128::from(domain_high[k]) {
+        return None;
+    }
+    let travel = if pitch > 0 {
+        i128::from(domain_high[k]) - i128::from(high[k])
+    } else {
+        i128::from(low[k]) - i128::from(domain_low[k])
+    };
+    let max_count = 1 + travel.max(0) / i128::from(pitch).abs();
+    let max_pitch = travel.max(0) / i128::from(count - 1);
+    let shift_lo = i128::from(domain_low[k]) - array_low;
+    let shift_hi = i128::from(domain_high[k]) - array_high;
+    let shift = if shift_lo <= shift_hi {
+        format!("keeping count/pitch, translate the base by [{shift_lo},{shift_hi}] mm")
+    } else {
+        "keeping count/pitch cannot fit by translation alone".to_owned()
+    };
+    Some(format!("axis {} whole local repeat [{}..{}] mm (base [{}..{}], count {count}, signed pitch {pitch}); keeping base/pitch max count {} (one copy means omit repeat); keeping base/count max |pitch| {} mm; {shift}. Local = world - instance.origin_mm; no dimensions changed.",AXES[k],array_low,array_high,low[k],high[k],max_count.min(32),max_pitch))
+}
+
 fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3>> {
     let mut rr = part.repeats.clone();
     rr.sort_by_key(|r| r.axis);
     if rr.len() > 2
         || rr.windows(2).any(|w| w[0].axis == w[1].axis)
-        || rr
-            .iter()
-            .any(|r| r.axis > 2 || !(2..=32).contains(&r.count) || !positive(r.pitch_mm))
+        || rr.iter().any(|r| {
+            r.axis > 2 || !(2..=32).contains(&r.count) || (!bounded(r.pitch_mm) || r.pitch_mm == 0)
+        })
     {
         return Err(bad(format!(
-            "{context}: only bounded independent positive orthogonal repeats"
+            "{context}: only bounded independent signed nonzero orthogonal repeats"
         )));
     }
     let n = rr.iter().map(|r| usize::from(r.count)).product::<usize>();
@@ -895,11 +933,8 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             &format!("{proto_context} native staging domain"),
         )?[0];
         for (idx, rect) in seed.voids.iter().enumerate() {
-            rect.checked_in(
-                p.local_min_mm,
-                local_hi,
-                &format!("{proto_context} protected void {idx}"),
-            )?;
+            rect.checked_in(p.local_min_mm,local_hi,&format!("{proto_context} protected void {idx}"))
+                .map_err(|e|Fault::new(e.code,format!("{}; protected_voids are prototype-local, transformed once per instance (world = local + instance.origin_mm). For a cross-Block clear volume split it into the appropriate prototypes' local segments; do not paste a whole world shaft into one Block.",e.message)))?;
         }
         p.parts.sort_by(|a, b| a.key.cmp(&b.key));
         let mut seen = BTreeSet::new();
@@ -918,7 +953,8 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 ));
             }
             let part_context = format!("{proto_context} part '{}'", part.key);
-            part.rect
+            let base_hi = part
+                .rect
                 .checked_in(p.local_min_mm, local_hi, &part_context)?;
             let c = format!("p{}-{}-{}", p.key.len(), p.key, part.key);
             claims.push(json!({"id":c,"basis":part.basis,"reference":source_ref,"statement":part.photo_region_note}));
@@ -931,7 +967,26 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                     size_mm: part.rect.size_mm,
                 };
                 let context = format!("{part_context} repeat {idx}");
-                rect.checked_in(p.local_min_mm, local_hi, &context)?;
+                rect.checked_in(p.local_min_mm, local_hi, &context)
+                    .map_err(|e| {
+                        let hints = part
+                            .repeats
+                            .iter()
+                            .filter_map(|r| {
+                                repeat_repair_hint(
+                                    part.rect.origin_mm,
+                                    base_hi,
+                                    p.local_min_mm,
+                                    local_hi,
+                                    r.axis,
+                                    r.count,
+                                    r.pitch_mm,
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        Fault::new(e.code, format!("{}; {}", e.message, hints))
+                    })?;
                 let staged = rect.moved(std::array::from_fn(|i| seed.stage[i] - p.local_min_mm[i]));
                 staged.checked_in(WORLD_MIN, WORLD_MAX, &format!("{context} native staging"))?;
                 let f = format!("{c}-{idx:03}");
@@ -1448,7 +1503,8 @@ pub fn layout_schema() -> Value {
     let axis = arr(int(-LIMIT, LIMIT), 3, 3);
     let size = arr(int(1, LIMIT), 3, 3);
     let rect = obj(json!({"origin_mm":axis,"size_mm":size}));
-    let repeat = obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)}));
+    let signed_pitch = json!({"oneOf":[int(-LIMIT,-1),int(1,LIMIT)],"description":"Signed nonzero step in local mm; negative walks toward lower coordinates. Base is repeat 0; last=base+(count-1)*pitch."});
+    let repeat = obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":signed_pitch}));
     let part = obj(
         json!({"key":key,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},"rect":rect,"repeats":arr(repeat,0,2),"material":key,"basis":{"enum":["reference_image_estimate","explicit_concept_assumption"]},"photo_region_note":{"type":"string","minLength":1,"maxLength":256}}),
     );
@@ -1457,9 +1513,12 @@ pub fn layout_schema() -> Value {
     );
     proto["properties"]["local_min_mm"] = json!({
         "type":"array","items":int(-LIMIT,LIMIT),"minItems":3,"maxItems":3,
-        "description":"Optional lower corner in local coordinates, default [0,0,0]. Bounds are local_min_mm through local_min_mm + extent_mm. Instance origin_mm places the local zero in world."
+        "description":"Optional lower corner in prototype-local coordinates, default [0,0,0]. Bounds = local_min_mm..local_min_mm+extent_mm, including all repeats and voids. Instance origin_mm places local zero, not lower bound; world = local + origin_mm."
     });
-    let placed = obj(json!({"key":key,"prototype":key,"group":key,"origin_mm":axis}));
+    proto["properties"]["extent_mm"]["description"]=json!("Positive local envelope SIZE, not maximum world coordinate. Envelope high=local_min_mm+extent_mm.");
+    proto["properties"]["protected_voids"]["description"]=json!("Local clear regions copied by instance; split world shafts into relevant prototype-local segments. Do not enter world coordinates here.");
+    let mut placed = obj(json!({"key":key,"prototype":key,"group":key,"origin_mm":axis}));
+    placed["properties"]["origin_mm"]["description"]=json!("World position of prototype LOCAL ZERO. world=local+origin_mm; does not position local_min_mm at origin.");
     let material = obj(json!({"key":key,"rgb":arr(int(0,255),3,3)}));
     let source = obj(
         json!({"kind":{"const":"declared_photo"},"source_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,96}$"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}),
@@ -1484,7 +1543,7 @@ pub fn layout_schema() -> Value {
     override_part["properties"]["origin_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
     override_part["properties"]["size_mm"] = arr(int(1, LIMIT), 3, 3);
     override_part["properties"]["repeats"] = arr(
-        obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)})),
+        obj(json!({"axis":int(0,2),"count":int(2,32),"pitch_mm":signed_pitch})),
         0,
         2,
     );
