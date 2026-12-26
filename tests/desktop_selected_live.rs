@@ -1,0 +1,102 @@
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    path::PathBuf,
+    time::Duration,
+};
+use tomoai_core::agent_provider::compatible::{
+    CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+};
+fn packet(input: &str, empty: bool) -> Value {
+    json!({"schema":"tomoai.desktop-session/1","request_id":"model-fixture","input":input,"capability":{"protocolMajor":1,"hostVersion":"fixture-owner","operations":["array_linear","move","move_mm","cut_planar_wall_opening_mm","simple_box"],"maxNew":256,"preview":true,"undo":true,"writeAuthorized":true},"snapshot":{"session":"private-fixture-session","document":"private-fixture-document","revision":12,"selectionVersion":3,"planeVersion":1,"selectionCount":if empty{0}else{1},"selectionEditable":!empty,"selectionExact":!empty},"selection_scope":{"kind":if empty{"empty"}else{"loose_body"},"layer_state":"not_applicable"}})
+}
+#[test]
+#[ignore = "actual localhost compatible transport, requires approved pinned curl"]
+fn selected_scope_live_provider_proposes_existing_host_actions() {
+    let curl =
+        PathBuf::from(std::env::var_os("TOMOAI_SELECTED_CURL").expect("TOMOAI_SELECTED_CURL"));
+    let pin = Sha256::digest(std::fs::read(&curl).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let cases=[("Slide the highlighted solid six hundred millimetres along the positive world X axis.",false,json!({"operation":"move","delta_mm":[600.,0.,0.]}),"move"),("Replicate the highlighted solid with a world-X step of one metre, for five including the original.",false,json!({"operation":"array_linear","step_mm":[1000.,0.,0.],"total_including_source":5}),"array_linear"),("Construct a cuboid two metres wide, three metres deep and four metres tall.",true,json!({"operation":"simple_box","width_m":2.,"depth_m":3.,"height_m":4.}),"simple_box"),("Punch a 1500 by 1500 mm rectangle through this wall, 900 mm from left and 1200 from base.",false,json!({"operation":"create_planar_wall_opening_mm","left_mm":900,"bottom_mm":1200,"width_mm":1500,"height_mm":1500}),"create_planar_wall_opening_mm")];
+    for (prompt, empty, decision, expected) in cases {
+        let raw = serde_json::to_vec(&packet(prompt, empty)).unwrap();
+        let local = tomoai_core::desktop_session::review(&raw).unwrap();
+        assert_eq!(
+            local["proposal"]["kind"], "review_only",
+            "{prompt}: {local}"
+        );
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let p = prompt.to_owned();
+        let reply = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut reader = BufReader::new(&s);
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut b = vec![0; len];
+            reader.read_exact(&mut b).unwrap();
+            let req: Value = serde_json::from_slice(&b).unwrap();
+            let f = req["messages"][1]["content"].as_str().unwrap();
+            assert!(
+                !f.contains("private-fixture-document")
+                    && !f.contains("private-fixture-session")
+                    && !f.contains("selectionVersion")
+            );
+            let frame: Value = serde_json::from_str(f).unwrap();
+            assert_eq!(frame["original"], p);
+            assert!(frame["reply_contract"]["exactly_one_json_object"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["operation"] == expected));
+            drop(reader);
+            let body=json!({"object":"chat.completion","id":"fixture","model":"selected-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        });
+        let cfg = CompatibleConfig::new(
+            CompatibleProvider::Local { port },
+            "selected-fixture",
+            None,
+            60,
+        )
+        .unwrap()
+        .with_non_streaming();
+        let mut host =
+            CompatibleHost::new(cfg, curl.clone(), pin.clone(), true, CancelToken::default())
+                .unwrap();
+        let r = host.run_selected_scope(&raw, true).unwrap();
+        assert_eq!(r["proposal"]["kind"], "host_preview_required", "{r}");
+        assert_eq!(r["proposal"]["intent"]["operation"], expected);
+        assert_eq!(
+            r["proposal"]["expected_context"],
+            packet(prompt, empty)["snapshot"]
+        );
+        assert_eq!(
+            r["proposal"]["requires"],
+            json!({"native_preview":true,"explicit_confirmation":true,"single_undo":true})
+        );
+        assert_eq!(r["execution_authorized"], false);
+        assert_eq!(r["native_invocations"], 0);
+        assert_eq!(r["model_calls"], 0);
+        assert_eq!(r["actual_remote_model_calls"], 0);
+        assert_eq!(r["provider_boundary_attempts"], 1);
+        assert_eq!(r["mode"], "loopback_response");
+        reply.join().unwrap();
+    }
+}

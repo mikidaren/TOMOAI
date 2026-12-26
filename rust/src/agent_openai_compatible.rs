@@ -969,6 +969,76 @@ impl CompatibleHost {
         })
     }
 
+    /// Live selected-scope proposal only; existing native preview/confirm owner remains authoritative.
+    /// The original host packet is never sent to the provider.
+    pub fn run_selected_scope(&mut self, raw: &[u8], allow_selected_text: bool) -> Result<Value> {
+        let mut local = crate::desktop_session::review(raw)?;
+        let Some(frame) = crate::desktop_session::selected_model_frame(raw)? else {
+            return Ok(local);
+        };
+        if !allow_selected_text
+            || self.run_started
+            || !self.receipts.is_empty()
+            || self.research_requested
+            || self.local_reference_images.is_some()
+            || self.cancel.is_cancelled()
+            || crate::goal_planner::strict_offline(frame["original"].as_str().unwrap_or(""))
+        {
+            return Ok(local);
+        }
+        let payload = serde_json::to_vec(&frame)
+            .map_err(|_| err(ErrorCode::InvalidIntent, "selected edit frame"))?;
+        if !self.allow_provider_payload(&payload) {
+            return Ok(local);
+        }
+        self.run_started = true;
+        self.config.stop_after_unreported_usage = true;
+        let reply = self.infer(
+            &payload,
+            Instant::now() + self.config.timeout,
+            crate::desktop_session::MAX_INPUT,
+        );
+        match reply.and_then(|b| crate::desktop_session::review_model_selected(raw, &b)) {
+            Ok(r) => local = r,
+            Err(f) => {
+                local["proposal"] = json!({"kind":"refused","fault":f});
+                local["model_calls"] = json!(0);
+            }
+        }
+        let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
+        if self.config.provider.is_local() {
+            local["model_calls"] = json!(0);
+            local["actual_remote_model_calls"] = json!(0);
+        } else if valid {
+            local["actual_remote_model_calls"] = json!(1);
+        } else {
+            local["actual_remote_model_calls"] = if self.receipts.is_empty() {
+                json!(0)
+            } else {
+                Value::Null
+            };
+        }
+        local["token_usage_complete"] = json!(self
+            .receipts
+            .iter()
+            .all(|r| r["usage_complete"] == true && resolved_provider_stream(r)));
+        if self.cancel.is_cancelled() {
+            local["proposal"] = json!({"kind":"refused","fault":{"code":"write_not_authorized","message":"Selected edit cancelled before native preview."}});
+        }
+        local["provider_boundary_attempts"] = json!(self.receipts.len());
+        local["provider_http_receipts"] = json!(self.receipts);
+        local["total_reported_tokens"] = json!(self.total_tokens);
+        local["mode"] = json!(if self.config.provider.is_local() {
+            "loopback_response"
+        } else if self.receipts.iter().any(|r| r["state"] == "valid_reply") {
+            "live_llm"
+        } else {
+            "provider_attempt_unverified"
+        });
+        local["automatic_replay_authorized"] = json!(false);
+        Ok(local)
+    }
+
     /// Local PDF drawing agent. Disclosure of derived text/coordinates and native
     /// isolated execution are separate owning-host choices. No original PDF sent.
     pub fn run_local_pdf_agent(
