@@ -1,14 +1,14 @@
 //! Host-only native preview following a verified isolated document.
+use crate::{
+    native_preview_capture::{capture_local_preview, MAX_NATIVE_RENDER_OCCURRENCES},
+    request::strict_json_bounded,
+    types::{ErrorCode, Fault, Result},
+};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
     io::Read,
     path::Path,
-};
-use tomoai_core::{
-    native_preview_capture::{capture_local_preview, MAX_NATIVE_RENDER_OCCURRENCES},
-    request::strict_json_bounded,
-    types::{ErrorCode, Fault, Result},
 };
 const RECEIPT_CAP: usize = 4 * 1024 * 1024;
 fn bad(s: &str) -> Fault {

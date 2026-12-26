@@ -251,6 +251,10 @@ fn opening_proposal(r: &Request) -> Option<Value> {
     let [Some(left), Some(bottom), Some(w), Some(h)] = dims else {
         return Some(refuse(ErrorCode::InvalidIntent, "洞口尺寸不完整。"));
     };
+    Some(opening_admission(r, left, bottom, w, h))
+}
+
+fn opening_admission(r: &Request, left: i64, bottom: i64, w: i64, h: i64) -> Value {
     let admission = (|| -> Result<()> {
         admitted_operation(r, "cut_planar_wall_opening_mm")?;
         single_selected(r)?;
@@ -272,15 +276,15 @@ fn opening_proposal(r: &Request) -> Option<Value> {
         }
         Ok(())
     })();
-    Some(match admission {
+    match admission {
         Err(fault) => json!({"kind":"refused","fault":fault}),
         Ok(()) => {
             json!({"kind":"host_preview_required","intent":{"operation":"create_planar_wall_opening_mm","schema":"tomoai.intent/1","source":"single_selected_wall","frame":"host_selected_entry_face_left_bottom","left_mm":left,"bottom_mm":bottom,"width_mm":w,"height_mm":h},"expected_context":r.snapshot,"selection_scope":{"kind":"loose_body","layer_state":"not_applicable"},"summary":{"newCount":0,"updatedCount":1,"hostEntryAndExitFacesRequired":true,"preserveOtherEntities":true},"requires":{"native_preview":true,"explicit_confirmation":true,"single_undo":true}})
         }
-    })
+    }
 }
 
-pub fn review(raw: &[u8]) -> Result<Value> {
+fn parse_request(raw: &[u8]) -> Result<(Value, Request)> {
     let v = strict_json_bounded(raw, MAX_INPUT).map_err(|_| bad())?;
     if !exact(
         &v,
@@ -333,37 +337,43 @@ pub fn review(raw: &[u8]) -> Result<Value> {
         return Err(bad());
     }
 
+    Ok((v, r))
+}
+fn intent_proposal(r: &Request, intent: &LocalIntent, scope: &Value) -> Value {
+    let admission = match intent {
+        LocalIntent::ArrayLinear { intent } => single_selected(r)
+            .and_then(|()| check_intent_against_context(intent, &r.capability, &r.snapshot))
+            .map(|s| json!(s)),
+        LocalIntent::Move { intent } => move_admission(r, intent),
+        LocalIntent::SimpleBox {
+            width_m,
+            depth_m,
+            height_m,
+        } => box_admission(r, *width_m, *depth_m, *height_m),
+        _ => Err(Fault::new(
+            ErrorCode::Unsupported,
+            "当前宿主未接通此原子建模动作。",
+        )),
+    };
+    match admission {
+        Ok(summary) => {
+            json!({"kind":"host_preview_required","intent":intent,"summary":summary,
+                    "expected_context":r.snapshot,"selection_scope":scope,
+                    "requires":{"native_preview":true,"explicit_confirmation":true,"single_undo":true}})
+        }
+        Err(fault) => json!({"kind":"refused","fault":fault}),
+    }
+}
+
+pub fn review(raw: &[u8]) -> Result<Value> {
+    let (v, r) = parse_request(raw)?;
     let a = ask(&r.input);
     let proposal = if let Some(p) = opening_proposal(&r) {
         p
     } else {
         match &a.outcome {
             AskOutcome::LocalProposal { intent, .. } => {
-                let admission = match intent {
-                    LocalIntent::ArrayLinear { intent } => single_selected(&r)
-                        .and_then(|()| {
-                            check_intent_against_context(intent, &r.capability, &r.snapshot)
-                        })
-                        .map(|s| json!(s)),
-                    LocalIntent::Move { intent } => move_admission(&r, intent),
-                    LocalIntent::SimpleBox {
-                        width_m,
-                        depth_m,
-                        height_m,
-                    } => box_admission(&r, *width_m, *depth_m, *height_m),
-                    _ => Err(Fault::new(
-                        ErrorCode::Unsupported,
-                        "当前宿主未接通此原子建模动作。",
-                    )),
-                };
-                match admission {
-                    Ok(summary) => {
-                        json!({"kind":"host_preview_required","intent":intent,"summary":summary,
-                    "expected_context":r.snapshot,"selection_scope":v["selection_scope"],
-                    "requires":{"native_preview":true,"explicit_confirmation":true,"single_undo":true}})
-                    }
-                    Err(fault) => json!({"kind":"refused","fault":fault}),
-                }
+                intent_proposal(&r, intent, &v["selection_scope"])
             }
             AskOutcome::LocalClarify {
                 fields, message, ..
@@ -383,4 +393,144 @@ pub fn review(raw: &[u8]) -> Result<Value> {
         json!({"schema":"tomoai.desktop-session-result/1","request_id":r.request_id,"proposal":proposal,
         "host_context_authenticated":false,"native_preview_present":false,"execution_authorized":false,"native_invocations":0,"model_calls":0}),
     )
+}
+
+/// Original packet belongs to the trusted desktop host. Provider sees only
+/// the natural request, coarse scope, capability and permitted typed actions.
+/// Do not reroute a locally understood request or refusal through a model.
+pub(crate) fn selected_model_frame(raw: &[u8]) -> Result<Option<Value>> {
+    let (v, r) = parse_request(raw)?;
+    let current = review(raw)?;
+    if current["proposal"]["kind"] != "review_only"
+        || current["proposal"]["ask"]["outcome"]["kind"] != "unrecognized"
+    {
+        return Ok(None);
+    }
+    crate::contracts::validate_context_base(&r.capability, &r.snapshot)?;
+    if !r.capability.write_authorized {
+        return Ok(None);
+    }
+    let enabled = |op: &str| r.capability.operations.iter().any(|v| v == op);
+    let mut actions = vec![];
+    if r.snapshot.selection_count == 1
+        && r.snapshot.selection_editable
+        && r.snapshot.selection_exact
+        && selected_scope(&r.selection_scope).is_ok()
+    {
+        if enabled("move") {
+            actions.push(
+                json!({"operation":"move","delta_mm":["world X mm","world Y mm","world Z mm"]}),
+            );
+        }
+        if enabled("array_linear") && r.capability.max_new > 0 {
+            actions.push(json!({"operation":"array_linear","step_mm":["world X step mm","world Y step mm","world Z step mm"],"total_including_source":"positive integer incl existing object"}));
+        }
+        if enabled("cut_planar_wall_opening_mm") {
+            actions.push(json!({"operation":"create_planar_wall_opening_mm","left_mm":"positive integer","bottom_mm":"positive integer","width_mm":"positive integer","height_mm":"positive integer"}));
+        }
+    } else if r.snapshot.selection_count == 0
+        && r.selection_scope.kind == SelectionKind::Empty
+        && r.selection_scope.layer_state == LayerState::NotApplicable
+        && enabled("simple_box")
+        && r.capability.max_new > 0
+    {
+        actions.push(json!({"operation":"simple_box","width_m":"positive metres","depth_m":"positive metres","height_m":"positive metres"}));
+    }
+    if actions.is_empty() {
+        return Ok(None);
+    }
+    actions.push(json!({"operation":"clarify","question":"one necessary missing fact"}));
+    actions.push(json!({"operation":"unsupported"}));
+    Ok(Some(
+        json!({"schema":"tomoai.agent-turn/1","original":r.input,"selection":{"count":r.snapshot.selection_count,"kind":v["selection_scope"]["kind"],"editable":r.snapshot.selection_editable,"exact":r.snapshot.selection_exact},"max_new":r.capability.max_new,"offers":[{"tool":"desktop_selected_edit","description":"One typed existing-document proposal; host owns target, preview and confirmation."}],"reply_contract":{"exactly_one_json_object":actions},"scope":"Interpret the original natural request. No fabricated dimensions, use explicit units, clarify genuinely missing information. No IDs, revision, native commands, scripts, geometry execution or claims, no compound action. If the request is outside the offered actions, return unsupported. Host rechecks the same actual document/selection before native preview and explicit user confirmation."}),
+    ))
+}
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+enum ModelAction {
+    Move {
+        delta_mm: [f64; 3],
+    },
+    ArrayLinear {
+        step_mm: [f64; 3],
+        total_including_source: u64,
+    },
+    SimpleBox {
+        width_m: f64,
+        depth_m: f64,
+        height_m: f64,
+    },
+    CreatePlanarWallOpeningMm {
+        left_mm: i64,
+        bottom_mm: i64,
+        width_mm: i64,
+        height_mm: i64,
+    },
+    Clarify {
+        question: String,
+    },
+    Unsupported,
+}
+pub(crate) fn review_model_selected(raw: &[u8], reply: &[u8]) -> Result<Value> {
+    let (v, r) = parse_request(raw)?;
+    let mut result = review(raw)?;
+    let frame = selected_model_frame(raw)?.ok_or_else(bad)?;
+    let decision = strict_json_bounded(reply, MAX_INPUT).map_err(|_| bad())?;
+    let operation = decision["operation"].as_str().ok_or_else(bad)?;
+    if !frame["reply_contract"]["exactly_one_json_object"]
+        .as_array()
+        .is_some_and(|xs| xs.iter().any(|v| v["operation"] == operation))
+    {
+        return Err(bad());
+    }
+    let action: ModelAction = serde_json::from_value(decision).map_err(|_| bad())?;
+    let proposal = match action {
+        ModelAction::Move { delta_mm } => intent_proposal(
+            &r,
+            &LocalIntent::Move {
+                intent: crate::move_contract::MoveIntent::new(delta_mm),
+            },
+            &v["selection_scope"],
+        ),
+        ModelAction::ArrayLinear {
+            step_mm,
+            total_including_source,
+        } => intent_proposal(
+            &r,
+            &LocalIntent::ArrayLinear {
+                intent: crate::types::ArrayIntent::new(step_mm, total_including_source),
+            },
+            &v["selection_scope"],
+        ),
+        ModelAction::SimpleBox {
+            width_m,
+            depth_m,
+            height_m,
+        } => intent_proposal(
+            &r,
+            &LocalIntent::SimpleBox {
+                width_m,
+                depth_m,
+                height_m,
+            },
+            &v["selection_scope"],
+        ),
+        ModelAction::CreatePlanarWallOpeningMm {
+            left_mm,
+            bottom_mm,
+            width_mm,
+            height_mm,
+        } => opening_admission(&r, left_mm, bottom_mm, width_mm, height_mm),
+        ModelAction::Clarify { question }
+            if !question.trim().is_empty() && question.len() <= 1024 =>
+        {
+            json!({"kind":"clarification_required","message":question,"next_action":"resubmit_complete_request"})
+        }
+        ModelAction::Clarify { .. } | ModelAction::Unsupported => {
+            json!({"kind":"refused","fault":{"code":"unsupported","message":"Selected model request requires an unsupported native operation or missing input."}})
+        }
+    };
+    result["proposal"] = proposal;
+    result["model_calls"] = json!(1);
+    Ok(result)
 }

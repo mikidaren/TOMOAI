@@ -969,6 +969,134 @@ impl CompatibleHost {
         })
     }
 
+    /// Live selected-scope proposal only; existing native preview/confirm owner remains authoritative.
+    /// The original host packet is never sent to the provider.
+    pub fn run_selected_scope(&mut self, raw: &[u8], allow_selected_text: bool) -> Result<Value> {
+        let mut local = crate::desktop_session::review(raw)?;
+        let Some(frame) = crate::desktop_session::selected_model_frame(raw)? else {
+            return Ok(local);
+        };
+        if !allow_selected_text
+            || self.run_started
+            || !self.receipts.is_empty()
+            || self.research_requested
+            || self.local_reference_images.is_some()
+            || self.cancel.is_cancelled()
+            || crate::goal_planner::strict_offline(frame["original"].as_str().unwrap_or(""))
+        {
+            return Ok(local);
+        }
+        let payload = serde_json::to_vec(&frame)
+            .map_err(|_| err(ErrorCode::InvalidIntent, "selected edit frame"))?;
+        if !self.allow_provider_payload(&payload) {
+            return Ok(local);
+        }
+        self.run_started = true;
+        self.config.stop_after_unreported_usage = true;
+        let reply = self.infer(
+            &payload,
+            Instant::now() + self.config.timeout,
+            crate::desktop_session::MAX_INPUT,
+        );
+        match reply.and_then(|b| crate::desktop_session::review_model_selected(raw, &b)) {
+            Ok(r) => local = r,
+            Err(f) => {
+                local["proposal"] = json!({"kind":"refused","fault":f});
+                local["model_calls"] = json!(0);
+            }
+        }
+        let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
+        if self.config.provider.is_local() {
+            local["model_calls"] = json!(0);
+            local["actual_remote_model_calls"] = json!(0);
+        } else if valid {
+            local["actual_remote_model_calls"] = json!(1);
+        } else {
+            local["actual_remote_model_calls"] = if self.receipts.is_empty() {
+                json!(0)
+            } else {
+                Value::Null
+            };
+        }
+        local["token_usage_complete"] = json!(self
+            .receipts
+            .iter()
+            .all(|r| r["usage_complete"] == true && resolved_provider_stream(r)));
+        if self.cancel.is_cancelled() {
+            local["proposal"] = json!({"kind":"refused","fault":{"code":"write_not_authorized","message":"Selected edit cancelled before native preview."}});
+        }
+        local["provider_boundary_attempts"] = json!(self.receipts.len());
+        local["provider_http_receipts"] = json!(self.receipts);
+        local["total_reported_tokens"] = json!(self.total_tokens);
+        local["mode"] = json!(if self.config.provider.is_local() {
+            "loopback_response"
+        } else if self.receipts.iter().any(|r| r["state"] == "valid_reply") {
+            "live_llm"
+        } else {
+            "provider_attempt_unverified"
+        });
+        local["automatic_replay_authorized"] = json!(false);
+        Ok(local)
+    }
+
+    /// Local PDF drawing agent. Disclosure of derived text/coordinates and native
+    /// isolated execution are separate owning-host choices. No original PDF sent.
+    pub fn run_local_pdf_agent(
+        &mut self,
+        prompt: &str,
+        review: crate::local_pdf_drawing::PdfPageReview,
+        allow_derived_text: bool,
+        scale: Option<u32>,
+        native: Option<(&Path, &str, &Path)>,
+    ) -> Value {
+        if self.run_started
+            || !self.receipts.is_empty()
+            || !allow_derived_text
+            || !self.allow_text
+            || self.research_requested
+            || self.local_reference_images.is_some()
+            || self.cancel.is_cancelled()
+            || crate::goal_planner::strict_offline(prompt)
+        {
+            return json!({"schema":"tomoai.local-pdf-agent-run/1","state":"local_only_or_refused","actual_geometry_generated":false,"actual_provider_attempts":0});
+        }
+        self.mcp = LocalAgentMcp::with_local_pdf(review.clone());
+        self.run_started = true;
+        self.config.stop_after_unreported_usage = true;
+        let planned = crate::agent_loop::run_pdf_loop(self, prompt, scale);
+        let outcome = match planned {
+            Ok(v) => v,
+            Err(e) => json!({"state":"stopped","fault":e}),
+        };
+        let complete = self
+            .receipts
+            .iter()
+            .all(|r| r["usage_complete"] == true && resolved_provider_stream(r));
+        let native_result = if outcome["state"] == "prepared_reference_lines"
+            && complete
+            && !self.cancel.is_cancelled()
+        {
+            if let Some((cli, pin, out)) = native {
+                match crate::reference_runner::run_local_pdf_lines(
+                    &review,
+                    &outcome["arguments"],
+                    &outcome["plan"],
+                    cli,
+                    pin,
+                    out,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => json!({"state":"native_unavailable","fault":e}),
+                }
+            } else {
+                Value::Null
+            }
+        } else {
+            Value::Null
+        };
+        json!({"schema":"tomoai.local-pdf-agent-run/1","state":if native_result["actual_geometry_generated"]==true{"isolated_native_lines_verified"}else if native_result["state"]=="native_unavailable"{"native_unavailable"}else if !complete{"usage_unknown"}else{outcome["state"].as_str().unwrap_or("stopped")},"outcome":outcome,"native_result":native_result,"actual_geometry_generated":native_result["actual_geometry_generated"]==true,"actual_provider_attempts":self.receipts.len(),"actual_remote_model_calls":if self.config.provider.is_local(){Some(0)}else{None},"provider_http_receipts":self.receipts,"total_reported_tokens":self.total_tokens,"token_usage_complete":complete,"mode":if self.config.provider.is_local(){"loopback_response"}else if self.receipts.iter().any(|r|r["state"]=="valid_reply"){"live_llm"}else{"provider_attempt_unverified"},"project_write_authorized":false,"automatic_replay_authorized":false})
+    }
+
     /// Explicit host-only public research; no credential or text consent means offline only.
     pub fn enable_public_research_with_pdf(
         &mut self,
@@ -2562,3 +2690,5 @@ mod tests {
         assert!(host.receipts().is_empty());
     }
 }
+#[path = "agent_compatible_dwg.rs"]
+mod local_dwg;

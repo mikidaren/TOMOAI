@@ -1826,3 +1826,99 @@ fn run_agent_wall(
 
 pub(crate) mod parametric_delta;
 pub use parametric_delta::{component_refinement, component_split, recover_agent_assembly};
+
+/// Apply only a locally rederived PDF line plan in a new isolated checkpoint.
+pub(crate) fn run_local_pdf_lines(
+    review: &crate::local_pdf_drawing::PdfPageReview,
+    args: &Value,
+    proposal: &Value,
+    native: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<Value> {
+    let plan = crate::local_pdf_drawing::call(review, args)?;
+    if &plan != proposal
+        || plan["schema"] != "tomoai.local-pdf-reference-plan/1"
+        || !out.is_absolute()
+        || !native.is_absolute()
+        || digest_file(native, 256 * 1024 * 1024)? != pin
+    {
+        return Err(bad("unbound local PDF native line plan"));
+    }
+    fs::create_dir(out).map_err(|_| bad("fresh isolated PDF line destination required"))?;
+    let dir = fs::canonicalize(out).map_err(|_| bad("PDF line destination"))?;
+    let batch = dir.join("lines.batch.json");
+    let cp = dir.join("master.checkpoint.json");
+    json_new(&dir.join("plan.json"), &plan)?;
+    json_new(&batch, &plan["native_batch"])?;
+    execute_stage(native, &dir, &batch, None, &cp, 0)?;
+    let raw = read_bounded(&cp, MAX_CP)?;
+    let value: Value =
+        serde_json::from_slice(&raw).map_err(|_| bad("PDF native checkpoint decode"))?;
+    let rows = plan["native_batch"]["commands"]
+        .as_array()
+        .ok_or_else(|| bad("PDF native lines absent"))?;
+    let current = value["current"]
+        .as_array()
+        .ok_or_else(|| bad("PDF native current rows"))?;
+    if value["revision"] != rows.len() || current.len() != rows.len() {
+        return Err(bad("PDF native line inventory differs"));
+    }
+    for row in rows {
+        let line = current
+            .iter()
+            .filter_map(|i| {
+                i.as_u64()
+                    .and_then(|i| value["snapshots"].as_array()?.get(i as usize))
+            })
+            .find(|v| v["id"] == row["id"])
+            .ok_or_else(|| bad("PDF native line ID absent"))?;
+        if line["kind"] != "line"
+            || triple(&line["start"])? != xyz(&row["start"])?
+            || triple(&line["end"])? != xyz(&row["end"])?
+        {
+            return Err(bad("PDF native line endpoints differ"));
+        }
+    }
+    let raw_sha = digest(&raw);
+    let mut result = json!({"schema":"tomoai.local-pdf-native-lines/1","state":"isolated_native_reference_lines_verified","source_sha256":review.source_sha256,"page":review.page,"checkpoint_sha256":raw_sha,"revision":rows.len(),"reference_lines_checkpoint":{"path":cp,"sha256":raw_sha,"revision":rows.len()},"actual_editable_line_count":rows.len(),"actual_geometry_generated":true,"scale_verified":false,"project_write_authorized":false,"three_dimensional_model":false,"append_eligible":false});
+    json_new(&dir.join("reference-lines-result.json"), &result)?;
+    // Add the existing verified curves as authored roots; do not recreate geometry.
+    use crate::native_reference_document::{
+        author_loose_reference_checkpoint, LooseReferenceRoot, ReferenceEntityKind,
+    };
+    let roots = rows
+        .iter()
+        .map(|r| LooseReferenceRoot {
+            entity_id: r["id"]
+                .as_str()
+                .expect("locally compiled line ID")
+                .to_owned(),
+            kind: ReferenceEntityKind::Curve,
+            layer_label: format!("PDF page {}", review.page),
+            layer_rgb: None,
+        })
+        .collect::<Vec<_>>();
+    match author_loose_reference_checkpoint(
+        &cp,
+        &raw_sha,
+        rows.len() as u64,
+        &roots,
+        native,
+        pin,
+        &dir.join("authored"),
+    ) {
+        Ok(authored) => {
+            result["native_checkpoint"] = authored["native_checkpoint"].clone();
+            result["checkpoint_sha256"] = authored["native_checkpoint"]["sha256"].clone();
+            result["revision"] = authored["native_checkpoint"]["revision"].clone();
+            result["authored_reference"] = authored;
+            result["append_eligible"] = json!(true);
+        }
+        Err(e) => {
+            result["authoring_fault"] = json!(e);
+        }
+    }
+    json_new(&dir.join("result.json"), &result)?;
+    Ok(result)
+}

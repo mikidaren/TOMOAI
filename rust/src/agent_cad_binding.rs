@@ -146,7 +146,12 @@ fn native_inspect(cli: &Path, input: &Path, scratch: &Path) -> Result<Vec<u8>> {
     )
 }
 
-fn native_stdout(cli: &Path, scratch: &Path, fixed_args: &[&OsStr], cap: usize) -> Result<Vec<u8>> {
+pub(crate) fn native_stdout(
+    cli: &Path,
+    scratch: &Path,
+    fixed_args: &[&OsStr],
+    cap: usize,
+) -> Result<Vec<u8>> {
     let deadline = Instant::now() + NATIVE_TIMEOUT;
     let mut child = Command::new(cli)
         .args(fixed_args)

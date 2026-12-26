@@ -132,6 +132,10 @@ pub mod provider_usage;
 
 pub mod simple_box_intent;
 
+#[path = "bin/agent_compatible_cli.rs"]
+pub mod agent_compatible_cli;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desktop_agent_embedded;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_agent_run;
 pub mod desktop_plan;
@@ -168,5 +172,8 @@ pub mod parametric_building;
 
 pub mod parametric_building_native;
 
+pub mod local_pdf_drawing;
+pub mod local_pdf_scan_agent;
 pub mod native_preview_capture;
+pub mod native_reference_document;
 pub mod reference_visual_revision;
