@@ -909,6 +909,7 @@ pub struct CompatibleHost {
     public_draft_review_enabled: bool,
     public_draft_review_refs: Vec<(String, Vec<u8>)>,
     local_reference_images: Option<local_images::LocalImages>,
+    allow_grouped_member_revision: bool,
 }
 impl CompatibleHost {
     pub fn new(
@@ -956,6 +957,7 @@ impl CompatibleHost {
             public_draft_review_enabled: false,
             public_draft_review_refs: Vec::new(),
             local_reference_images: None,
+            allow_grouped_member_revision: false,
         })
     }
 
@@ -1043,6 +1045,11 @@ impl CompatibleHost {
     }
     /// Single direct-model turn over an operator-approved public/synthetic
     /// isolated draft. No source/browser tools or arbitrary native commands.
+    pub fn enable_grouped_member_revision(&mut self) {
+        if !self.run_started {
+            self.allow_grouped_member_revision = true;
+        }
+    }
     pub fn run_component_refinement(
         &mut self,
         prompt: &str,
@@ -1208,17 +1215,33 @@ impl CompatibleHost {
             if !allow_public_controls || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() {return Err(err(ErrorCode::WriteNotAuthorized,"explicit public concept control disclosure and configured provider required"));}
             if self.research_requested || self.public_image_vision_enabled || !native.is_absolute() || !out.is_absolute() || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin {return Err(err(ErrorCode::InvalidIntent,"pinned local native, new isolated output and text-only refinement required"));}
             let controls=if split {component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?}else{inspect_current(draft)?};
-            let packet=if split {component_split::frame(prompt,&controls)?}else{refinement_frame(prompt,&controls)?};
+            let local_image_binding=self.local_reference_image_binding(&hash(prompt.as_bytes()));
+            if self.local_reference_images.is_some() && (!split || !self.allow_grouped_member_revision || !previous.is_empty() || local_image_binding.as_ref().is_none_or(|b|b["comparison"]["checkpoint_sha256"]!=controls["checkpoint_sha256"])) {
+                return Err(err(ErrorCode::Stale,"exact selected current draft and local image comparison must agree"));
+            }
+            let mut offered_controls=controls.clone();
+            if !self.allow_grouped_member_revision { if let Some(x)=offered_controls.as_object_mut(){x.remove("grouped_member_controls");} }
+            let mut packet=if split {component_split::frame(prompt,&offered_controls)?}else{refinement_frame(prompt,&offered_controls)?};
+            if let Some(b)=&local_image_binding{
+                let mut frame=crate::request::strict_json_bounded(&packet,self.config.max_context_bytes).map_err(|_|err(ErrorCode::InvalidIntent,"local image edit frame encoding"))?;
+                if let Some(offers)=frame["offers"].as_array_mut(){offers.retain(|v|v=="revise_grouped_members"||v=="stop");}
+                if let Some(choices)=frame["reply_contract"]["exactly_one_json_object"].as_array_mut(){choices.retain(|v|v["type"]=="revise_grouped_members"||v["type"]=="stop");}
+                frame["scope"]=frame["grouped_member_scope"].clone();
+                frame["local_image_edit_context"]=json!({"original_image_count":b["image_count"],"only_supplied_images":true,"no_public_research":true,"current_preview_is_comparison_only":true,"instruction":"Compare ONLY the supplied original images with the separately labelled current native preview. Make a bounded local grouped member edit using actual offered logical selections, preserve unselected geometry and source history. No whole rebuild, no outside source or measured claims."});
+                packet=serde_json::to_vec(&frame).map_err(|_|err(ErrorCode::Unknown,"local image edit frame encoding"))?;
+            }
             let deadline=Instant::now()+self.config.timeout;
             let mut decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
             if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let proposed_type=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict refinement decision required"))?;
+            if local_image_binding.is_some() && !matches!(proposed_type["type"].as_str(),Some("revise_grouped_members"|"stop")) {return Err(err(ErrorCode::InvalidIntent,"visual grouped edit requires offered grouped member decision or stop"));}
             let facade_decision=split && proposed_type["type"]=="refine_facade_pattern";
+            let grouped_decision=split && proposed_type["type"]=="revise_grouped_members";
             if facade_decision {
                 if !allow_facade_pattern || controls.get("facade_pattern_controls").is_none(){return Err(err(ErrorCode::InvalidIntent,"facade pattern capability not offered"));}
                 proposal_reviews.push(json!({"state":"facade_pattern_proposed","decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"native_started":false}));
             }
-            if split && !facade_decision {
+            if split && !facade_decision && !grouped_decision {
                 if let Some(first)=component_split::prewrite::review(&decision,&controls)? {
                     proposal_reviews.push(json!({"decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":if first.fault.is_some(){"prewrite_geometry_rejected"}else{"prewrite_geometry_admitted"},"review":first.public}));
                     if let Some(fault)=first.fault {
@@ -1228,7 +1251,7 @@ impl CompatibleHost {
                         if self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?!=controls {
                             return Err(err(ErrorCode::Stale,"split controls, native pin, output or deadline changed; no correction"));
                         }
-                        let mut corrected_frame=crate::request::strict_json_bounded(&packet,MAX_FRAME).map_err(|_|err(ErrorCode::Unknown,"split frame encoding"))?;
+                        let mut corrected_frame=crate::request::strict_json_bounded(&packet,self.config.max_context_bytes).map_err(|_|err(ErrorCode::Unknown,"split frame encoding"))?;
                         corrected_frame["geometry_correction"]=json!({"state":"known_local_prewrite_geometry_rejection","review":first.public,"instruction":"The previous split failed local geometry review before any native process or write. Return one distinct corrected split of the same selected prototype/part, using the actual current size and box-relative mm coordinates; no overlaps, no out-of-bounds parts, no rounding or scope change. Alternatively stop. This is the single correction opportunity.","remaining_corrections":1});
                         let prior=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::Unknown,"admitted split decision encoding"))?;
                         let corrected=self.infer(&serde_json::to_vec(&corrected_frame).map_err(|_|err(ErrorCode::Unknown,"split correction frame encoding"))?,deadline,32768)?;
@@ -1256,7 +1279,29 @@ impl CompatibleHost {
                     }
                 }
             }
-            let bound=if split {component_split::bind(&decision,&controls)?}else{bind_refinement_decision(&decision,&controls)?};
+            let bound=if grouped_decision {
+                // Do not deserialize a grouped choice through the legacy single-member enum.
+                let mut corrected_once=false;
+                loop {
+                    let bind=component_split::bind(&decision,&offered_controls);
+                    proposal_reviews.push(json!({"state":if bind.is_ok(){"grouped_choice_bound"}else{"grouped_choice_rejected"},"decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted grouped decision UTF-8"))?,"fault":bind.as_ref().err(),"native_started":false}));
+                    match bind {
+                        Ok(bound)=>break bound,
+                        Err(fault)=>{
+                            if corrected_once || self.cancel.is_cancelled() || Instant::now()>=deadline || out.exists() || crate::reference_runner::digest_file(native,256*1024*1024)?!=pin || component_split::inspect_agent_controls_with_facade(draft,previous,allow_facade_pattern)?!=controls {return Err(fault);}
+                            let mut corrected_frame=crate::request::strict_json_bounded(&packet,self.config.max_context_bytes).map_err(|_|err(ErrorCode::Unknown,"grouped frame encoding"))?;
+                            corrected_frame["geometry_correction"]=json!({"state":"known_local_grouped_binding_rejection","fault":fault,"native_started":false,"remaining_corrections":1,"instruction":"No native changes were attempted. Correct the actual fault using the offered prototype, part and repeat index rows. Return one distinct revise_grouped_members decision, or stop. Replacement offsets are relative to each old member minimum and sizes are positive integer millimetres.","remaining_time_ms":deadline.saturating_duration_since(Instant::now()).as_millis(),"remaining_reported_token_allowance":self.config.total_limit().saturating_sub(self.total_tokens)});
+                            let prior=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::Unknown,"grouped decision encoding"))?;
+                            let correction=self.infer(&serde_json::to_vec(&corrected_frame).map_err(|_|err(ErrorCode::Unknown,"grouped correction encoding"))?,deadline,32768)?;
+                            if self.cancel.is_cancelled() || self.receipts.len()!=2 || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"grouped correction unavailable or cancelled"));}
+                            let choice=crate::request::strict_json_bounded(&correction,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict grouped correction decision required"))?;
+                            if choice==prior || !matches!(choice["type"].as_str(),Some("revise_grouped_members"|"stop")) {return Err(err(ErrorCode::InvalidIntent,"distinct grouped correction or stop required"));}
+                            decision=correction;
+                            corrected_once=true;
+                        }
+                    }
+                }
+            }else if split {component_split::bind(&decision,&offered_controls)?}else{bind_refinement_decision(&decision,&controls)?};
             let Some(mut request)=bound else {return Ok(state("need_user_choice",None));};
             if self.cancel.is_cancelled() || self.receipts.is_empty() || self.receipts.iter().any(|r|r["state"]!="valid_reply") {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let bound_value:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
@@ -1302,7 +1347,7 @@ impl CompatibleHost {
             }
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            let selected = if request["schema"]=="tomoai.component-facade-pattern/1" {
+            let selected = if request["schema"]=="tomoai.grouped-member-revision/1" {json!({"type":"revise_grouped_members","targets":request["targets"]})} else if request["schema"]=="tomoai.component-facade-pattern/1" {
                 request["decision"].clone()
             } else if request["schema"]=="tomoai.component-tier-world-profile/1" {
                 json!({"type":"taper_world_profile","instances":request["instances"],"stations":request["stations"],"deform_owned_voids":request["deform_owned_voids"],"selected_nominal_concept_reconstruction":true})
@@ -1314,7 +1359,12 @@ impl CompatibleHost {
             Ok(json!({"state":"verified_native_refinement","selected_control":selected,"native_successor":result}))
         })().unwrap_or_else(|e|state("refinement_refused_or_failed",Some(e)));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
-        json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":proposal_reviews,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false})
+        let mut result = json!({"schema":if split{"tomoai.compatible-component-split-run/1"}else{"tomoai.compatible-component-refinement-run/1"},"mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider":self.config.provider.name(),"outcome":local,"provider_boundary_attempts":self.receipts.len(),"provider_http_receipts":self.receipts,"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"proposal_reviews":proposal_reviews,"provider_streams_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"),"token_usage_complete":!self.receipts.is_empty()&&self.receipts.iter().all(|r|r["state"]=="valid_reply"&&r["usage_complete"]==true),"actual_native_document_edited":local["state"]=="verified_native_refinement","actual_geometry_generated":if local["state"]=="verified_native_refinement"{json!(local["native_successor"]["geometry_unchanged"]!=true)}else if out.exists(){Value::Null}else{json!(false)},"isolated_partial_artifacts_may_exist":local["state"]!="verified_native_refinement"&&out.exists(),"project_write_authorized":false,"automatic_replay_authorized":false});
+        if let Some(images) = &self.local_reference_images {
+            let b = images.receipt();
+            result["local_image_edit_context"] = json!({"source_image_count":b["image_count"],"current_checkpoint_sha256":b["comparison"]["checkpoint_sha256"],"current_preview_sha256":b["comparison"]["preview_sha256"],"same_draft_local_edit":true,"public_research_authorized":false});
+        }
+        result
     }
     fn verify_researched_target(
         &self,

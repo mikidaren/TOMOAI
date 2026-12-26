@@ -187,6 +187,7 @@ struct Parsed {
     refinement_draft: Option<PathBuf>,
     split: bool,
     allow_facade_pattern: bool,
+    allow_grouped_member_revision: bool,
     allow_storey_core_revision: bool,
     allow_material_groups: bool,
     visual_feedback: Option<(PathBuf, PathBuf)>,
@@ -275,6 +276,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--allow-researched-assumption-draft"
             | "--allow-local-render"
             | "--allow-public-component-controls"
+            | "--allow-grouped-member-revision"
             | "--allow-facade-pattern"
             | "--allow-storey-core-revision"
             | "--allow-material-groups" => {
@@ -365,6 +367,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "provider timeout must be 1..480 seconds (OpenCode DeepSeek: 1..1800)",
         ));
     }
+    let image_split = split && switches.contains("--allow-local-reference-image-vision");
     let max_output_tokens = values
         .get("--max-output-tokens")
         .map(|s| {
@@ -375,7 +378,10 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         })
         .transpose()?;
     if max_output_tokens.is_some_and(|n| {
-        !build || refinement || n == 0 || n > if large_deepseek { 200_000 } else { 32_768 }
+        !build
+            || (refinement && !image_split)
+            || n == 0
+            || n > if large_deepseek { 200_000 } else { 32_768 }
     }) {
         return Err(invalid(
             "output token ceiling only for fresh build, within selected provider/model limit",
@@ -388,7 +394,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                 s.to_str()
                     .ok_or_else(|| invalid("invalid text context byte ceiling"))?,
             )?;
-            if !build || refinement || !(65536..=1048576).contains(&n) {
+            if !build || (refinement && !image_split) || !(65536..=1048576).contains(&n) {
                 return Err(invalid(
                     "text context byte ceiling only for fresh build, 65536..1048576",
                 ));
@@ -401,7 +407,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             .get(name)
             .map(|s| {
                 let n = integer(s.to_str().ok_or_else(|| invalid("invalid token budget"))?)?;
-                if !build || refinement || !(min..=max).contains(&n) {
+                if !build || (refinement && !image_split) || !(min..=max).contains(&n) {
                     return Err(invalid(
                         "token budget only for fresh build, within configured limit",
                     ));
@@ -614,7 +620,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
     if local_image_grant != !local_reference_images.is_empty()
         || local_image_grant
             && (!build
-                || refinement
+                || (refinement && !image_split)
                 || !switches.contains("--allow-public-text")
                 || research_enabled
                 || researched_grant
@@ -707,6 +713,35 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         {
             return Err(invalid(
                 "continuation outputs must be outside previous drafts",
+            ));
+        }
+    }
+    let allow_grouped_member_revision = switches.contains("--allow-grouped-member-revision");
+    if allow_grouped_member_revision
+        && (!split
+            || !previous_splits.is_empty()
+            || !previous_profile_edits.is_empty()
+            || switches.contains("--allow-facade-pattern")
+            || switches.contains("--allow-material-groups")
+            || switches.contains("--allow-storey-core-revision")
+            || values.contains_key("--world-profile"))
+    {
+        return Err(invalid("grouped member revision requires a flat selected draft and explicit compatible native feature"));
+    }
+    if image_split {
+        let prior = local_reference_comparison.as_ref().ok_or_else(|| {
+            invalid("same prior local image run comparison required for isolated image edit")
+        })?;
+        let selected = refinement_draft
+            .as_ref()
+            .ok_or_else(|| invalid("selected draft required"))?;
+        if fs::canonicalize(prior.0.join("native")).ok().as_ref() != Some(selected)
+            || !allow_grouped_member_revision
+            || !previous_splits.is_empty()
+            || !previous_profile_edits.is_empty()
+        {
+            return Err(invalid(
+                "image split requires exact selected prior native draft and grouped edit grant",
             ));
         }
     }
@@ -851,6 +886,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         refinement_draft,
         split,
         allow_facade_pattern,
+        allow_grouped_member_revision,
         allow_storey_core_revision,
         allow_material_groups,
         visual_feedback,
@@ -932,6 +968,9 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     };
     let token = CancelToken::default();
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
+    if p.allow_grouped_member_revision {
+        host.enable_grouped_member_revision();
+    }
     if !p.local_reference_images.is_empty() {
         host.enable_local_reference_images(text, &p.local_reference_images)?;
         if let Some((run, pin)) = &p.local_reference_comparison {

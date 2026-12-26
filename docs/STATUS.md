@@ -28,23 +28,22 @@ Local preview: `agent-compatible-build --allow-local-render --preview-out ABS_NE
 ## 当前证据
 
 - [#93](https://github.com/mikidaren/TOMOAI/pull/93)、[#100](https://github.com/mikidaren/TOMOAI/pull/100)、[#107](https://github.com/mikidaren/TOMOAI/pull/107)：20册568卡可本机结构化读取，24份3DM实际绑定；正式严格库0/20（权利未知等），未证明可编辑导入。
-- Rich visual public-landmark control: 154 occurrences / 153 closed sources, 47,290 tokens / 268.513s. Larger 625-occurrence control: 62,641 tokens / 261.145s; native renderer 5.309s, checkpoint unchanged. Visual correspondence insufficient.
 - Actual direct-model natural-language isolated draft refinement: one valid HTTP 200, 792 tokens / 66.037 s, selected two repeated members changed, others preserved; revision12→13 and independent cold one Undo/Redo exact. Repeat pitch is certified as one native edit; no desktop write claim.
-- Live topology edits: 5,175 tokens /95.389s, 35 to45 occurrences, exact cold Undo/Redo and unchanged peers. Public image observation optional up to3 distinct views; one usable photo sufficient. Not measured likeness.
 
-- Actual second topology edit: 4,732 tokens /89.489s, 45 to52 occurrences, prior split retained; cold Undo/Redo exact. Native palette/resize/reposition verified; existing tiny overlaps retained. Visual draft review: 2,102 tokens /38.983s, six discrepancies, advisory only.
-- Earlier preliminary trial: 16 live replies / 69,904 tokens, no geometry; repaired ordinary image discovery and phase budgets.
+- Second topology edit: 4,732 tokens, 45 to52 occurrences, retained prior split and cold Undo/Redo. Visual feedback advisory only.
 
 - Exact convex profile extrusion: actual native triangular/tapered supports, 2 source bodies / 4 placed, 2 voids, 1 shared Block. Explicit visual concept path reached real MCP/native with simulated model and vision only. Two-station rectangular taper now has true continuous closed geometry, actual native 16m³ and separate 0.75m³ slab. No unrestricted freeform loft.
 
-- Prior tower: 125,708 tokens/564.212s,821 native B-RePs; atomic recovery rev832,8 definitions/roots,3 Groups, exact archives and Undo/Redo. Visual fidelity insufficient.
+- Prior tower:821 native B-RePs, atomic recovery rev832,8 definitions/roots; visual fidelity insufficient.
 
-- Tower live revisions: 821 to855 to1019 occurrences; taper/facade edits native and cold Undo/Redo verified, no replay. Visual review found dark facade and weak crown/bands.
+- Tower revisions:821→855→1019, native cold Undo/Redo; dark facade and weak crown/bands.
 
 - Semantic storey 12,378 tokens,1031 native/4124 strict air/one Undo; palette3,821 tokens,208 material refs, geometry unchanged. Exterior still not preliminary-design fidelity.
 - Six local images: older HTTP503 after425.349s, tokens unknown/no draft/no replay. Explicit 2M task/100k output/150k estimated context target; actual usage authoritative, encoded bytes not tokens. Local synthetic correction produced5 bodies/1 void/PNG.
 - Actual six-image run: five HTTP200 replies,231,346 reported tokens/1057.313s API,19m22s wall; same six originals each call, zero public search. Three pre-write geometry rejections, then admitted analytic plan: rev130,86 source bodies/113 occurrences,12 definitions,15 instances,4 Groups,8 materials; real 1200x600 four-view PNG5.383s. Recognizable massing, missing interlocking bracket/beams; not preliminary-design fidelity, survey or structural proof.
 - Revision: `--compare-local-reference-run ABS --compare-local-reference-sha256 SHA` with same local image grant. Six original images plus separately labelled prior native structure/preview, no new search, new independent draft not same-ID edit. Actual second run:2 HTTP200,113,278 tokens/502.239s API; extra field corrected, native rev363/322 bodies/361 occurrences,12 defs/15 instances/4 Groups/8 materials, four-view14.404s. Independent preview/geometry review found unsupported upper mass and seven continuous horizontal air gaps; not initial-design fidelity. Rectangular draft comparison now cold-proven (361 rows,322 roles), no new model call.
+
+- True grouped local revision: `agent-compatible-split --allow-grouped-member-revision` with same-source image comparison, original pinned draft and isolated successor. Model selects logical groups/repeat indices for zero/one/many replacements; one native history, unselected peers preserved. Native generic one-history/cold Undo/Redo and 322-member visual frame passed. First live edit rejected by legacy parser (58,129 tokens); fixed. Next two HTTP200 replies,95,683 tokens/365.392s: corrected binding, then 16 raw contact residuals rejected. Generic nominal-contact proof and retained native seeds recovered exact model choice: rev363→364,28→84 selected members,361→417 occurrences,one history,31,458 pairs,16 raw residuals max5.773e−12mm,no added design overlap. No provider/seed replay; original CP unchanged.
 
 ## 下一步
 
