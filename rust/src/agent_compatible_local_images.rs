@@ -224,6 +224,86 @@ impl LocalImages {
         self.comparison = Some(image);
         Ok(())
     }
+    // The original bound run authenticates which source images belong to this
+    // concept. Only the caller-selected current cold head capture supplies the
+    // next visual comparison. The owning edit loop rechecks CP/rev/count.
+    fn bind_current_capture(&mut self, capture: &Path, pin: &str) -> Result<()> {
+        let bad = || {
+            err(
+                ErrorCode::Stale,
+                "current native successor capture identity differs",
+            )
+        };
+        if !capture.is_absolute()
+            || !pin_valid(pin)
+            || self.comparison.is_none()
+            || self.receipt["comparison"]["state"]
+                != "verified_prior_isolated_draft_for_revision_only"
+        {
+            return Err(bad());
+        }
+        let read = |name: &str, cap: usize| {
+            crate::public_source_acquisition::bounded_file(&capture.join(name), cap)
+        };
+        let raw = read("complete.json", 64 * 1024)?;
+        if hash(&raw) != pin {
+            return Err(bad());
+        }
+        let c: Value = crate::request::strict_json_bounded(&raw, 64 * 1024).map_err(|_| bad())?;
+        if c["schema"] != "tomoai.native-preview/1"
+            || c["actual_carrier_started"] != true
+            || c["project_write_authorized"] != false
+            || c["model_egress_authorized"] != false
+            || c.get("view").is_some_and(|v| v != "4view")
+        {
+            return Err(bad());
+        }
+        let cp = read("checkpoint.json", 128 * 1024 * 1024)?;
+        if c["checkpoint_sha256"] != hash(&cp) {
+            return Err(bad());
+        }
+        let report = read("report.json", 64 * 1024)?;
+        let started = read("started.json", 64 * 1024)?;
+        if c["report_sha256"] != hash(&report) || c["started_sha256"] != hash(&started) {
+            return Err(bad());
+        }
+        let r: Value =
+            crate::request::strict_json_bounded(&report, 64 * 1024).map_err(|_| bad())?;
+        let b: Value =
+            crate::request::strict_json_bounded(&started, 64 * 1024).map_err(|_| bad())?;
+        if r["ok"] != true
+            || r["views"] != "4view"
+            || r["body_count"] != c["occurrence_count"]
+            || r["assembly"]["occurrence_body_count"] != c["occurrence_count"]
+            || b["checkpoint_sha256"] != c["checkpoint_sha256"]
+            || b["revision"] != c["revision"]
+            || b["occurrence_count"] != c["occurrence_count"]
+            || b["renderer_sha256"] != c["renderer_sha256"]
+        {
+            return Err(bad());
+        }
+        let image = read("preview.png", MAX_IMAGE_BYTES)?;
+        let (w, h, _, _) = decode_png(&image)?;
+        if c["png_sha256"] != hash(&image)
+            || c["png_bytes"] != image.len()
+            || c["width"] != w
+            || c["height"] != h
+            || r["width"] != w
+            || r["height"] != h
+            || r["bytes"] != image.len()
+            || self.receipt["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["encoded_sha256"] == hash(&image))
+        {
+            return Err(bad());
+        }
+        let prior = self.receipt["comparison"].clone();
+        self.receipt["comparison"] = json!({"state":"verified_current_successor_for_revision_only","not_architectural_source":true,"preserve_prior":true,"initial_receipt_sha256":prior["prior_receipt_sha256"],"initial_checkpoint_sha256":prior["checkpoint_sha256"],"current_capture_sha256":pin,"checkpoint_sha256":c["checkpoint_sha256"],"revision":c["revision"],"occurrence_count":c["occurrence_count"],"preview_sha256":c["png_sha256"],"preview_dimensions_px":[w,h],"image_is_after_original_sources":true});
+        self.comparison = Some(image);
+        Ok(())
+    }
     pub(super) fn binding(&self, sha: &str) -> Option<Value> {
         (self.receipt["original_prompt_sha256"] == sha).then(|| self.receipt.clone())
     }
@@ -271,6 +351,23 @@ impl CompatibleHost {
                 )
             })?
             .bind_comparison(run, pin)
+    }
+    pub fn enable_local_current_capture(&mut self, capture: &Path, pin: &str) -> Result<()> {
+        if self.run_started {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "current capture must bind before run",
+            ));
+        }
+        self.local_reference_images
+            .as_mut()
+            .ok_or_else(|| {
+                err(
+                    ErrorCode::WriteNotAuthorized,
+                    "local image grant required for current capture",
+                )
+            })?
+            .bind_current_capture(capture, pin)
     }
     /// Owning operator explicitly authorizes these exact bytes for the selected
     /// model, for one fresh isolated source-only building concept run.
@@ -376,5 +473,69 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
         std::fs::remove_dir(root).unwrap();
+    }
+    #[test]
+    #[ignore = "actual native capture of an operator-selected generic successor; no model"]
+    fn actual_current_capture_replaces_initial_comparison_image() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_SUCCESSOR_IMAGE_TEST_OUT").unwrap());
+        let cp = PathBuf::from(std::env::var_os("TOMOAI_SUCCESSOR_IMAGE_TEST_CP").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let revision = std::env::var("TOMOAI_SUCCESSOR_IMAGE_TEST_REV")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let count = std::env::var("TOMOAI_SUCCESSOR_IMAGE_TEST_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let mut source = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut source, 2, 2);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header()
+                .unwrap()
+                .write_image_data(&[13; 12])
+                .unwrap();
+        }
+        let path = root.join("synthetic-source.png");
+        std::fs::write(&path, &source).unwrap();
+        let mut local = LocalImages::load("generic concept", &[(path, hash(&source))]).unwrap();
+        // Unit seam only: initial binding already tested by product route; seed
+        // its internal state so this test exercises the actual capture reader.
+        local.comparison = Some(vec![1, 2, 3]);
+        local.receipt["comparison"] = json!({"state":"verified_prior_isolated_draft_for_revision_only","prior_receipt_sha256":"1".repeat(64),"checkpoint_sha256":"2".repeat(64)});
+        let out = root.join("capture");
+        let cp_sha = hash(&std::fs::read(&cp).unwrap());
+        crate::native_preview_capture::capture_local_preview(
+            &cp, &cp_sha, &native, &pin, &out, revision, count, true,
+        )
+        .unwrap();
+        let capture_sha = hash(&std::fs::read(out.join("complete.json")).unwrap());
+        assert!(local.bind_current_capture(&out, &"0".repeat(64)).is_err());
+        local.bind_current_capture(&out, &capture_sha).unwrap();
+        assert_eq!(local.receipt["comparison"]["checkpoint_sha256"], cp_sha);
+        assert_eq!(local.receipt["comparison"]["revision"], revision);
+        let png = std::fs::read(out.join("preview.png")).unwrap();
+        let body=local.append(serde_json::to_vec(&json!({"messages":[{"role":"system","content":"rules"},{"role":"user","content":"frame"}]})).unwrap()).unwrap();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        let c = v["messages"][1]["content"].as_array().unwrap();
+        assert_eq!(c.len(), 4);
+        assert_eq!(
+            c[1]["image_url"]["url"],
+            format!(
+                "data:image/png;base64,{}",
+                super::super::vision::base64(&source)
+            )
+        );
+        assert_eq!(
+            c[3]["image_url"]["url"],
+            format!(
+                "data:image/png;base64,{}",
+                super::super::vision::base64(&png)
+            )
+        );
     }
 }

@@ -366,6 +366,7 @@ pub(crate) fn inspect_agent_controls_with_facade(
     let grouped = grouped_revision::controls(&h)?;
     let mut controls = material::inspect(h, previous.len())?;
     controls["grouped_member_controls"] = json!(grouped);
+    controls["verified_world_occurrence_count"] = json!(facade_count);
     if let Some(c) = facade {
         if !c.is_empty() && facade_count < 1024 {
             controls["facade_pattern_controls"] = json!(c);
