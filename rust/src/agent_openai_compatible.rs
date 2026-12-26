@@ -1847,7 +1847,7 @@ impl CompatibleHost {
         // usage. Unknown image tokenization cannot be estimated from base64.
         // Hold the remaining allowance only if the service supplies no usage;
         // a completed same-call draft can finish, but no new provider turn can.
-        let local_multimodal = self.local_reference_images.is_some();
+        let local_multimodal = self.local_reference_images.is_some() || parsed["messages"].as_array().is_some_and(|messages| messages.iter().any(|message| message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"]=="image_url"))));
         let unreported_reservation = if local_multimodal {
             remaining
         } else {
@@ -2165,6 +2165,9 @@ mod profile_material;
 #[path = "agent_compatible_vision.rs"]
 mod vision;
 pub use vision::DocumentedVisionCapability;
+#[path = "agent_compatible_supervisor.rs"]
+mod supervisor;
+pub use supervisor::{SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState};
 
 #[cfg(test)]
 mod tests {
