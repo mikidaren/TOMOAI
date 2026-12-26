@@ -689,3 +689,4 @@ impl LocalAgentMcp {
             .transpose()
     }
 }
+pub(crate) mod dwg_reference;

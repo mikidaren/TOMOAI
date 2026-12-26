@@ -2620,3 +2620,5 @@ mod tests {
         assert!(host.receipts().is_empty());
     }
 }
+#[path = "agent_compatible_dwg.rs"]
+mod local_dwg;
