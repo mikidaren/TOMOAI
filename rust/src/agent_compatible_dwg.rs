@@ -93,6 +93,7 @@ impl CompatibleHost {
         let mut local_observation = None;
         let mut tool_receipts = Vec::new();
         let local=(||->Result<Value>{
+            if crate::goal_planner::strict_offline(prompt) { return Err(err(ErrorCode::WriteNotAuthorized,"explicit offline-only goal prohibits model calls and derived DWG data disclosure")); }
             if !allow_derived_text || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() || !allow_isolated_draft {return Err(err(ErrorCode::WriteNotAuthorized,"explicit derived DWG data disclosure and isolated draft authorization required"));}
             if self.research_requested || self.public_image_vision_enabled || self.local_reference_images.is_some() || !drawing.is_absolute() || !native.is_absolute() || !out.is_absolute() || out.exists() {return Err(bad("only one pinned local DWG and fresh isolated output supported"));}
             let binding=||->Result<()> {
