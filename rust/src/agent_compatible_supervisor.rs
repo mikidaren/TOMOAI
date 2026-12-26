@@ -42,6 +42,7 @@ struct Advice {
 #[derive(Clone, Debug, Serialize)]
 pub struct SupervisorReview {
     pub state: SupervisorState,
+    pub mode: &'static str,
     pub decision: Option<SupervisorDecision>,
     pub deviations: Vec<String>,
     pub local_corrections: Vec<String>,
@@ -255,6 +256,9 @@ impl CompatibleHost {
         let advice = result.as_ref().ok().and_then(|r| parse_advice(r).ok());
         if let Some(r) = self.receipts.last_mut() {
             r["request_kind"] = json!("independent_supervisor_review");
+            if self.config.provider.is_local() {
+                r["actual_remote_model_calls"] = json!(0);
+            }
             if result.is_ok() && advice.is_none() {
                 r["state"] = json!("supervisor_reply_invalid_no_replay");
             }
@@ -275,8 +279,16 @@ impl CompatibleHost {
                 None,
             ),
         };
+        let mode = if self.config.provider.is_local() {
+            "loopback_response"
+        } else if state == SupervisorState::Reviewed {
+            "live_llm"
+        } else {
+            "provider_attempt_unverified"
+        };
         Ok(SupervisorReview {
             state,
+            mode,
             decision,
             deviations,
             local_corrections,
