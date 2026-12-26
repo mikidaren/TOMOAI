@@ -463,12 +463,29 @@ fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<N
         {
             return Ok(None);
         }
-        let n = &d["native_document"];
+        let (leaf, cp) = match d["schema"].as_str() {
+            Some("tomoai.agent-isolated-draft/1") => {
+                (d, round.join("native/document/master.checkpoint.json"))
+            }
+            Some("tomoai.parametric-building-isolated-result/1") => (
+                &d["native_result"],
+                round.join("native/native/document/master.checkpoint.json"),
+            ),
+            _ => return Ok(None),
+        };
+        let n = &leaf["native_document"];
+        if leaf["state"] != "isolated_native_document_verified"
+            || leaf["project_write_authorized"] != false
+            || n["native_graph_verified"] != true
+            || n["actual_native_document_written"] != true
+        {
+            return Ok(None);
+        }
         (
-            round.join("native/document/master.checkpoint.json"),
+            cp,
             &n["native_checkpoint_sha256"],
             &n["native_revision"],
-            &d["actual_occurrence_bounds_checked"],
+            &leaf["actual_occurrence_bounds_checked"],
         )
     } else {
         let d = &result["outcome"]["native_successor"];
@@ -690,6 +707,41 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
             stop = s;
             break;
         }
+        if i == 0 {
+            // Use the actual continuation reader, not a duplicate geometric
+            // recipe check. Legitimate analytic, family, support or nested
+            // drafts remain deliverable; do not spend on automatic review for
+            // something this grouped local-edit carrier cannot continue.
+            let leaf = &result["native_draft"];
+            let eligible = (|| -> Result<()> {
+                if leaf["schema"] != "tomoai.agent-isolated-draft/1"
+                    || leaf["binding"]["tool"] != "component_layout"
+                {
+                    return Err(invalid(
+                        "verified initial recipe does not support grouped local revision",
+                    ));
+                }
+                let controls = tomoai_core::reference_runner::component_split::inspect_chain(
+                    &dir.join("native"),
+                    &[],
+                )?;
+                if !controls["grouped_member_controls"]
+                    .as_array()
+                    .is_some_and(|r| !r.is_empty())
+                {
+                    return Err(invalid("no supported current grouped member controls"));
+                }
+                Ok(())
+            })();
+            if let Err(e) = eligible {
+                stage["local_revision_supported"] = json!(false);
+                stage["local_revision_fault"] = json!(e);
+                history.push(stage);
+                stop = "local_revision_unsupported";
+                break;
+            }
+            stage["local_revision_supported"] = json!(true);
+        }
         let n = latest.as_ref().unwrap();
         let Some((png, png_sha, preview_receipt, preview_receipt_sha)) = n.preview.as_ref() else {
             history.push(stage);
@@ -737,6 +789,9 @@ pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
         let setup = (|| -> Result<_> {
             if let Some(m) = o.supervisor.expected.as_deref() {
                 config = config.with_expected_model(m)?;
+            }
+            if let Some(limit) = o.output_tokens {
+                config = config.with_max_output_tokens(limit.min(o.total - used).min(8192))?;
             }
             if p.non_streaming {
                 config = config.with_non_streaming();

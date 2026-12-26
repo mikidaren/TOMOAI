@@ -139,6 +139,7 @@ fn run_fixture(unknown: bool) {
     let server = thread::spawn(move || {
         let s = receive(&l);
         let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
         let f = text(&b);
         assert_eq!(f["original"], GOAL);
         assert!(f["offers"]
@@ -156,6 +157,7 @@ fn run_fixture(unknown: bool) {
         );
         let s = receive(&review_listener);
         let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
         assert_eq!(b["model"], "supervisor-fixture");
         let f = text(&b);
         assert_eq!(f["original_task"], GOAL);
@@ -195,6 +197,7 @@ fn run_fixture(unknown: bool) {
         }
         let s = receive(&l);
         let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
         let f = text(&b);
         assert!(f.to_string().contains(FEEDBACK));
         assert!(f.to_string().contains(GOAL));
@@ -213,6 +216,7 @@ fn run_fixture(unknown: bool) {
         );
         let s = receive(&review_listener);
         let b = body(&s);
+        assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
         assert_eq!(b["model"], "supervisor-fixture");
         let f = text(&b);
         let si2 = images(&b);
@@ -286,6 +290,8 @@ fn run_fixture(unknown: bool) {
         "120",
         "--max-rounds",
         "2",
+        "--max-output-tokens",
+        "1000",
         "--max-task-tokens",
         "80000",
         "--time-budget-seconds",
@@ -364,4 +370,117 @@ fn actual_dual_preview_to_same_history_revision_and_accept() {
 #[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
 fn actual_dual_unknown_supervisor_usage_retains_model_without_replay() {
     run_fixture(true);
+}
+
+// A real valid analytic native draft cannot be continued by the flat grouped
+// editor. Keep its actual checkpoint and PNG, without purchasing a review.
+#[test]
+#[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
+fn actual_dual_unsupported_analytic_initial_retained_without_review() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let root = PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap())
+        .join("unsupported-analytic");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let out = root.join("run");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let done = Arc::new(AtomicBool::new(false));
+    let worker_done = done.clone();
+    let server = thread::spawn(move || {
+        let s = receive(&l);
+        let b = body(&s);
+        let f = text(&b);
+        assert!(f["offers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["tool"] == "analytic_component_layout"));
+        let plan = json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"generic-circular-plinth","evidence":{"kind":"explicit_concept"},
+          "materials":[{"key":"stone","rgb":[100,110,120]}],"prototypes":[{"key":"plinth","local_min_mm":[-500,-500,0],"extent_mm":[1000,1000,500],"parts":[{"key":"round","role":"other","material":"stone","basis":"explicit_concept_assumption","photo_region_note":"Adjustable generic circular plinth.","shape":{"kind":"disk_prism","center_mm":[0,0],"base_mm":0,"height_mm":500,"radius_mm":250},"repeats":[]}],"protected_voids":[]}],"instances":[{"key":"one","prototype":"plinth","group":"base","origin_mm":[0,0,0]}]});
+        respond(
+            s,
+            json!({"type":"call","tool":"analytic_component_layout","arguments":plan,"finish_if_prepared":true}),
+            true,
+            "fixture",
+        );
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while !worker_done.load(Ordering::Acquire) && Instant::now() < deadline {
+            match l.accept() {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                _ => panic!(
+                    "unsupported valid analytic initial draft crossed another provider boundary"
+                ),
+            }
+        }
+    });
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"));
+    c.args([
+        "agent-compatible-dual-build",
+        "--provider",
+        "local",
+        "--model",
+        "fixture",
+        "--local-port",
+        &port.to_string(),
+        "--timeout-seconds",
+        "120",
+        "--max-rounds",
+        "2",
+        "--max-task-tokens",
+        "80000",
+        "--time-budget-seconds",
+        "600",
+        "--allow-public-text",
+        "--allow-isolated-draft",
+        "--allow-public-component-controls",
+        "--allow-grouped-member-revision",
+        "--allow-supervisor-review",
+    ])
+    .arg("--curl")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap())
+    .arg("--curl-sha256")
+    .arg(std::env::var_os("TOMOAI_COMPAT_CURL_SHA").unwrap())
+    .arg("--native-cli")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap())
+    .arg("--native-sha256")
+    .arg(std::env::var_os("TOMOAI_BUILDING_NATIVE_SHA256").unwrap())
+    .arg("--out")
+    .arg(&out)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    for key in [
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENCODE_API_KEY",
+    ] {
+        c.env_remove(key);
+    }
+    let mut child = c.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"Create an editable native conceptual circular disk plinth, with radius and height treated as adjustable concept assumptions. Do not search.").unwrap();
+    let r = child.wait_with_output().unwrap();
+    done.store(true, Ordering::Release);
+    server.join().unwrap();
+    let v: Value = serde_json::from_slice(&r.stdout).unwrap();
+    fs::write(root.join("result.json"), &r.stdout).unwrap();
+    assert!(r.status.success(), "{v}");
+    assert_eq!(v["state"], "local_revision_unsupported", "{v}");
+    assert_eq!(v["actual_geometry_generated"], true);
+    assert_eq!(v["reported_tokens"], 130);
+    assert_eq!(v["stage_receipts"][0]["local_revision_supported"], false);
+    assert!(v["stage_receipts"][0].get("supervisor_receipt").is_none());
+    assert!(out
+        .join("round-01/native/document/master.checkpoint.json")
+        .is_file());
+    assert!(out.join("round-01/preview/preview.png").is_file());
+    assert!(!out.join("round-02").exists());
 }
