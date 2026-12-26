@@ -1,0 +1,750 @@
+//! Two independent agent roles over the existing isolated native build/edit route.
+//! No project write, automatic transport replay, or generation of replacement documents.
+use super::{fresh_path, integer, invalid, parse, pin, required, run_controlled, DualBudget};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tomoai_core::{
+    agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        DocumentedVisionCapability, SupervisorCandidate, SupervisorReview,
+    },
+    types::{ErrorCode, Fault, Result},
+};
+
+const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..7200 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
+pub(crate) fn dual_help() -> Value {
+    json!({"schema":"tomoai.compatible-dual-help/1","usage":USAGE,
+        "scope":"Explicit isolated concept build and independent read-only preview supervision. Revisions use current native grouped component edit, not whole-model rebuild. Original goal and authorized references are kept; automatic rounds share one reported-token ceiling and wall-time window.",
+        "rounds":"max-rounds counts supervisor reviews; at most max-rounds-1 edits after the initial build",
+        "acceptance":"model advisory acceptance, not measured geometry likeness or project write",
+        "reference_scope":"optional explicitly pinned local reference images only; no web acquisition in dual mode yet",
+        "budget":"provider-reported total tokens; image tokenization may be unknown before a call, no further calls after missing usage or overrun. A started native operation may finish after wall deadline; no further provider calls.",
+        "single_agent_default_unchanged":true,"actual_provider_calls":0})
+}
+
+struct Options {
+    common: Vec<OsString>,
+    refs: Vec<(PathBuf, String)>,
+    root: PathBuf,
+    rounds: usize,
+    total: u64,
+    seconds: u64,
+    output_tokens: Option<u64>,
+    context: Option<usize>,
+    cancel: Option<PathBuf>,
+}
+fn opt_num(
+    values: &BTreeMap<String, OsString>,
+    name: &str,
+    min: u64,
+    max: u64,
+) -> Result<Option<u64>> {
+    values
+        .get(name)
+        .map(|v| {
+            let n = integer(v.to_str().ok_or_else(|| invalid(USAGE))?)?;
+            if !(min..=max).contains(&n) {
+                return Err(invalid(USAGE));
+            }
+            Ok(n)
+        })
+        .transpose()
+}
+fn options(args: &[OsString]) -> Result<Options> {
+    let mut it = args.iter().skip(1);
+    let mut values = BTreeMap::<String, OsString>::new();
+    let mut switches = BTreeSet::new();
+    let mut refs = Vec::new();
+    let mut common = Vec::new();
+    while let Some(raw) = it.next() {
+        let flag = raw.to_str().ok_or_else(|| invalid(USAGE))?;
+        match flag {
+            "--provider"
+            | "--model"
+            | "--curl"
+            | "--curl-sha256"
+            | "--native-cli"
+            | "--native-sha256"
+            | "--expected-model"
+            | "--local-port"
+            | "--timeout-seconds"
+            | "--out"
+            | "--max-rounds"
+            | "--max-task-tokens"
+            | "--time-budget-seconds"
+            | "--max-output-tokens"
+            | "--max-context-bytes"
+            | "--cancel-file" => {
+                let v = it.next().ok_or_else(|| invalid(USAGE))?.clone();
+                if values.insert(flag.to_owned(), v.clone()).is_some() {
+                    return Err(invalid("duplicate dual option"));
+                }
+                if matches!(
+                    flag,
+                    "--provider"
+                        | "--model"
+                        | "--curl"
+                        | "--curl-sha256"
+                        | "--native-cli"
+                        | "--native-sha256"
+                        | "--expected-model"
+                        | "--local-port"
+                        | "--timeout-seconds"
+                ) {
+                    common.extend([raw.clone(), v]);
+                }
+            }
+            "--non-streaming" => {
+                if !switches.insert(flag.to_owned()) {
+                    return Err(invalid("duplicate dual option"));
+                }
+                common.push(raw.clone());
+            }
+            "--allow-public-text"
+            | "--allow-isolated-draft"
+            | "--allow-public-component-controls"
+            | "--allow-grouped-member-revision"
+            | "--allow-supervisor-review"
+            | "--allow-local-reference-image-vision" => {
+                if !switches.insert(flag.to_owned()) {
+                    return Err(invalid("duplicate dual grant"));
+                }
+            }
+            "--local-reference-image" => {
+                if refs.len() >= 6 {
+                    return Err(invalid("at most six reference images"));
+                }
+                let p = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
+                let s = it
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or_else(|| invalid(USAGE))?
+                    .to_owned();
+                refs.push((p, s));
+            }
+            _ => return Err(invalid(USAGE)),
+        }
+    }
+    for g in [
+        "--allow-public-text",
+        "--allow-isolated-draft",
+        "--allow-public-component-controls",
+        "--allow-grouped-member-revision",
+        "--allow-supervisor-review",
+    ] {
+        if !switches.contains(g) {
+            return Err(invalid(
+                "dual mode requires explicit supervisor disclosure and isolated native edit grants",
+            ));
+        }
+    }
+    if switches.contains("--allow-local-reference-image-vision") != !refs.is_empty() {
+        return Err(invalid(
+            "explicit local-reference grant must match pinned image selection",
+        ));
+    }
+    for name in ["--provider", "--model", "--curl", "--native-cli"] {
+        required(&values, name)?;
+    }
+    pin(&values, "--curl-sha256")?;
+    pin(&values, "--native-sha256")?;
+    let root = fresh_path(&PathBuf::from(required(&values, "--out")?))?;
+    let cancel = values
+        .get("--cancel-file")
+        .map(|p| fresh_path(&PathBuf::from(p)))
+        .transpose()?;
+    if cancel
+        .as_ref()
+        .is_some_and(|p| p.starts_with(&root) || root.starts_with(p))
+    {
+        return Err(invalid("cancel file must be outside dual output"));
+    }
+    common.extend([
+        "--allow-public-text".into(),
+        "--allow-isolated-draft".into(),
+        "--allow-local-render".into(),
+    ]);
+    if !refs.is_empty() {
+        common.push("--allow-local-reference-image-vision".into());
+        for (p, s) in &refs {
+            common.extend([
+                "--local-reference-image".into(),
+                p.as_os_str().to_owned(),
+                s.into(),
+            ]);
+        }
+    }
+    Ok(Options {
+        common,
+        refs,
+        root,
+        rounds: opt_num(&values, "--max-rounds", 1, 8)?.ok_or_else(|| invalid(USAGE))? as usize,
+        total: opt_num(&values, "--max-task-tokens", 1, 2_000_000)?
+            .ok_or_else(|| invalid(USAGE))?,
+        seconds: opt_num(&values, "--time-budget-seconds", 1, 7200)?
+            .ok_or_else(|| invalid(USAGE))?,
+        output_tokens: opt_num(&values, "--max-output-tokens", 1, 200_000)?,
+        context: opt_num(&values, "--max-context-bytes", 65536, 1048576)?.map(|n| n as usize),
+        cancel,
+    })
+}
+fn hash(b: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(b))
+}
+fn file_pin(p: &Path, cap: u64) -> Result<String> {
+    let m = fs::symlink_metadata(p).map_err(|_| invalid("dual artifact missing"))?;
+    if !m.is_file() || m.len() == 0 || m.len() > cap {
+        return Err(invalid("dual artifact size/type"));
+    }
+    let mut f = File::open(p)
+        .map_err(|_| invalid("dual artifact read"))?
+        .take(cap + 1);
+    let mut d = Sha256::new();
+    let mut b = [0u8; 65536];
+    let mut total = 0u64;
+    loop {
+        let n = f.read(&mut b).map_err(|_| invalid("dual artifact read"))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        d.update(&b[..n]);
+    }
+    if total != m.len() {
+        return Err(invalid("dual artifact changed"));
+    }
+    Ok(format!("{:x}", d.finalize()))
+}
+fn persist(p: &Path, v: &Value) -> Result<String> {
+    let b = serde_json::to_vec(v).map_err(|_| invalid("dual receipt encoding"))?;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(p)
+        .map_err(|_| invalid("dual receipt publication"))?;
+    f.write_all(&b)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| invalid("dual receipt publication"))?;
+    Ok(hash(&b))
+}
+fn usage(v: &Value) -> Option<u64> {
+    if v["token_usage_complete"] == true {
+        v["total_reported_tokens"].as_u64()
+    } else {
+        None
+    }
+}
+fn charge(used: &mut u64, total: u64, tokens: Option<u64>) -> Option<&'static str> {
+    match tokens {
+        None => Some("usage_unknown"),
+        Some(n) => {
+            *used = used.saturating_add(n);
+            if *used >= total {
+                Some("token_budget")
+            } else {
+                None
+            }
+        }
+    }
+}
+struct Watch {
+    token: CancelToken,
+    done: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Watch {
+    fn new(deadline: Instant, cancel: Option<PathBuf>) -> Self {
+        let token = CancelToken::default();
+        let done = Arc::new(AtomicBool::new(false));
+        let ta = token.clone();
+        let da = done.clone();
+        let worker = thread::spawn(move || {
+            while !da.load(Ordering::Acquire) {
+                if Instant::now()>=deadline||cancel.as_ref().is_some_and(|p|!matches!(fs::symlink_metadata(p),Err(e) if e.kind()==std::io::ErrorKind::NotFound)){
+                    ta.cancel();break;
+                }
+                thread::sleep(Duration::from_millis(30));
+            }
+        });
+        Self {
+            token,
+            done,
+            worker: Some(worker),
+        }
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        if let Some(t) = self.worker.take() {
+            let _ = t.join();
+        }
+    }
+}
+fn available(w: &Watch, deadline: Instant, used: u64, total: u64) -> Option<&'static str> {
+    if Instant::now() >= deadline {
+        Some("time_budget")
+    } else if w.token.is_cancelled() {
+        Some("cancelled")
+    } else if used >= total {
+        Some("token_budget")
+    } else {
+        None
+    }
+}
+fn append(args: &mut Vec<OsString>, key: &str, value: &Path) {
+    args.extend([key.into(), value.as_os_str().to_owned()]);
+}
+fn build_args(
+    o: &Options,
+    round: &Path,
+    initial: Option<(&Path, &str)>,
+    previous: &[PathBuf],
+    current: Option<(&Path, &str)>,
+) -> Vec<OsString> {
+    let mut args = vec![if initial.is_some() {
+        "agent-compatible-split".into()
+    } else {
+        "agent-compatible-build".into()
+    }];
+    args.extend(o.common.clone());
+    append(&mut args, "--out", &round.join("native"));
+    append(&mut args, "--preview-out", &round.join("preview"));
+    if let Some((initial, receipt)) = initial {
+        append(&mut args, "--draft", &initial.join("native"));
+        args.extend([
+            "--allow-public-component-controls".into(),
+            "--allow-grouped-member-revision".into(),
+        ]);
+        for p in previous {
+            append(&mut args, "--previous-split", p);
+        }
+        if !o.refs.is_empty() {
+            append(&mut args, "--compare-local-reference-run", initial);
+            args.extend(["--compare-local-reference-sha256".into(), receipt.into()]);
+            if let Some((capture, pin)) = current {
+                append(&mut args, "--compare-current-capture", capture);
+                args.extend(["--compare-current-capture-sha256".into(), pin.into()]);
+            }
+        }
+    }
+    args
+}
+struct Native {
+    cp: PathBuf,
+    sha: String,
+    rev: u64,
+    count: u64,
+    preview: Option<(PathBuf, String, PathBuf, String)>,
+}
+fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<Native>> {
+    let (cp, sha, rev, count) = if old.is_none() {
+        let d = &result["native_draft"];
+        if result["actual_geometry_generated"] != true
+            || d["state"] != "isolated_native_document_verified"
+            || d["project_write_authorized"] != false
+        {
+            return Ok(None);
+        }
+        let n = &d["native_document"];
+        (
+            round.join("native/document/master.checkpoint.json"),
+            &n["native_checkpoint_sha256"],
+            &n["native_revision"],
+            &d["actual_occurrence_bounds_checked"],
+        )
+    } else {
+        let d = &result["outcome"]["native_successor"];
+        if result["outcome"]["state"] != "verified_native_refinement"
+            || result["actual_native_document_edited"] != true
+            || d["project_write_authorized"] != false
+        {
+            return Ok(None);
+        }
+        let prior = old.unwrap();
+        if d["source_checkpoint_sha256"] != prior.sha || d["source_revision"] != prior.rev {
+            return Err(Fault::new(
+                ErrorCode::Stale,
+                "dual successor lineage differs",
+            ));
+        }
+        (
+            round.join("native/successor.checkpoint.json"),
+            &d["successor_checkpoint_sha256"],
+            &d["successor_revision"],
+            &d["world_occurrences_checked"],
+        )
+    };
+    let sha = sha
+        .as_str()
+        .ok_or_else(|| invalid("native checkpoint pin"))?
+        .to_owned();
+    let rev = rev.as_u64().ok_or_else(|| invalid("native revision"))?;
+    let count = count
+        .as_u64()
+        .ok_or_else(|| invalid("native occurrence count"))?;
+    if file_pin(&cp, 128 * 1024 * 1024)? != sha || old.is_some_and(|p| rev <= p.rev || sha == p.sha)
+    {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "dual native checkpoint identity differs",
+        ));
+    }
+    let capture = &result["native_preview"];
+    let preview = if capture["state"] == "captured" && capture["completion_verified"] == true {
+        let r = &capture["receipt"];
+        let p = round.join("preview/preview.png");
+        let receipt = round.join("preview/complete.json");
+        let png_pin = file_pin(&p, 16 * 1024 * 1024)?;
+        let receipt_pin = file_pin(&receipt, 65536)?;
+        let observed = serde_json::from_slice::<Value>(
+            &fs::read(&receipt).map_err(|_| invalid("preview receipt read"))?,
+        )
+        .map_err(|_| invalid("preview receipt JSON"))?;
+        if observed != *r
+            || r["checkpoint_sha256"] != sha
+            || r["revision"] != rev
+            || r["occurrence_count"] != count
+            || r["png_sha256"] != png_pin
+        {
+            return Err(Fault::new(
+                ErrorCode::Stale,
+                "dual preview identity differs",
+            ));
+        }
+        Some((p, png_pin, receipt, receipt_pin))
+    } else {
+        None
+    };
+    Ok(Some(Native {
+        cp,
+        sha,
+        rev,
+        count,
+        preview,
+    }))
+}
+fn overview(n: &Native) -> Value {
+    json!({"checkpoint":n.cp,"checkpoint_sha256":n.sha,"revision":n.rev,"occurrence_count":n.count,
+        "preview":n.preview.as_ref().map(|p|&p.0),"preview_sha256":n.preview.as_ref().map(|p|&p.1)})
+}
+fn correction(original: &str, r: &SupervisorReview) -> Result<String> {
+    let v = serde_json::to_value(r).map_err(|_| invalid("supervisor review encoding"))?;
+    let corrections = v["local_corrections"]
+        .as_array()
+        .ok_or_else(|| invalid("supervisor corrections"))?;
+    let mut prompt = original.to_owned();
+    prompt.push_str("\n\nIndependent preview supervisor asks for these local revisions. Preserve all other geometry, placement and original constraints. Do not rebuild the document.\n");
+    for c in corrections {
+        prompt.push_str("- ");
+        prompt.push_str(
+            c.as_str()
+                .ok_or_else(|| invalid("supervisor correction text"))?,
+        );
+        prompt.push('\n');
+    }
+    if corrections.is_empty()
+        || prompt.encode_utf16().count() > 2048
+        || prompt.len() > super::MAX_INPUT
+    {
+        return Err(invalid(
+            "supervisor feedback cannot fit the existing bounded local edit prompt",
+        ));
+    }
+    Ok(prompt)
+}
+pub(crate) fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
+    let goal = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 original goal required"))?;
+    if raw.len() > super::MAX_INPUT
+        || goal.trim().is_empty()
+        || goal.encode_utf16().count() > 2048
+        || goal
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(invalid("bounded original goal required"));
+    }
+    let o = options(args)?;
+    fs::create_dir(&o.root).map_err(|_| invalid("fresh dual destination required"))?;
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(o.seconds);
+    let watch = Watch::new(deadline, o.cancel.clone());
+    persist(
+        &o.root.join("started.json"),
+        &json!({"schema":"tomoai.dual-agent-started/1","original_prompt_sha256":hash(raw),"max_rounds":o.rounds,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"project_write_authorized":false}),
+    )?;
+    let mut history = Vec::new();
+    let mut used = 0;
+    let mut prompt = goal.to_owned();
+    let mut latest: Option<Native> = None;
+    let mut previous = Vec::new();
+    let mut initial_receipt = None;
+    let initial_dir = o.root.join("round-01");
+    let mut last_feedback: Option<(String, Value)> = None;
+    let mut last_review = Value::Null;
+    let mut stop = "round_limit";
+    let mut unknown_usage = false;
+    for i in 0..o.rounds {
+        if let Some(s) = available(&watch, deadline, used, o.total) {
+            stop = s;
+            break;
+        }
+        let dir = o.root.join(format!("round-{:02}", i + 1));
+        fs::create_dir(&dir).map_err(|_| invalid("fresh round directory required"))?;
+        let current = latest
+            .as_ref()
+            .and_then(|n| n.preview.as_ref())
+            .map(|p| (p.2.parent().unwrap(), p.3.as_str()));
+        let a = build_args(
+            &o,
+            &dir,
+            initial_receipt
+                .as_deref()
+                .map(|p| (initial_dir.as_path(), p)),
+            &previous,
+            current,
+        );
+        // Validate builder args and configure a fresh, tool-free supervisory transport independently.
+        let p = match parse(&a) {
+            Ok(p) => p,
+            Err(e) => {
+                history.push(json!({"round":i+1,"builder_fault":e}));
+                stop = "builder_preflight";
+                break;
+            }
+        };
+        if !matches!(p.provider, CompatibleProvider::Local { .. })
+            && !(matches!(p.provider, CompatibleProvider::OpenCodeGo)
+                && p.model == "deepseek-v4.1-flash")
+        {
+            history.push(json!({"round":i+1,"builder_fault":"dual visual supervision is only admitted for the documented OpenCode Go model or explicitly configured local loopback"}));
+            stop = "supervisor_capability_unavailable";
+            break;
+        }
+        let rem = o.total - used;
+        let timeout = p.timeout.min(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1),
+        );
+        let budget = DualBudget {
+            total: rem,
+            output: o.output_tokens,
+            context: o.context,
+        };
+        eprintln!("dual-agent round {}: building", i + 1);
+        let result = match run_controlled(&a, prompt.as_bytes(), watch.token.clone(), Some(budget))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                history.push(json!({"round":i+1,"builder_fault":e}));
+                unknown_usage = true;
+                stop = "builder_unavailable";
+                break;
+            }
+        };
+        let receipt_pin = persist(&dir.join("receipt.json"), &result)?;
+        if i == 0 {
+            initial_receipt = Some(receipt_pin.clone());
+        }
+        let builder_stop = charge(&mut used, o.total, usage(&result));
+        unknown_usage |= builder_stop == Some("usage_unknown");
+        let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result)});
+        match native(&result, &dir, latest.as_ref()) {
+            Ok(Some(n)) => {
+                latest = Some(n);
+                if i > 0 {
+                    previous.push(dir.join("native"));
+                }
+                stage["native"] = overview(latest.as_ref().unwrap());
+            }
+            Ok(None) => {
+                history.push(stage);
+                stop = builder_stop.unwrap_or("builder_no_verified_progress");
+                break;
+            }
+            Err(e) => {
+                stage["fault"] = json!(e);
+                history.push(stage);
+                stop = "native_lineage_unverified";
+                break;
+            }
+        }
+        if let Some(s) = builder_stop.or_else(|| available(&watch, deadline, used, o.total)) {
+            history.push(stage);
+            stop = s;
+            break;
+        }
+        let n = latest.as_ref().unwrap();
+        let Some((png, png_sha, preview_receipt, preview_receipt_sha)) = n.preview.as_ref() else {
+            history.push(stage);
+            stop = "native_preview_unavailable";
+            break;
+        };
+        if o.total - used < 1024 {
+            history.push(stage);
+            stop = "token_budget";
+            break;
+        }
+        let timeout = timeout.min(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1),
+        );
+        let config_result = CompatibleConfig::from_selected_env(p.provider, &p.model, timeout)
+            .and_then(|c| c.with_max_task_tokens(o.total - used));
+        let mut config = match config_result {
+            Ok(c) => c,
+            Err(e) => {
+                stage["supervisor_fault"] = json!(e);
+                history.push(stage);
+                stop = "supervisor_unavailable";
+                break;
+            }
+        };
+        if let Some(m) = p.expected_model.as_deref() {
+            config = config.with_expected_model(m)?;
+        }
+        if p.non_streaming {
+            config = config.with_non_streaming();
+        }
+        let vision = if matches!(p.provider, CompatibleProvider::OpenCodeGo)
+            && p.model == "deepseek-v4.1-flash"
+        {
+            Some(DocumentedVisionCapability::review(
+                &config,
+                1,
+                "https://opencode.ai/docs/console/api/models/",
+                |provider, model, _| provider == "opencode-go" && model == "deepseek-v4.1-flash",
+            )?)
+        } else {
+            None
+        };
+        let mut supervisor =
+            CompatibleHost::new(config, p.curl, p.curl_pin, true, watch.token.clone())?;
+        let candidate = SupervisorCandidate {
+            checkpoint: n.cp.clone(),
+            checkpoint_sha256: n.sha.clone(),
+            preview: png.clone(),
+            preview_sha256: png_sha.clone(),
+            preview_receipt: preview_receipt.clone(),
+            preview_receipt_sha256: preview_receipt_sha.clone(),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true}),
+        };
+        if let Some(s) = available(&watch, deadline, used, o.total) {
+            history.push(stage);
+            stop = s;
+            break;
+        }
+        eprintln!("dual-agent round {}: independent review", i + 1);
+        let review =
+            match supervisor.supervise_once(goal, &o.refs, &candidate, true, vision.as_ref()) {
+                Ok(r) => r,
+                Err(e) => {
+                    stage["supervisor_fault"] = json!(e);
+                    history.push(stage);
+                    unknown_usage = true;
+                    stop = "supervisor_unavailable";
+                    break;
+                }
+            };
+        let review_value =
+            serde_json::to_value(&review).map_err(|_| invalid("supervisor review encoding"))?;
+        let review_pin = persist(&dir.join("supervisor.json"), &review_value)?;
+        let review_tokens = review_value["provider_receipt"]["reported_usage"]["total_tokens"]
+            .as_u64()
+            .filter(|_| review_value["provider_receipt"]["usage_complete"] == true);
+        let review_stop = charge(&mut used, o.total, review_tokens);
+        unknown_usage |= review_stop == Some("usage_unknown");
+        stage["supervisor_receipt"] = json!(dir.join("supervisor.json"));
+        stage["supervisor_receipt_sha256"] = json!(review_pin);
+        stage["supervisor_decision"] = review_value["decision"].clone();
+        last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"]});
+        stage["supervisor_reported_tokens"] = json!(review_tokens);
+        history.push(stage);
+        if review_value["state"] != "reviewed" {
+            stop = "supervisor_unavailable";
+            break;
+        }
+        match review_value["decision"].as_str() {
+            Some("accept") => {
+                stop = "supervisor_accepted";
+                break;
+            }
+            Some("needs_user") => {
+                stop = "needs_user";
+                break;
+            }
+            Some("revise") => {
+                if let Some(s) = review_stop.or_else(|| available(&watch, deadline, used, o.total))
+                {
+                    stop = s;
+                    break;
+                }
+                let feedback = review_value["local_corrections"].clone();
+                if last_feedback
+                    .as_ref()
+                    .is_some_and(|(p, f)| p == png_sha && *f == feedback)
+                {
+                    stop = "no_visual_progress";
+                    break;
+                }
+                last_feedback = Some((png_sha.clone(), feedback));
+                if i + 1 == o.rounds {
+                    stop = "round_limit";
+                    break;
+                }
+                match correction(goal, &review) {
+                    Ok(s) => prompt = s,
+                    Err(_) => {
+                        stop = "feedback_needs_user";
+                        break;
+                    }
+                }
+            }
+            _ => {
+                stop = "supervisor_unavailable";
+                break;
+            }
+        }
+    }
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,
+        "latest_verified_native":latest.as_ref().map(overview),
+        "supervisor_accepted":stop=="supervisor_accepted","last_supervisor_review":last_review,
+        "actual_geometry_generated":latest.is_some(),
+        "stage_receipts":history,"reported_tokens":used,"token_usage_complete":!unknown_usage,
+        "total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":started.elapsed().as_millis(),
+        "max_rounds":o.rounds,"automatic_replay_authorized":false,"project_write_authorized":false,
+        "scope":"isolated native concept; independent model review is advisory, not measured likeness"});
+    persist(&o.root.join("complete.json"), &result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_budget_refuses_unknown_or_exhausted_usage() {
+        let mut n = 20;
+        assert_eq!(charge(&mut n, 100, Some(40)), None);
+        assert_eq!(n, 60);
+        assert_eq!(charge(&mut n, 100, None), Some("usage_unknown"));
+        assert_eq!(n, 60);
+        assert_eq!(charge(&mut n, 100, Some(40)), Some("token_budget"));
+    }
+}

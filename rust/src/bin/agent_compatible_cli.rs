@@ -1,7 +1,10 @@
 //! Host-only CLI parsing for the optional compatible streaming provider.
 //! No model-controlled path, endpoint, credentials, or write authority.
+#[path = "agent_compatible_dual.rs"]
+mod dual;
 #[path = "agent_compatible_preview.rs"]
 mod preview;
+pub(crate) use dual::{dual_help, run_dual};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -950,6 +953,19 @@ fn watch_cancel(
 }
 
 pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
+    run_controlled(args, raw, CancelToken::default(), None)
+}
+struct DualBudget {
+    total: u64,
+    output: Option<u64>,
+    context: Option<usize>,
+}
+fn run_controlled(
+    args: &[OsString],
+    raw: &[u8],
+    token: CancelToken,
+    budget: Option<DualBudget>,
+) -> Result<Value> {
     let text = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 prompt required"))?;
     if raw.len() > MAX_INPUT
         || text.trim().is_empty()
@@ -998,7 +1014,15 @@ pub(crate) fn run(args: &[OsString], raw: &[u8]) -> Result<Value> {
     } else {
         None
     };
-    let token = CancelToken::default();
+    if let Some(b) = budget {
+        config = config.with_max_task_tokens(b.total)?;
+        if let Some(output) = b.output {
+            config = config.with_max_output_tokens(output.min(b.total))?;
+        }
+        if let Some(context) = b.context {
+            config = config.with_max_context_bytes(context)?;
+        }
+    }
     let mut host = CompatibleHost::new(config, p.curl, p.curl_pin, p.allow_text, token.clone())?;
     if p.allow_grouped_member_revision {
         host.enable_grouped_member_revision();
