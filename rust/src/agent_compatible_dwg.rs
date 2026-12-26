@@ -167,7 +167,25 @@ impl CompatibleHost {
             }
             binding()?;
             if digest_file(&selected,SOURCE_LIMIT)?!=selected_sha || digest_file(&current,SOURCE_LIMIT)?!=current_sha {return Err(err(ErrorCode::Stale,"native DWG checkpoint changed"));}
-            Ok(json!({"state":"verified_native_dwg_draft","native_checkpoint":{"path":current,"sha256":current_sha,"revision":revision},"source_sha256":drawing_sha256,"source_bindings":bindings,"unselected_or_unsupported_source_count":imported["unselected_or_unsupported_source_count"],"source_whole_file_imported":false,"actual_geometry_generated":generated,"native_reference_curves_imported":bindings.len(),"cold_query_count":cold.len(),"source_unchanged":true}))
+            // Keep the verified loose carrier, and author only its existing root
+            // identities into a new graph for the actual desktop append.
+            use crate::native_reference_document::{author_loose_reference_checkpoint,LooseReferenceRoot,ReferenceEntityKind};
+            let layers=observed["report"]["layers"].as_array().ok_or_else(||bad("DWG layer metadata missing"))?;
+            let mut roots=Vec::new();
+            for b in bindings {
+                let label=b["source_layer"].as_str().ok_or_else(||bad("DWG source layer label missing"))?;
+                let rgb=layers.iter().find(|x|x["name"]==label).and_then(|x|serde_json::from_value::<[u8;3]>(x["rgb"].clone()).ok());
+                roots.push(LooseReferenceRoot{entity_id:b["entity_id"].as_str().ok_or_else(||bad("DWG entity id missing"))?.into(),kind:ReferenceEntityKind::Curve,layer_label:label.into(),layer_rgb:rgb});
+            }
+            if generated {
+                let mut label="Derived geometry".to_string();
+                while roots.iter().any(|r|r.layer_label==label){label.push_str(" (derived)");}
+                roots.push(LooseReferenceRoot{entity_id:"dwg-reference-extrusion".into(),kind:ReferenceEntityKind::Body,layer_label:label,layer_rgb:None});
+            }
+            if self.cancel.is_cancelled(){return Err(err(ErrorCode::WriteNotAuthorized,"cancelled before isolated reference graph authoring"));}
+            let authored=author_loose_reference_checkpoint(&current,&current_sha,revision,&roots,native,native_sha256,&out.join("authored"))?;
+            binding()?;
+            Ok(json!({"state":"verified_native_dwg_draft","native_checkpoint":authored["native_checkpoint"],"loose_native_checkpoint":{"path":current,"sha256":current_sha,"revision":revision},"authored_document":authored,"source_sha256":drawing_sha256,"source_bindings":bindings,"unselected_or_unsupported_source_count":imported["unselected_or_unsupported_source_count"],"source_whole_file_imported":false,"actual_geometry_generated":generated,"native_reference_curves_imported":bindings.len(),"cold_query_count":cold.len(),"source_unchanged":true}))
         })().unwrap_or_else(|e|json!({"state":"refused_or_failed","fault":e}));
         let valid = self.receipts.iter().any(|r| r["state"] == "valid_reply");
         json!({"schema":"tomoai.compatible-dwg-run/1","mode":if valid&&self.config.provider.is_local(){"loopback_response"}else if valid{"live_llm"}else if self.receipts.is_empty(){"local_only"}else{"provider_attempt_unverified"},"provider_http_receipts":self.receipts,"provider_boundary_attempts":self.receipts.len(),"total_reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),"outcome":local,"source_observation":local_observation,"mcp_tool_receipts":tool_receipts,"actual_native_document_edited":local["state"]=="verified_native_dwg_draft","actual_geometry_generated":local["actual_geometry_generated"]==true,"actual_remote_model_calls":if self.config.provider.is_local(){json!(0)}else if self.receipts.is_empty(){json!(0)}else{Value::Null},"project_write_authorized":false,"isolated_partial_artifacts_may_exist":out.exists()&&local["state"]!="verified_native_dwg_draft","automatic_replay_authorized":false})

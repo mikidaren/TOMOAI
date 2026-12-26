@@ -172,7 +172,19 @@ fn run_fixture(embedded: bool) {
     assert_eq!(r["actual_remote_model_calls"], 0);
     assert_eq!(r["provider_boundary_attempts"], 1);
     assert_eq!(r["mcp_tool_receipts"].as_array().unwrap().len(), 2);
-    assert_eq!(r["outcome"]["native_checkpoint"]["revision"], 2);
+    assert_eq!(r["outcome"]["native_checkpoint"]["revision"], 5);
+    assert_eq!(r["outcome"]["loose_native_checkpoint"]["revision"], 2);
+    assert_eq!(
+        r["outcome"]["authored_document"]["native_geometry_preserved"],
+        true
+    );
+    assert_eq!(
+        r["outcome"]["authored_document"]["root_bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(r["outcome"]["source_bindings"].as_array().unwrap().len(), 2);
     assert_eq!(r["outcome"]["source_unchanged"], true);
     assert_eq!(r["outcome"]["source_whole_file_imported"], false);
