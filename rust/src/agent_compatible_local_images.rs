@@ -11,6 +11,7 @@ struct Image {
 pub(super) struct LocalImages {
     images: Vec<Image>,
     receipt: Value,
+    comparison: Option<Vec<u8>>,
 }
 fn decode_png(raw: &[u8]) -> Result<(usize, usize, Vec<u8>, &'static str)> {
     let bad = || {
@@ -93,8 +94,95 @@ impl LocalImages {
         }
         Ok(Self {
             images,
+            comparison: None,
             receipt: json!({"schema":"tomoai.local-reference-images/1","state":"local_image_reference_concept","original_prompt_sha256":hash(prompt.as_bytes()),"run_sha256":hash(prompt.as_bytes()),"host_epoch":1,"images":rows,"image_count":files.len(),"only_supplied_images":true,"public_research_authorized":false,"identity_verified":false,"measurement_verified":false,"visual_likeness_verified":false,"project_write_authorized":false}),
         })
+    }
+    fn bind_comparison(&mut self, run: &Path, pin: &str) -> Result<()> {
+        let bad = || {
+            err(
+                ErrorCode::Stale,
+                "prior local-image run comparison identity differs",
+            )
+        };
+        if self.comparison.is_some() || !run.is_absolute() || !pin_valid(pin) {
+            return Err(bad());
+        }
+        let read = |relative: &str, cap: usize| {
+            crate::public_source_acquisition::bounded_file(&run.join(relative), cap)
+        };
+        let raw = read("receipt.json", 4 * 1024 * 1024)?;
+        if hash(&raw) != pin {
+            return Err(bad());
+        }
+        let r: Value =
+            crate::request::strict_json_bounded(&raw, 4 * 1024 * 1024).map_err(|_| bad())?;
+        let draft = &r["native_draft"];
+        let binding = &draft["binding"];
+        let preview = &r["native_preview"]["receipt"];
+        if r["actual_geometry_generated"] != true
+            || draft["state"] != "isolated_native_document_verified"
+            || r["native_preview"]["state"] != "captured"
+            || r["native_preview"]["completion_verified"] != true
+            || binding["source_evidence"]["state"] != "local_image_reference_concept"
+            || binding["source_evidence"]["images"] != self.receipt["images"]
+            || binding["tool"] != "analytic_component_layout"
+            || draft["project_write_authorized"] != false
+        {
+            return Err(bad());
+        }
+        let candidate = read("native/agent-candidate.json", 4 * 1024 * 1024)?;
+        if binding["plan_sha256"] != hash(&candidate) {
+            return Err(bad());
+        }
+        let c: Value =
+            crate::request::strict_json_bounded(&candidate, 4 * 1024 * 1024).map_err(|_| bad())?;
+        if c["schema"] != "tomoai.component-layout-analytic-plan/1"
+            || c["evidence"]["state"] != "explicit_concept"
+        {
+            return Err(bad());
+        }
+        let cp = read("native/document/master.checkpoint.json", 128 * 1024 * 1024)?;
+        if draft["native_document"]["native_checkpoint_sha256"] != hash(&cp)
+            || preview["checkpoint_sha256"] != hash(&cp)
+        {
+            return Err(bad());
+        }
+        let d = read("native/agent-draft-result.json", 4 * 1024 * 1024)?;
+        if crate::request::strict_json_bounded(&d, 4 * 1024 * 1024).map_err(|_| bad())? != *draft {
+            return Err(bad());
+        }
+        let image = read("preview/preview.png", MAX_IMAGE_BYTES)?;
+        if preview["png_sha256"] != hash(&image)
+            || preview["png_bytes"] != image.len()
+            || self.receipt["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["encoded_sha256"] == hash(&image))
+        {
+            return Err(bad());
+        }
+        let (w, h, _, _) = decode_png(&image)?;
+        let m = &c["document_manifest_template"];
+        let roles = c["body_provenance"]
+            .as_array()
+            .ok_or_else(bad)?
+            .iter()
+            .map(|b| json!({"body":b["body"],"role":b["role"]}))
+            .collect::<Vec<_>>();
+        // Actual nominal first-draft geometry, not evidence about the building.
+        // Keep source dimension/shape relationships, omit prior prose.
+        let structure = json!({"native_bodies":c["native_bodies"],"roles":roles,"prototypes":m["prototypes"],"groups":m["groups"],"materials":m["materials"],"material_bindings":m["bindings"],"protected_voids":c["world_protected_voids"]});
+        if structure.to_string().len() > 64 * 1024 {
+            return Err(err(
+                ErrorCode::LimitExceeded,
+                "prior draft comparison structure exceeds 64 KiB",
+            ));
+        }
+        self.receipt["comparison"] = json!({"state":"verified_prior_isolated_draft_for_revision_only","not_architectural_source":true,"same_id_edit":false,"preserve_prior":true,"prior_receipt_sha256":pin,"checkpoint_sha256":hash(&cp),"candidate_sha256":hash(&candidate),"preview_sha256":hash(&image),"preview_dimensions_px":[w,h],"image_is_after_original_sources":true,"prior_structure":structure});
+        self.comparison = Some(image);
+        Ok(())
     }
     pub(super) fn binding(&self, sha: &str) -> Option<Value> {
         (self.receipt["original_prompt_sha256"] == sha).then(|| self.receipt.clone())
@@ -117,12 +205,33 @@ impl LocalImages {
             );
             content.push(json!({"type":"image_url","image_url":{"url":uri}}));
         }
+        if let Some(image) = &self.comparison {
+            content.push(json!({"type":"text","text":"The following image is the prior generated native four-view preview: a comparison target to improve, NOT an architectural source. Compare with the earlier original source images."}));
+            content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",super::vision::base64(image))}}));
+        }
         body["messages"][1]["content"] = json!(content);
         serde_json::to_vec(&body)
             .map_err(|_| err(ErrorCode::Unknown, "local multimodal body encoding"))
     }
 }
 impl CompatibleHost {
+    pub fn enable_local_reference_comparison(&mut self, run: &Path, pin: &str) -> Result<()> {
+        if self.run_started {
+            return Err(err(
+                ErrorCode::WriteNotAuthorized,
+                "comparison must bind before run",
+            ));
+        }
+        self.local_reference_images
+            .as_mut()
+            .ok_or_else(|| {
+                err(
+                    ErrorCode::WriteNotAuthorized,
+                    "local image grant required for comparison",
+                )
+            })?
+            .bind_comparison(run, pin)
+    }
     /// Owning operator explicitly authorizes these exact bytes for the selected
     /// model, for one fresh isolated source-only building concept run.
     pub fn enable_local_reference_images(
