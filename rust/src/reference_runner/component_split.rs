@@ -5,6 +5,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 #[path = "component_split/facade_pattern.rs"]
 pub mod facade_pattern;
+#[path = "component_split/grouped_revision.rs"]
+mod grouped_revision;
 #[path = "component_split/material.rs"]
 mod material;
 #[path = "component_split/material_groups.rs"]
@@ -361,7 +363,9 @@ pub(crate) fn inspect_agent_controls_with_facade(
     };
     let tiers = taper::inspect(&h)?;
     let nominal = nominal_taper::inspect(&h)?;
+    let grouped = grouped_revision::controls(&h)?;
     let mut controls = material::inspect(h, previous.len())?;
+    controls["grouped_member_controls"] = json!(grouped);
     if let Some(c) = facade {
         if !c.is_empty() && facade_count < 1024 {
             controls["facade_pattern_controls"] = json!(c);
@@ -451,6 +455,7 @@ pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
         }
     }
     facade_pattern::model_frame(&mut packet, controls)?;
+    grouped_revision::model_frame(&mut packet, controls)?;
     encode(&packet)
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -547,6 +552,9 @@ fn boxes(parts: &[Part], size: Mm) -> Result<Vec<(Mm, Mm)>> {
 pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict split decision JSON"))?;
+    if value["type"] == "revise_grouped_members" {
+        return grouped_revision::bind(raw, controls).map(Some);
+    }
     if value["type"] == "refine_facade_pattern" {
         return facade_pattern::bind_model(raw, controls).map(Some);
     }
@@ -1057,6 +1065,10 @@ fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
         )?;
         let prior: Value =
             serde_json::from_slice(&raw).map_err(|_| bad("prior split receipt JSON"))?;
+        if prior["schema"] == "tomoai.grouped-member-revision-result/1" {
+            h = grouped_revision::replay(h, &selected, &raw, &prior)?;
+            continue;
+        }
         if prior["schema"] == "tomoai.facade-pattern-result/1" {
             h = facade_pattern::replay(h, &selected, &raw, &prior)?;
             continue;
@@ -1213,7 +1225,10 @@ pub fn inspect_taper_tiers(draft: &Path, previous: &[PathBuf]) -> Result<Value> 
 
 pub fn inspect_chain(draft: &Path, previous: &[PathBuf]) -> Result<Value> {
     let h = load_chain(draft, previous)?;
-    material::inspect(h, previous.len())
+    let grouped = grouped_revision::controls(&h)?;
+    let mut report = material::inspect(h, previous.len())?;
+    report["grouped_member_controls"] = json!(grouped);
+    Ok(report)
 }
 pub fn run_local(
     raw: &[u8],
@@ -1244,6 +1259,9 @@ pub fn run_chain_local(
     }
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict component edit request"))?;
+    if value["schema"] == "tomoai.grouped-member-revision/1" {
+        return grouped_revision::run(raw, draft, previous, native, pin, out);
+    }
     if value["schema"] == "tomoai.component-facade-pattern/1" {
         return facade_pattern::run_bound(value, draft, previous, native, pin, out, allowed);
     }
@@ -1565,4 +1583,17 @@ mod tests {
         assert_eq!(next["revision"], prior["successor_revision"]);
         assert!(inspect_chain(&original, &[previous.clone(), previous]).is_err());
     }
+}
+
+/// Local-only recovery of exact retained scratch seeds; no model or seed replay.
+pub fn recover_grouped_from_retained_seeds(
+    raw: &[u8],
+    draft: &Path,
+    previous: &[PathBuf],
+    native: &Path,
+    pin: &str,
+    attempt: &Path,
+    out: &Path,
+) -> Result<Value> {
+    grouped_revision::recover(raw, draft, previous, native, pin, attempt, out)
 }

@@ -270,6 +270,42 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("recover-grouped-member-revision-local") {
+        let c = if args.len() >= 12
+            && args[1] == "--draft"
+            && args[3] == "--attempt"
+            && args[5] == "--native-cli"
+            && args[7] == "--native-sha256"
+            && args[9] == "--out"
+            && args[11] == "--allow-isolated-draft"
+            && (args.len() - 12) % 2 == 0
+            && args[12..]
+                .chunks_exact(2)
+                .all(|p| p[0] == "--previous-split")
+        {
+            let previous = args[12..]
+                .chunks_exact(2)
+                .map(|p| std::path::PathBuf::from(&p[1]))
+                .collect::<Vec<_>>();
+            raw_mode(32768, |raw| {
+                tomoai_core::reference_runner::component_split::recover_grouped_from_retained_seeds(
+                    raw,
+                    std::path::Path::new(&args[2]),
+                    &previous,
+                    std::path::Path::new(&args[6]),
+                    args[8].to_str().unwrap_or(""),
+                    std::path::Path::new(&args[4]),
+                    std::path::Path::new(&args[10]),
+                )
+            })
+        } else {
+            emit(
+                &json!({"ok":false,"message":"recover-grouped-member-revision-local --draft ABS --attempt ABS --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--previous-split ABS ...]; exact retained bound request via stdin, no model or seed replay"}),
+                2,
+            )
+        };
+        std::process::exit(c);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("split-component-layout-local") {
         let c = if args.len() >= 10
             && args[1] == "--draft"

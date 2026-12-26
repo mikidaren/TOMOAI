@@ -4680,3 +4680,103 @@ fn run_reuse_public_reference(corrections: bool) {
     assert_eq!(fs::read_dir(&research).unwrap().count(), 0);
     assert_eq!(fs::read(prior.join("receipt.json")).unwrap(), prior_raw);
 }
+
+#[test]
+#[ignore = "requires pinned native/curl and actual generic grouped draft; local provider only"]
+fn actual_cli_grouped_corrects_known_binding_then_native() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let draft = PathBuf::from(std::env::var_os("TOMOAI_GROUPED_DRAFT").unwrap());
+    let out = PathBuf::from(std::env::var_os("TOMOAI_GROUPED_OUT").unwrap());
+    let source = draft.join("document/master.checkpoint.json");
+    let original = fs::read(&source).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let mut a = loopback_args(l.local_addr().unwrap().port());
+    a[0] = "agent-compatible-split".into();
+    let timeout = a.iter().position(|v| v == "--timeout-seconds").unwrap();
+    a[timeout + 1] = "120".into();
+    a.extend([
+        "--draft".into(),
+        draft.into_os_string(),
+        "--allow-public-component-controls".into(),
+        "--allow-grouped-member-revision".into(),
+        "--allow-isolated-draft".into(),
+        "--native-cli".into(),
+        native.into_os_string(),
+        "--native-sha256".into(),
+        pin.into(),
+        "--out".into(),
+        out.clone().into_os_string(),
+    ]);
+    let server_out = out.clone();
+    let server = thread::spawn(move || {
+        for round in 0..2 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            let mut s = loop {
+                match l.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(15))
+                    }
+                    Err(e) => panic!("grouped fixture round {round}: {e}"),
+                }
+            };
+            let f = request_with_schema(&s, "tomoai.component-split-turn/1");
+            let group = f["grouped_members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|g| g["prototype"] == "frame" && g["part"] == "post")
+                .unwrap();
+            assert_eq!(group["members"].as_array().unwrap().len(), 3);
+            assert!(!server_out.exists());
+            let decision = if round == 0 {
+                json!({"type":"revise_grouped_members","targets":[{"prototype":group["prototype"],"part":group["part"],"repeat_indices":[99],"replacements":[]}]})
+            } else {
+                assert_eq!(
+                    f["geometry_correction"]["state"],
+                    "known_local_grouped_binding_rejection"
+                );
+                assert_eq!(
+                    f["geometry_correction"]["fault"]["message"],
+                    "selected grouped logical member not offered"
+                );
+                assert_eq!(f["geometry_correction"]["native_started"], false);
+                json!({"type":"revise_grouped_members","targets":[{"prototype":group["prototype"],"part":group["part"],"repeat_indices":[0],"replacements":[]},{"prototype":group["prototype"],"part":group["part"],"repeat_indices":[1],"replacements":[{"key":"wide","origin_mm":[0,0,0],"size_mm":[750,500,1000]}]},{"prototype":group["prototype"],"part":group["part"],"repeat_indices":[2],"replacements":[{"key":"left","origin_mm":[0,0,0],"size_mm":[250,500,1000]},{"key":"right","origin_mm":[250,0,0],"size_mm":[250,500,1000]}]}]})
+            };
+            let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+            let data = format!(
+                "{}data: {}\n\ndata: [DONE]\n\n",
+                chunk(&decision.to_string(), json!("stop")),
+                usage
+            );
+            write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+        }
+    });
+    let (rc, r) = invoke(
+        child(&a),
+        "Revise selected repeated frame members without rebuilding the document.",
+    );
+    server.join().unwrap();
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["provider_boundary_attempts"], 2);
+    assert_eq!(r["total_reported_tokens"], 260);
+    assert_eq!(r["proposal_reviews"][0]["state"], "grouped_choice_rejected");
+    assert_eq!(r["proposal_reviews"][1]["state"], "grouped_choice_bound");
+    assert_eq!(r["outcome"]["state"], "verified_native_refinement", "{r}");
+    assert_eq!(
+        r["outcome"]["selected_control"]["targets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(r["outcome"]["native_successor"]["single_undo"], true);
+    assert!(out.join("successor.checkpoint.json").is_file());
+    assert_eq!(fs::read(source).unwrap(), original);
+}
