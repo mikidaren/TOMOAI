@@ -255,11 +255,15 @@ fn same_source_observation(v: &Value, source: &str) -> bool {
                 "tomoai.cad-region-evidence/1"
                     | "tomoai.cad-axis-registration-candidates/1"
                     | "tomoai.cad-recalled-observation/1"
+                    | "tomoai.cad-elevation-candidates/1"
             )
         )
 }
 fn query_matches_args(args: &Value, result: &Value) -> bool {
     let kind = args["kind"].as_str().unwrap_or("geometry");
+    if kind == "elevation_candidates" {
+        return result["schema"] == "tomoai.cad-elevation-candidates/1";
+    }
     if kind == "recall_observation" {
         return result["schema"] == "tomoai.cad-recalled-observation/1"
             && result["original_receipt_id"] == args["receipt_id"];
@@ -580,6 +584,20 @@ fn journal(
                                 )?;
                             }
                         }
+                        if observed["schema"] == "tomoai.cad-elevation-candidates/1" {
+                            use crate::local_cad_region::cad_elevation_candidates::{
+                                summarize, Request,
+                            };
+                            let q: Request = serde_json::from_value(
+                                f["params"]["arguments"].clone(),
+                            )
+                            .map_err(|_| bad("prior elevation candidate request differs"))?;
+                            let retained = admitted
+                                .iter()
+                                .map(|(k, v)| (u64::from(*k), v.clone()))
+                                .collect();
+                            require(q.valid() && summarize(&req.source_sha256,&retained,&q)==*observed,"prior elevation candidates differ from actual retained source receipts")?;
+                        }
                         admitted.insert(id, observed.clone());
                         history.observations.push((id, observed.clone()));
                     }
@@ -715,6 +733,7 @@ fn verify_native_observations(
     for (_, observed) in observations {
         if observed["schema"] == "tomoai.cad-axis-registration-candidates/1"
             || observed["schema"] == "tomoai.cad-recalled-observation/1"
+            || observed["schema"] == "tomoai.cad-elevation-candidates/1"
         {
             continue;
         }

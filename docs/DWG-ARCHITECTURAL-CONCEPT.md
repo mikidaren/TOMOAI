@@ -140,3 +140,16 @@ A candidate's `suggested_crop_region_xy` can be used for one subsequent `visual`
 call. Association is not a verified sheet role, metric scale or registration.
 Unknown/multiple candidates do not prevent an explicitly nominal concept. Older
 native carriers may return unavailable; ordinary region queries still work.
+
+`cad_region` with `kind: elevation_candidates` is an optional local summary of
+already returned `source_elevations` pages. It groups exact raw label and suffix
+without parsing height, counts distinct actual source path/anchor occurrences
+separately from repeated query rows, and provides original receipt/index references
+and anchored location examples. Optional `receipt_ids`, `offset`, `limit` and
+`occurrence_limit` select retained pages and summary detail. Existing source title
+lookup candidates can supply a tentative shared navigation-region association;
+missing or ambiguous views remain unknown. Unlocated labels and ordinary numbers
+are not silently promoted to elevation occurrences. Repeated labels, landings and
+roof/parapet annotations do not establish floor count or metric scale. Use the
+original pages/recall for exact evidence and keep an explicit nominal concept
+buildable even when the summary is empty.
