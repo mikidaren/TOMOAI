@@ -75,6 +75,9 @@ fn run_fixture(automatic: bool) {
     }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let fixture_finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fixture_finished_server = fixture_finished.clone();
     let cfg = CompatibleConfig::new(
         CompatibleProvider::Local { port },
         "cad-reference-set-fixture",
@@ -83,7 +86,7 @@ fn run_fixture(automatic: bool) {
     )
     .unwrap()
     .with_non_streaming()
-    .with_max_task_tokens(150000)
+    .with_max_task_tokens(1_000_000)
     .unwrap()
     .with_max_output_tokens(4096)
     .unwrap()
@@ -121,7 +124,19 @@ fn run_fixture(automatic: bool) {
         let mut first_curve_receipt = Value::Null;
         let mut second_curve_receipt = Value::Null;
         for turn in 0..6 {
-            let (mut stream, _) = listener.accept().unwrap();
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(pair) => break pair,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            !fixture_finished_server.load(std::sync::atomic::Ordering::Acquire),
+                            "actual host terminated before expected localhost fixture request"
+                        );
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => panic!("actual localhost fixture listener: {e}"),
+                }
+            };
             stream
                 .set_read_timeout(Some(Duration::from_secs(120)))
                 .unwrap();
@@ -353,6 +368,7 @@ fn run_fixture(automatic: bool) {
         true,
         true,
     );
+    fixture_finished.store(true, std::sync::atomic::Ordering::Release);
     server.join().unwrap();
     assert_eq!(result["provider_report"]["provider_boundary_attempts"], 6);
     assert_eq!(
