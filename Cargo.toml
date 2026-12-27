@@ -28,3 +28,11 @@ jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["plat
 [features]
 # Opt-in isolated product-WASM test bridge; absent from production default.
 kernel-fixture = []
+
+# Keep full SHA-256 source/carrier verification fast without changing the
+# checked bytes or weakening the host pin. Release profiles are already optimized.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.test.package.sha2]
+opt-level = 3

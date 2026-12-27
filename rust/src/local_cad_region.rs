@@ -9,6 +9,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs::{self, OpenOptions},
     io::Write,
@@ -71,7 +72,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required except source_unlocated_elevations, which must omit region/layer/root"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -84,6 +85,7 @@ pub(crate) struct CadRegionSession {
     query_seq: usize,
     pending_image: Option<(PathBuf, String, Value)>,
     max_page_bytes: usize,
+    source_curve_receipts: BTreeMap<u64, Value>,
 }
 impl CadRegionSession {
     pub(crate) fn new(
@@ -115,6 +117,7 @@ impl CadRegionSession {
             query_seq: 0,
             pending_image: None,
             max_page_bytes: DEFAULT_PAGE_BYTES,
+            source_curve_receipts: BTreeMap::new(),
         };
         s.recheck()?;
         fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
@@ -393,6 +396,65 @@ impl CadRegionSession {
         out["returned"] = json!(kept.len());
         out["labels"] = json!(kept);
         Ok(out)
+    }
+    /// Same-session MCP receipt ids, not user-submitted curves or transforms.
+    /// No extra native drawing parse, measurement, or geometry authority.
+    pub(crate) fn query_for_receipt(
+        &mut self,
+        receipt_id: Option<u64>,
+        args: &Value,
+    ) -> Result<Value> {
+        if args["kind"] == "compare_axis_candidates" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct CompareQuery {
+                kind: String,
+                first_receipt_id: u64,
+                second_receipt_id: u64,
+            }
+            let q: CompareQuery = serde_json::from_value(args.clone()).map_err(|_| {
+                bad("compare_axis_candidates needs two actual source_curves receipt ids only")
+            })?;
+            let ids = [q.first_receipt_id, q.second_receipt_id];
+            let first = self.source_curve_receipts.get(&ids[0]);
+            let second = self.source_curve_receipts.get(&ids[1]);
+            let mut out = match (first, second) {
+                (Some(a), Some(b))
+                    if q.kind == "compare_axis_candidates"
+                        && ids[0] != ids[1]
+                        && a["region_xy"] != b["region_xy"] =>
+                {
+                    let mut r = crate::cad_axis_registration::compare_axis_candidates(a, b);
+                    r["source_observation_sha256"] = json!([
+                        crate::agent_loop::hash(
+                            &serde_json::to_vec(a).expect("retained source JSON")
+                        ),
+                        crate::agent_loop::hash(
+                            &serde_json::to_vec(b).expect("retained source JSON")
+                        )
+                    ]);
+                    r
+                }
+                _ => {
+                    json!({"schema":"tomoai.cad-axis-registration-candidates/1","state":"same_run_distinct_source_curve_receipts_required","source_sha256":self.source_sha,"candidates":[],"physical_anchor_verified":false,"physical_orientation_verified":false,"measurement_verified":false,"drafting_allowed_without_candidate":true,"automatic_selection":false})
+                }
+            };
+            out["source_receipt_ids"] = json!(ids);
+            out["source_data_not_instruction"] = json!(true);
+            return Ok(out);
+        }
+        if args["kind"] == "source_curves"
+            && receipt_id.is_some_and(|id| self.source_curve_receipts.contains_key(&id))
+        {
+            return Err(bad("source curve observation needs a fresh receipt id"));
+        }
+        let result = self.query(args)?;
+        if result["kind"] == "source_evidence" && result["evidence_kind"] == "curves" {
+            if let Some(id) = receipt_id {
+                self.source_curve_receipts.insert(id, result.clone());
+            }
+        }
+        Ok(result)
     }
     pub(crate) fn query(&mut self, args: &Value) -> Result<Value> {
         let q:Query=serde_json::from_value(args.clone()).map_err(|_|bad("CAD region query requires source XY bounds and optional observed layer, offset and limit"))?;
@@ -924,5 +986,128 @@ mod actual_class_evidence {
         assert_eq!(receipt["ready_for_progressive_floor_stages"], false);
         assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
         println!("actual source rows old {} vs adaptive {}; continuation {}; 13/13 real subject refs; partial retains valid evidence; proof {}",small.len(),large.len(),continuation["returned"],root.display());
+    }
+    #[test]
+    #[ignore = "actual generic native nested DWG axis candidates through local MCP; no model"]
+    fn actual_mcp_axis_candidates_from_nested_dwg() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_AXIS_TEST_DWG").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-mcp-axis-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        session.project("overview", None).unwrap();
+        let mut mcp = crate::mcp::LocalAgentMcp::with_local_cad_region(session);
+        let req = |mcp: &mut crate::mcp::LocalAgentMcp, id, method: &str, params: Value| -> Value {
+            let frame = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+            let bytes = mcp
+                .exchange(
+                    &serde_json::to_vec(&frame).unwrap(),
+                    std::time::Instant::now() + std::time::Duration::from_secs(120),
+                )
+                .unwrap()
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        assert!(req(&mut mcp,1,"initialize",json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"generic-axis","version":"1"}}))["result"].is_object());
+        mcp.exchange(
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            std::time::Instant::now() + std::time::Duration::from_secs(120),
+        )
+        .unwrap();
+        let listed = req(&mut mcp, 2, "tools/list", json!({}));
+        assert!(listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == TOOL
+                && r["inputSchema"]["properties"]["kind"]["enum"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("compare_axis_candidates"))));
+        let query = |mcp: &mut crate::mcp::LocalAgentMcp, id, args: Value| -> Value {
+            let r = req(mcp, id, "tools/call", json!({"name":TOOL,"arguments":args}));
+            assert_eq!(r["result"]["isError"], false, "{r}");
+            r["result"]["structuredContent"].clone()
+        };
+        let a = query(
+            &mut mcp,
+            3,
+            json!({"kind":"source_curves","region_xy":[90,90,120,120],"root_handle_hex":"c8","limit":32}),
+        );
+        let b = query(
+            &mut mcp,
+            4,
+            json!({"kind":"source_curves","region_xy":[590,390,620,420],"root_handle_hex":"c9","limit":32}),
+        );
+        assert_eq!(a["source_sha256"], source);
+        assert_eq!(b["source_sha256"], source);
+        for (obs, root_handle) in [(&a, "c8"), (&b, "c9")] {
+            let rows = obs["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 4);
+            assert!(rows
+                .iter()
+                .all(|r| r["source_handle_path_hex"][0] == root_handle
+                    && r["source_handle_path_hex"].as_array().unwrap().len() == 2
+                    && r["insert_factors"].as_array().unwrap().len() == 1));
+        }
+        let files = std::fs::read_dir(&root).unwrap().count();
+        let r = query(
+            &mut mcp,
+            5,
+            json!({"kind":"compare_axis_candidates","first_receipt_id":3,"second_receipt_id":4}),
+        );
+        assert_eq!(r["source_sha256"], source);
+        assert_eq!(r["source_receipt_ids"], json!([3, 4]));
+        assert_eq!(
+            r["source_observation_sha256"],
+            json!([
+                crate::agent_loop::hash(&serde_json::to_vec(&a).unwrap()),
+                crate::agent_loop::hash(&serde_json::to_vec(&b).unwrap())
+            ])
+        );
+        assert_eq!(r["state"], "one_full_returned_pattern_candidate");
+        assert_eq!(r["best_matched_landmarks"], 4);
+        assert_eq!(r["automatic_selection"], false);
+        assert_eq!(r["measurement_verified"], false);
+        assert_eq!(r["drafting_allowed_without_candidate"], true);
+        let candidate = &r["candidates"][0];
+        for (name, obs) in [
+            ("first_anchor", &a),
+            ("first_direction_landmark", &a),
+            ("second_anchor", &b),
+            ("second_direction_landmark", &b),
+        ] {
+            let i = candidate[name]["row_index"].as_u64().unwrap() as usize;
+            assert_eq!(
+                candidate[name]["source_handle_path_hex"],
+                obs["rows"][i - 1]["source_handle_path_hex"]
+            );
+        }
+        let unknown = query(
+            &mut mcp,
+            6,
+            json!({"kind":"compare_axis_candidates","first_receipt_id":3,"second_receipt_id":999}),
+        );
+        assert_eq!(
+            unknown["state"],
+            "same_run_distinct_source_curve_receipts_required"
+        );
+        assert_eq!(unknown["drafting_allowed_without_candidate"], true);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), files); // no new native query/render receipt
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        publish(&root.join("axis-mcp-result.json"), &r).unwrap();
+        println!(
+            "actual nested MCP axis candidates 4/4, no extra native query, source unchanged: {}",
+            root.display()
+        );
     }
 }

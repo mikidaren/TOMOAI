@@ -161,13 +161,9 @@ impl CompatibleConfig {
             timeout: Duration::from_secs(timeout_seconds),
             task_time_budget_seconds: None,
             max_output_tokens: None,
-            max_context_bytes: if matches!(provider, CompatibleProvider::OpenCodeGo)
-                && model == "deepseek-v4.1-flash"
-            {
-                crate::agent_loop::MAX_PROVIDER_FRAME_BYTES
-            } else {
-                MAX_FRAME
-            },
+            // This is a local UTF-8 frame allowance, not an advertised model
+            // context window or token estimate. Respect an explicit lower cap.
+            max_context_bytes: crate::agent_loop::MAX_PROVIDER_FRAME_BYTES,
             max_task_tokens: None,
             context_compaction_tokens: Self::default_context_compaction_tokens_for(provider, model),
             non_streaming: false,
@@ -314,11 +310,11 @@ impl CompatibleConfig {
         }
     }
     pub fn default_context_compaction_tokens_for(
-        provider: CompatibleProvider,
-        model: &str,
+        _provider: CompatibleProvider,
+        _model: &str,
     ) -> Option<u64> {
-        (matches!(provider, CompatibleProvider::OpenCodeGo) && model == "deepseek-v4.1-flash")
-            .then_some(150_000)
+        // A host-local conservative compaction target, not a provider window.
+        Some(150_000)
     }
     fn provider_output_limit(&self) -> u64 {
         Self::provider_output_limit_for(self.provider, &self.model)
@@ -2554,6 +2550,17 @@ mod tests {
                 .unwrap();
         assert_eq!(local.requested_output_limit(), 500_000);
         assert_eq!(local.output_limit(), 32_768);
+        assert_eq!(
+            local.max_context_bytes,
+            crate::agent_loop::MAX_PROVIDER_FRAME_BYTES
+        );
+        assert_eq!(local.context_target_tokens(), Some(150_000));
+        assert!(body(
+            &local,
+            &serde_json::to_vec(&json!({"context":"x".repeat(70_000)})).unwrap(),
+            2_000_000
+        )
+        .is_ok());
         assert_eq!(local.provider_attempt_limit(), 30);
         assert!(local.with_task_time_budget_seconds(10801).is_err());
     }
