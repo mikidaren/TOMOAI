@@ -147,6 +147,20 @@ fn run_cad_fixture(repair: bool) {
             let frame: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
             assert_eq!(frame["original"], "帮我建模");
             assert_eq!(frame["cad_drawing"]["source_units"], "Unitless");
+            let workflow = frame["workflow_rule"].as_str().unwrap();
+            assert!(
+                workflow.contains("plan, elevation and section")
+                    && workflow.contains("matching geometric span")
+            );
+            assert!(workflow.contains("printed scale alone does not determine CAD units"));
+            assert!(
+                workflow.contains("differing facade") && workflow.contains("separate comparison")
+            );
+            assert!(frame["reply_contract"]["inline_finish_explanation"]
+                .as_str()
+                .unwrap()
+                .contains("No native screenshot exists"));
+
             assert!(frame["cad_drawing"]["model_scale_assumption_required"] == true);
             assert_eq!(frame["cad_drawing"]["admitted_exact_rows"], 2);
             assert_eq!(frame["cad_drawing"]["omitted_exact_rows"], 4);

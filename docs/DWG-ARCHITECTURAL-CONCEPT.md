@@ -18,6 +18,21 @@ These are read-only observations; expanded display-only block content is not
 certified as editable source geometry. Plan, elevation and section interpretation
 is the model's task, not a predetermined building recipe.
 
+For a useful architectural concept, correlate actual axes, levels and openings
+across the available plan/elevation/section views, seeking a small number of
+focused annotation and geometry observations where uncertain. For Unitless
+drawings, a printed sheet ratio alone does not establish native model units;
+a dimension label and its corresponding source-space span can support a
+nominal conversion. Keep unobserved details adjustable. Distinct facades,
+entrances and roof setbacks should not be replaced by a uniform generic grid.
+Selecting a prepared draft only starts the isolated native build; visual
+fidelity is a separate comparison with its actual native screenshot. The
+current Quick drawing route can render that screenshot, but does not send it
+back for automatic model review. The Professional dual-agent route currently
+requires ordinary local image attachments, not a selected DWG/DXF attachment;
+it does not yet perform this drawing-specific build-and-review workflow.
+
+
 The same ordinary `component_layout` or `analytic_component_layout` tool and
 native isolated-draft verifier create editable B-Reps, with independent components,
 materials and Blocks/Groups. The original native CAD remains unchanged. The
