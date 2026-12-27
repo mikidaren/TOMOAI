@@ -59,13 +59,13 @@ pub(crate) fn candidates(rows: &[Value], projections: &[Value], terms: &[String]
         }
         spatial.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
+                .then_with(|| a.1.total_cmp(&b.1))
                 .then_with(|| {
                     b.3["ink_pixels"]
                         .as_u64()
                         .unwrap_or(0)
                         .cmp(&a.3["ink_pixels"].as_u64().unwrap_or(0))
                 })
-                .then_with(|| a.1.total_cmp(&b.1))
         });
         let mut distinct = Vec::new();
         for (dist, _, b, nav, p) in spatial {
@@ -99,5 +99,5 @@ pub(crate) fn candidates(rows: &[Value], projections: &[Value], terms: &[String]
             v
         })
         .collect::<Vec<_>>();
-    json!({"candidates":chosen,"ranked_label_count":total,"omitted_ranked_labels":total-chosen.len(),"association_method":"actual decoded annotation anchor compared with actual connected-ink prior source navigation regions; rank keyword matches then normalized spatial distance; ties prefer visibly richer regions","semantic_role_verified":false,"measurement_verified":false,"automatic_selection":false,"drafting_allowed_without_candidate":true})
+    json!({"candidates":chosen,"ranked_label_count":total,"omitted_ranked_labels":total-chosen.len(),"association_method":"actual decoded annotation anchor compared with actual connected-ink prior source navigation regions; rank keyword matches then normalized spatial distance; ties prefer the tighter actual containing region then visible ink; wider regions remain alternate candidates","semantic_role_verified":false,"measurement_verified":false,"automatic_selection":false,"drafting_allowed_without_candidate":true})
 }
