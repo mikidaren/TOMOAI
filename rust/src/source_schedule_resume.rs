@@ -254,6 +254,49 @@ fn same_source_observation(v: &Value, source: &str) -> bool {
             Some("tomoai.cad-region-evidence/1" | "tomoai.cad-axis-registration-candidates/1")
         )
 }
+fn query_matches_args(args: &Value, result: &Value) -> bool {
+    let kind = args["kind"].as_str().unwrap_or("geometry");
+    if kind == "compare_axis_candidates" {
+        return result["schema"] == "tomoai.cad-axis-registration-candidates/1"
+            && result["source_receipt_ids"]
+                == json!([args["first_receipt_id"], args["second_receipt_id"]]);
+    }
+    let source_evidence = match kind {
+        "source_curves" => Some("curves"),
+        "source_annotations" => Some("annotations"),
+        "source_dimensions" => Some("dimension"),
+        "source_elevations" => Some("elevations"),
+        _ => None,
+    };
+    if let Some(evidence) = source_evidence {
+        let requested_root = args["root_handle_hex"]
+            .as_str()
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .map(|n| format!("{n:x}"));
+        if result["kind"] != "source_evidence"
+            || result["evidence_kind"] != evidence
+            || result["selected_root_handle_hex"] != json!(requested_root)
+        {
+            return false;
+        }
+    } else if result["kind"] != kind {
+        return false;
+    }
+    if kind == "visual" {
+        return result["region_xy"] == args["region_xy"]
+            && result["image"]["layer"] == args["layer"];
+    }
+    if kind == "source_unlocated_elevations" {
+        if !result["region_xy"].is_null() {
+            return false;
+        }
+    } else if result["region_xy"] != args["region_xy"] || result["layer"] != args["layer"] {
+        return false;
+    }
+    let offset = args["offset"].as_u64().unwrap_or(0);
+    let limit = args["limit"].as_u64().unwrap_or(32);
+    result["offset"] == offset && result["returned"].as_u64().is_some_and(|n| n <= limit)
+}
 /// Match the actual provider/JSON-RPC boundaries, retaining only completed
 /// observations. A valid terminal may be a Stop without a proposed schedule.
 fn journal(
@@ -434,7 +477,8 @@ fn journal(
                     if result["result"]["isError"] == false {
                         let observed = &result["result"]["structuredContent"];
                         require(
-                            same_source_observation(observed, &req.source_sha256),
+                            same_source_observation(observed, &req.source_sha256)
+                                && query_matches_args(&f["params"]["arguments"], observed),
                             "prior source query observation is not same-source",
                         )?;
                         let digest =
