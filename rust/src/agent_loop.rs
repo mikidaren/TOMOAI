@@ -169,6 +169,8 @@ enum Decision {
         finish_if_prepared: Option<bool>,
         #[serde(default)]
         architectural_intent: Option<Value>,
+        #[serde(default)]
+        reuse_definition_ids: Option<Vec<String>>,
     },
     LevelSchedule {
         levels: Value,
@@ -209,6 +211,7 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
                         | "reported_envelope"
                         | "finish_if_prepared"
                         | "architectural_intent"
+                        | "reuse_definition_ids"
                 )
             }) {
             Some("call")
@@ -2256,7 +2259,13 @@ pub fn run_loop(
                 }
             }
             if let Some(scope) = &floor_stage {
-                frame_value["floor_stage_context"] = scope.clone();
+                let mut model_scope = scope.clone();
+                if let Some(catalog) = scope["reuse_catalog"].as_array().filter(|a| !a.is_empty()) {
+                    model_scope["reuse_catalog"]=json!(catalog.iter().map(|r|json!({"definition_id":r["definition_id"],"building_key":r["building_key"],"prototype_key":r["prototype_key"],"extent_mm":r["prototype"]["extent_mm"],"part_count":r["prototype"]["parts"].as_array().map(Vec::len)})).collect::<Vec<_>>());
+                    frame_value["reply_contract"]["exactly_one_json_object"][0]["reuse_definition_ids"]=json!("optional array of exact offered prior definition IDs, component_layout floor-stage only");
+                    frame_value["floor_reuse_rule"]=json!("Reuse only an actually offered previous native definition when geometry and design match; choose definition IDs in top-level reuse_definition_ids and refer to their listed prototype_key in new floor instances. Host injects the canonical recipe/materials and namespace; do not author duplicate prototypes or redefine prior material. Use new floor group and instance keys. If different geometry is needed, create a new unique prototype instead.");
+                }
+                frame_value["floor_stage_context"] = model_scope;
                 frame_value["workflow_rule"] = if crate::floor_registration::local_mode(scope) {
                     json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence; preserve prototype dimensions, group, and prior accepted floors. Do not create other floors.")
                 } else {
@@ -2575,6 +2584,7 @@ pub fn run_loop(
                 mut reported_envelope,
                 finish_if_prepared,
                 architectural_intent,
+                reuse_definition_ids,
             } => {
                 if schedule_only && t != PrepareTool::CadRegion {
                     observations.push(json!({"status":"schedule_only","message":"Return level_schedule; no geometry is offered in this stage."}));
@@ -2806,7 +2816,21 @@ pub fn run_loop(
                     Ok(())
                 };
                 let mut floor_local_input: Option<Value> = None;
+                let mut floor_reuse_receipt: Option<Value> = None;
                 let mut floor_registration_receipt: Option<Value> = None;
+                let layout_metadata=layout_metadata.and_then(|()|{
+                    if let Some(ids)=reuse_definition_ids.as_ref().filter(|ids|!ids.is_empty()) {
+                        let scope=floor_stage.as_ref().filter(|_|t==PrepareTool::ComponentLayout).ok_or_else(||invalid("prior definition reuse is only offered for the current registered component_layout floor stage"))?;
+                        floor_local_input=Some(a.clone());
+                        let raw_sha=hash(&bytes(&a));
+                        let mut proof=crate::reference_runner::progressive_floor::reuse::expand_selected_reuse(scope,ids,&mut a)?;
+                        proof["model_local_arguments_sha256"]=json!(raw_sha);
+                        proof["expanded_local_arguments_sha256"]=json!(hash(&bytes(&a)));
+                        j.events.push(json!({"event":"floor_prior_definition_recipe_bound","proof":proof,"native_geometry_generated":false}));
+                        floor_reuse_receipt=Some(proof);
+                    }
+                    Ok(())
+                });
                 let layout_metadata = layout_metadata.and_then(|()| {
                     if let Some(scope) = floor_stage
                         .as_ref()
@@ -2816,7 +2840,9 @@ pub fn run_loop(
                             t,
                             PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
                         ) {
-                            floor_local_input = Some(a.clone());
+                            if floor_local_input.is_none() {
+                                floor_local_input = Some(a.clone());
+                            }
                             let mut proof = crate::floor_registration::translate(scope, &mut a)?;
                             proof["model_supplied_arguments_sha256"] =
                                 json!(model_arguments_sha256);
@@ -3016,7 +3042,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":correction_arguments(floor_local_input.as_ref().unwrap_or(&a),&floor_local_input.as_ref().map(|v|hash(&bytes(v))).unwrap_or_else(||args_sha.clone()))}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"prior_reuse_definition_ids":reuse_definition_ids,"previous_arguments":correction_arguments(floor_local_input.as_ref().unwrap_or(&a),&floor_local_input.as_ref().map(|v|hash(&bytes(v))).unwrap_or_else(||args_sha.clone()))}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -3267,6 +3293,10 @@ pub fn run_loop(
                     }
                 }
                 if candidate {
+                    if let (Some(b), Some(proof)) = (source_binding.as_mut(), floor_reuse_receipt) {
+                        b["floor_reuse_definition_ids"] = proof["definition_ids"].clone();
+                        b["floor_reuse"] = proof;
+                    }
                     if let (Some(b), Some(registration)) =
                         (source_binding.as_mut(), floor_registration_receipt)
                     {
