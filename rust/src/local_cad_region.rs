@@ -16,6 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "cad_sheet_candidates.rs"]
+mod cad_sheet_candidates;
+
 pub const TOOL: &str = "tomoai_inspect_cad_region";
 const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
@@ -67,12 +70,16 @@ struct Query {
     limit: usize,
     #[serde(default)]
     page_budget_kib: Option<usize>,
+    #[serde(default)]
+    text_contains: Option<String>,
+    #[serde(default)]
+    rank_keywords: Vec<String>,
 }
 fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation","find_sheet_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation; find_sheet_candidates defaults to full actual presentation bounds"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"text_contains":{"type":"string","description":"Required for find_sheet_candidates: actual decoded title substring, e.g. local-language plan/section/elevation word; case-insensitive native source annotation search"},"rank_keywords":{"type":"array","items":{"type":"string"},"description":"Optional floor/view title terms to rank matches; no inferred sheet role or automatic selection"},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -86,6 +93,7 @@ pub(crate) struct CadRegionSession {
     pending_image: Option<(PathBuf, String, Value)>,
     max_page_bytes: usize,
     source_receipts: BTreeMap<u64, Value>,
+    projection_navigation: Vec<Value>,
 }
 impl CadRegionSession {
     pub(crate) fn new(
@@ -118,6 +126,7 @@ impl CadRegionSession {
             pending_image: None,
             max_page_bytes: DEFAULT_PAGE_BYTES,
             source_receipts: BTreeMap::new(),
+            projection_navigation: Vec::new(),
         };
         s.recheck()?;
         fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
@@ -152,6 +161,18 @@ impl CadRegionSession {
         image: Option<&Path>,
         presentation: bool,
         evidence: Option<(&str, usize, usize, Option<&str>)>,
+    ) -> Result<Value> {
+        self.invoke_filtered(region, layer, page, image, presentation, evidence, None)
+    }
+    fn invoke_filtered(
+        &self,
+        region: Option<[f64; 4]>,
+        layer: Option<&str>,
+        page: Option<(usize, usize)>,
+        image: Option<&Path>,
+        presentation: bool,
+        evidence: Option<(&str, usize, usize, Option<&str>)>,
+        text_contains: Option<&str>,
     ) -> Result<Value> {
         self.recheck()?;
         let mut a: Vec<OsString> = vec![
@@ -198,6 +219,9 @@ impl CadRegionSession {
             if let Some(root) = root {
                 a.extend(["--evidence-root".into(), root.into()]);
             }
+        }
+        if let Some(text) = text_contains {
+            a.extend(["--evidence-text-contains".into(), text.into()]);
         }
         if let Some(file) = image {
             a.extend([
@@ -262,6 +286,7 @@ impl CadRegionSession {
         }
         let pin = digest_file(&image, 4 * 1024 * 1024)?;
         publish(&self.root.join(format!("{key}.json")), &receipt)?;
+        self.projection_navigation.push(json!({"region_xy":receipt["region_xy"],"image_sha256":pin,"navigation_regions":navigation_index(&receipt)}));
         if region.is_none() {
             self.overview = Some(receipt.clone());
         }
@@ -299,6 +324,9 @@ impl CadRegionSession {
         bounds(&receipt["source_bounds_xy"])?;
         bounds(&receipt["region_xy"])?;
         self.overview = Some(receipt.clone());
+        if let Some(images) = context["images"].as_array() {
+            self.projection_navigation.extend(images.iter().map(|i|json!({"region_xy":i["region_xy"],"image_sha256":i["transport"]["native_png_sha256"],"navigation_regions":i["navigation_regions"]})));
+        }
         Ok(())
     }
     /// Trusted host continuation, only actual validated same-source CAD observations.
@@ -528,14 +556,29 @@ impl CadRegionSession {
             return self.query_unlocated(q);
         }
         let page_budget = self.page_budget(&q)?;
-        let region = q
-            .region_xy
-            .ok_or_else(|| bad("CAD region requires bounds"))?;
+        let sheet_search = q.kind.as_deref() == Some("find_sheet_candidates");
+        let text_contains=match (sheet_search,q.text_contains.as_deref()) {
+            (true,Some(t)) if !t.trim().is_empty() && t.len()<=256 => Some(t.trim()),
+            (false,None) if q.rank_keywords.is_empty()=>None,
+            _=>return Err(bad("find_sheet_candidates requires a nonempty decoded title substring; rank keywords are optional")),
+        };
+        if q.rank_keywords.len() > 32
+            || q.rank_keywords
+                .iter()
+                .any(|t| t.len() > 256 || t.trim().is_empty())
+        {
+            return Err(bad("use a small set of actual title ranking words"));
+        }
+        let region = match q.region_xy {
+            Some(r) => r,
+            None if sheet_search => bounds(&self.overview()?["region_xy"])?,
+            _ => return Err(bad("CAD region requires bounds")),
+        };
         bounds(&json!(region))?;
         let ov = self.overview()?;
         let evidence_kind = match q.kind.as_deref() {
             Some("source_curves") => Some("curves"),
-            Some("source_annotations") => Some("annotations"),
+            Some("source_annotations" | "find_sheet_candidates") => Some("annotations"),
             Some("source_dimensions") => Some("dimension"),
             Some("source_elevations") => Some("elevations"),
             _ => None,
@@ -562,13 +605,14 @@ impl CadRegionSession {
             return Err(bad("use actual observed layer and bounded region page"));
         }
         if let Some(kind) = evidence_kind {
-            let r = self.invoke(
+            let r = self.invoke_filtered(
                 Some(region),
                 q.layer.as_deref(),
                 None,
                 None,
                 true,
                 Some((kind, q.offset, q.limit, root.as_deref())),
+                text_contains,
             )?;
             let p = &r["source_evidence"];
             let rows = p["rows"]
@@ -583,6 +627,13 @@ impl CadRegionSession {
                 || p["source_units"] != r["source_units"]
                 || p["region_xy"] != r["region_xy"]
                 || p["kind_filter"] != kind
+                || (sheet_search
+                    && (p["annotation_text_filter"] != json!(text_contains)
+                        || !p["eligible_annotation_rows_before_text_filter"].is_u64()
+                        || p["eligible_annotation_rows_before_text_filter"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            < eligible))
                 || p["selected_root_handle_hex"] != json!(root)
                 || p["layer_filter"] != json!(q.layer)
                 || p["native_dimension_measurements_decoded"] != false
@@ -655,6 +706,16 @@ impl CadRegionSession {
             }
             out["returned"] = json!(kept.len());
             out["rows"] = json!(kept);
+            if sheet_search {
+                let mut projections = self.projection_navigation.clone();
+                projections.extend(self.source_receipts.iter().filter(|(_,v)|v["kind"]=="visual").map(|(id,v)|json!({"region_xy":v["region_xy"],"image_sha256":v["image"]["native_png_sha256"],"receipt_id":id,"navigation_regions":v["image"]["navigation_regions"]})));
+                let candidates = cad_sheet_candidates::candidates(
+                    out["rows"].as_array().unwrap(),
+                    &projections,
+                    &q.rank_keywords,
+                );
+                out["sheet_search"] = json!({"text_contains":text_contains,"rank_keywords":q.rank_keywords,"search_region_xy":region,"eligible_annotation_rows_before_text_filter":p["eligible_annotation_rows_before_text_filter"],"no_more_matching_rows":out["next_offset"].is_null(),"candidate_evidence":candidates,"instruction":"Choose a candidate suggested_crop_region_xy and request kind=visual to see the actual tighter native drawing crop. A text match and proximity are not a verified plan/section/elevation; stay nominal when uncertain. Cite the actual annotation row_index or the subsequent actual visual receipt, not a candidate rank."});
+            }
             return Ok(out);
         }
         if q.kind.as_deref() == Some("visual") {
