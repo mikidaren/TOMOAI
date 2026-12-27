@@ -182,6 +182,7 @@ mod cad_reference_set_reader;
 mod cad_sheet_titles;
 mod cad_untitled_ink;
 mod crop_role_evidence;
+pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
 mod local_cad_region;
 pub mod local_pdf_drawing;

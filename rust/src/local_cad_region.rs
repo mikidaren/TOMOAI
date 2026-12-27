@@ -329,6 +329,15 @@ impl CadRegionSession {
         }
         let pin = digest_file(&image, 4 * 1024 * 1024)?;
         publish(&self.root.join(format!("{key}.json")), &receipt)?;
+        crate::desktop_reference_progress::note_native_projection(
+            &self.root,
+            self.projection_navigation.len() + 1,
+            key,
+            &self.source_sha,
+            &self.native_sha,
+            &pin,
+            &receipt,
+        );
         self.projection_navigation.push(json!({"region_xy":receipt["region_xy"],"image_sha256":pin,"navigation_regions":navigation_index(&receipt)}));
         if region.is_none() {
             self.overview = Some(receipt.clone());
