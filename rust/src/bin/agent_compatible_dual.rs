@@ -991,12 +991,21 @@ fn run_progressive_dwg(
                     .max(1);
                 sub.rounds = rounds_left;
                 let (images, overview, context) = cached_source.as_ref().map_err(Clone::clone)?;
+                let selected = crate::selected_cad_views::select_stage_views(
+                    level,
+                    &scheduled,
+                    images,
+                    context,
+                    &schedule_dir,
+                )?;
+                stage_context["selected_visual_scope"] =
+                    selected.context["selected_visual_scope"].clone();
                 let cad = DualCadSource {
                     drawing: drawing.clone(),
                     pin: pin.clone(),
                     units: units.clone(),
-                    images: images.clone(),
-                    context: context.clone(),
+                    images: selected.images,
+                    context: selected.context,
                     schedule_only: false,
                     registration_only: false,
                     floor_scope: Some(stage_context),

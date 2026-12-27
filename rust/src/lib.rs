@@ -125,6 +125,7 @@ mod reference_section_stack;
 pub mod reference_section_stack_variant;
 
 pub mod reference_document_assembly;
+mod selected_cad_views;
 
 pub mod parametric_wall_blueprint;
 

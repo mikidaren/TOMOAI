@@ -59,13 +59,18 @@ fn image_observation(index: usize, sha: &str, r: &Value, transport: Value) -> Va
 impl CompatibleHost {
     pub(super) fn admit_pending_cad_query_image(&mut self) -> Result<()> {
         if let Some((path, pin, mut meta)) = self.mcp.take_cad_region_image() {
+            let native_path = path.clone();
             let (transport, transport_pin, proof) = transport_image(path, &pin)?;
             meta["transport"] = proof;
             meta["transport_sha256"] = json!(transport_pin);
             self.local_reference_images
                 .as_mut()
                 .ok_or_else(|| bad("CAD query image grant absent"))?
-                .bind_cad_query_image(&transport, &transport_pin, meta)?;
+                .bind_cad_query_image(&transport, &transport_pin, meta.clone())?;
+            // Local paths are retained only by the owning host; no prompt/tool
+            // can supply them. A valid provider receipt must also match before
+            // a later selected source view is eligible.
+            self.cad_retained_visuals.push(json!({"native_path":native_path,"native_png_sha256":pin,"transport_path":transport,"transport_sha256":transport_pin,"metadata":meta}));
         }
         Ok(())
     }
@@ -251,7 +256,7 @@ impl CompatibleHost {
         self.mcp = crate::mcp::LocalAgentMcp::with_local_cad_region(session);
         self.config.stop_after_unreported_usage = true;
         retain(&out.join("source-observation.json"), &context)?;
-        let cache = json!({"schema":"tomoai.local-cad-source-presentation-reuse/1","source_sha256":drawing_sha,"native_cli_sha256":native_sha,"overview_receipt_sha256":overview_sha,"image_sha256":images.iter().map(|(_,s)|s).collect::<Vec<_>>(),"reused_initial_image_count":images.len(),"initial_native_projection_calls":0,"fresh_native_regional_query_session":true,"preparation_elapsed_ms":started.elapsed().as_millis(),"source_unchanged":true,"measurement_verified":false,"project_write_authorized":false});
+        let cache = json!({"schema":"tomoai.local-cad-source-presentation-reuse/1","source_sha256":drawing_sha,"native_cli_sha256":native_sha,"overview_receipt_sha256":overview_sha,"image_sha256":images.iter().map(|(_,s)|s).collect::<Vec<_>>(),"reused_initial_image_count":images.len(),"initial_native_projection_calls":0,"fresh_native_regional_query_session":true,"selected_visual_scope":context["selected_visual_scope"],"preparation_elapsed_ms":started.elapsed().as_millis(),"source_unchanged":true,"measurement_verified":false,"project_write_authorized":false});
         retain(&out.join("source-cache-binding.json"), &cache)?;
         Ok(cache)
     }
@@ -293,9 +298,29 @@ impl CompatibleHost {
             } else {
                 Value::Null
             };
+            let query_images = self
+                .cad_retained_visuals
+                .iter()
+                .filter_map(|v| {
+                    let actual = report["provider_http_receipts"]
+                        .as_array()?
+                        .iter()
+                        .find(|r| {
+                            r["state"] == "valid_reply"
+                                && r["cad_query_image"]["native_png_sha256"]
+                                    == v["native_png_sha256"]
+                                && r["cad_query_image"]["transport_sha256"] == v["transport_sha256"]
+                                && r["cad_query_image"]["region_xy"] == v["metadata"]["region_xy"]
+                        })?;
+                    let mut row = v.clone();
+                    row["provider_request_sha256"] = actual["request_sha256"].clone();
+                    row["source_sha256"] = json!(drawing_sha256);
+                    Some(row)
+                })
+                .collect::<Vec<_>>();
             let overview_path = out.join("projections/overview.json");
             let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
-            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
             retain(&out.join("level-schedule-result.json"), &result)?;
             Ok(result)
         })();
