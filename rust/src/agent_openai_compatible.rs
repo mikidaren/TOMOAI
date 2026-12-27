@@ -1073,6 +1073,7 @@ pub struct CompatibleHost {
     prepare_dwg_reference_set_budget: Option<u64>,
     allow_grouped_member_revision: bool,
     progressive_level_schedule: bool,
+    source_reference_review_only: bool,
     source_schedule_resume_seed: Option<crate::agent_loop::SourceScheduleResumeSeed>,
     floor_stage_context: Option<Value>,
     turn_progress: Option<progress::TurnProgress>,
@@ -1128,6 +1129,7 @@ impl CompatibleHost {
             prepare_dwg_reference_set_budget: None,
             allow_grouped_member_revision: false,
             progressive_level_schedule: false,
+            source_reference_review_only: false,
             source_schedule_resume_seed: None,
             floor_stage_context: None,
             turn_progress: None,
@@ -1982,6 +1984,9 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn source_reference_review_only(&self) -> bool {
+        self.source_reference_review_only
+    }
     fn stop_after_level_schedule(&self) -> bool {
         self.progressive_level_schedule
     }

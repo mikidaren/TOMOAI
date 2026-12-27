@@ -189,6 +189,7 @@ fn main() {
                 | "agent-compatible-build"
                 | "agent-compatible-refine"
                 | "agent-compatible-split"
+                | "agent-compatible-source-review"
         )
     ) {
         if args.len() == 2 && args[1] == "--help" {

@@ -386,6 +386,145 @@ impl CompatibleHost {
         retain(&out.join("source-cache-binding.json"), &cache)?;
         Ok(cache)
     }
+    fn validated_dwg_visuals(&self, report: &Value, drawing_sha256: &str) -> Vec<Value> {
+        self.cad_retained_visuals
+            .iter()
+            .filter_map(|v| {
+                if v["validated_prior_source_visual"] == true
+                    && v["source_sha256"] == drawing_sha256
+                    && v["provider_request_sha256"].is_string()
+                {
+                    return Some(v.clone());
+                }
+                let actual = report["provider_http_receipts"]
+                    .as_array()?
+                    .iter()
+                    .find(|r| {
+                        r["state"] == "valid_reply"
+                            && r["cad_query_image"]["native_png_sha256"] == v["native_png_sha256"]
+                            && r["cad_query_image"]["transport_sha256"] == v["transport_sha256"]
+                            && r["cad_query_image"]["region_xy"] == v["metadata"]["region_xy"]
+                    })?;
+                let mut row = v.clone();
+                row["provider_request_sha256"] = actual["request_sha256"].clone();
+                row["source_sha256"] = json!(drawing_sha256);
+                Some(row)
+            })
+            .collect::<Vec<_>>()
+    }
+    /// Explicit source-only architectural reference review. The selected local
+    /// DWG is prepared by the same real native reference-set stage and ordinary
+    /// read-only CAD MCP. No model/native draft or project-write authority.
+    pub fn run_local_dwg_reference_review(
+        &mut self,
+        prompt: &str,
+        drawing: &Path,
+        drawing_sha256: &str,
+        explicit_units: Option<&str>,
+        native: &Path,
+        native_sha256: &str,
+        out: &Path,
+        allow_derived_text: bool,
+        allow_derived_image_vision: bool,
+        reference_prepare_seconds: u64,
+    ) -> Value {
+        let started = Instant::now();
+        let total = self
+            .config
+            .task_time_budget_seconds
+            .unwrap_or_else(|| self.deadline_seconds(false));
+        let result = (|| -> Result<Value> {
+            if reference_prepare_seconds == 0 || total == 0 {
+                return Err(bad("positive source review wall budget required"));
+            }
+            let retained_reference_set = self.pending_dwg_reference_set.is_some();
+            if !retained_reference_set {
+                self.enable_prepare_dwg_reference_set(reference_prepare_seconds.min(total))?;
+            }
+            let (context, images) = self.prepare_local_dwg_architecture(
+                prompt,
+                drawing,
+                drawing_sha256,
+                explicit_units,
+                native,
+                native_sha256,
+                out,
+                allow_derived_text,
+                allow_derived_image_vision,
+                true,
+            )?;
+            let source_elapsed = started.elapsed();
+            let remaining = total.saturating_sub(
+                source_elapsed
+                    .as_secs()
+                    .saturating_add(u64::from(source_elapsed.subsec_nanos() != 0)),
+            );
+            self.progressive_level_schedule = true;
+            self.source_reference_review_only = true;
+            self.config.stop_after_unreported_usage = true;
+            let report = if self.cancel.is_cancelled() || remaining == 0 {
+                json!({"mode":"local_source_preparation_only","outcome":{"state":if self.cancel.is_cancelled(){"cancelled_before_provider"}else{"source_time_budget_exhausted"}},"provider_boundary_attempts":0,"actual_remote_model_calls":0,"total_reported_tokens":0,"actual_geometry_generated":false})
+            } else {
+                self.config.task_time_budget_seconds = Some(remaining);
+                self.run(prompt)
+            };
+            self.mcp.recheck_local_cad_region()?;
+            let query_images = self.validated_dwg_visuals(&report, drawing_sha256);
+            let mut review = if report["outcome"]["state"] == "source_reference_review" {
+                report["outcome"]["receipt"].clone()
+            } else {
+                Value::Null
+            };
+            if let Some(views) = review.get_mut("views").and_then(Value::as_array_mut) {
+                let mut delivered = std::collections::BTreeSet::new();
+                let mut delivered_sheet_ids = std::collections::BTreeSet::new();
+                let overview_id = context["reference_set"]["overview_sheet_id"].as_str();
+                for view in views {
+                    let received = view["visual_native_png_sha256"].is_string()
+                        && query_images.iter().any(|v| {
+                            v["native_png_sha256"] == view["visual_native_png_sha256"]
+                                && v["metadata"]["region_xy"] == view["raw_region_xy"]
+                        });
+                    view["visual_provider_delivery_verified"] = json!(received);
+                    view["role_candidate_basis"] = json!(if received {
+                        "actual_source_crop_delivered_to_provider"
+                    } else if view["identity_bound"] == true {
+                        "catalogue_or_source_metadata_only"
+                    } else {
+                        "unbound_unknown"
+                    });
+                    if received {
+                        delivered.insert((
+                            view["visual_native_png_sha256"].to_string(),
+                            view["raw_region_xy"].to_string(),
+                        ));
+                        if let Some(id) = view["sheet_id"]
+                            .as_str()
+                            .filter(|id| Some(*id) != overview_id)
+                        {
+                            delivered_sheet_ids.insert(id.to_owned());
+                        }
+                    }
+                }
+                review["distinct_source_views_delivered_to_provider"] = json!(delivered.len());
+                review["catalog_candidate_ids_with_delivered_visual"] =
+                    json!(delivered_sheet_ids.len());
+            }
+            let manifest = if context["reference_set"]["manifest_sha256"].is_string() {
+                json!({"manifest_path":if retained_reference_set {out.join("projections/reference-set.manifest.json")} else {out.join("reference-set/reference-set.json")},"manifest_sha256":context["reference_set"]["manifest_sha256"],"candidate_count":context["reference_set"]["candidate_count"],"source_sha256":drawing_sha256,"mode":if retained_reference_set{"retained_verified"}else{"fresh_local_preparation"}})
+            } else {
+                Value::Null
+            };
+            let result = json!({"schema":"tomoai.dwg-reference-review-agent/1","state":if review["identity_bound_view_rows"].as_u64().unwrap_or(0)>0{"reference_reviewed"}else{"reference_review_incomplete"},
+                "source_observation":context,"reference_set":manifest,"reference_review":review,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),
+                "local_query_images":query_images,"provider_report":report,"task_time_budget_seconds":total,"source_prepare_elapsed_ms":source_elapsed.as_millis(),
+                "remaining_task_seconds_before_provider":remaining,"elapsed_ms":started.elapsed().as_millis(),"source_unchanged":true,
+                "drawing_recognition_complete":false,"actual_geometry_generated":false,"measurement_verified":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+            retain(&out.join("reference-review-result.json"), &result)?;
+            Ok(result)
+        })();
+        result.unwrap_or_else(|fault|json!({"schema":"tomoai.dwg-reference-review-agent/1","state":"reference_review_unavailable","fault":fault,"elapsed_ms":started.elapsed().as_millis(),"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false}))
+    }
     /// Actual first phase of the progressive DWG workflow: source-bound level
     /// and anchor planning, with no native geometry write or automatic replay.
     pub fn run_local_dwg_level_schedule(
@@ -448,31 +587,7 @@ impl CompatibleHost {
             // Retain that actual local receipt, but never upgrade it to ready.
             report["mcp_journal"]["architectural_level_schedule"].clone()
         };
-        let query_images = self
-            .cad_retained_visuals
-            .iter()
-            .filter_map(|v| {
-                if v["validated_prior_source_visual"] == true
-                    && v["source_sha256"] == drawing_sha256
-                    && v["provider_request_sha256"].is_string()
-                {
-                    return Some(v.clone());
-                }
-                let actual = report["provider_http_receipts"]
-                    .as_array()?
-                    .iter()
-                    .find(|r| {
-                        r["state"] == "valid_reply"
-                            && r["cad_query_image"]["native_png_sha256"] == v["native_png_sha256"]
-                            && r["cad_query_image"]["transport_sha256"] == v["transport_sha256"]
-                            && r["cad_query_image"]["region_xy"] == v["metadata"]["region_xy"]
-                    })?;
-                let mut row = v.clone();
-                row["provider_request_sha256"] = actual["request_sha256"].clone();
-                row["source_sha256"] = json!(drawing_sha256);
-                Some(row)
-            })
-            .collect::<Vec<_>>();
+        let query_images = self.validated_dwg_visuals(&report, drawing_sha256);
         let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
         let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){if schedule["ready_for_progressive_floor_stages"]==true||schedule["concept_execution_ready"]==true||schedule["non_building_fallback_eligible"]==true{"architectural_level_schedule_reviewed"}else{"architectural_level_schedule_incomplete"}}else{"schedule_not_available"},"schedule_stop":{"state":report["outcome"]["state"],"reason":report["outcome"]["reason"],"fault":report["outcome"]["fault"]},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_continuation":continuation_summary,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
         retain(&out.join("level-schedule-result.json"), &result)?;

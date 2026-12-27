@@ -33,6 +33,12 @@ pub const MAX_INPUT: usize = 8192;
 pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--time-budget-seconds 1..10800 (fresh plan/build, distinct from per-request timeout)] [--max-output-tokens N (logical ceiling 1..500000; actual request clamped to provider/model and remaining budget)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--compare-local-reference-run ABS --compare-local-reference-sha256 SHA (initial isolated draft + original image identity)] [--compare-current-capture ABS --compare-current-capture-sha256 SHA (verified current successor visual comparison, with ordered --previous-split)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub fn help(command: &str) -> Value {
+    if command == "agent-compatible-source-review" {
+        return serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,
+            "usage":"agent-compatible-source-review --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --dwg-source ABS --dwg-sha256 SHA --out NEW --allow-local-dwg-derived-text --allow-local-dwg-derived-image-vision --max-task-tokens N --time-budget-seconds N [--reference-prepare-seconds N] [--reference-set-root ABS --reference-set-sha256 SHA (explicit retained same-source set)] [--dwg-units mm|cm|m|in|ft] [--context-compaction-tokens N] [--max-output-tokens N] [--max-context-bytes N] [--timeout-seconds N] [--expected-model ID] [--local-port PORT] [--non-streaming] [--cancel-file ABS]",
+            "input":"Original UTF-8 source-review goal on stdin. Only actual derived DWG text/PNG to selected model; raw file local. No geometry, no current project write. Output reference-review-result.json and actual retained reference set; unknown/partial allowed.",
+            "provider_credentials":"Existing selected provider environment; never a command-line key.","actual_provider_calls":0,"actual_network_calls":0,"execution_authorized":false});
+    }
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
         "input":"Bounded UTF-8 prompt on stdin; EOF starts the run.",
         "credentials":{"openai":"OPENAI_API_KEY","deepseek":"DEEPSEEK_API_KEY","gemini":"GEMINI_API_KEY","openrouter":"OPENROUTER_API_KEY","opencode":"OPENCODE_API_KEY","opencode-go":"OPENCODE_API_KEY","local":null},
@@ -164,6 +170,13 @@ struct TaperedProfileArgs {
     recovered: PathBuf,
     manifest_sha: String,
 }
+struct SourceReviewArgs {
+    drawing: PathBuf,
+    pin: String,
+    units: Option<String>,
+    prepare_seconds: u64,
+    retained_reference_set: Option<(PathBuf, String)>,
+}
 struct Parsed {
     provider: CompatibleProvider,
     model: String,
@@ -186,6 +199,7 @@ struct Parsed {
     browser: Option<(PathBuf, String)>,
     cancel_file: Option<PathBuf>,
     build: Option<BuildArgs>,
+    source_review: Option<SourceReviewArgs>,
     research: Option<ResearchArgs>,
     researched_grant: bool,
     reuse_public_reference: Option<PathBuf>,
@@ -202,14 +216,19 @@ struct Parsed {
     previous_profile_edits: Vec<PathBuf>,
 }
 fn parse(args: &[OsString]) -> Result<Parsed> {
+    let source_review =
+        args.first().and_then(|s| s.to_str()) == Some("agent-compatible-source-review");
     let split = args.first().and_then(|s| s.to_str()) == Some("agent-compatible-split");
     let refinement =
         split || args.first().and_then(|s| s.to_str()) == Some("agent-compatible-refine");
     let build = match args.first().and_then(|s| s.to_str()) {
         Some("agent-compatible-plan") => false,
-        Some("agent-compatible-build" | "agent-compatible-refine" | "agent-compatible-split") => {
-            true
-        }
+        Some(
+            "agent-compatible-build"
+            | "agent-compatible-refine"
+            | "agent-compatible-split"
+            | "agent-compatible-source-review",
+        ) => true,
         _ => return Err(invalid(USAGE)),
     };
     // Explicit named options, no duplicates, no positional key/URL, no arbitrary headers.
@@ -276,7 +295,9 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                         .map_err(|_| invalid("previous split directory unavailable"))?,
                 );
             }
-            "--allow-local-reference-image-vision"
+            "--allow-local-dwg-derived-text"
+            | "--allow-local-dwg-derived-image-vision"
+            | "--allow-local-reference-image-vision"
             | "--non-streaming"
             | "--allow-public-text"
             | "--allow-public-image-vision"
@@ -294,7 +315,13 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                     return Err(invalid("duplicate compatible provider argument"));
                 }
             }
-            "--provider"
+            "--reference-set-root"
+            | "--reference-set-sha256"
+            | "--dwg-source"
+            | "--dwg-sha256"
+            | "--dwg-units"
+            | "--reference-prepare-seconds"
+            | "--provider"
             | "--model"
             | "--expected-model"
             | "--curl"
@@ -337,6 +364,68 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             }
             _ => return Err(invalid(USAGE)),
         }
+    }
+    let source_values = [
+        "--reference-set-root",
+        "--reference-set-sha256",
+        "--dwg-source",
+        "--dwg-sha256",
+        "--dwg-units",
+        "--reference-prepare-seconds",
+    ];
+    let source_switches = [
+        "--allow-local-dwg-derived-text",
+        "--allow-local-dwg-derived-image-vision",
+    ];
+    if source_review {
+        if !source_switches.iter().all(|v| switches.contains(*v))
+            || switches.iter().any(|v| {
+                !matches!(
+                    v.as_str(),
+                    "--allow-local-dwg-derived-text"
+                        | "--allow-local-dwg-derived-image-vision"
+                        | "--non-streaming"
+                )
+            })
+            || values.keys().any(|v| {
+                !matches!(
+                    v.as_str(),
+                    "--provider"
+                        | "--model"
+                        | "--expected-model"
+                        | "--curl"
+                        | "--curl-sha256"
+                        | "--timeout-seconds"
+                        | "--time-budget-seconds"
+                        | "--max-output-tokens"
+                        | "--max-context-bytes"
+                        | "--max-task-tokens"
+                        | "--context-compaction-tokens"
+                        | "--local-port"
+                        | "--cancel-file"
+                        | "--native-cli"
+                        | "--native-sha256"
+                        | "--out"
+                        | "--reference-set-root"
+                        | "--reference-set-sha256"
+                        | "--dwg-source"
+                        | "--dwg-sha256"
+                        | "--dwg-units"
+                        | "--reference-prepare-seconds"
+                )
+            })
+            || !local_reference_images.is_empty()
+            || !previous_splits.is_empty()
+            || !previous_profile_edits.is_empty()
+        {
+            return Err(invalid("source-only DWG review requires explicit derived text/image grants, no draft/public research or extra source"));
+        }
+    } else if source_values.iter().any(|v| values.contains_key(*v))
+        || source_switches.iter().any(|v| switches.contains(*v))
+    {
+        return Err(invalid(
+            "DWG source-review arguments belong only to source-review command",
+        ));
     }
     let provider = match text(&values, "--provider")? {
         "openai" => CompatibleProvider::OpenAi,
@@ -462,8 +551,75 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         .map(|p| fresh_path(Path::new(p)))
         .transpose()?;
     let researched_grant = switches.contains("--allow-researched-assumption-draft");
+    let review_args = if source_review {
+        let total = task_time_budget_seconds
+            .ok_or_else(|| invalid("explicit source review task wall budget required"))?;
+        if max_task_tokens.is_none() {
+            return Err(invalid("explicit source review task token budget required"));
+        }
+        let drawing = PathBuf::from(required(&values, "--dwg-source")?);
+        if !drawing.is_absolute() {
+            return Err(invalid("absolute selected DWG required"));
+        }
+        let units = values
+            .get("--dwg-units")
+            .map(|v| {
+                v.to_str()
+                    .ok_or_else(|| invalid("DWG units UTF-8"))
+                    .map(str::to_owned)
+            })
+            .transpose()?;
+        if units
+            .as_deref()
+            .is_some_and(|u| !matches!(u, "mm" | "cm" | "m" | "in" | "ft"))
+        {
+            return Err(invalid("nominal DWG units mm|cm|m|in|ft"));
+        }
+        let prepare_seconds = values
+            .get("--reference-prepare-seconds")
+            .map(|v| {
+                integer(
+                    v.to_str()
+                        .ok_or_else(|| invalid("reference prep seconds"))?,
+                )
+            })
+            .transpose()?
+            .unwrap_or(total / 2);
+        if prepare_seconds == 0 || prepare_seconds > total {
+            return Err(invalid(
+                "positive reference prepare time within task wall budget",
+            ));
+        }
+        let retained_reference_set = match (
+            values.get("--reference-set-root"),
+            values.get("--reference-set-sha256"),
+        ) {
+            (None, None) => None,
+            (Some(root), Some(_)) => {
+                let root = PathBuf::from(root);
+                if !root.is_absolute() {
+                    return Err(invalid("absolute retained reference set root required"));
+                }
+                Some((root, pin(&values, "--reference-set-sha256")?.to_owned()))
+            }
+            _ => {
+                return Err(invalid(
+                    "retained reference set requires both root and manifest SHA",
+                ))
+            }
+        };
+        Some(SourceReviewArgs {
+            drawing,
+            pin: pin(&values, "--dwg-sha256")?.to_owned(),
+            units,
+            prepare_seconds,
+            retained_reference_set,
+        })
+    } else {
+        None
+    };
     let build_args = if build {
-        if !switches.contains("--allow-isolated-draft") {
+        if !source_review && !switches.contains("--allow-isolated-draft") {
             return Err(Fault::new(
                 ErrorCode::WriteNotAuthorized,
                 "explicit isolated draft consent required",
@@ -930,12 +1086,13 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         local_reference_images,
         local_reference_comparison,
         local_current_capture,
-        allow_text: switches.contains("--allow-public-text"),
+        allow_text: source_review || switches.contains("--allow-public-text"),
         allow_public_image_vision,
         allow_public_draft_review,
         browser,
         cancel_file,
         build: build_args,
+        source_review: review_args,
         research,
         researched_grant,
         reuse_public_reference,
@@ -1209,6 +1366,11 @@ fn run_controlled_with_cad(
             host.enable_floor_stage_context(scope.clone())?;
         }
     }
+    if let (Some(s), Some(b)) = (&p.source_review, &p.build) {
+        if let Some((root, pin)) = &s.retained_reference_set {
+            host.enable_local_dwg_reference_set(root, pin, &s.pin, &b.native_pin)?;
+        }
+    }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.
     if p.cancel_file.as_ref().is_some_and(|path|!matches!(fs::symlink_metadata(path),Err(e) if e.kind()==std::io::ErrorKind::NotFound)){token.cancel();}
@@ -1219,6 +1381,21 @@ fn run_controlled_with_cad(
         .cloned()
         .map(|path| watch_cancel(path, token.clone(), done.clone()));
     let mut result = match &p.build {
+        Some(b) if p.source_review.is_some() => {
+            let s = p.source_review.as_ref().expect("source review options");
+            host.run_local_dwg_reference_review(
+                text,
+                &s.drawing,
+                &s.pin,
+                s.units.as_deref(),
+                &b.native,
+                &b.native_pin,
+                &b.output,
+                true,
+                true,
+                s.prepare_seconds,
+            )
+        }
         Some(b) if p.allow_material_groups => {
             let profile = p.tapered_profile.as_ref().unwrap();
             host.run_profile_material_groups_with_feedback(
