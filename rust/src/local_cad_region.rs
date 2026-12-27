@@ -176,6 +176,28 @@ impl CadRegionSession {
         evidence: Option<(&str, usize, usize, Option<&str>)>,
         text_contains: Option<&str>,
     ) -> Result<Value> {
+        self.invoke_filtered_with_frames(
+            region,
+            layer,
+            page,
+            image,
+            presentation,
+            evidence,
+            text_contains,
+            false,
+        )
+    }
+    fn invoke_filtered_with_frames(
+        &self,
+        region: Option<[f64; 4]>,
+        layer: Option<&str>,
+        page: Option<(usize, usize)>,
+        image: Option<&Path>,
+        presentation: bool,
+        evidence: Option<(&str, usize, usize, Option<&str>)>,
+        text_contains: Option<&str>,
+        frame_candidates: bool,
+    ) -> Result<Value> {
         self.recheck()?;
         let mut a: Vec<OsString> = vec![
             "kernel".into(),
@@ -221,6 +243,9 @@ impl CadRegionSession {
             if let Some(root) = root {
                 a.extend(["--evidence-root".into(), root.into()]);
             }
+        }
+        if frame_candidates {
+            a.push("--frame-candidates".into());
         }
         if let Some(text) = text_contains {
             a.extend(["--evidence-text-contains".into(), text.into()]);
@@ -270,6 +295,20 @@ impl CadRegionSession {
         }
         self.recheck()?;
         Ok(v)
+    }
+    /// Optional exact native direct-source frame evidence, distinct from raster navigation.
+    /// An older carrier can refuse; the caller retains ordinary source navigation.
+    pub(crate) fn frame_candidates(&self) -> Result<Value> {
+        let r = self.invoke_filtered_with_frames(None, None, None, None, true, None, None, true)?;
+        let candidates = &r["frame_candidates"];
+        if candidates["sheet_identity_verified"] != false
+            || candidates["completeness_verified"] != false
+            || !candidates["rows"].is_array()
+        {
+            return Err(bad("native frame candidate receipt unavailable"));
+        }
+        publish(&self.root.join("native-frame-candidates.json"), &r)?;
+        Ok(candidates.clone())
     }
     pub(crate) fn project(
         &mut self,
