@@ -927,14 +927,19 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
 #[test]
 #[ignore = "actual catalog candidate floor delivery and two native floors, local roles only"]
 fn actual_catalog_candidate_floor_delivery() {
-    run_catalog_candidate_floor_delivery(false);
+    run_catalog_candidate_floor_delivery(false, false);
 }
 #[test]
 #[ignore = "actual prior accepted Block derived into independent target-floor native geometry"]
 fn actual_prior_floor_block_variant_delivery() {
-    run_catalog_candidate_floor_delivery(true);
+    run_catalog_candidate_floor_delivery(true, false);
 }
-fn run_catalog_candidate_floor_delivery(derive: bool) {
+#[test]
+#[ignore = "actual model semantic subgroup labels normalized to one native registered floor Group"]
+fn actual_floor_owner_semantic_group_delivery() {
+    run_catalog_candidate_floor_delivery(false, true);
+}
+fn run_catalog_candidate_floor_delivery(derive: bool, semantic_subgroups: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -1045,7 +1050,20 @@ fn run_catalog_candidate_floor_delivery(derive: bool) {
                         let part = |k: &str, o: [i64; 3], s: [i64; 3]| json!({"key":k,"role":"wall","material":"white","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic variant opening"});
                         json!({"type":"call","tool":"component_layout","arguments":arguments,"derive_definition_variants":[{"definition_id":base["definition_id"],"variant":{"key":key,"extent_mm":[2000,1200,3400],"part_overrides":[{"key":"left","size_mm":[100,1200,3300]}],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,3300]},{"origin_mm":[1900,300,100],"size_mm":[100,600,2100]}]},"remove_part_keys":["right"],"additional_parts":[part("right-a",[1900,0,100],[100,300,3300]),part("right-b",[1900,900,100],[100,300,3300]),part("lintel",[1900,300,2200],[100,600,1200])]}],"finish_if_prepared":true})
                     } else {
-                        json!({"type":"call","tool":"component_layout","arguments":layout(g,0),"finish_if_prepared":true})
+                        {
+                            let mut args = layout(g, 0);
+                            if semantic_subgroups {
+                                for (i, row) in args["instances"]
+                                    .as_array_mut()
+                                    .unwrap()
+                                    .iter_mut()
+                                    .enumerate()
+                                {
+                                    row["group"] = json!(if i == 0 { "shell" } else { "core" });
+                                }
+                            }
+                            json!({"type":"call","tool":"component_layout","arguments":args,"finish_if_prepared":true})
+                        }
                     }
                 }
             };
@@ -1191,6 +1209,21 @@ fn run_catalog_candidate_floor_delivery(derive: bool) {
                 .any(|v| v == p)
         );
         assert_eq!(l["source_confirmation_required"], true);
+    }
+    if semantic_subgroups {
+        for i in 1..=2 {
+            let p = run_root.join(format!(
+                "professional/floor-{i:02}/round-01/native/agent-draft-result.json"
+            ));
+            let v = read(&p);
+            let registration = &v["binding"]["source_evidence"]["floor_stage_registration"];
+            let mappings = registration["instance_origins"].as_array().unwrap();
+            assert_eq!(mappings.len(), 2);
+            assert!(mappings.iter().all(|m| m["group_label_normalized"] == true));
+            assert_eq!(mappings[0]["declared_semantic_group"], "shell");
+            assert_eq!(mappings[1]["declared_semantic_group"], "core");
+            assert_eq!(registration["native_subgroups_created"], false);
+        }
     }
     if derive {
         let rows = done["progressive_floor_workflow"]["accepted_floors"]

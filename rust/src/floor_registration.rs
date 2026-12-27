@@ -75,9 +75,22 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
         mappings: &mut Vec<Value>,
     ) -> Result<()> {
         for row in rows {
-            if row["group"] != scope["group"] {
+            // The host, not a model-authored display label, owns this isolated
+            // current-floor transaction. Semantic subgroups are retained in
+            // the receipt and folded into that one native floor Group.
+            let declared_group = row["group"].clone();
+            if declared_group != scope["group"]
+                && scope["other_floor_group_keys"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|k| *k == declared_group))
+            {
                 return Err(invalid(
-                    "floor-local stage must use only the host-selected level group",
+                    "floor-local instance names another actual scheduled floor Group",
+                ));
+            }
+            if !declared_group.is_string() && !declared_group.is_null() {
+                return Err(invalid(
+                    "floor-local instance group label must be text or omitted",
                 ));
             }
             let local: [i64; 3] = serde_json::from_value(row["origin_mm"].clone())
@@ -97,9 +110,10 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
                 elevation,
             ];
             mappings.push(
-                json!({"instance":row["key"],"local_origin_mm":local,"world_origin_mm":world}),
+                json!({"instance":row["key"],"local_origin_mm":local,"world_origin_mm":world,"declared_semantic_group":declared_group,"host_floor_group":scope["group"],"group_label_normalized":declared_group!=scope["group"]}),
             );
             row["origin_mm"] = json!(world);
+            row["group"] = scope["group"].clone();
         }
         Ok(())
     }
@@ -138,7 +152,7 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
     let transformed_sha = hash(&proposed);
     *args = proposed;
     Ok(
-        json!({"schema":"tomoai.registered-floor-arguments/1","source_sha256":scope["source_sha256"],"level_id":scope["level_id"],"group":scope["group"],"nominal_elevation_mm":elevation,"world_anchor_xy_mm":anchor,"registration_sha256":hash(&scope["registration"]),"execution_basis":scope["execution_basis"],"source_mapping_available":source_frame_valid(&scope["registration"]),"local_arguments_sha256":raw_sha,"world_arguments_sha256":transformed_sha,"instance_origins":mappings,"prototype_geometry_changed":false,"geometry_rounding_performed":false,"measurement_verified":false,"shared_physical_point_verified":false}),
+        json!({"schema":"tomoai.registered-floor-arguments/1","source_sha256":scope["source_sha256"],"level_id":scope["level_id"],"group":scope["group"],"nominal_elevation_mm":elevation,"world_anchor_xy_mm":anchor,"registration_sha256":hash(&scope["registration"]),"execution_basis":scope["execution_basis"],"source_mapping_available":source_frame_valid(&scope["registration"]),"local_arguments_sha256":raw_sha,"world_arguments_sha256":transformed_sha,"instance_origins":mappings,"group_ownership_policy":"one_host_floor_group_preserve_authored_semantic_labels_in_receipt","native_subgroups_created":false,"prototype_geometry_changed":false,"geometry_rounding_performed":false,"measurement_verified":false,"shared_physical_point_verified":false}),
     )
 }
 fn contains(region: &Value, query: &Value) -> bool {
@@ -263,6 +277,13 @@ mod tests {
         assert!(a.get("stair_plate_families").is_none());
         assert!(a.get("world_protected_voids").is_none());
         assert!(translate(&scope, &mut a).is_err());
+        let mut other_scope = scope.clone();
+        other_scope["other_floor_group_keys"] = json!(["floor-a"]);
+        let mut wrong = raw.clone();
+        wrong["instances"][0]["group"] = json!("floor-a");
+        let before = wrong.clone();
+        assert!(translate(&other_scope, &mut wrong).is_err());
+        assert_eq!(wrong, before);
         let obs = json!({"source_sha256":"source","kind":"geometry","region_xy":[0,0,100,100],"rows":[{"row":{"curve":{"kind":"line","start":[11,20,0],"end":[10,22,0]}}}]});
         let projection = project_observation(&scope, &obs).unwrap();
         assert_eq!(
@@ -271,5 +292,47 @@ mod tests {
         );
         assert_eq!(projection["raw_observation_sha256"], hash(&obs));
         assert_eq!(projection["measurement_verified"], false);
+    }
+}
+#[cfg(test)]
+mod actual_retained_floor_group {
+    use super::*;
+    #[test]
+    #[ignore = "Actual retained owner model reply and subsequent frame; no provider or native write"]
+    fn actual_retained_floor_group_normalization() {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_FLOOR_GROUP_REPLAY_ROOT").unwrap());
+        let read = |p: &std::path::Path| {
+            serde_json::from_slice::<Value>(&std::fs::read(p).unwrap()).unwrap()
+        };
+        let reply = read(&root.join("000021.json"));
+        let frame = read(&root.join("000022.json"));
+        let raw: Value = serde_json::from_str(reply["data"]["reply"].as_str().unwrap()).unwrap();
+        assert_eq!(raw["tool"], "component_layout");
+        let f: Value = serde_json::from_str(frame["data"]["frame"].as_str().unwrap()).unwrap();
+        let scope = &f["floor_stage_context"];
+        let mut args = raw["arguments"].clone();
+        let initial = args.clone();
+        crate::component_layout::normalize_identifiers(&mut args).unwrap();
+        let effective_local = args.clone();
+        let proof = translate(scope, &mut args).unwrap();
+        assert!(stage_instances_match(scope, &args));
+        assert_eq!(args["prototypes"], effective_local["prototypes"]);
+        assert_eq!(proof["prototype_geometry_changed"], false);
+        let rows = proof["instance_origins"].as_array().unwrap();
+        assert_eq!(rows.len(), initial["instances"].as_array().unwrap().len());
+        assert!(rows.iter().all(
+            |r| r["group_label_normalized"] == true && r["host_floor_group"] == scope["group"]
+        ));
+        let result =
+            crate::component_layout::prepare_component_layout(&serde_json::to_vec(&args).unwrap());
+        let outcome = match result {
+            Ok(_) => json!({"state":"ordinary_layout_compiler_accepted"}),
+            Err(e) => json!({"state":"ordinary_layout_compiler_rejected","fault":e}),
+        };
+        let p =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_FLOOR_GROUP_REPLAY_PROOF").unwrap());
+        let output = json!({"schema":"tomoai.local-actual-group-replay/1","actual_source_local_arguments_sha256":hash(&initial),"actual_origin_count":rows.len(),"normalized_group_count":rows.iter().filter(|v|v["group_label_normalized"]==true).count(),"distinct_declared_semantic_group_count":rows.iter().filter_map(|v|v["declared_semantic_group"].as_str()).collect::<std::collections::BTreeSet<_>>().len(),"group_registration":proof,"ordinary_compiler":outcome,"provider_calls":0,"geometry_written":false});
+        std::fs::write(p, serde_json::to_vec(&output).unwrap()).unwrap();
     }
 }
