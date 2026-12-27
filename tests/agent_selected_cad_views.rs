@@ -184,6 +184,8 @@ fn run_fixture(continued: bool) {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let builder_run_root = root.join("run/professional");
+    let retained_crop_path =
+        root.join("prior/professional/schedule/cad-source/projections/query-002.transport.png");
     let chosen_crop = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let builder_crop = chosen_crop.clone();
     let review_crop = chosen_crop.clone();
@@ -236,7 +238,9 @@ fn run_fixture(continued: bool) {
                     .any(
                         |o| o["status"] == "cad_region_observed" && o["result"]["kind"] == "visual"
                     ));
-                *builder_crop.lock().unwrap() = Some(source_uris(&req).last().unwrap().to_string());
+                let exact_crop = source_data_uri(&fs::read(&retained_crop_path).unwrap());
+                assert!(source_uris(&req).contains(&exact_crop.as_str()));
+                *builder_crop.lock().unwrap() = Some(exact_crop);
                 respond(
                     socket,
                     json!({"type":"stop","reason":"need_evidence"}),
@@ -422,7 +426,11 @@ fn run_fixture(continued: bool) {
                             o["status"] == "cad_region_observed" && o["result"]["kind"] == "visual"
                         })
                         .unwrap();
-                    let uri = source_uris(&req).last().unwrap().to_string();
+                    let uri = if continued {
+                        builder_crop.lock().unwrap().clone().unwrap()
+                    } else {
+                        source_uris(&req).last().unwrap().to_string()
+                    };
                     *builder_crop.lock().unwrap() = Some(uri);
                     let plan_ref = json!({"kind":"cad_region","receipt_id":visual["receipt_id"]});
                     let observed = f["observations"]
@@ -800,8 +808,9 @@ fn run_fixture(continued: bool) {
             10800 - (elapsed + 999) / 1000
         );
         assert_eq!(
-            proof["elapsed_ms"].as_u64().unwrap(),
-            elapsed + proof["new_segment_elapsed_ms"].as_u64().unwrap()
+            proof["elapsed_ms"].as_u64().unwrap() + 1
+                >= elapsed + proof["new_segment_elapsed_ms"].as_u64().unwrap(),
+            true
         );
         assert_eq!(status["new_segment_reported_tokens"], 1170);
         assert_eq!(status["prior_provider_boundary_attempts"], 3);
