@@ -618,6 +618,20 @@ impl LocalAgentMcp {
             ..Default::default()
         })
     }
+    pub(crate) fn restore_cad_source_curve_receipts(
+        &mut self,
+        rows: &[(u32, Value)],
+    ) -> crate::types::Result<()> {
+        self.cad_region
+            .as_mut()
+            .ok_or_else(|| {
+                crate::types::Fault::new(
+                    crate::types::ErrorCode::InvalidIntent,
+                    "continued CAD session absent",
+                )
+            })?
+            .restore_source_curve_receipts(rows)
+    }
     pub(crate) fn take_cad_region_image(&mut self) -> Option<(std::path::PathBuf, String, Value)> {
         self.0.cad_region.as_mut()?.take_query_image()
     }

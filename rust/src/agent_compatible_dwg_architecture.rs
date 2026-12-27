@@ -21,6 +21,18 @@ fn retain(path: &Path, v: &Value) -> Result<()> {
         .and_then(|mut f| f.write_all(&raw))
         .map_err(|_| bad("CAD architecture receipt publication"))
 }
+fn copy_retained_source(path: &Path, pin: &str, fresh: &Path, cap: usize) -> Result<()> {
+    let raw = crate::public_source_acquisition::bounded_file(path, cap)?;
+    if hash(&raw) != pin {
+        return Err(err(ErrorCode::Stale, "retained source artifact changed"));
+    }
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(fresh)
+        .and_then(|mut f| f.write_all(&raw).and_then(|_| f.sync_all()))
+        .map_err(|_| bad("continued source artifact publication"))
+}
 fn transport_image(path: PathBuf, native_pin: &str) -> Result<(PathBuf, String, Value)> {
     let raw = crate::public_source_acquisition::bounded_file(&path, 4 * 1024 * 1024)?;
     if hash(&raw) != native_pin {
@@ -289,44 +301,190 @@ impl CompatibleHost {
                 allow_derived_image_vision,
                 true,
             )?;
-            self.progressive_level_schedule = true;
-            let report = self.run(prompt);
-            self.mcp.recheck_local_cad_region()?;
-            let receipt = &report["outcome"]["receipt"];
-            let schedule = if report["outcome"]["state"] == "architectural_level_schedule"
-                && receipt["schema"] == "tomoai.architectural-level-schedule/1"
-            {
-                receipt.clone()
-            } else {
-                // The provider/deadline may stop after a reviewed partial schedule.
-                // Retain that actual local receipt, but never upgrade it to ready.
-                report["mcp_journal"]["architectural_level_schedule"].clone()
-            };
-            let query_images = self
-                .cad_retained_visuals
-                .iter()
-                .filter_map(|v| {
-                    let actual = report["provider_http_receipts"]
-                        .as_array()?
-                        .iter()
-                        .find(|r| {
-                            r["state"] == "valid_reply"
-                                && r["cad_query_image"]["native_png_sha256"]
-                                    == v["native_png_sha256"]
-                                && r["cad_query_image"]["transport_sha256"] == v["transport_sha256"]
-                                && r["cad_query_image"]["region_xy"] == v["metadata"]["region_xy"]
-                        })?;
-                    let mut row = v.clone();
-                    row["provider_request_sha256"] = actual["request_sha256"].clone();
+            self.finish_local_dwg_level_schedule(
+                prompt,
+                drawing_sha256,
+                out,
+                context,
+                images,
+                out.join("projections/overview.json"),
+                Value::Null,
+            )
+        })();
+        result.unwrap_or_else(|e|json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":"refused_or_failed","fault":e,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false}))
+    }
+    fn finish_local_dwg_level_schedule(
+        &mut self,
+        prompt: &str,
+        drawing_sha256: &str,
+        out: &Path,
+        context: Value,
+        images: Vec<(PathBuf, String)>,
+        overview_path: PathBuf,
+        continuation_summary: Value,
+    ) -> Result<Value> {
+        self.progressive_level_schedule = true;
+        let report = self.run(prompt);
+        self.mcp.recheck_local_cad_region()?;
+        let receipt = &report["outcome"]["receipt"];
+        let schedule = if report["outcome"]["state"] == "architectural_level_schedule"
+            && receipt["schema"] == "tomoai.architectural-level-schedule/1"
+        {
+            receipt.clone()
+        } else {
+            // The provider/deadline may stop after a reviewed partial schedule.
+            // Retain that actual local receipt, but never upgrade it to ready.
+            report["mcp_journal"]["architectural_level_schedule"].clone()
+        };
+        let query_images = self
+            .cad_retained_visuals
+            .iter()
+            .filter_map(|v| {
+                if v["validated_prior_source_visual"] == true
+                    && v["source_sha256"] == drawing_sha256
+                    && v["provider_request_sha256"].is_string()
+                {
+                    return Some(v.clone());
+                }
+                let actual = report["provider_http_receipts"]
+                    .as_array()?
+                    .iter()
+                    .find(|r| {
+                        r["state"] == "valid_reply"
+                            && r["cad_query_image"]["native_png_sha256"] == v["native_png_sha256"]
+                            && r["cad_query_image"]["transport_sha256"] == v["transport_sha256"]
+                            && r["cad_query_image"]["region_xy"] == v["metadata"]["region_xy"]
+                    })?;
+                let mut row = v.clone();
+                row["provider_request_sha256"] = actual["request_sha256"].clone();
+                row["source_sha256"] = json!(drawing_sha256);
+                Some(row)
+            })
+            .collect::<Vec<_>>();
+        let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
+        let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){if schedule["ready_for_progressive_floor_stages"]==true||schedule["concept_execution_ready"]==true||schedule["non_building_fallback_eligible"]==true{"architectural_level_schedule_reviewed"}else{"architectural_level_schedule_incomplete"}}else{"schedule_not_available"},"schedule_stop":{"state":report["outcome"]["state"],"reason":report["outcome"]["reason"],"fault":report["outcome"]["fault"]},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_continuation":continuation_summary,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+        retain(&out.join("level-schedule-result.json"), &result)?;
+        Ok(result)
+    }
+    /// Continue only a host-validated completed source-only segment. Copy actual
+    /// retained source pixels and receipts to the new owner directory; never
+    /// re-render the old overview or make any of the earlier provider requests.
+    pub(crate) fn run_local_dwg_level_schedule_continued(
+        &mut self,
+        prompt: &str,
+        drawing: &Path,
+        drawing_sha256: &str,
+        explicit_units: Option<&str>,
+        native: &Path,
+        native_sha256: &str,
+        out: &Path,
+        resume: crate::source_schedule_resume::SourceScheduleResume,
+    ) -> Value {
+        let result = (|| -> Result<Value> {
+            let cache = out
+                .parent()
+                .ok_or_else(|| bad("continued source owner directory"))?
+                .join("retained-source");
+            fs::create_dir(&cache).map_err(|_| bad("fresh continued source cache"))?;
+            let mut context = resume.source_context.clone();
+            let mut images = Vec::new();
+            for (i, (old, pin)) in resume.images.iter().enumerate() {
+                let target = cache.join(format!("initial-{:03}.png", i + 1));
+                copy_retained_source(old, pin, &target, 4 * 1024 * 1024)?;
+                images.push((target, pin.clone()));
+            }
+            let overview = cache.join("overview.json");
+            copy_retained_source(
+                &resume.overview_path,
+                &resume.overview_sha256,
+                &overview,
+                8 * 1024 * 1024,
+            )?;
+            let mut carried = Vec::new();
+            for (i, old) in resume.query_images.iter().enumerate() {
+                let mut v = old.clone();
+                for (path_key, pin_key, leaf) in [
+                    ("native_path", "native_png_sha256", "native"),
+                    ("transport_path", "transport_sha256", "transport"),
+                ] {
+                    let path = PathBuf::from(
+                        old[path_key]
+                            .as_str()
+                            .ok_or_else(|| bad("continued image path"))?,
+                    );
+                    let pin = old[pin_key]
+                        .as_str()
+                        .ok_or_else(|| bad("continued image pin"))?;
+                    let target = cache.join(format!("regional-{:03}-{leaf}.png", i + 1));
+                    copy_retained_source(&path, pin, &target, 4 * 1024 * 1024)?;
+                    v[path_key] = json!(target);
+                }
+                v["validated_prior_source_visual"] = json!(true);
+                carried.push(v);
+            }
+            // Keep the original initial image indices stable. Carry an actual
+            // prior regional crop into the first new request when available.
+            if let Some(view) = carried.last().filter(|_| images.len() < 6) {
+                let pin = view["transport_sha256"]
+                    .as_str()
+                    .ok_or_else(|| bad("continued transport pin"))?
+                    .to_owned();
+                if !images.iter().any(|(_, h)| h == &pin) {
+                    let path = PathBuf::from(
+                        view["transport_path"]
+                            .as_str()
+                            .ok_or_else(|| bad("continued transport path"))?,
+                    );
+                    let mut row = view["metadata"].clone();
+                    row["image_index"] = json!(images.len() + 1);
+                    row["sha256"] = json!(pin);
+                    row["kind"] = json!("source_regional_visual_zoom");
+                    row["native_png_sha256"] = view["native_png_sha256"].clone();
+                    row["transport_sha256"] = view["transport_sha256"].clone();
                     row["source_sha256"] = json!(drawing_sha256);
-                    Some(row)
-                })
-                .collect::<Vec<_>>();
-            let overview_path = out.join("projections/overview.json");
-            let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
-            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){if schedule["ready_for_progressive_floor_stages"]==true||schedule["concept_execution_ready"]==true||schedule["non_building_fallback_eligible"]==true{"architectural_level_schedule_reviewed"}else{"architectural_level_schedule_incomplete"}}else{"schedule_not_available"},"schedule_stop":{"state":report["outcome"]["state"],"reason":report["outcome"]["reason"],"fault":report["outcome"]["fault"]},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
-            retain(&out.join("level-schedule-result.json"), &result)?;
-            Ok(result)
+                    row["source_view_role_verified"] = json!(false);
+                    context["images"]
+                        .as_array_mut()
+                        .ok_or_else(|| bad("continued source image metadata"))?
+                        .push(row);
+                    images.push((path, pin));
+                }
+            }
+            self.bind_cached_dwg_architecture(
+                prompt,
+                drawing,
+                drawing_sha256,
+                explicit_units,
+                native,
+                native_sha256,
+                out,
+                context.clone(),
+                &images,
+                &overview,
+                &resume.overview_sha256,
+            )?;
+            self.mcp
+                .restore_cad_source_curve_receipts(&resume.observations)?;
+            self.cad_retained_visuals.extend(carried);
+            let summary = json!({"schema":"tomoai.source-schedule-continued/1","prior_complete_sha256":resume.prior_complete_sha256,"prior_schedule_sha256":resume.prior_schedule_sha256,"prior_contract_sha256":resume.prior_contract_sha256,"prior_reported_tokens":resume.consumed_tokens,"prior_elapsed_ms":resume.elapsed_ms,"prior_provider_attempts":resume.prior_provider_attempts,"retained_cad_observations":resume.observations.len(),"retained_query_images":resume.query_images.len(),"original_source_projection_replayed":false,"automatic_replay_authorized":false});
+            self.source_schedule_resume_seed = Some(crate::agent_loop::SourceScheduleResumeSeed {
+                observations: resume.observations,
+                cad_request_sha256: resume.cad_request_sha256,
+                last_partial_schedule: resume.last_partial_schedule,
+                max_rpc_id: resume.max_rpc_id,
+                consumed_tokens: resume.consumed_tokens,
+                provider_attempts: resume.prior_provider_attempts,
+                prior_complete_sha256: resume.prior_complete_sha256,
+            });
+            self.finish_local_dwg_level_schedule(
+                prompt,
+                drawing_sha256,
+                out,
+                context,
+                images,
+                overview,
+                summary,
+            )
         })();
         result.unwrap_or_else(|e|json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":"refused_or_failed","fault":e,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false}))
     }

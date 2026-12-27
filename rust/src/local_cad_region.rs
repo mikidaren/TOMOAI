@@ -301,6 +301,26 @@ impl CadRegionSession {
         self.overview = Some(receipt.clone());
         Ok(())
     }
+    /// Trusted host continuation, only actual validated same-source curve pages.
+    pub(crate) fn restore_source_curve_receipts(&mut self, rows: &[(u32, Value)]) -> Result<()> {
+        self.recheck()?;
+        for (id, value) in rows {
+            if value["schema"] == "tomoai.cad-region-evidence/1"
+                && value["source_sha256"] == self.source_sha
+                && value["kind"] == "source_evidence"
+                && value["evidence_kind"] == "curves"
+            {
+                if self
+                    .source_curve_receipts
+                    .insert(u64::from(*id), value.clone())
+                    .is_some()
+                {
+                    return Err(bad("continued curve receipt ID collision"));
+                }
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn overview(&self) -> Result<&Value> {
         self.overview
             .as_ref()

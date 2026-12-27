@@ -972,6 +972,7 @@ pub struct CompatibleHost {
     cad_retained_visuals: Vec<Value>,
     allow_grouped_member_revision: bool,
     progressive_level_schedule: bool,
+    source_schedule_resume_seed: Option<crate::agent_loop::SourceScheduleResumeSeed>,
     floor_stage_context: Option<Value>,
     turn_progress: Option<progress::TurnProgress>,
 }
@@ -1024,6 +1025,7 @@ impl CompatibleHost {
             cad_retained_visuals: Vec::new(),
             allow_grouped_member_revision: false,
             progressive_level_schedule: false,
+            source_schedule_resume_seed: None,
             floor_stage_context: None,
             turn_progress: None,
         })
@@ -1874,6 +1876,11 @@ impl CompatibleHost {
 impl LoopHost for CompatibleHost {
     fn stop_after_level_schedule(&self) -> bool {
         self.progressive_level_schedule
+    }
+    fn take_source_schedule_resume(
+        &mut self,
+    ) -> Option<crate::agent_loop::SourceScheduleResumeSeed> {
+        self.source_schedule_resume_seed.take()
     }
     fn record_schedule_evidence_review(&mut self, review: &Value) -> Result<()> {
         if let Some(p) = &mut self.turn_progress {
