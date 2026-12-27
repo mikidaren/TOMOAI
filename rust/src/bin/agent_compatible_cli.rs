@@ -7,7 +7,7 @@ mod preview;
 use crate::{
     agent_provider::compatible::{
         CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
-        DocumentedVisionCapability,
+        DocumentedVisionCapability, MAX_LOGICAL_OUTPUT_TOKENS,
     },
     types::{ErrorCode, Fault, Result},
 };
@@ -29,7 +29,7 @@ use std::{
 };
 
 pub const MAX_INPUT: usize = 8192;
-pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--max-output-tokens N (fresh build only; at most selected provider/model ceiling)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--compare-local-reference-run ABS --compare-local-reference-sha256 SHA (initial isolated draft + original image identity)] [--compare-current-capture ABS --compare-current-capture-sha256 SHA (verified current successor visual comparison, with ordered --previous-split)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
+pub(crate) const USAGE: &str = "agent-compatible-plan | agent-compatible-build | agent-compatible-refine | agent-compatible-split --provider openai|deepseek|gemini|openrouter|opencode|opencode-go|local --model ID --curl ABS --curl-sha256 SHA [--timeout-seconds 1..480 (OpenCode DeepSeek up to 1800)] [--time-budget-seconds 1..10800 (fresh plan/build, distinct from per-request timeout)] [--max-output-tokens N (logical ceiling 1..500000; actual request clamped to provider/model and remaining budget)] [--max-task-tokens N (fresh build, 1..2000000)] [--context-compaction-tokens N (fresh build, estimated text target)] [--max-context-bytes N (fresh build text context, 65536..1048576)] [--non-streaming (explicit complete JSON text planning; public image/visual review remains SSE; never automatic replay)] [--local-port PORT (local only)] [--expected-model ID] [--allow-public-text] [--allow-local-reference-image-vision --local-reference-image ABS SHA (repeat 1..6, fresh isolated build, no public research)] [--compare-local-reference-run ABS --compare-local-reference-sha256 SHA (initial isolated draft + original image identity)] [--compare-current-capture ABS --compare-current-capture-sha256 SHA (verified current successor visual comparison, with ordered --previous-split)] [--allow-public-image-vision (up to three distinct acquired public images, requires public research and documented model)] [--allow-public-draft-review (send fresh isolated public concept PNG and actually observed public reference images)] [--public-browser-cli ABS --public-browser-sha256 SHA (optional pinned agent-browser CLI, not Chrome/Edge/Firefox; ordinary public image search/screenshot)] [--cancel-file ABS] [--allow-public-research --research-root ABS [--pdf-text-tool ABS --pdf-text-tool-sha256 SHA]] [--allow-researched-assumption-draft (build+research only)] [--reuse-public-reference-run ABS (fresh public concept, same prior explicitly named subject)]; build also requires --native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft [--allow-local-render --preview-out ABS_NEW]; refine also requires --draft ABS --allow-public-component-controls (public/synthetic generated concept only, sends compact geometry parameters, no images/files); split continuation optionally repeats --previous-split ABS in history order; --allow-storey-core-revision allows explicit additive storey/core edit (split only; flat initial draft or recovered profile triple, --previous-profile-edit ABS may repeat for post-profile edits); --allow-material-groups allows isolated material changes to selected current profile facets/groups (split only, recovered profile, optional ordered previous-profile-edit; optional --visual-feedback-review ABS --visual-feedback-prepared ABS for prior advisory review); --allow-facade-pattern declares the selected pinned native carrier supports atomic multi-member replacement (split only); recovered tapered profile editing additionally uses --world-profile ABS --profile-attempt ABS --seed-manifest-sha256 SHA (all three, retain original draft/previous-split chain); raw UTF-8 prompt on stdin";
 
 pub fn help(command: &str) -> Value {
     serde_json::json!({"schema":"tomoai.compatible-agent-help/1","command":command,"usage":USAGE,
@@ -170,6 +170,7 @@ struct Parsed {
     curl: PathBuf,
     curl_pin: String,
     timeout: u64,
+    task_time_budget_seconds: Option<u64>,
     max_output_tokens: Option<u64>,
     max_context_bytes: Option<usize>,
     max_task_tokens: Option<u64>,
@@ -294,6 +295,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             | "--curl"
             | "--curl-sha256"
             | "--timeout-seconds"
+            | "--time-budget-seconds"
             | "--max-output-tokens"
             | "--max-context-bytes"
             | "--compare-local-reference-run"
@@ -373,6 +375,21 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             "provider timeout must be 1..480 seconds (OpenCode DeepSeek: 1..1800)",
         ));
     }
+    let task_time_budget_seconds = values
+        .get("--time-budget-seconds")
+        .map(|s| {
+            let n = integer(
+                s.to_str()
+                    .ok_or_else(|| invalid("invalid task wall budget"))?,
+            )?;
+            if refinement || !(1..=10800).contains(&n) {
+                return Err(invalid(
+                    "task wall budget only for fresh plan/build, 1..10800 seconds",
+                ));
+            }
+            Ok(n)
+        })
+        .transpose()?;
     let image_split = split && switches.contains("--allow-local-reference-image-vision");
     let max_output_tokens = values
         .get("--max-output-tokens")
@@ -383,14 +400,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             )
         })
         .transpose()?;
-    if max_output_tokens.is_some_and(|n| {
-        !build
-            || (refinement && !image_split)
-            || n == 0
-            || n > if large_deepseek { 200_000 } else { 32_768 }
-    }) {
+    if max_output_tokens
+        .is_some_and(|n| (refinement && !image_split) || n == 0 || n > MAX_LOGICAL_OUTPUT_TOKENS)
+    {
         return Err(invalid(
-            "output token ceiling only for fresh build, within selected provider/model limit",
+            "logical output token ceiling only for fresh plan/build, 1..500000; wire clamped to selected provider/model",
         ));
     }
     let max_context_bytes = values
@@ -900,6 +914,7 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
         curl,
         curl_pin,
         timeout,
+        task_time_budget_seconds,
         max_output_tokens,
         max_context_bytes,
         max_task_tokens,
@@ -959,6 +974,7 @@ struct DualBudget {
     total: u64,
     output: Option<u64>,
     context: Option<usize>,
+    wall_seconds: u64,
 }
 fn run_controlled(
     args: &[OsString],
@@ -986,6 +1002,9 @@ fn run_controlled(
     };
     if let Some(exact) = p.expected_model.as_deref() {
         config = config.with_expected_model(exact)?;
+    }
+    if let Some(limit) = p.task_time_budget_seconds {
+        config = config.with_task_time_budget_seconds(limit)?;
     }
     if let Some(limit) = p.max_output_tokens {
         config = config.with_max_output_tokens(limit)?;
@@ -1017,6 +1036,7 @@ fn run_controlled(
     if let Some(b) = budget {
         config = config
             .with_max_task_tokens(b.total)?
+            .with_task_time_budget_seconds(b.wall_seconds)?
             .with_stop_after_unreported_usage();
         if let Some(output) = b.output {
             config = config.with_max_output_tokens(output.min(b.total))?;

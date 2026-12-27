@@ -226,6 +226,50 @@ fn actual_cli_local_stream_keeps_usage_and_never_calls_remote_model() {
 
 #[test]
 #[ignore = "requires pinned local curl and loopback"]
+fn actual_cli_logical_500k_clamps_wire_and_reports_real_usage() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut args = loopback_args(listener.local_addr().unwrap().port());
+    args.extend([
+        "--max-output-tokens".into(),
+        "500000".into(),
+        "--time-budget-seconds".into(),
+        "10800".into(),
+    ]);
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let (frame, request, _) = request_body_with_schema(&s, "tomoai.agent-turn/1");
+        assert_eq!(frame["original"], PROMPT);
+        assert_eq!(frame["task_time_limit_seconds"], 10800);
+        assert_eq!(request["max_tokens"], 32768); // actual local compatibility ceiling, not a fabricated Go call
+        assert!(request["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("logical max output per call is 500000; provider/model ceiling is 32768"));
+        let usage = json!({"object":"chat.completion.chunk","id":"local-cli-fixture","model":"fixture","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}});
+        let body = format!(
+            "{}data: {}\n\ndata: [DONE]\n\n",
+            chunk(
+                "{\"type\":\"stop\",\"reason\":\"unsupported\"}",
+                json!("stop")
+            ),
+            usage
+        );
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+    });
+    let (rc, r) = invoke(child(&args), PROMPT);
+    assert_eq!(rc, 0, "{r}");
+    assert_eq!(r["actual_remote_model_calls"], 0);
+    assert_eq!(r["total_reported_tokens"], 20);
+    let receipt = &r["provider_http_receipts"][0];
+    assert_eq!(receipt["logical_output_token_ceiling"], 500000);
+    assert_eq!(receipt["provider_output_token_ceiling"], 32768);
+    assert_eq!(receipt["requested_output_token_ceiling"], 32768);
+    assert_eq!(receipt["task_time_budget_seconds"], 10800);
+    assert_eq!(receipt["usage_complete"], true);
+    server.join().unwrap();
+}
+#[test]
+#[ignore = "requires pinned local curl and loopback"]
 fn actual_cli_explicit_complete_json_preserves_usage_and_no_replay() {
     for (streaming, finish, usage, decision, admitted) in [
         (

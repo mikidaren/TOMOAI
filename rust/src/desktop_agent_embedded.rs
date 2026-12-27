@@ -271,7 +271,8 @@ impl EmbeddedDesktopAgentRun {
         // The selected provider is configured in TOMOAI, directly in this
         // process, before any actual model request. No model receives paths.
         let mut config =
-            CompatibleConfig::from_selected_env(c.provider, &c.model, provider_call_timeout(c)?)?;
+            CompatibleConfig::from_selected_env(c.provider, &c.model, provider_call_timeout(c)?)?
+                .with_task_time_budget_seconds(c.timeout_seconds)?;
         if let Some(n) = c.max_task_tokens {
             config = config.with_max_task_tokens(n)?;
         }
@@ -596,7 +597,8 @@ impl EmbeddedDesktopAgentRun {
         } else {
             CompatibleConfig::new(c.provider, &c.model, None, provider_call_timeout(c)?)?
         }
-        .with_non_streaming();
+        .with_non_streaming()
+        .with_task_time_budget_seconds(c.timeout_seconds)?;
         if let Some(n) = c.max_task_tokens {
             config = config.with_max_task_tokens(n)?;
         }
