@@ -182,3 +182,5 @@ pub mod local_pdf_scan_agent;
 pub mod native_preview_capture;
 pub mod native_reference_document;
 pub mod reference_visual_revision;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod source_schedule_resume;
