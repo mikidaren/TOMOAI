@@ -2842,7 +2842,12 @@ pub fn run_loop(
                             observations.push(observation);
                         }
                         Err(e) => {
-                            observations.push(json!({"status":"cad_region_unavailable","message":e.message,"next":"Choose a distinct actual source region or make an explicitly partial editable concept."}));
+                            let next = if a["kind"] == "find_sheet_candidates" {
+                                "Optional title lookup unavailable on this native carrier or region. Use ordinary source_annotations or visual with an observed region; proceed with an adjustable concept when source evidence remains incomplete."
+                            } else {
+                                "Choose a distinct actual source region or make an explicitly partial editable concept."
+                            };
+                            observations.push(json!({"status":"cad_region_unavailable","message":e.message,"next":next}));
                         }
                     }
                     continue;
