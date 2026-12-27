@@ -208,7 +208,15 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         assert_eq!(&si[..refs.len()], refs.as_slice());
         if cad {
             assert!(f.to_string().contains("source_bounds_xy"));
-            assert!(f.to_string().contains("source_spatial_zoom") || refs.len() == 1)
+            assert!(f.to_string().contains("source_spatial_zoom") || refs.len() == 1);
+            let ctx = &f["comparison_context"];
+            assert_eq!(ctx["source_observations"][0]["id"], "image-1");
+            assert_eq!(ctx["source_observations"][0]["source_region_bound"], true);
+            assert!(ctx["source_observations"][0]["region_xy"].is_array());
+            assert_eq!(ctx["native_views"], json!(["iso", "front", "right", "top"]));
+            assert_eq!(ctx["native_zones"][1]["id"], "zone-1");
+            assert_eq!(ctx["native_zones"][1]["prototype"], "frame");
+            assert_eq!(ctx["metric_scale_verified"], false);
         }
         let source = server_out.join("round-01/native/document/master.checkpoint.json");
         let original = fs::read(&source).unwrap();
@@ -216,12 +224,12 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         let preview = read(&server_out.join("round-01/preview/complete.json"));
         assert_eq!(preview["checkpoint_sha256"], digest(&original));
         assert_eq!(f["current_revision"], orig["revision"]);
-        respond(
-            s,
-            json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null}),
-            !unknown,
-            "supervisor-fixture",
-        );
+        let mut advice = json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null});
+        if cad {
+            advice["evidence_comparisons"] = json!([{"source_observation_id":"image-1","source_view":"plan","native_view":"top","native_zone_id":"zone-1","feature":"plan_layout","basis":"inferred","finding":"mismatch","detail":"Fixture-selected concept panel appears too wide relative to the supplied source region; nominal scale not verified."}]);
+            advice["local_corrections"]=json!([format!("{FEEDBACK} Compare image-1 and native zone-1 top panel; this is an adjustable concept.")]);
+        }
+        respond(s, advice, !unknown, "supervisor-fixture");
         if unknown {
             // The process must terminate without a third carrier request.
             l.set_nonblocking(true).unwrap();
@@ -245,6 +253,19 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         let f = text(&b);
         assert!(f.to_string().contains(FEEDBACK));
         assert!(f.to_string().contains(GOAL));
+        if cad {
+            assert!(f.to_string().contains("image-1 and native zone-1"));
+            let review = read(&server_out.join("round-01/supervisor.json"));
+            let evidence = &review["reference_evidence_review"];
+            assert_eq!(evidence["actionable_mismatch_reported"], true);
+            let comparison = &evidence["comparisons"][0];
+            assert_eq!(comparison["source_observation"]["id"], "image-1");
+            assert_eq!(comparison["native_zone"]["prototype"], "frame");
+            assert_eq!(comparison["source_and_native_view_ids_bound"], true);
+            assert_eq!(comparison["effective_finding"], "mismatch");
+            assert_eq!(evidence["engineering_verified"], false);
+            assert_eq!(evidence["metric_scale_verified"], false);
+        }
         assert_eq!(images(&b), si);
         let groups = f["grouped_members"].as_array().unwrap();
         let panel = groups
@@ -308,12 +329,12 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
             read(&server_out.join("round-02/native/result.json"))["single_undo"],
             true
         );
-        respond(
-            s,
-            json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
-            true,
-            "supervisor-fixture",
-        );
+        let mut advice = json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null});
+        if cad {
+            advice["evidence_comparisons"] = json!([{"source_observation_id":"image-1","source_view":"plan","native_view":"top","native_zone_id":"zone-1","feature":"plan_layout","basis":"inferred","finding":"consistent_visible","detail":"Fixture selected concept correction is reflected in the new top projection; not measured."},
+            {"source_observation_id":"image-1","source_view":"section","native_view":"front","native_zone_id":"whole_model","feature":"story_count","basis":"inferred","finding":"consistent_visible","detail":"No actual native section panel; this comparison must remain unknown."}]);
+        }
+        respond(s, advice, true, "supervisor-fixture");
     });
     if embedded {
         use tomoai_core::{
@@ -429,6 +450,15 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
             assert_eq!(status["geometry_kind"], "dwg_architectural_concept");
             assert_eq!(status["scale_verified"], false);
             assert_eq!(status["append_eligible"], true);
+            let evidence = &status["last_supervisor_review"]["reference_evidence_review"];
+            assert_eq!(
+                evidence["comparisons"][0]["effective_finding"],
+                "consistent_visible"
+            );
+            assert_eq!(evidence["comparisons"][1]["effective_finding"], "unknown");
+            assert_eq!(evidence["visual_fidelity_verified"], false);
+            assert_eq!(evidence["survey_verified"], false);
+            assert_eq!(evidence["engineering_verified"], false);
         }
         assert_eq!(run.poll(), status);
         server.join().unwrap();

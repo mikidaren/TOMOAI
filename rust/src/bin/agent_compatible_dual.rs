@@ -1225,7 +1225,7 @@ fn run_dual_inner(
         stage["supervisor_actual_remote_model_calls"] =
             review_value["provider_receipt"]["actual_remote_model_calls"].clone();
         stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());
-        last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"]});
+        last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"],"reference_evidence_review":review_value["reference_evidence_review"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);
         history.push(stage);
         if review_value["state"] != "reviewed" {
