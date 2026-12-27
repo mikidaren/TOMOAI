@@ -1123,7 +1123,11 @@ pub fn load_source_schedule_resume(
         }),
         "prior provider crop bytes unavailable",
     )?;
-    verify_current(&req.source, &req.source_sha256, 8 * 1024 * 1024)?;
+    verify_current(
+        &req.source,
+        &req.source_sha256,
+        crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+    )?;
     verify_current(&req.native, &req.native_sha256, 256 * 1024 * 1024)?;
     verify_current(&req.curl, &req.curl_sha256, 64 * 1024 * 1024)?;
     Ok(SourceScheduleResume {

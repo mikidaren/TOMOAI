@@ -22,7 +22,7 @@ pub(crate) mod cad_elevation_candidates;
 mod cad_sheet_candidates;
 
 pub const TOOL: &str = "tomoai_inspect_cad_region";
-const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
+const SOURCE_LIMIT: u64 = crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
 const DEFAULT_PAGE_BYTES: usize = 12 * 1024;
 const MAX_PAGE_BYTES: usize = 128 * 1024;
@@ -149,7 +149,8 @@ impl CadRegionSession {
         }
     }
     pub(crate) fn recheck(&self) -> Result<()> {
-        if digest_file(&self.drawing, SOURCE_LIMIT)? != self.source_sha
+        if crate::local_cad_source::digest_local_drawing_source(&self.drawing, SOURCE_LIMIT)?
+            != self.source_sha
             || digest_file(&self.native, 256 * 1024 * 1024)? != self.native_sha
         {
             Err(stale("drawing or native projection carrier changed"))
@@ -1411,5 +1412,60 @@ mod actual_class_evidence {
             "actual nested MCP axis candidates 4/4, no extra native query, source unchanged: {}",
             root.display()
         );
+    }
+}
+
+#[cfg(test)]
+mod large_source_capacity_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual >8 MiB generic DWG and pinned native source carrier"]
+    fn actual_large_dwg_overview_and_two_source_pages() {
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_LARGE_DWG_SOURCE").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_LARGE_CAD_NATIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_LARGE_DWG_OUT").unwrap());
+        let source_pin = std::env::var("TOMOAI_LARGE_DWG_SHA256").unwrap();
+        let native_pin = std::env::var("TOMOAI_LARGE_CAD_NATIVE_SHA256").unwrap();
+        let bytes = fs::metadata(&drawing).unwrap().len();
+        assert!(bytes > 8 * 1024 * 1024);
+        assert!(digest_file(&drawing, 8 * 1024 * 1024).is_err());
+        assert_eq!(
+            crate::local_cad_source::digest_local_drawing_source(&drawing, SOURCE_LIMIT).unwrap(),
+            source_pin
+        );
+        let mut session =
+            CadRegionSession::new(&drawing, &source_pin, &native, &native_pin, &out, None).unwrap();
+        session.set_context_page_budget(1024 * 1024);
+        let (_, overview_pin, overview) = session.project("overview", None).unwrap();
+        let region = overview["region_xy"].clone();
+        let a = session
+            .query_for_receipt(
+                Some(1),
+                &json!({"kind":"source_curves","region_xy":region,"offset":0,"limit":64}),
+            )
+            .unwrap();
+        assert_eq!(a["returned"], 64);
+        assert_eq!(a["next_offset"], 64);
+        let b=session.query_for_receipt(Some(2),&json!({"kind":"source_curves","region_xy":region,"offset":a["next_offset"],"limit":64})).unwrap();
+        assert_eq!(b["returned"], 64);
+        assert_eq!(b["next_offset"], 128);
+        assert_eq!(a["source_sha256"], source_pin);
+        assert_eq!(b["source_sha256"], source_pin);
+        let paths = |v: &Value| {
+            v["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["source_handle_path_hex"].to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(paths(&a).len(), 64);
+        assert_eq!(paths(&b).len(), 64);
+        assert!(paths(&a).is_disjoint(&paths(&b)));
+        assert_eq!(a["region_candidate_rows"], b["region_candidate_rows"]);
+        assert!(a["region_candidate_rows"].as_u64().unwrap() >= 128);
+        session.recheck().unwrap();
+        publish(&out.join("large-source-proof.json"),&json!({"source_bytes":bytes,"source_sha256":source_pin,"native_sha256":native_pin,
+            "overview_sha256":overview_pin,"source_candidate_rows":a["region_candidate_rows"],"pages":[a,b],"source_unchanged":true,"provider_calls":0,"geometry_written":false})).unwrap();
     }
 }

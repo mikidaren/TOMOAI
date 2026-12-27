@@ -135,7 +135,7 @@ impl CompatibleHost {
             if !allow_derived_text||!allow_isolated_draft||!self.allow_text||!self.config.credential_ready()||self.cancel.is_cancelled(){return Err(err(ErrorCode::WriteNotAuthorized,"explicit derived DXF data disclosure and isolated draft authorization required"));}
             if self.research_requested||self.public_image_vision_enabled||self.local_reference_images.is_some()||!drawing.is_absolute()||!native.is_absolute()||!out.is_absolute()||out.exists(){return Err(bad("only one pinned local DXF and fresh isolated output supported"));}
             let binding=||->Result<()>{
-                if digest_file(drawing,LIMIT)?!=drawing_sha256||digest_file(native,256*1024*1024)?!=native_sha256{return Err(err(ErrorCode::Stale,"DXF source or native carrier pin changed"));}Ok(())
+                if crate::local_cad_source::digest_local_drawing_source(drawing,crate::local_cad_source::MAX_LOCAL_DXF_EDIT_SOURCE_BYTES)?!=drawing_sha256||digest_file(native,256*1024*1024)?!=native_sha256{return Err(err(ErrorCode::Stale,"DXF source or native carrier pin changed"));}Ok(())
             };binding()?;
             let unit=explicit_units.unwrap_or("declared");if !matches!(unit,"declared"|"mm"|"cm"|"m"|"in"|"ft"){return Err(bad("explicit supported physical DXF units required"));}
             let parent=out.parent().filter(|p|p.is_dir()).ok_or_else(||bad("fresh isolated DXF output parent required"))?;

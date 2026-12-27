@@ -142,7 +142,16 @@ pub fn load_retained_floor_review(
     {
         return Err(refusal("retained source or original prompt differs"));
     }
-    checked_file(&req.source, 8 * 1024 * 1024, &req.source_sha256)?;
+    if !fs::symlink_metadata(&req.source)
+        .map_err(|_| refusal("retained drawing source absent"))?
+        .is_file()
+        || crate::local_cad_source::digest_local_drawing_source(
+            &req.source,
+            crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+        )? != req.source_sha256
+    {
+        return Err(refusal("retained review drawing source pin differs"));
+    }
     let mut attempts = BTreeSet::new();
     let mut consumed = 0u64;
     for (summary, report) in [(first, &schedule["provider_report"]), (floor, &builder)] {
