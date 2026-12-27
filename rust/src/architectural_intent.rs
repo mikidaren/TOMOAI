@@ -344,6 +344,42 @@ pub(crate) fn build_level_schedule(
         });
     json!({"schema":"tomoai.architectural-level-schedule/1","source_sha256":binding["cad_drawing"]["source_sha256"],"levels":rows,"summary":summary,"ready_for_progressive_floor_stages":ready,"native_geometry_generated":false,"project_write_authorized":false})
 }
+/// Source-subject classification is the model's interpretation of admitted
+/// same-source evidence, not a host-verified identity or building type.
+pub(crate) fn classify_schedule_subject(
+    receipt: &mut Value,
+    subject: Option<&str>,
+    raw_refs: &[Value],
+    binding: &Value,
+    obs: &[(u32, Value)],
+) {
+    let references = raw_refs
+        .iter()
+        .take(4)
+        .filter_map(|v| serde_json::from_value::<Reference>(v.clone()).ok())
+        .filter_map(|r| reference(&r, binding, obs))
+        .collect::<Vec<_>>();
+    let refs_valid = !references.is_empty() && references.len() == raw_refs.len();
+    let declared = subject
+        .filter(|s| matches!(*s, "building" | "non_building_component" | "unknown"))
+        .unwrap_or("unknown");
+    let effective = if declared == "unknown" || !refs_valid {
+        "unknown"
+    } else {
+        declared
+    };
+    receipt["declared_subject"] = json!(declared);
+    receipt["subject"] = json!(effective);
+    receipt["subject_references"] = json!(references);
+    receipt["subject_reference_integrity_verified"] = json!(refs_valid);
+    receipt["subject_interpretation_verified"] = json!(false);
+    receipt["non_building_fallback_eligible"] = json!(
+        effective == "non_building_component"
+            && receipt["levels"].as_array().is_some_and(Vec::is_empty)
+    );
+    receipt["ready_for_progressive_floor_stages"] =
+        json!(effective == "building" && receipt["ready_for_progressive_floor_stages"] == true);
+}
 /// Compact advisory projection for an actual supervisor with the original initial
 /// images. Regional numeric rows/zoom images remain local unless independently
 /// admitted; a hash is not a visual observation.

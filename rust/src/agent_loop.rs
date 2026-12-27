@@ -172,6 +172,10 @@ enum Decision {
     },
     LevelSchedule {
         levels: Value,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        subject_references: Vec<Value>,
     },
     Finish {
         receipt_id: u32,
@@ -2239,7 +2243,7 @@ pub fn run_loop(
             }
         }
         if local_cad_visual {
-            let schedule_action = json!({"type":"level_schedule","levels":"array matching architectural_intent_schema.properties.levels; no geometry arguments"});
+            let schedule_action = json!({"type":"level_schedule","subject":"building, non_building_component or unknown","subject_references":"actual initial_image or cad_region refs","levels":"array matching architectural_intent_schema.properties.levels; no geometry arguments"});
             if schedule_only {
                 frame_value["reply_contract"]["exactly_one_json_object"] = json!([schedule_action,{"type":"call","tool":"cad_region","arguments":"actual region schema"},{"type":"stop","reason":"need_evidence"}]);
                 frame_value["workflow_rule"]=json!("Read levels from elevation/section, identify corresponding plan views and the same building anchor on every level, and propose nominal registration/group schedule. This phase is read-only: no building geometry yet. Use CAD queries for missing evidence; unknown values remain unknown. Return level_schedule when ready.");
@@ -2414,17 +2418,28 @@ pub fn run_loop(
             });
         }
         match decision {
-            Decision::LevelSchedule { levels } => {
+            Decision::LevelSchedule {
+                levels,
+                subject,
+                subject_references,
+            } => {
                 if !local_cad_visual || floor_stage.is_some() {
                     return Err(invalid(
                         "level schedule only belongs to current local CAD planning",
                     ));
                 }
-                let receipt = crate::architectural_intent::build_level_schedule(
+                let mut receipt = crate::architectural_intent::build_level_schedule(
                     &levels,
                     local_image_binding.as_ref().unwrap(),
                     &j.local_results,
                     None,
+                );
+                crate::architectural_intent::classify_schedule_subject(
+                    &mut receipt,
+                    subject.as_deref(),
+                    &subject_references,
+                    local_image_binding.as_ref().unwrap(),
+                    &j.local_results,
                 );
                 j.architectural_level_schedule = Some(receipt.clone());
                 j.architectural_level_schedule_input = Some(levels);

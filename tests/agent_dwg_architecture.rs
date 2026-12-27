@@ -245,7 +245,7 @@ fn run_cad_fixture(repair: bool, schedule: bool) {
                     let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
                     // Synthetic repeated plan intent, never a claim the drawing has two floors.
                     let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().map(|(id,z,group)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"same-observed-line-point","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}})).collect::<Vec<_>>();
-                    json!({"type":"level_schedule","levels":levels})
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
                 }
             } else if repair {
                 let part = |key: &str, role: &str, origin, size| json!({"key":key,"role":role,"material":"stone","shape":{"kind":"rect_prism","origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic nominal 1 mm/source unit, adjustable; no survey."});
