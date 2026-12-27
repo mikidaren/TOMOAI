@@ -1,59 +1,90 @@
-# TOMO AI
+# TOMOAI
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-**TOMOAI plans architectural edits. TOMO3D owns the document. The architect decides what to apply.** The first workflow takes one selected column through array preview, local parameter changes, a single undoable commit and independent verification.
+**TOMOAI understands architectural intent. TOMO3D owns the exact model and revision history. The architect decides what to apply.**
 
-[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-111111)](ARCHITECTURE.md)
-[![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
-[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
-[![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
+A **pure-Rust AI-native architectural planning engine** uniting natural-language wishes, local DWG/DXF/PDF/photo evidence, 568 structured construction knowledge cards, and dual-agent independent preview review — delivering editable, undoable parametric proposals to [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) via typed MCP.
 
-**Rust-first development.** [Agent responsibilities](AGENTS.md) · [Architecture v0.3](ARCHITECTURE.md) · [12 pilot cases](benchmarks/pilot/TOMO-AI-pilot.json). The v0.1 diagram illustrates the workflow. Live desktop host integration remains unverified; see the status board for actual isolated kernel evidence.
-
----
-
-## 1. System Architecture
-
-![TOMO AI System Architecture](docs/assets/architecture-en.svg)
+[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D%20v0.3.4-0D0D0D)](https://github.com/mikidaren/OpenRhino-RS)
+[![Core: Pure Rust](https://img.shields.io/badge/Core-Pure%20Rust%20(295%2B%20.rs)-D92626)](rust/src/lib.rs)
+[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-444444)](ARCHITECTURE.md)
+[![Knowledge Base](https://img.shields.io/badge/Knowledge-568%20Cards-444444)](docs/STATUS.md)
+[![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12%20JSON-444444)](benchmarks/pilot/TOMO-AI-pilot.json)
 
 ---
 
-## 2. Four Core Competitive Moats
+## System Architecture (Top-to-Bottom: Inputs → Gate → Core → Controlled Delivery)
 
-1. **Design in Architectural Language**: Lightweight semantics (levels, grids, walls, columns, openings, curtain wall bays) replace raw coordinates and low-level primitives.
-2. **Persistently Editable Outputs**: One LLM reasoning step saves design parameters and dependency links for continued editing via natural language, sliders, grips, or Blueprint.
-3. **Incremental Local Compute & Display**: A shared revision diff receipt drives incremental viewport buffer reuse, spatial indices, tiered AI context summaries, drawings, and takeoffs.
-4. **Independently Verifiable & Undoable**: 4-layer independent verification (parameters, B-Rep geometry, architectural relations, design intent) paired with revision locks, idempotent atomic commit, and 1-step Undo.
+![TOMOAI System Architecture](docs/assets/architecture-en.svg)
+
+> Core boundary: **TOMOAI proposes structured edits and never writes directly to CAD project files.** All geometric truth, revision locks, ghost previews, user confirmation, and 1-step Undo live inside [TOMO3D](https://github.com/mikidaren/OpenRhino-RS).
 
 ---
 
-## 3. Documentation & Artifacts
+## Capabilities & Verified Boundaries
+
+| Area | Implemented Capability | Current Verification Boundary |
+| --- | --- | --- |
+| **Quick / Professional Dual-Agent** | Single-agent `agent-compatible-build` and dual-agent `agent-compatible-dual-build`: Builder invokes MCP for drafts; independent Supervisor inspects native PNG previews and suggests local same-history revisions | Verified end-to-end on local localhost protocol + real TOMO3D native host; live multi-modal remote-model fidelity remains active work |
+| **Multi-Source Evidence & Alignment** | Read-only DWG, DXF, PDF, and photo intake, zoomed region crops (`cad_region`), elevation/annotation decoding, and floor coordinate registration while originals stay strictly local | Technical pipeline verified on synthetic & private drawings; drawings without units remain unknown or explicit nominal assumptions (**not survey/structural certification**) |
+| **Knowledge Base & Skills** | 20-book / 568-card structured local construction catalog (24 with 3DM bindings) plus 3 architectural modeling skills; no silent outbound upload | Explicit user card-selection gate preserved; formal ingestion/rights metadata still tracked |
+| **OpenAI-Compatible Providers & Guardrails** | Supports OpenCode Go, DeepSeek, and custom OpenAI-compatible endpoints with explicit outbound consent, token/time caps, sequential crash logs, and ask-never-guess stops | High per-turn output caps respect server ceilings; interrupted runs record facts without auto-replaying paid requests |
+| **Unidirectional Host Embedding** | Native CLI, typed MCP (`tomoai mcp`), and `desktop-session/1` WASM embed; outputs editable native entities (B-Rep / Block / Group), never Mesh stand-ins | Live desktop UI integration and architectural fidelity continue advancing; see [status board](docs/STATUS.md) |
+
+---
+
+## Quick Start & CLI / MCP Entry Points
+
+Requires Rust (CI runs `cargo test --locked` and WASM parity on both Ubuntu and Windows):
+
+```sh
+# 1. Run default Rust gate tests
+cargo test --locked
+
+# 2. Natural-language read-only entry (no network, no CAD writes)
+printf '%s\n' 'Plan a massing and site workflow for a modern apartment block' | cargo run --locked -- ask
+
+# 3. Start the typed MCP server
+cargo run --locked -- mcp
+```
+
+Key commands:
+
+| Command / MCP Tool | Purpose |
+| --- | --- |
+| `tomoai ask` / `tomoai_ask` | Unified NL router: dispatches to local proposal, bounded workflow, or clarification |
+| `tomoai goal` / `tomoai_goal_intake` | Extracts architectural intent and missing evidence list (read-only) |
+| `tomoai workflow` / `tomoai_goal_workflow` | Produces bounded stages from wish + optional caller reference dimensions |
+| `tomoai plan` / `tomoai_plan` | Generates local parametric array proposals from selected bodies |
+| `tomoai move` / `tomoai_move` | Generates read-only local displacement proposals (requires host declaration) |
+| `tomoai opening` / `tomoai_opening_check` | Describes opening relocation & checks declared evidence (host binding pending) |
+| `tomoai optimize` / `tomoai_optimize_column_grid` | Compares conceptual one-axis column layouts under explicit constraints |
+| `tomoai osm-inventory` / `cad-diagnostic` / `report` | OSM XML inventory, native CAD diagnostics, and bounded delivery reports |
+| `agent-compatible-build` / `agent-compatible-dual-build` | Explicitly authorized Quick single-agent / Professional dual-agent builds |
+
+---
+
+## Documentation & Benchmarks
 
 | Path | Description |
 | --- | --- |
-| [DOT playbook](docs/DOT-PLAYBOOK.md) · [Status](docs/STATUS.md) | Coordinator brief, six work assignments, progress cadence and next acceptance case |
-| [`AGENTS.md`](AGENTS.md) | Development responsibilities, cross-repository handoffs and evidence requirements |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries, proposed host protocol, recovery, persistent editing and M0–M4 delivery criteria |
-| [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | Engineering review & 5-stage pilot delivery plan referencing `TOMO-AI-pilot.json` |
-| [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | Neon report scorecard, Rhino 9 & ALPA empirical check, citation corrections, `TOMO-AgentBench` matrix (A–F + replay) & H1–H3 hypotheses |
-| [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | 12 machine-readable pilot acceptance cases (`C1–C5`, `N1–N5`, `W1–W2`) |
-| [`docs/assets/architecture-en.svg`](docs/assets/architecture-en.svg) | OpenRhino-style monochrome SVG architecture diagrams ([ZH](docs/assets/architecture-zh.svg) · [generator](tools/generate_architecture_svg.mjs)) |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Dual-repo split, intent contract, host protocol, recovery, and M0–M4 criteria |
+| [`docs/DUAL-AGENT.md`](docs/DUAL-AGENT.md) | Quick vs. Professional dual-agent protocol and local end-to-end verification |
+| [`docs/DWG-ARCHITECTURAL-CONCEPT.md`](docs/DWG-ARCHITECTURAL-CONCEPT.md) | DWG concept extraction and `cad_region` interaction contract |
+| [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | Engineering review and 5-stage pilot delivery plan |
+| [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | Competitive review, citation audit, and `TOMO-AgentBench` matrix |
+| [`docs/HOST-INTEGRATION-GAPS.md`](docs/HOST-INTEGRATION-GAPS.md) | Active host integration gaps between TOMOAI and TOMO3D |
+| [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | 12 machine-readable pilot cases (`C1–C5`, `N1–N5`, `W1–W2`) |
+| [`benchmarks/results/marseille-nominal-envelope/README.md`](benchmarks/results/marseille-nominal-envelope/README.md) | Marseille nominal-envelope native CAD/FreeCAD readback evidence |
+| [`benchmarks/results/optimization-column-grid/README.md`](benchmarks/results/optimization-column-grid/README.md) | Isolated native-kernel column grid optimization evidence |
+| [`docs/REAL-SITE-PILOT.md`](docs/REAL-SITE-PILOT.md) · [`benchmarks/wish/public-cad/SOURCE.md`](benchmarks/wish/public-cad/SOURCE.md) | Real OSM site sample and public DXF diagnostic |
+| [`AGENTS.md`](AGENTS.md) · [`docs/STATUS.md`](docs/STATUS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) | Repository rules, current handoff checkpoint, and continuous dev playbook |
+| [`docs/assets/architecture-en.svg`](docs/assets/architecture-en.svg) · [`ZH`](docs/assets/architecture-zh.svg) | Top-to-bottom B&W+Red architecture diagrams (SVG / PNG) |
 
-> This repository hosts TOMO AI's standalone top-level architecture, engineering specs, and benchmark definitions. The pure-Rust exact geometry kernel lives upstream in [`OpenRhino-RS`](https://github.com/mikidaren/OpenRhino-RS).
+---
 
-## Development
+## Companion Repository
 
-Rust is the default TOMOAI implementation language, aligned with TOMO3D. Run `cargo test --locked`. The historical Node/TypeScript code is a reference and real WASM host-test carrier, not a second production planner. See [status](docs/STATUS.md) for actual acceptance boundaries.
-
-Read-only architectural wish intake: send `{"input":"Build a site massing model using OSM data"}` to `cargo run --locked -- goal`; `cargo run --locked -- mcp` exposes `tomoai_plan` and `tomoai_goal_intake`. Neither tool retrieves external data, edits CAD, or calls a model.
-
-The `move` command and `tomoai_move` MCP tool generate a read-only selected-body displacement proposal using caller-declared context. Actual host binding and commit remain separate.
-
-`tomoai opening` and MCP `tomoai_opening_check` describe an existing-opening relocation and optionally check declared integer-mm evidence. They never perform CAD execution; real opening binding is currently unsupported. See [host integration gaps](docs/HOST-INTEGRATION-GAPS.md).
-
-The read-only `workflow` command and `tomoai_goal_workflow` produce bounded stages and missing evidence from a wish and optional caller-supplied reference dimensions. See the [actual native conceptual nominal-envelope witness and FreeCAD readback](benchmarks/results/marseille-nominal-envelope/README.md), [real OSM source sample](docs/REAL-SITE-PILOT.md), and [original public CAD diagnostic](benchmarks/wish/public-cad/SOURCE.md). The nominal envelope is not a full building reconstruction.
-
-Read-only source tools: pipe OSM XML to `tomoai osm-inventory`, an actual native inspection JSON to `tomoai cad-diagnostic`, or a declared source receipt to `tomoai source-receipt`. `tomoai report` / MCP `tomoai_delivery_report` derive limited declared status, not verified geometry or authorization.
-
-A novice can start anywhere with natural-language stdin: `tomoai ask` (MCP `tomoai_ask`). Explicit one-axis column width/count/clearance constraints go to `tomoai optimize`, producing a read-only [conceptual comparison](benchmarks/results/optimization-column-grid/README.md). No existing-project editing or compliance claim.
+- **Host & Exact Geometry Kernel**: [mikidaren/OpenRhino-RS (TOMO3D)](https://github.com/mikidaren/OpenRhino-RS) — Pure-Rust exact B-Rep kernel, `TOMO.BREP/2` snapshots, Tauri desktop app, and Web Studio.
+- **Note on Node/TypeScript**: `src/` and `tests/*.test.ts` remain only as historical M0 references and real WASM host-test carriers. All production AI development lives in `rust/`.
