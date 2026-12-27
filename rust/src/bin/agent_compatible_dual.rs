@@ -841,8 +841,13 @@ fn run_progressive_dwg(
             }
         }
     }
+    let source_unchanged =
+        file_pin(&drawing, 8 * 1024 * 1024).ok().as_deref() == Some(pin.as_str());
+    if !source_unchanged {
+        stop = "cad_source_changed";
+    }
     let completed = stop == "supervisor_accepted";
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":file_pin(&drawing,8*1024*1024).ok().as_deref()==Some(pin.as_str()),"cross_floor_definition_reuse_verified":false,"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":false,"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }
@@ -1176,7 +1181,7 @@ fn run_dual_inner(
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"group":f.scope.group,"stage":f.stage.as_ref().map(|h|&h.receipt),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);

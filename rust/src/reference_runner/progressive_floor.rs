@@ -404,6 +404,17 @@ pub(crate) fn stage_current_floor(
         let pin = digest_file(&output, MAX_CP as u64)?;
         let after = read_cp(&output, &pin)?;
         verify_append(&prev, &source_cp, &after)?;
+        if receipt["schema"] != "tomo.cli.document-append-receipt/1"
+            || receipt["ok"] != true
+            || receipt["base_revision"] != old.revision
+            || receipt["revision"] != old.revision + 1
+            || receipt["target_sha256"] != old.sha
+            || receipt["source_sha256"] != source_sha
+            || receipt["source_revision"] != source_rev
+            || receipt["checkpoint_sha256"] != pin
+        {
+            return Err(bad("native append receipt differs from cold checkpoints"));
+        }
         if digest_file(&old.checkpoint, MAX_CP as u64)? != old.sha
             || digest_file(&source, MAX_CP as u64)? != source_sha
         {
@@ -451,6 +462,11 @@ pub(crate) fn stage_current_floor(
     })
 }
 impl FloorHead {
+    /// Only bounded architectural summary may enter independent model review;
+    /// the full native append receipt (including local paths) remains on host.
+    pub(crate) fn review_summary(&self) -> Value {
+        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"survey_verified":false})
+    }
     pub(crate) fn supervisor_candidate(
         &self,
         dir: &Path,

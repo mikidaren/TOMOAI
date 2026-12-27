@@ -170,7 +170,7 @@ fn actual_literal_dwg_two_floor_professional() {
             let f = frame(&req);
             assert_eq!(f["original_task"], user);
             assert!(images(&req) >= 2);
-            let summary = &f["document_summary"];
+            let summary = &f["current_document_summary"];
             assert_eq!(summary["occurrence_count"], (i + 1) * 6);
             assert_eq!(
                 summary["floor_stage_scope"]["current_level_id"],
