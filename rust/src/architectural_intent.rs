@@ -325,25 +325,99 @@ pub(crate) fn build_level_schedule(
     layout_args: Option<&Value>,
 ) -> Value {
     let null = Value::Null;
-    let (rows, summary) = levels::build(
+    let (mut rows, summary) = levels::build(
         raw.as_array().cloned().unwrap_or_default(),
         binding,
         observations,
         layout_args.unwrap_or(&null),
     );
+    // A shared project insertion datum is an editable model convention, not a
+    // measured source anchor. Only fill omitted registrations; preserve every
+    // declared datum, and leave contradictory/invalid declarations unresolved.
+    if layout_args.is_none() && !rows.is_empty() {
+        let explicit = rows
+            .iter()
+            .filter(|l| l["registration_declared"] == true)
+            .collect::<Vec<_>>();
+        let first = explicit.first().map(|l| &l["registration"]);
+        let consistent = explicit.iter().all(|l| {
+            let r = &l["registration"];
+            r["nominal_registration_ready"] == true
+                && first.is_some_and(|f| {
+                    f["anchor_id"] == r["anchor_id"]
+                        && f["world_anchor_xy_mm"] == r["world_anchor_xy_mm"]
+                })
+        });
+        if consistent {
+            let (anchor, world, origin) = if let Some(r) = first {
+                (
+                    r["anchor_id"].clone(),
+                    r["world_anchor_xy_mm"].clone(),
+                    "inherited_nominal_insertion_datum",
+                )
+            } else {
+                (
+                    json!("nominal-project-origin"),
+                    json!([0, 0]),
+                    "adjustable_default_project_origin",
+                )
+            };
+            for l in &mut rows {
+                if l["registration_declared"] == false {
+                    l["execution_basis"] = json!("adjustable_assumption");
+                    l["registration"] = json!({"anchor_id":anchor,"declared_anchor_id":null,"world_anchor_xy_mm":world,
+                        "source_anchor_xy":null,"rotation_degrees":null,"mm_per_source_unit":null,
+                        "declared_basis":"adjustable_assumption","effective_basis":"adjustable_assumption","execution_basis":"adjustable_assumption",
+                        "insertion_datum_origin":origin,"model_declared_insertion_datum":false,"nominal_registration_ready":true,
+                        "source_transform_complete":false,"references":[],"reference_integrity_verified":false,"anchor_in_plan_region":false,
+                        "native_source_point_matched":false,"direction_advisory":{"state":"unknown","orientation_verified":false},
+                        "orientation_verified":false,"shared_physical_point_verified":false,"scale_verified":false});
+                }
+                l["registration"]["common_nominal_world_anchor_consistent"] = json!(true);
+            }
+        }
+    }
     let ready = summary["rejected_level_count"] == 0
         && !rows.is_empty()
         && rows.iter().all(|l| {
             l["elevation_mm"].is_i64()
-                && l["elevation_basis"] != "unknown"
+                && l["elevation_basis"] == "source_referenced"
+                && l["elevation_reference_integrity_verified"] == true
                 && l["plan_reference"].is_object()
                 && l["registration"]["anchor_in_plan_region"] == true
-                && l["registration"]["effective_basis"] != "unknown"
+                && l["registration"]["native_source_point_matched"] == true
+                && l["registration"]["source_transform_complete"] == true
+                && l["registration"]["reference_integrity_verified"] == true
+                && l["registration"]["effective_basis"] == "source_referenced"
                 && (rows.len() == 1
                     || l["registration"]["common_nominal_world_anchor_consistent"] == true)
                 && l["group_binding"]["unique_level_group"] == true
         });
-    json!({"schema":"tomoai.architectural-level-schedule/1","source_sha256":binding["cad_drawing"]["source_sha256"],"levels":rows,"summary":summary,"ready_for_progressive_floor_stages":ready,"native_geometry_generated":false,"project_write_authorized":false})
+    let mut nominal_elevations = BTreeSet::new();
+    let mut nominal_levels = BTreeSet::new();
+    let concept_ready = summary["rejected_level_count"] == 0
+        && !rows.is_empty()
+        && rows.iter().all(|l| {
+            l["elevation_mm"].as_i64().is_some_and(|z| {
+                (-1_000_000_000..=1_000_000_000).contains(&z) && nominal_elevations.insert(z)
+            }) && l["level_id"]
+                .as_str()
+                .is_some_and(|id| nominal_levels.insert(id))
+                && l["registration"]["nominal_registration_ready"] == true
+                && (rows.len() == 1
+                    || l["registration"]["common_nominal_world_anchor_consistent"] == true)
+                && l["group_binding"]["unique_level_group"] == true
+        });
+    let execution_basis = if concept_ready
+        && rows
+            .iter()
+            .all(|l| l["execution_basis"] == "source_referenced")
+    {
+        "source_referenced"
+    } else {
+        "adjustable_assumption"
+    };
+    json!({"schema":"tomoai.architectural-level-schedule/1","source_sha256":binding["cad_drawing"]["source_sha256"],"levels":rows,"summary":summary,"ready_for_progressive_floor_stages":ready,"concept_execution_ready":concept_ready,"execution_basis":execution_basis,"native_geometry_generated":false,"project_write_authorized":false,"survey_verified":false,"measurement_verified":false})
 }
 /// Source-subject classification is the model's interpretation of admitted
 /// same-source evidence, not a host-verified identity or building type.
@@ -354,9 +428,10 @@ pub(crate) fn classify_schedule_subject(
     binding: &Value,
     obs: &[(u32, Value)],
 ) {
+    const MAX_SUBJECT_REFS: usize = 256; // same scale as the admitted level schedule
     let references = raw_refs
         .iter()
-        .take(4)
+        .take(MAX_SUBJECT_REFS)
         .filter_map(|v| serde_json::from_value::<Reference>(v.clone()).ok())
         .filter_map(|r| reference(&r, binding, obs))
         .collect::<Vec<_>>();
@@ -364,23 +439,47 @@ pub(crate) fn classify_schedule_subject(
     let declared = subject
         .filter(|s| matches!(*s, "building" | "non_building_component" | "unknown"))
         .unwrap_or("unknown");
-    let effective = if declared == "unknown" || !refs_valid {
+    let effective = if declared == "unknown" || references.is_empty() {
         "unknown"
     } else {
         declared
     };
     receipt["declared_subject"] = json!(declared);
     receipt["subject"] = json!(effective);
+    receipt["subject_reference_count"] = json!(raw_refs.len());
+    receipt["subject_reference_resolved_count"] = json!(references.len());
+    receipt["subject_reference_not_checked_count"] =
+        json!(raw_refs.len().saturating_sub(MAX_SUBJECT_REFS));
+    receipt["subject_reference_invalid_count"] = json!(raw_refs
+        .len()
+        .min(MAX_SUBJECT_REFS)
+        .saturating_sub(references.len()));
     receipt["subject_references"] = json!(references);
     receipt["subject_reference_integrity_verified"] = json!(refs_valid);
+    receipt["subject_reference_coverage"] = json!(if references.is_empty() {
+        "none"
+    } else if refs_valid {
+        "complete"
+    } else {
+        "partial"
+    });
     receipt["subject_interpretation_verified"] = json!(false);
     receipt["non_building_fallback_eligible"] = json!(
         effective == "non_building_component"
+            && refs_valid
             && receipt["summary"]["rejected_level_count"] == 0
             && receipt["levels"].as_array().is_some_and(Vec::is_empty)
     );
     receipt["ready_for_progressive_floor_stages"] =
         json!(effective == "building" && receipt["ready_for_progressive_floor_stages"] == true);
+    receipt["concept_execution_ready"] = json!(
+        declared == "building"
+            && binding["cad_drawing"]["source_sha256"].is_string()
+            && receipt["concept_execution_ready"] == true
+    );
+    if effective != "building" {
+        receipt["execution_basis"] = json!("adjustable_assumption");
+    }
 }
 /// Compact advisory projection for an actual supervisor with the original initial
 /// images. Regional numeric rows/zoom images remain local unless independently
@@ -446,5 +545,91 @@ mod tests {
             false
         );
         assert_eq!(r["native_geometry_generated"], false);
+    }
+    #[test]
+    fn explicit_nominal_datum_allows_concept_without_claiming_source_registration() {
+        let binding = json!({"cad_drawing":{"source_sha256":"generic"}});
+        let levels = json!([
+            {"level_id":"Lower floor","elevation_mm":0,"elevation_basis":"adjustable_assumption",
+             "registration":{"anchor_id":"Common model datum","world_anchor_xy_mm":[1500,-2500],"basis":"adjustable_assumption"}},
+            {"level_id":"upper","elevation_mm":3125,"elevation_basis":"inferred",
+             "registration":{"anchor_id":"Common model datum","world_anchor_xy_mm":[1500,-2500],"basis":"adjustable_assumption"}}
+        ]);
+        let r = build_level_schedule(&levels, &binding, &[], None);
+        assert_eq!(r["concept_execution_ready"], true);
+        assert_eq!(r["ready_for_progressive_floor_stages"], false);
+        assert_eq!(r["execution_basis"], "adjustable_assumption");
+        assert_eq!(r["survey_verified"], false);
+        let a = &r["levels"][0];
+        let b = &r["levels"][1];
+        assert_eq!(a["declared_level_id"], "Lower floor");
+        assert_ne!(a["group_binding"]["group"], b["group_binding"]["group"]);
+        assert_eq!(
+            a["registration"]["anchor_id"],
+            b["registration"]["anchor_id"]
+        );
+        assert_eq!(
+            a["registration"]["world_anchor_xy_mm"],
+            json!([1500, -2500])
+        );
+        assert_eq!(a["registration"]["source_anchor_xy"], Value::Null);
+        assert_eq!(a["registration"]["rotation_degrees"], Value::Null);
+        assert_eq!(a["registration"]["mm_per_source_unit"], Value::Null);
+        assert_eq!(a["registration"]["native_source_point_matched"], false);
+        assert_eq!(a["registration"]["orientation_verified"], false);
+        assert_eq!(
+            a["registration"]["common_nominal_world_anchor_consistent"],
+            true
+        );
+        let mut incomplete = levels.clone();
+        incomplete[1]
+            .as_object_mut()
+            .unwrap()
+            .remove("registration");
+        let inherited = build_level_schedule(&incomplete, &binding, &[], None);
+        assert_eq!(inherited["concept_execution_ready"], true);
+        assert_eq!(
+            inherited["levels"][1]["registration"]["world_anchor_xy_mm"],
+            json!([1500, -2500])
+        );
+        assert_eq!(
+            inherited["levels"][1]["registration"]["insertion_datum_origin"],
+            "inherited_nominal_insertion_datum"
+        );
+        incomplete[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("registration");
+        let defaulted = build_level_schedule(&incomplete, &binding, &[], None);
+        assert_eq!(defaulted["concept_execution_ready"], true);
+        assert_eq!(defaulted["ready_for_progressive_floor_stages"], false);
+        assert_eq!(
+            defaulted["levels"][0]["registration"]["world_anchor_xy_mm"],
+            json!([0, 0])
+        );
+        assert_eq!(
+            defaulted["levels"][0]["registration"]["insertion_datum_origin"],
+            "adjustable_default_project_origin"
+        );
+        assert_eq!(
+            defaulted["levels"][0]["registration"]["source_anchor_xy"],
+            Value::Null
+        );
+        assert_eq!(
+            defaulted["levels"][0]["registration"]["native_source_point_matched"],
+            false
+        );
+        let mut conflict = levels.clone();
+        conflict[1]["registration"]["world_anchor_xy_mm"] = json!([10, 20]);
+        assert_eq!(
+            build_level_schedule(&conflict, &binding, &[], None)["concept_execution_ready"],
+            false
+        );
+        let mut duplicate = levels;
+        duplicate[1]["elevation_mm"] = json!(0);
+        assert_eq!(
+            build_level_schedule(&duplicate, &binding, &[], None)["concept_execution_ready"],
+            false
+        );
     }
 }

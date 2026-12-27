@@ -1258,7 +1258,8 @@ impl CompatibleHost {
             || scope["group"].as_str().is_none_or(|s| s.is_empty())
             || !scope["elevation_mm"].is_i64()
             || !scope["registration"].is_object()
-            || scope["registration"]["anchor_in_plan_region"] != true
+            || (scope["registration"]["anchor_in_plan_region"] != true
+                && scope["execution_basis"] != "adjustable_assumption")
             || !crate::floor_registration::valid_scope(&scope)
             || serde_json::to_vec(&scope).map_or(true, |b| b.len() > 512 * 1024)
         {
@@ -1877,6 +1878,12 @@ impl CompatibleHost {
 impl LoopHost for CompatibleHost {
     fn stop_after_level_schedule(&self) -> bool {
         self.progressive_level_schedule
+    }
+    fn record_schedule_evidence_review(&mut self, review: &Value) -> Result<()> {
+        if let Some(p) = &mut self.turn_progress {
+            p.schedule_review(review)?;
+        }
+        Ok(())
     }
     fn floor_stage_context(&self) -> Option<Value> {
         self.floor_stage_context.clone()

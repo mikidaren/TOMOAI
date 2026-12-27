@@ -773,6 +773,32 @@ fn progressive_floor_progress(root: &Path) -> Option<Value> {
             if v["schema"] == "tomoai.progressive-floor-progress/1"
                 && v["project_write_authorized"] == false
             {
+                let mut v = v;
+                if matches!(v["phase"].as_str(), Some("level_schedule" | "incomplete")) {
+                    let mut reviews = fs::read_dir(
+                        root.join("professional/schedule/cad-source/schedule-reviews"),
+                    )
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+                    .map(|e| e.path())
+                    .collect::<Vec<_>>();
+                    reviews.sort();
+                    if let Some(p) = reviews.last().filter(|p| {
+                        fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024)
+                    }) {
+                        if let Some(review) = fs::read(p)
+                            .ok()
+                            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                        {
+                            if review["schema"] == "tomoai.schedule-evidence-review/1" {
+                                v["schedule_evidence_review"] = review;
+                            }
+                        }
+                    }
+                }
                 return Some(v);
             }
         }

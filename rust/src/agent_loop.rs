@@ -707,6 +707,78 @@ fn recheck_researched_context(
     }
     Ok(())
 }
+/// Report the exact missing planning fields without treating a nominal scale,
+/// a known plan region or a declared group as measured/building geometry.
+fn schedule_evidence_review(
+    receipt: &Value,
+    attempt: u64,
+    remaining_turns: usize,
+    remaining_tokens: Option<u64>,
+    remaining_seconds: u64,
+) -> Value {
+    let levels = receipt["levels"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut global = Vec::new();
+    if receipt["subject"] == "unknown" {
+        global.push("subject_classification");
+    }
+    if receipt["subject_reference_integrity_verified"] != true {
+        global.push("subject_references");
+    }
+    if levels.is_empty() && receipt["non_building_fallback_eligible"] != true {
+        global.push("level_schedule");
+    }
+    if receipt["summary"]["rejected_level_count"]
+        .as_u64()
+        .unwrap_or(0)
+        > 0
+    {
+        global.push("rejected_level_rows");
+    }
+    let missing = levels
+        .iter()
+        .filter_map(|l| {
+            let mut fields = Vec::new();
+            if !l["elevation_mm"].is_i64() || l["elevation_basis"] == "unknown" {
+                fields.push("elevation");
+            }
+            if !l["plan_reference"].is_object() {
+                fields.push("plan_reference");
+            }
+            let r = &l["registration"];
+            if !r.is_object() {
+                fields.push("registration");
+            } else {
+                if r["anchor_in_plan_region"] != true {
+                    fields.push("anchor_in_plan_region");
+                }
+                if r["effective_basis"] == "unknown" {
+                    fields.push("registration_basis");
+                }
+                if levels.len() > 1 && r["common_nominal_world_anchor_consistent"] != true {
+                    fields.push("common_world_anchor");
+                }
+            }
+            if l["group_binding"]["unique_level_group"] != true {
+                fields.push("unique_level_group");
+            }
+            if fields.is_empty() {
+                None
+            } else {
+                Some(json!({"level_id":l["level_id"],"missing":fields}))
+            }
+        })
+        .collect::<Vec<_>>();
+    json!({"schema":"tomoai.schedule-evidence-review/1","attempt":attempt,
+        "ready":receipt["ready_for_progressive_floor_stages"] == true || receipt["concept_execution_ready"] == true || receipt["non_building_fallback_eligible"] == true,
+        "source_registration_ready":receipt["ready_for_progressive_floor_stages"],"concept_execution_ready":receipt["concept_execution_ready"],
+        "declared_subject":receipt["declared_subject"],"subject":receipt["subject"],"missing":missing,"global_missing":global,
+        "remaining_decision_turns":remaining_turns,"remaining_reported_token_allowance":remaining_tokens,
+        "remaining_task_seconds":remaining_seconds,"native_geometry_generated":false,"measurement_verified":false})
+}
+
 pub trait LoopHost {
     /// Optional owning-host composition. Return a moved, not replayable admission.
     fn take_reference_observation(&mut self) -> Option<ReferenceObservationAdmission> {
@@ -743,6 +815,10 @@ pub trait LoopHost {
     /// fresh isolated concept. This is not observed/verified measured geometry.
     fn stop_after_level_schedule(&self) -> bool {
         false
+    }
+    /// Local host progress only; does not grant model or project access.
+    fn record_schedule_evidence_review(&mut self, _review: &Value) -> Result<()> {
+        Ok(())
     }
     fn floor_stage_context(&self) -> Option<Value> {
         None
@@ -1850,6 +1926,7 @@ pub fn run_loop(
     } else {
         TOTAL_PROVIDER_BYTES
     };
+    let mut schedule_review_attempt = 0u64;
     for turn_index in 0..turn_budget {
         if h.remaining_provider_token_budget() == Some(0) {
             return Ok(End::BudgetExhausted {
@@ -2250,7 +2327,7 @@ pub fn run_loop(
             let schedule_action = json!({"type":"level_schedule","subject":"building, non_building_component or unknown","subject_references":"actual initial_image or cad_region refs","levels":"array matching architectural_intent_schema.properties.levels; no geometry arguments"});
             if schedule_only {
                 frame_value["reply_contract"]["exactly_one_json_object"] = json!([schedule_action,{"type":"call","tool":"cad_region","arguments":"actual region schema"},{"type":"stop","reason":"need_evidence"}]);
-                frame_value["workflow_rule"]=json!("Read levels from elevation/section, identify corresponding plan views and the same building anchor on every level, and propose nominal registration/group schedule. This phase is read-only: no building geometry yet. Use CAD queries for missing evidence, including source_elevations for decoded raw elevation labels, source_unlocated_elevations only for unlocated raw labels (omit region/layer/root; never bind a level, anchor, spatial claim or measurement to them), source_annotations/source_curves for exact nested source handles and raw transform factors when supported; Use the latest crop-local navigation_regions.region_xy for finer visual zooms; indices are local to that crop and not drawing-role labels. Unknown values remain unknown. Return level_schedule when ready.");
+                frame_value["workflow_rule"]=json!("Read levels from elevation/section, identify corresponding plan views and the same building anchor on every level, and propose nominal registration/group schedule. This phase is read-only: no building geometry yet. Use CAD queries for missing evidence, including source_elevations for decoded raw elevation labels, source_unlocated_elevations only for unlocated raw labels (omit region/layer/root; never bind a level, anchor, spatial claim or measurement to them), source_annotations/source_curves for exact nested source handles and raw transform factors when supported; Use the latest crop-local navigation_regions.region_xy for finer visual zooms; indices are local to that crop and not drawing-role labels. Unknown values remain unknown. Before returning level_schedule, prefer (1) nominal elevations from elevation/section, (2) actual source plan references for each floor, (3) a common anchor, raw matched points, nominal scale/rotation and shared world XY. Obtain source_curves/geometry/zoom evidence where available. If evidence is genuinely missing, declare an adjustable concept: executable nominal elevations and one common world insertion datum, unknown source mapping/scale/direction; do not claim measured accuracy or invent a source reference. Floor group keys can be host generated. A partial schedule is a draft for further source queries; return a geometrically executable revised schedule when ready.");
                 frame_value["scope"]=json!("Local selected DWG level and shared-anchor registration planning only, no geometry or native project write.");
             } else if floor_stage.is_none() {
                 if let Some(actions) =
@@ -2467,7 +2544,27 @@ pub fn run_loop(
                 j.architectural_level_schedule_input = Some(levels);
                 j.events.push(json!({"event":"architectural_level_schedule_reviewed","receipt_sha256":hash(&bytes(&receipt)),"ready_for_progressive_floor_stages":receipt["ready_for_progressive_floor_stages"],"native_geometry_generated":false}));
                 if schedule_only {
-                    return Ok(End::ArchitecturalLevelSchedule { receipt });
+                    schedule_review_attempt += 1;
+                    let review = schedule_evidence_review(
+                        &receipt,
+                        schedule_review_attempt,
+                        turn_budget.saturating_sub(turn_index + 1),
+                        h.remaining_provider_token_budget(),
+                        deadline.saturating_duration_since(Instant::now()).as_secs(),
+                    );
+                    h.record_schedule_evidence_review(&review)?;
+                    if review["ready"] == true {
+                        return Ok(End::ArchitecturalLevelSchedule { receipt });
+                    }
+                    j.events.push(json!({"event":"architectural_level_schedule_needs_evidence","review":review,"native_geometry_generated":false}));
+                    // Keep the latest actual partial plan visible; all source observations,
+                    // provider receipts and previous review events remain in this same run.
+                    observations
+                        .retain(|v| v["status"] != "architectural_level_schedule_needs_evidence");
+                    observations.push(json!({"status":"architectural_level_schedule_needs_evidence","result":receipt,
+                        "review":review,"missing":review["missing"],"global_missing":review["global_missing"],
+                        "message":"The host reviewed this partial schedule, but the indicated fields are missing or not bound. Retain valid elevations, groups and evidence; use actual cad_region queries and crop-local zooms for corresponding plans, source_curves and common anchor evidence, then submit the revised complete level_schedule. Never invent source evidence, assume measured scale, or model the facade as a fallback. If source plans/points/scale cannot be established, submit an explicit adjustable concept with executable nominal elevations and one common world insertion datum; leave unavailable source mapping unknown. Do not claim source alignment. A source-bound plan is preferred, not mandatory for an editable concept. Shared budget and deadline still apply."}));
+                    continue;
                 }
                 observations.push(
                     json!({"status":"architectural_level_schedule_reviewed","result":receipt}),

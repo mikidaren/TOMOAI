@@ -111,6 +111,21 @@ fn layout(group: &str, z: i64) -> Value {
     let proto = format!("{group}-bay");
     json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("public-{group}"),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,3000],"parts":[part("slab","floor",[0,0,0],[2000,1200,100]),part("left","wall",[0,0,100],[100,1200,2900]),part("right","wall",[1900,0,100],[100,1200,2900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,2900]}]}],"instances":[{"key":format!("{group}-west"),"prototype":proto,"group":group,"origin_mm":[0,0,z]},{"key":format!("{group}-east"),"prototype":proto,"group":group,"origin_mm":[2000,0,z]}]})
 }
+fn native_checkpoint_exists(root: &Path) -> bool {
+    fs::read_dir(root)
+        .map(|entries| {
+            entries.map(|entry| entry.unwrap().path()).any(|p| {
+                if p.is_dir() {
+                    native_checkpoint_exists(&p)
+                } else {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.ends_with("checkpoint.json"))
+                }
+            })
+        })
+        .unwrap_or(false)
+}
 fn read(p: &Path) -> Value {
     serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
 }
@@ -131,14 +146,116 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
     let supervisor_port = supervisor.local_addr().unwrap().port();
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
+    let builder_run_root = root.join("run/professional");
     let chosen_crop = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let builder_crop = chosen_crop.clone();
     let review_crop = chosen_crop.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..8 {
+        for actual_turn in 0..9 {
+            let turn = if actual_turn >= 2 {
+                actual_turn - 1
+            } else {
+                actual_turn
+            };
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
+            // Native source-only observation may consume a real response but
+            // cannot authorize a floor build before the plan and registration.
+            if actual_turn == 1 {
+                assert_eq!(f["original"], user);
+                assert!(images(&req) > 0);
+                assert!(f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o["status"] == "cad_region_observed"
+                        && o["result"]["kind"] == "geometry"));
+                assert!(f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|o| o["tool"] == "cad_region"));
+                assert!(!builder_run_root.join("floor-01").exists());
+                assert!(!native_checkpoint_exists(&builder_run_root));
+                let levels = vec![
+                    json!({"level_id":"ground","elevation_mm":0,"elevation_basis":"adjustable_assumption","group":"floor-a"}),
+                    json!({"level_id":"upper","elevation_basis":"unknown","group":"floor-b"}),
+                ];
+                respond(
+                    socket,
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if actual_turn == 2 {
+                assert!(
+                    !builder_run_root.join("floor-01").exists(),
+                    "incomplete level schedule must never start a native floor"
+                );
+                assert!(!native_checkpoint_exists(&builder_run_root));
+                assert!(f["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|o| o["tool"] == "cad_region"));
+                let need = f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["status"] == "architectural_level_schedule_needs_evidence")
+                    .expect("incomplete schedule must remain in real source-only research");
+                // Exact missing rows are verified against the host receipt,
+                // not invented from the subsequent completed source schedule.
+                assert_eq!(need["review"]["ready"], false);
+                assert_eq!(need["result"]["ready_for_progressive_floor_stages"], false);
+                assert_eq!(need["result"]["concept_execution_ready"], false);
+                let missing = need["missing"]
+                    .as_array()
+                    .expect("per-level missing source evidence");
+                assert_eq!(missing.len(), 2);
+                for id in ["ground", "upper"] {
+                    let row = missing.iter().find(|r| r["level_id"] == id).unwrap();
+                    assert!(row.to_string().contains("plan_reference"));
+                    if id == "upper" {
+                        assert!(row["missing"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| v == "elevation"));
+                    }
+                    let partial = need["result"]["levels"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| v["level_id"] == id)
+                        .unwrap();
+                    assert_eq!(
+                        partial["registration"]["insertion_datum_origin"],
+                        "adjustable_default_project_origin"
+                    );
+                    assert_eq!(partial["registration"]["world_anchor_xy_mm"], json!([0, 0]));
+                    assert_eq!(
+                        partial["registration"]["model_declared_insertion_datum"],
+                        false
+                    );
+                }
+            }
+            if actual_turn == 3 {
+                assert!(
+                    !builder_run_root.join("floor-01").exists(),
+                    "extra actual source crop must still precede native floor generation"
+                );
+                assert!(!native_checkpoint_exists(&builder_run_root));
+                assert!(f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(
+                        |o| o["status"] == "cad_region_observed" && o["result"]["kind"] == "visual"
+                    ));
+            }
             if turn == 7 {
                 assert_eq!(f["schema"], "tomoai.scoped-box-agent-turn/1");
                 assert!(f["original"].as_str().unwrap().contains(user));
@@ -258,6 +375,11 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
                     assert_ne!(direction, [0., 0.]);
                     let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
                     let levels=[("ground",0,"floor-a",start,end,0),("upper",3000,"floor-b",end,start,0)].iter().map(|(id,z,group,point,landmark,rotation)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":plan_ref,"group":group,"registration":{"anchor_id":"nominal-common-axis","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[3125,-250],"rotation_degrees":rotation,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference],"direction_landmark":{"source_point_xy":[landmark[0],landmark[1]],"expected_world_direction_xy":direction,"references":[reference]}}})).collect::<Vec<_>>();
+                    let mut levels = levels;
+                    // Ground has a real visual plan crop, but no defensible raw
+                    // source point/angle/scale. Explicitly choose the shared
+                    // nominal modeling datum without claiming measured registration.
+                    levels[0]["registration"] = json!({"anchor_id":"nominal-common-axis","world_anchor_xy_mm":[3125,-250],"basis":"adjustable_assumption"});
                     json!({"type":"level_schedule","subject":"building","subject_references":[plan_ref],"levels":levels})
                 }
                 _ => {
@@ -291,6 +413,13 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
                         .iter()
                         .any(|o| o["tool"] == "component_layout"));
                     if turn == 3 {
+                        let r = &f["floor_stage_context"]["registration"];
+                        assert_eq!(r["execution_basis"], "adjustable_assumption");
+                        assert_eq!(r["world_anchor_xy_mm"], json!([3125, -250]));
+                        assert!(r["source_anchor_xy"].is_null());
+                        assert!(r["mm_per_source_unit"].is_null());
+                        assert_eq!(r["scale_verified"], false);
+                        assert_eq!(r["native_source_point_matched"], false);
                         json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
                     } else if turn == 5 {
                         assert_eq!(
@@ -378,7 +507,22 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
             assert_eq!(projection["native_section_available"], false);
             assert_eq!(projection["measurement_verified"], false);
             let plan = &projection["nominal_plan_anchor"];
-            assert_eq!(plan["physical_alignment_verified"], false);
+            let observation = if i == 0 {
+                assert!(
+                    plan.is_null() || plan["source_anchor_px"].is_null(),
+                    "unknown physical anchor must not invent source pixel location"
+                );
+                comparison["source_observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["source_kind"] == "source_regional_visual_zoom")
+                    .unwrap()["id"]
+                    .clone()
+            } else {
+                assert_eq!(plan["physical_alignment_verified"], false);
+                plan["source_observation_id"].clone()
+            };
             let zone = comparison["native_zones"]
                 .as_array()
                 .unwrap()
@@ -395,7 +539,7 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
             }
             respond(
                 socket,
-                json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null,"evidence_comparisons":[{"source_observation_id":plan["source_observation_id"],"source_view":"plan","native_view":"top","native_zone_id":zone["id"],"feature":"anchor_registration","basis":"adjustable_assumption","finding":"unknown","detail":"Actual source and native panels are registered nominally only; synthetic line/circle cannot verify physical building alignment.","source_claim_index":null,"source_level_index":null}]}),
+                json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null,"evidence_comparisons":[{"source_observation_id":observation,"source_view":"plan","native_view":"top","native_zone_id":zone["id"],"feature":"anchor_registration","basis":"adjustable_assumption","finding":"unknown","detail":"Actual source and native panels are registered nominally only; synthetic line/circle cannot verify physical building alignment.","source_claim_index":null,"source_level_index":null}]}),
                 "supervisor-fixture",
             );
         }
@@ -468,10 +612,36 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
     assert_eq!(status["supervisor_accepted"], true);
     assert_eq!(status["append_eligible"], true);
     assert_eq!(status["occurrence_count"], 12);
-    assert_eq!(status["reported_tokens"], 1430);
+    assert_eq!(status["reported_tokens"], 1560);
     assert_eq!(status["actual_remote_model_calls"], 0);
-    assert_eq!(status["provider_boundary_attempts"], 11);
+    assert_eq!(status["provider_boundary_attempts"], 12);
     let proof = read(&run_root.join("professional/complete.json"));
+    let schedule = read(&run_root.join("professional/schedule.json"));
+    assert_eq!(schedule["actual_geometry_generated"], false);
+    assert_eq!(schedule["project_write_authorized"], false);
+    assert_eq!(schedule["source_unchanged"], true);
+    assert_eq!(schedule["level_schedule"]["concept_execution_ready"], true);
+    assert_eq!(
+        schedule["level_schedule"]["ready_for_progressive_floor_stages"],
+        false
+    );
+    assert_eq!(schedule["level_schedule"]["survey_verified"], false);
+    let report = &schedule["provider_report"];
+    assert_eq!(report["actual_geometry_generated"], false);
+    assert!(report["native_draft"].is_null());
+    assert!(report["prepared_draft"].is_null());
+    assert_eq!(report["token_usage_complete"], true);
+    assert_eq!(report["total_reported_tokens"], 520);
+    let receipts = report["provider_http_receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 4);
+    let mut unique = std::collections::BTreeSet::new();
+    for (i, r) in receipts.iter().enumerate() {
+        assert_eq!(r["state"], "valid_reply");
+        assert_eq!(r["reported_usage"]["total_tokens"], 130);
+        assert_eq!(r["remaining_token_budget_before"], 100000 - 130 * i);
+        assert!(unique.insert(r["request_sha256"].as_str().unwrap()));
+    }
+    assert_eq!(report["automatic_replay_authorized"], false);
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
             .as_array()
@@ -681,6 +851,11 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
             registration["world_arguments_sha256"]
         );
         assert_eq!(registration["prototype_geometry_changed"], false);
+        if n == 1 {
+            assert_eq!(registration["source_mapping_available"], false);
+            assert_eq!(registration["execution_basis"], "adjustable_assumption");
+            assert_eq!(registration["measurement_verified"], false);
+        }
     }
     let levels = proof["progressive_floor_workflow"]["planned_levels"]
         .as_array()
@@ -691,12 +866,23 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
     );
     assert_eq!(
         levels[0]["registration"]["direction_advisory"]["state"],
-        "nominal_direction_aligned"
+        "unknown"
     );
     assert_eq!(
         levels[1]["registration"]["direction_advisory"]["state"],
         "nominal_direction_conflict"
     );
+    assert_eq!(
+        levels[0]["registration"]["execution_basis"],
+        "adjustable_assumption"
+    );
+    assert_eq!(levels[0]["registration"]["scale_verified"], false);
+    assert_eq!(
+        levels[0]["registration"]["native_source_point_matched"],
+        false
+    );
+    assert!(levels[0]["registration"]["source_anchor_xy"].is_null());
+    assert_eq!(levels[0]["survey_verified"], false);
     let revisions = proof["progressive_floor_workflow"]["registration_revisions"]
         .as_array()
         .unwrap();
