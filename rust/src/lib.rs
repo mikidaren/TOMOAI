@@ -175,6 +175,7 @@ pub mod parametric_building;
 
 pub mod parametric_building_native;
 
+mod cad_axis_registration;
 mod local_cad_region;
 pub mod local_pdf_drawing;
 pub mod local_pdf_scan_agent;
