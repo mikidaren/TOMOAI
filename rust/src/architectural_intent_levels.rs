@@ -64,16 +64,40 @@ fn actual_point_match(refs: &[Value], obs: &[(u32, Value)], xy: [f64; 2]) -> boo
         else {
             return false;
         };
-        if actual["kind"] != "geometry" {
+        let (curve, transforms) = if actual["kind"] == "geometry" {
+            (&row["row"]["curve"], None)
+        } else if actual["kind"] == "source_evidence" && actual["evidence_kind"] == "curves" {
+            (&row["source_local_curve"], Some(&row["insert_factors"]))
+        } else {
             return false;
-        }
-        let curve = &row["row"]["curve"];
+        };
+        let point_match = |v: &Value| -> bool {
+            if transforms.is_none() {
+                return finite_point(v, xy);
+            }
+            let Ok(mut p) = serde_json::from_value::<[f64; 3]>(v.clone()) else {
+                return false;
+            };
+            let Some(factors) = transforms.unwrap().as_array() else {
+                return false;
+            };
+            // Native provenance is factorized root-to-leaf. Apply the leaf's
+            // local-to-parent matrices in reverse to obtain raw source XY.
+            for f in factors.iter().rev() {
+                let Ok(m) = serde_json::from_value::<[[f64; 4]; 3]>(f["local_to_parent"].clone())
+                else {
+                    return false;
+                };
+                p = m.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+            }
+            p[0] == xy[0] && p[1] == xy[1]
+        };
         match curve["kind"].as_str() {
-            Some("line") => finite_point(&curve["start"], xy) || finite_point(&curve["end"], xy),
+            Some("line") => point_match(&curve["start"]) || point_match(&curve["end"]),
             Some("polyline") => curve["points"]
                 .as_array()
-                .is_some_and(|pts| pts.iter().any(|p| finite_point(p, xy))),
-            Some("circle" | "arc") => finite_point(&curve["center"], xy),
+                .is_some_and(|pts| pts.iter().any(point_match)),
+            Some("circle" | "arc") => point_match(&curve["center"]),
             _ => false,
         }
     })

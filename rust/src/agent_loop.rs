@@ -2229,7 +2229,7 @@ pub fn run_loop(
                     .iter()
                     .any(|v| v["tool"] == json!(PrepareTool::CadRegion))
             {
-                actions.push(json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry, annotations or visual","region_xy":["actual minX","minY","maxX","maxY"],"limit":32}}));
+                actions.push(json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry, annotations, visual, source_curves, source_annotations or source_dimensions","region_xy":["actual minX","minY","maxX","maxY"],"limit":32}}));
             }
             if !ready.is_empty() {
                 actions.push(json!({"type":"finish","receipt_id":ready.iter().next_back().copied().unwrap_or_default()}));
@@ -2246,7 +2246,7 @@ pub fn run_loop(
             let schedule_action = json!({"type":"level_schedule","subject":"building, non_building_component or unknown","subject_references":"actual initial_image or cad_region refs","levels":"array matching architectural_intent_schema.properties.levels; no geometry arguments"});
             if schedule_only {
                 frame_value["reply_contract"]["exactly_one_json_object"] = json!([schedule_action,{"type":"call","tool":"cad_region","arguments":"actual region schema"},{"type":"stop","reason":"need_evidence"}]);
-                frame_value["workflow_rule"]=json!("Read levels from elevation/section, identify corresponding plan views and the same building anchor on every level, and propose nominal registration/group schedule. This phase is read-only: no building geometry yet. Use CAD queries for missing evidence; unknown values remain unknown. Return level_schedule when ready.");
+                frame_value["workflow_rule"]=json!("Read levels from elevation/section, identify corresponding plan views and the same building anchor on every level, and propose nominal registration/group schedule. This phase is read-only: no building geometry yet. Use CAD queries for missing evidence, including source_annotations/source_curves for exact nested source handles and raw transform factors when supported; unknown values remain unknown. Return level_schedule when ready.");
                 frame_value["scope"]=json!("Local selected DWG level and shared-anchor registration planning only, no geometry or native project write.");
             } else if floor_stage.is_none() {
                 if let Some(actions) =

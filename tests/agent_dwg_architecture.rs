@@ -223,7 +223,7 @@ fn run_cad_fixture(repair: bool, schedule: bool) {
             }
             let decision = if schedule {
                 if turn == 0 {
-                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry","region_xy":frame["cad_drawing"]["presentation_bounds_xy"],"limit":8}})
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":frame["cad_drawing"]["presentation_bounds_xy"],"limit":8}})
                 } else {
                     let observed = frame["observations"]
                         .as_array()
@@ -231,7 +231,7 @@ fn run_cad_fixture(repair: bool, schedule: bool) {
                         .iter()
                         .find(|o| {
                             o["status"] == "cad_region_observed"
-                                && o["result"]["kind"] == "geometry"
+                                && o["result"]["kind"] == "source_evidence"
                         })
                         .unwrap();
                     let (idx, line) = observed["result"]["rows"]
@@ -239,9 +239,16 @@ fn run_cad_fixture(repair: bool, schedule: bool) {
                         .unwrap()
                         .iter()
                         .enumerate()
-                        .find(|(_, r)| r["row"]["curve"]["kind"] == "line")
+                        .find(|(_, r)| r["source_local_curve"]["kind"] == "line")
                         .unwrap();
-                    let point = &line["row"]["curve"]["start"];
+                    assert!(line["source_handle_path_hex"]
+                        .as_array()
+                        .is_some_and(|p| !p.is_empty()));
+                    assert_eq!(
+                        observed["result"]["native_dimension_measurements_decoded"],
+                        false
+                    );
+                    let point = &line["source_local_curve"]["start"];
                     let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
                     // Synthetic repeated plan intent, never a claim the drawing has two floors.
                     let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().map(|(id,z,group)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"same-observed-line-point","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}})).collect::<Vec<_>>();
