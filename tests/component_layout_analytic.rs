@@ -383,6 +383,64 @@ mod transport {
         ]})
     }
 
+    fn large_fixture() -> Value {
+        let mut prototypes = Vec::new();
+        let mut instances = Vec::new();
+        for i in 0..3 {
+            let key = format!("support-field-{i}");
+            let mut p = part("post", rect([0, 0, 0], [500, 500, 1000]));
+            p["role"] = json!("pilotis");
+            p["repeats"] = json!([{"axis":0,"count":23,"pitch_mm":2000},{"axis":1,"count":16,"pitch_mm":2000}]);
+            prototypes.push(
+                json!({"key":key,"local_min_mm":[0,0,0],"extent_mm":[45000,31000,1000],"parts":[p],"protected_voids":[]}),
+            );
+            instances.push(json!({"key":format!("field-{i}"),"prototype":key,"group":format!("level-{i}"),"origin_mm":[i*50000,0,0]}));
+        }
+        json!({"schema":"tomoai.component-layout/2","units":"mm","destination":"new_isolated_checkpoint","building_key":"support-fields","evidence":{"kind":"explicit_concept"},"materials":[{"key":"brick","rgb":[180,170,160]}],"prototypes":prototypes,"instances":instances})
+    }
+    #[test]
+    #[ignore = "actual pinned native large analytic MCP and two native stages; no model calls"]
+    fn actual_large_analytic_layout_over_previous_body_and_command_caps() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_LARGE_OUTPUT").unwrap());
+        let mut h = Harness::new(0);
+        h.large = true;
+        println!(
+            "compiled fixture bytes {}",
+            super::plan(&large_fixture())
+                .expect("generic large compiler plan")
+                .to_string()
+                .len()
+        );
+        let mut j = Journal::default();
+        let End::PreparedDraft { receipt_id } = run_loop(
+            &mut h,
+            "Create an editable building concept model with distributed supports.",
+            &[PrepareTool::AnalyticComponentLayout],
+            &mut j,
+        )
+        .unwrap() else {
+            panic!("large analytic proposal not prepared: {:?}", j.events)
+        };
+        let actual = j
+            .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+            .unwrap();
+        assert_eq!(actual["state"], "isolated_native_document_verified");
+        assert_eq!(actual["actual_occurrence_bounds_checked"], 1104);
+        let stages = actual["geometry"]["native_stage_receipts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0]["native_command_count"], 1024);
+        assert_eq!(stages[1]["native_command_count"], 80);
+        assert_eq!(stages[1]["prior_archives_unchanged"], 1024);
+        assert_eq!(
+            actual["analytic_occurrence_proof"]["positive_material_overlap_count"],
+            0
+        );
+        println!("Actual large analytic product: {}", out.display());
+    }
     struct Harness {
         child: Child,
         stdin: ChildStdin,
@@ -390,6 +448,7 @@ mod transport {
         offset: i64,
         profile: bool,
         loft: bool,
+        large: bool,
         turns: usize,
         last_receipt: Option<u32>,
     }
@@ -410,6 +469,7 @@ mod transport {
                 offset,
                 profile: false,
                 loft: false,
+                large: false,
                 turns: 0,
                 last_receipt: None,
             }
@@ -450,7 +510,9 @@ mod transport {
             let turn: Value = serde_json::from_slice(raw).unwrap();
             assert_eq!(
                 turn["original"],
-                if self.loft {
+                if self.large {
+                    "Create an editable building concept model with distributed supports."
+                } else if self.loft {
                     "设计一个可编辑的建筑概念模型，主体为矩形连续收分构件，顶部独立楼板，允许可调概念假设，不是效果图。"
                 } else if self.profile {
                     "Make two repeated sloped bracket modules."
@@ -466,7 +528,7 @@ mod transport {
             self.turns += 1;
             let answer = match self.turns {
                 1 => {
-                    json!({"type":"call","tool":"analytic_component_layout","arguments":if self.loft {super::loft_fixture()} else if self.profile {super::sloped_fixture()} else {mixed(self.offset)}})
+                    json!({"type":"call","tool":"analytic_component_layout","arguments":if self.large {large_fixture()} else if self.loft {super::loft_fixture()} else if self.profile {super::sloped_fixture()} else {mixed(self.offset)}})
                 }
                 2 => {
                     let last = turn["observations"].as_array().unwrap().last().unwrap();
@@ -476,6 +538,21 @@ mod transport {
                             last["observation"]["state"],
                             "analytic_layout_draft_prepared"
                         );
+                        if self.large {
+                            assert_eq!(
+                                last["observation"]["native_capacity"]["definition_bodies"]["used"],
+                                1104
+                            );
+                            assert_eq!(
+                                last["observation"]["native_capacity"]["definition_bodies"]
+                                    ["remaining"],
+                                944
+                            );
+                            assert_eq!(
+                                last["observation"]["native_capacity"]["seed_stages"],
+                                json!([1024, 80])
+                            );
+                        }
                         if self.profile {
                             assert_eq!(
                                 last["observation"]["preliminary_design_review"]

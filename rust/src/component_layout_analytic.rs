@@ -12,7 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_INPUT: usize = 512 * 1024;
 const LIMIT: i64 = 1_000_000_000;
-const CAP: usize = 1024;
+pub(crate) const MAX_ANALYTIC_BODIES: usize = 2048;
+pub(crate) const MAX_ANALYTIC_OCCURRENCES: usize = 2048;
+pub(crate) const MAX_ANALYTIC_VOIDS: usize = 1024;
+pub(crate) const MAX_NATIVE_COMMANDS_PER_BATCH: usize =
+    crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS;
 type V3 = [i64; 3];
 const AXES: [&str; 3] = ["x", "y", "z"];
 pub(crate) const ROUNDED_FOOTPRINT_METHOD:&str="exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs";
@@ -883,8 +887,9 @@ fn repeat_offsets(part: &Part, max: usize, label: &str) -> Result<Vec<V3>> {
             "{label}: invalid independent signed nonzero orthogonal repeats"
         )));
     }
-    if repeats.iter().map(|r| r.count as usize).product::<usize>() > max {
-        return Err(capped(format!("{label}: native body budget exceeded")));
+    let requested = repeats.iter().map(|r| r.count as usize).product::<usize>();
+    if requested > max {
+        return Err(capped(format!("{label}: native definition body budget exceeded: requested {requested}, used {}, remaining {max}, limit {MAX_ANALYTIC_BODIES}; reuse Blocks for identical placed units, or reduce explicit repeat expansion",MAX_ANALYTIC_BODIES-max)));
     }
     let mut offsets = vec![[0; 3]];
     for repeat in repeats {
@@ -1022,7 +1027,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
                 )));
             }
             let base = a.shape.bounds(&part_label)?.within(local, &part_label)?;
-            for (i, d) in repeat_offsets(a, CAP - native.len(), &part_label)?
+            for (i, d) in repeat_offsets(a, MAX_ANALYTIC_BODIES - native.len(), &part_label)?
                 .into_iter()
                 .enumerate()
             {
@@ -1071,8 +1076,11 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         let seed = seeds
             .get(&i.prototype)
             .ok_or_else(|| bad(format!("{label}: unknown prototype")))?;
-        if world.len() + seed.parts.len() > CAP || protected.len() + seed.voids.len() > CAP {
-            return Err(capped("expanded analytic solid or void budget"));
+        if world.len() + seed.parts.len() > MAX_ANALYTIC_OCCURRENCES {
+            return Err(capped(format!("{label}: placed body budget: requested {}, used {}, remaining {}, limit {MAX_ANALYTIC_OCCURRENCES}",seed.parts.len(),world.len(),MAX_ANALYTIC_OCCURRENCES-world.len())));
+        }
+        if protected.len() + seed.voids.len() > MAX_ANALYTIC_VOIDS {
+            return Err(capped(format!("{label}: protected void budget: requested {}, used {}, remaining {}, limit {MAX_ANALYTIC_VOIDS}",seed.voids.len(),protected.len(),MAX_ANALYTIC_VOIDS-protected.len())));
         }
         checked_point(i.origin_mm, &label)?;
         let translation = checked_point(
@@ -1118,8 +1126,8 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     }
     // Explicit world clear volumes are not copied into every prototype. They
     // protect all placed material, including a shaft through multiple Blocks.
-    if protected.len() + r.world_protected_voids.len() > CAP {
-        return Err(capped("expanded analytic solid or void budget"));
+    if protected.len() + r.world_protected_voids.len() > MAX_ANALYTIC_VOIDS {
+        return Err(capped(format!("world protected void budget: requested {}, used {}, remaining {}, limit {MAX_ANALYTIC_VOIDS}",r.world_protected_voids.len(),protected.len(),MAX_ANALYTIC_VOIDS-protected.len())));
     }
     for (idx, shape) in r.world_protected_voids.iter().copied().enumerate() {
         let label = format!("world protected void {idx}");
@@ -1164,8 +1172,10 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .into_iter()
         .map(|(key, members)| json!({"key":key,"members":members}))
         .collect::<Vec<_>>();
-    if 2 + material_rows.len() + seeds.len() + r.instances.len() + group_rows.len() > 256 {
-        return Err(capped("native document batch budget exceeded"));
+    let document_count =
+        2 + material_rows.len() + seeds.len() + r.instances.len() + group_rows.len();
+    if document_count > MAX_NATIVE_COMMANDS_PER_BATCH {
+        return Err(capped(format!("native document command budget: requested {document_count}, limit {MAX_NATIVE_COMMANDS_PER_BATCH}")));
     }
     let prototype_rows = seeds
         .iter()
