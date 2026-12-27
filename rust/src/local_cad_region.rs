@@ -52,7 +52,7 @@ fn region_arg(b: [f64; 4]) -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Query {
-    region_xy: [f64; 4],
+    region_xy: Option<[f64; 4]>,
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -68,7 +68,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required except source_unlocated_elevations, which must omit region/layer/root"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -289,14 +289,108 @@ impl CadRegionSession {
     pub(crate) fn take_query_image(&mut self) -> Option<(PathBuf, String, Value)> {
         self.pending_image.take()
     }
+    /// Unlocated labels are genuine source text, never spatial evidence.
+    fn query_unlocated(&mut self, q: Query) -> Result<Value> {
+        self.overview()?;
+        if q.region_xy.is_some()
+            || q.layer.is_some()
+            || q.root_handle_hex.is_some()
+            || !(1..=128).contains(&q.limit)
+        {
+            return Err(bad(
+                "unlocated elevation labels have no region, layer or root query scope",
+            ));
+        }
+        let r = self.invoke(
+            None,
+            None,
+            None,
+            None,
+            true,
+            Some(("unlocated_elevations", q.offset, q.limit, None)),
+        )?;
+        let p = &r["source_evidence"];
+        let page = &p["unlocated_elevation_page"];
+        let rows = page["rows"]
+            .as_array()
+            .ok_or_else(|| bad("native unlocated elevation label page unavailable"))?;
+        let total = page["eligible_source_rows"]
+            .as_u64()
+            .ok_or_else(|| bad("native unlocated elevation label count missing"))?;
+        let next = q
+            .offset
+            .checked_add(rows.len())
+            .ok_or_else(|| bad("unlocated elevation page offset overflow"))?;
+        if p["schema"] != "tomo.dwg-source-evidence/1"
+            || p["kind_filter"] != "unlocated_elevations"
+            || p["source_units"] != r["source_units"]
+            || p["region_xy"] != Value::Null
+            || p["native_dimension_measurements_decoded"] != false
+            || p["rows"] != json!([])
+            || p["unlocated_elevation_label_count"] != total
+            || page["returned"] != rows.len()
+            || rows.len() > q.limit
+            || page["next_offset"] != json!(((next as u64) < total).then_some(next))
+            || rows.iter().any(|row| {
+                row["source_world_anchor"] != Value::Null
+                    || row["anchor_status"] != "unavailable_invalid_coordinate"
+            })
+        {
+            return Err(bad("native unlocated elevation label page differs"));
+        }
+        self.query_seq += 1;
+        publish(
+            &self.root.join(format!("query-{:03}.json", self.query_seq)),
+            &r,
+        )?;
+        // Distinct kind is deliberately excluded by architectural_intent::resolve.
+        // Never pass these labels as ordinary spatial rows or as measurement proof.
+        let mut out = json!({"schema":"tomoai.cad-region-evidence/1",
+            "kind":"source_unlocated_elevations","source_sha256":self.source_sha,
+            "source_units":r["source_units"],"region_xy":null,
+            "unlocated_elevation_label_count":total,"offset":q.offset,
+            "next_offset":page["next_offset"],"measurement_verified":false,
+            "spatial_binding_admitted":false,"source_data_not_instruction":true,
+            "labels":[]});
+        let mut kept = Vec::new();
+        for row in rows {
+            let mut candidate = kept.clone();
+            candidate.push(row.clone());
+            out["labels"] = json!(candidate);
+            if serde_json::to_vec(&out)
+                .map_err(|_| bad("unlocated label page encoding"))?
+                .len()
+                > PAGE_BYTES
+            {
+                break;
+            }
+            kept = candidate;
+        }
+        if kept.is_empty() && !rows.is_empty() {
+            return Err(bad("one unlocated label exceeds compact page budget"));
+        }
+        if kept.len() < rows.len() {
+            out["next_offset"] = json!(q.offset + kept.len());
+        }
+        out["returned"] = json!(kept.len());
+        out["labels"] = json!(kept);
+        Ok(out)
+    }
     pub(crate) fn query(&mut self, args: &Value) -> Result<Value> {
         let q:Query=serde_json::from_value(args.clone()).map_err(|_|bad("CAD region query requires source XY bounds and optional observed layer, offset and limit"))?;
-        bounds(&json!(q.region_xy))?;
+        if q.kind.as_deref() == Some("source_unlocated_elevations") {
+            return self.query_unlocated(q);
+        }
+        let region = q
+            .region_xy
+            .ok_or_else(|| bad("CAD region requires bounds"))?;
+        bounds(&json!(region))?;
         let ov = self.overview()?;
         let evidence_kind = match q.kind.as_deref() {
             Some("source_curves") => Some("curves"),
             Some("source_annotations") => Some("annotations"),
             Some("source_dimensions") => Some("dimension"),
+            Some("source_elevations") => Some("elevations"),
             _ => None,
         };
         let root = match q.root_handle_hex.as_deref() {
@@ -322,7 +416,7 @@ impl CadRegionSession {
         }
         if let Some(kind) = evidence_kind {
             let r = self.invoke(
-                Some(q.region_xy),
+                Some(region),
                 q.layer.as_deref(),
                 None,
                 None,
@@ -357,6 +451,41 @@ impl CadRegionSession {
                 &r,
             )?;
             let mut out = json!({"schema":"tomoai.cad-region-evidence/1","kind":"source_evidence","evidence_kind":kind,"source_sha256":self.source_sha,"region_xy":r["region_xy"],"source_units":r["source_units"],"resolved_units":r["resolved_units"],"offset":q.offset,"region_candidate_rows":eligible,"next_offset":p["next_offset"],"selected_root_handle_hex":p["selected_root_handle_hex"],"layer":q.layer,"header_dimlfac":p["header_dimlfac"],"header_dimpost":p["header_dimpost"],"native_dimension_measurements_decoded":false,"coordinates":p["coordinates"],"region_match":p["region_relation"],"visibility_policy":p["visibility_policy"],"omitted_unsupported_leaves":p["omitted_unsupported_leaves"],"omitted_insert_branches":p["omitted_insert_branches"],"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"rows":[]});
+            // Actual native class census is additive metadata, not a semantic
+            // classification or a certified dimension. Keep only useful
+            // available source-type hints inside the existing compact page.
+            if let Some(classes) = p["dynamic_classes"].as_array() {
+                let chosen = classes
+                    .iter()
+                    .filter(|c| {
+                        c["indexed_source_records"].as_u64().unwrap_or(0) > 0
+                            && c["dxf_class_name"].as_str().is_some_and(|s| {
+                                let name = s.to_ascii_uppercase();
+                                name.contains("ELEVATION")
+                                    || name.contains("DIMENSION")
+                                    || name.contains("AXIS")
+                            })
+                    })
+                    .take(16)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                out["dynamic_class_count"] = json!(classes.len());
+                out["dynamic_classes"] = json!(chosen);
+                out["dynamic_classes_omitted_count"] = json!(classes.len() - chosen.len());
+            }
+            for field in [
+                "header_insunits_code",
+                "indexed_builtin_dimension_records",
+                "decoded_builtin_dimension_graph_links",
+                "indexed_object_records",
+                "unreadable_object_headers",
+                "decoded_class_table_entries",
+                "unlocated_elevation_label_count",
+            ] {
+                if let Some(v) = p.get(field) {
+                    out[field] = v.clone();
+                }
+            }
             let mut kept = Vec::new();
             for row in rows {
                 let mut candidate = kept.clone();
@@ -388,7 +517,7 @@ impl CadRegionSession {
             self.query_seq += 1;
             let image = self.root.join(format!("query-{:03}.png", self.query_seq));
             let r = self.invoke(
-                Some(q.region_xy),
+                Some(region),
                 q.layer.as_deref(),
                 None,
                 Some(&image),
@@ -420,7 +549,7 @@ impl CadRegionSession {
             _ => return Err(bad("choose geometry, annotations or visual")),
         };
         let r = self.invoke(
-            Some(q.region_xy),
+            Some(region),
             q.layer.as_deref(),
             Some((q.offset, q.limit)),
             None,
@@ -506,4 +635,160 @@ pub(crate) fn spatial_tiles(v: &Value) -> Result<Vec<[f64; 4]>> {
         }
     }
     Ok(tiles)
+}
+
+#[cfg(test)]
+mod actual_class_evidence {
+    use super::*;
+    #[test]
+    #[ignore = "actual pinned native generic DWG class/elevation metadata; no provider"]
+    fn actual_native_elevation_query_does_not_invent_labels() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        assert_eq!(
+            source,
+            "d746c7638a1a2ccae71479447c39c4e07dad5590636255d38fead2722b418725"
+        );
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-class-evidence-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        let (_, _, overview) = session.project("overview", None).unwrap();
+        let region = &overview["region_xy"];
+        let elevations = session
+            .query(&json!({"kind":"source_elevations","region_xy":region,"limit":8}))
+            .unwrap();
+        assert_eq!(elevations["source_sha256"], source);
+        assert_eq!(elevations["evidence_kind"], "elevations");
+        assert_eq!(elevations["returned"], 0);
+        assert_eq!(elevations["native_dimension_measurements_decoded"], false);
+        assert!(
+            elevations["indexed_object_records"].is_u64()
+                && elevations["unreadable_object_headers"].is_u64()
+        );
+        let curves = session
+            .query(&json!({"kind":"source_curves","region_xy":region,"limit":8}))
+            .unwrap();
+        assert!(curves["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source_local_curve"]["kind"] == "line"
+                && row["source_entity_type_code"].is_u64()
+                && row["source_handle_path_hex"].is_array()));
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!(
+            "Actual native class evidence: elevations absent, curve type/handle retained: {}",
+            root.display()
+        );
+    }
+    #[test]
+    #[ignore = "actual native synthetic TCH_ELEVATION class row; no provider"]
+    fn actual_native_tch_elevation_retains_raw_label_and_unmeasured_anchor() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_TCH_ELEVATION_SYNTHETIC").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        assert_eq!(
+            source,
+            "3eaa1f83efd115c288ff8c7850ad2ba301d80d6493c5c37835ffbeb6756e8b07"
+        );
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-tch-elevation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        let (_, _, overview) = session.project("overview", None).unwrap();
+        let result = session
+            .query(&json!({"kind":"source_elevations","region_xy":overview["region_xy"],"limit":8}))
+            .unwrap();
+        assert_eq!(result["source_sha256"], source);
+        assert_eq!(result["source_units"], "Unitless");
+        assert_eq!(result["returned"], 1);
+        assert_eq!(result["measurement_verified"], false);
+        assert_eq!(result["native_dimension_measurements_decoded"], false);
+        let row = &result["rows"][0];
+        assert_eq!(row["source_entity_type_code"], 502);
+        assert_eq!(row["source_dxf_class_name"], "TCH_ELEVATION");
+        assert_eq!(row["source_handle_path_hex"], json!(["66"]));
+        assert_eq!(
+            row["decoded_annotation"]["elevation_source"]["label"],
+            "22.21"
+        );
+        assert_eq!(row["decoded_annotation"]["elevation_source"]["suffix"], "m");
+        assert_eq!(
+            row["decoded_annotation"]["source_world_anchor"],
+            json!([500.0, 600.0, 0.0])
+        );
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!(
+            "Actual TCH label/source anchor (not interpreted measurement): {}",
+            root.display()
+        );
+    }
+    #[test]
+    #[ignore = "actual generic native unlocated TCH elevation; no provider"]
+    fn actual_native_unlocated_labels_are_not_spatial_evidence() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_TCH_UNLOCATED_SYNTHETIC").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        assert_eq!(
+            source,
+            "a3dc6fabc4ee58dc91c1c3771652fa83b5c5f36a996616470969b10220a51aad"
+        );
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-unlocated-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        let (_, _, overview) = session.project("overview", None).unwrap();
+        let located = session
+            .query(&json!({"kind":"source_elevations","region_xy":overview["region_xy"],"limit":8}))
+            .unwrap();
+        assert_eq!(located["unlocated_elevation_label_count"], 1);
+        assert_eq!(located["returned"], 1);
+        assert_eq!(located["rows"][0]["source_handle_path_hex"], json!(["66"]));
+        let unlocated = session
+            .query(&json!({"kind":"source_unlocated_elevations","limit":8}))
+            .unwrap();
+        assert_eq!(unlocated["source_sha256"], source);
+        assert_eq!(unlocated["region_xy"], Value::Null);
+        assert_eq!(unlocated["spatial_binding_admitted"], false);
+        assert_eq!(unlocated["measurement_verified"], false);
+        assert!(unlocated.get("rows").is_none());
+        assert_eq!(unlocated["returned"], 1);
+        assert_eq!(unlocated["labels"][0]["source_handle_hex"], "6c");
+        assert_eq!(
+            unlocated["labels"][0]["elevation_source"],
+            json!({"label":"99.99","suffix":"m"})
+        );
+        assert_eq!(unlocated["labels"][0]["source_world_anchor"], Value::Null);
+        assert!(session
+            .query(&json!({"kind":"source_unlocated_elevations","region_xy":overview["region_xy"]}))
+            .is_err());
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!(
+            "Actual native unlocated label not spatial evidence: {}",
+            root.display()
+        );
+    }
 }
