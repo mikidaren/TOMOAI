@@ -9,7 +9,7 @@ use std::{
     fs::{self, OpenOptions},
 };
 
-const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
+const SOURCE_LIMIT: u64 = crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
 fn bad(s: &str) -> crate::types::Fault {
     err(ErrorCode::InvalidIntent, s)
@@ -98,7 +98,7 @@ impl CompatibleHost {
             if !allow_derived_text || !self.allow_text || !self.config.credential_ready() || self.cancel.is_cancelled() || !allow_isolated_draft {return Err(err(ErrorCode::WriteNotAuthorized,"explicit derived DWG data disclosure and isolated draft authorization required"));}
             if self.research_requested || self.public_image_vision_enabled || self.local_reference_images.is_some() || !drawing.is_absolute() || !native.is_absolute() || !out.is_absolute() || out.exists() {return Err(bad("only one pinned local DWG and fresh isolated output supported"));}
             let binding=||->Result<()> {
-                if digest_file(drawing,SOURCE_LIMIT)?!=drawing_sha256 || digest_file(native,256*1024*1024)?!=native_sha256 {return Err(err(ErrorCode::Stale,"DWG source or native carrier pin changed"));}
+                if crate::local_cad_source::digest_local_drawing_source(drawing,SOURCE_LIMIT)?!=drawing_sha256 || digest_file(native,256*1024*1024)?!=native_sha256 {return Err(err(ErrorCode::Stale,"DWG source or native carrier pin changed"));}
                 Ok(())
             };
             binding()?;
@@ -140,7 +140,7 @@ impl CompatibleHost {
             let bindings=imported["bindings"].as_array().ok_or_else(||bad("native DWG import binding missing"))?;
             if imported["schema"]!="tomo.dwg-native-reference/1" || imported["ok"]!=true || imported["revision"]!=1 || imported["whole_file_imported"]!=false || imported["inspection"]!=observed["report"] || bindings.len()!=prepared.handles.len() || bindings.iter().zip(&prepared.handles).any(|(b,h)|b["source_handle_hex"]!=h.as_str() || b["entity_id"]!=format!("dwg-reference-{h}")){return Err(bad("native DWG import/inspection bindings differ"));}
             write_new(&out.join("import-receipt.json"),&serde_json::to_vec(&imported).map_err(|_|bad("DWG import receipt encoding"))?)?;
-            let selected_sha=digest_file(&selected,SOURCE_LIMIT)?;
+            let selected_sha=digest_file(&selected,crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64)?;
             let mut current=selected.clone(); let mut revision=1; let mut entity_ids:Vec<String>=prepared.handles.iter().map(|h|format!("dwg-reference-{h}")).collect();
             let mut generated=false;
             if let Some(e)=&prepared.extrude{
@@ -154,7 +154,7 @@ impl CompatibleHost {
                 write_new(&out.join("extrude-receipt.json"),&serde_json::to_vec(&edited).map_err(|_|bad("DWG native edit receipt encoding"))?)?;
                 revision=2; entity_ids.push(id.into()); generated=true;
             }
-            let current_sha=digest_file(&current,SOURCE_LIMIT)?;
+            let current_sha=digest_file(&current,crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64)?;
             let mut query=vec![OsStr::new("kernel"),OsStr::new("context"),current.as_os_str(),OsStr::new("--expect-revision")];
             let rev=revision.to_string();query.push(OsStr::new(&rev));
             // Native context queries support <=64 entities per invocation.
@@ -168,7 +168,7 @@ impl CompatibleHost {
                 cold.push(c);
             }
             binding()?;
-            if digest_file(&selected,SOURCE_LIMIT)?!=selected_sha || digest_file(&current,SOURCE_LIMIT)?!=current_sha {return Err(err(ErrorCode::Stale,"native DWG checkpoint changed"));}
+            if digest_file(&selected,crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64)?!=selected_sha || digest_file(&current,crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64)?!=current_sha {return Err(err(ErrorCode::Stale,"native DWG checkpoint changed"));}
             // Keep the verified loose carrier, and author only its existing root
             // identities into a new graph for the actual desktop append.
             use crate::native_reference_document::{author_loose_reference_checkpoint,LooseReferenceRoot,ReferenceEntityKind};

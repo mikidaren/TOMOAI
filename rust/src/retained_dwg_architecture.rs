@@ -82,7 +82,10 @@ pub fn run_retained_dwg_architecture(req: RetainedDwgArchitectureRequest<'_>) ->
         ));
     }
     let recheck = || -> Result<()> {
-        if crate::reference_runner::digest_file(req.source, 8 * 1024 * 1024)? != req.source_sha256
+        if crate::local_cad_source::digest_local_drawing_source(
+            req.source,
+            crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+        )? != req.source_sha256
             || crate::reference_runner::digest_file(req.native, 256 * 1024 * 1024)?
                 != req.native_sha256
         {

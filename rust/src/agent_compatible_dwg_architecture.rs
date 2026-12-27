@@ -173,7 +173,10 @@ impl CompatibleHost {
         {
             return Err(err(ErrorCode::WriteNotAuthorized,"explicit local CAD derived-data and image grants, selected provider and fresh isolated draft required"));
         }
-        if digest_file(drawing, 8 * 1024 * 1024)? != drawing_sha256
+        if crate::local_cad_source::digest_local_drawing_source(
+            drawing,
+            crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+        )? != drawing_sha256
             || digest_file(native, 256 * 1024 * 1024)? != native_sha256
         {
             return Err(err(
