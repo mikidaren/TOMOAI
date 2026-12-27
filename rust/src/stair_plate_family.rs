@@ -1,0 +1,270 @@
+//! Two same-direction flights and intermediate landing as one closed native
+//! simple-profile extrusion. The sloped underside belongs to the main body;
+//! optional tread/landing finishes are separate material bodies, not the stair structure.
+use crate::{
+    simple_profile::MAX_POINTS,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+pub const FAMILY_ID: &str = "continuous_stair_plate/1";
+const LIMIT: i64 = 1_000_000_000;
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    PositiveX,
+    NegativeX,
+    PositiveY,
+    NegativeY,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Occurrence {
+    key: String,
+    group: String,
+    origin_mm: [i64; 3],
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Family {
+    family_id: String,
+    key: String,
+    total_rise_mm: i64,
+    riser_counts: [i64; 2],
+    intermediate_rise_mm: i64,
+    tread_depths_mm: [i64; 2],
+    clear_width_mm: i64,
+    platform_length_mm: i64,
+    slab_vertical_thickness_mm: i64,
+    finish_thickness_mm: i64,
+    structure_material: String,
+    finish_material: String,
+    direction: Direction,
+    source_basis_note: String,
+    occurrences: Vec<Occurrence>,
+}
+fn bad(s: impl Into<String>) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 16
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn dim(v: i64) -> bool {
+    (1..=LIMIT).contains(&v)
+}
+fn mapped(dir: Direction, points: &[[i64; 2]]) -> (usize, Vec<[i64; 2]>) {
+    let (axis, sign) = match dir {
+        Direction::PositiveY => (0, 1),
+        Direction::NegativeY => (0, -1),
+        Direction::PositiveX => (1, 1),
+        Direction::NegativeX => (1, -1),
+    };
+    (
+        axis,
+        points
+            .iter()
+            .map(|p| {
+                if axis == 0 {
+                    [sign * p[0], p[1]]
+                } else {
+                    [p[1], sign * p[0]]
+                }
+            })
+            .collect(),
+    )
+}
+fn part(f: &Family, name: String, material: &str, points: &[[i64; 2]]) -> Result<Value> {
+    let (axis, outline) = mapped(f.direction, points);
+    let normalized = crate::simple_profile::SimpleOutline::try_from(outline).map_err(bad)?;
+    Ok(
+        json!({"key":name,"role":"other","material":material,"basis":"explicit_concept_assumption","photo_region_note":f.source_basis_note,"shape":{"kind":"simple_profile_prism","origin_mm":[0,0,0],"axis":axis,"outline_mm":normalized,"depth_mm":f.clear_width_mm},"repeats":[]}),
+    )
+}
+pub(crate) fn schema() -> Value {
+    let obj = |p: Value| {
+        let keys = p.as_object().unwrap().keys().collect::<Vec<_>>();
+        json!({"type":"object","properties":p,"required":keys,"additionalProperties":false})
+    };
+    let key = json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$"});
+    let dim = |min: i64| json!({"type":"integer","minimum":min,"maximum":LIMIT});
+    let pair = |items: Value| json!({"type":"array","minItems":2,"maxItems":2,"items":items});
+    json!({"type":"array","minItems":1,"description":"Default continuous solid stair plate: two same-direction cardinal flights and integral intermediate platform with sloped underside. Riser counts also count physical treads. Intermediate rise=0 distributes total integer mm across all risers. Slab thickness is vertical; finish is optional tread/landing surface. No automatic structural or accessibility certification.","items":obj(json!({"family_id":{"const":FAMILY_ID},"key":key,"total_rise_mm":dim(1),"riser_counts":pair(dim(1)),"intermediate_rise_mm":dim(0),"tread_depths_mm":pair(dim(1)),"clear_width_mm":dim(1),"platform_length_mm":dim(1),"slab_vertical_thickness_mm":dim(1),"finish_thickness_mm":dim(0),"structure_material":key,"finish_material":key,"direction":{"enum":["positive_x","negative_x","positive_y","negative_y"]},"source_basis_note":{"type":"string","minLength":1,"maxLength":256},"occurrences":{"type":"array","minItems":1,"items":obj(json!({"key":key,"group":key,"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-LIMIT,"maximum":LIMIT}}}))}}))})
+}
+pub(crate) fn catalog_entry() -> Value {
+    json!({"family_id":FAMILY_ID,"version":1,"default_stair_family":true,"source":"self_authored_builtin","display_name":"Continuous two-flight stair plate with intermediate landing","parameter_schema":schema()["items"],"native_compiler":"tomoai_prepare_analytic_component_layout / stair_plate_families","native_representation":"single_closed_concave_profile_extrusion_plus_optional_finish_bodies","native_blueprint_binding_persisted":false,"regenerate_from_parameter_recipe":true,"code_compliance_verified":false})
+}
+pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
+    let Some(raw) = v
+        .as_object_mut()
+        .and_then(|o| o.remove("stair_plate_families"))
+    else {
+        return Ok(None);
+    };
+    let families: Vec<Family> =
+        serde_json::from_value(raw).map_err(|e| bad(format!("stair_plate_families: {e}")))?;
+    if families.is_empty() || v["evidence"] != json!({"kind":"explicit_concept"}) {
+        return Err(bad("stair plate families require explicit concept"));
+    }
+    let mut protos = Vec::new();
+    let mut instances = Vec::new();
+    let mut receipts = Vec::new();
+    for f in families {
+        let material = |k: &str| {
+            key(k)
+                && v["materials"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|r| r["key"] == k))
+        };
+        if f.family_id != FAMILY_ID
+            || !key(&f.key)
+            || !material(&f.structure_material)
+            || !material(&f.finish_material)
+            || f.source_basis_note.trim().is_empty()
+            || f.source_basis_note.len() > 256
+            || f.occurrences.is_empty()
+        {
+            return Err(bad(
+                "invalid continuous stair family identity, materials, source basis or placement",
+            ));
+        }
+        let [n1, n2] = f.riser_counts;
+        let [d1, d2] = f.tread_depths_mm;
+        if !dim(n1)
+            || !dim(n2)
+            || !dim(d1)
+            || !dim(d2)
+            || !dim(f.total_rise_mm)
+            || !dim(f.clear_width_mm)
+            || !dim(f.platform_length_mm)
+            || !dim(f.slab_vertical_thickness_mm)
+            || !(0..=LIMIT).contains(&f.finish_thickness_mm)
+            || !(0..=f.total_rise_mm).contains(&f.intermediate_rise_mm)
+            || 2 * (n1 + n2) + 8 > MAX_POINTS as i64
+        {
+            return Err(bad(
+                "continuous stair dimensions or simple-profile boundary budget",
+            ));
+        }
+        let total = f.total_rise_mm;
+        let mid = if f.intermediate_rise_mm == 0 {
+            total * n1 / (n1 + n2)
+        } else {
+            f.intermediate_rise_mm
+        };
+        if mid < n1 || total - mid < n2 {
+            return Err(bad(
+                "positive risers require a consistent intermediate level",
+            ));
+        }
+        let run1 = n1 * d1;
+        let platform_end = run1 + f.platform_length_mm;
+        let run = platform_end + n2 * d2;
+        if run > LIMIT || f.slab_vertical_thickness_mm + f.finish_thickness_mm + total > LIMIT {
+            return Err(bad("continuous stair envelope exceeds layout domain"));
+        }
+        let finish = f.finish_thickness_mm;
+        let slab = f.slab_vertical_thickness_mm;
+        let mut points = vec![[0, -finish]];
+        let mut parts = Vec::new();
+        let mut risers = Vec::new();
+        let mut prev = 0;
+        for (count, depth, start, base, height) in [
+            (n1, d1, 0, 0, mid),
+            (n2, d2, platform_end, mid, total - mid),
+        ] {
+            if start != 0 {
+                points.push([start, base - finish]);
+            }
+            for i in 1..=count {
+                let top = base + height * i / count;
+                let x = start + (i - 1) * depth;
+                let end = x + depth;
+                risers.push(top - prev);
+                prev = top;
+                points.extend([[x, top - finish], [end, top - finish]]);
+                if finish > 0 {
+                    let z = top - finish;
+                    parts.push(part(
+                        &f,
+                        format!("finish-{:03}", risers.len()),
+                        &f.finish_material,
+                        &[[x, z], [end, z], [end, top], [x, top]],
+                    )?);
+                }
+            }
+        }
+        if finish > 0 {
+            let z = mid - finish;
+            parts.push(part(
+                &f,
+                "platform-finish".into(),
+                &f.finish_material,
+                &[
+                    [run1, z],
+                    [platform_end, z],
+                    [platform_end, mid],
+                    [run1, mid],
+                ],
+            )?);
+        }
+        // One lower line per incline and one horizontal intermediate landing underside.
+        points.extend([
+            [run, total - finish - slab],
+            [platform_end, mid - finish - slab],
+            [run1, mid - finish - slab],
+            [0, -finish - slab],
+        ]);
+        parts.push(part(
+            &f,
+            "continuous-plate".into(),
+            &f.structure_material,
+            &points,
+        )?);
+        let (axis, sign) = match f.direction {
+            Direction::PositiveY => (0, 1),
+            Direction::NegativeY => (0, -1),
+            Direction::PositiveX => (1, 1),
+            Direction::NegativeX => (1, -1),
+        };
+        let mut min = [0, 0, -finish - slab];
+        let mut extent = [f.clear_width_mm, f.clear_width_mm, total + finish + slab];
+        let run_axis = 1 - axis;
+        extent[run_axis] = run;
+        if sign < 0 {
+            min[run_axis] = -run;
+        }
+        protos.push(json!({"key":f.key,"local_min_mm":min,"extent_mm":extent,"parts":parts,"protected_voids":[]}));
+        let mut datums = Vec::new();
+        for o in &f.occurrences {
+            if !key(&o.key)
+                || !key(&o.group)
+                || o.origin_mm.iter().any(|x| !(-LIMIT..=LIMIT).contains(x))
+            {
+                return Err(bad("invalid stair plate occurrence"));
+            }
+            let z = o.origin_mm[2];
+            if z + total > LIMIT {
+                return Err(bad("upper stair datum exceeds domain"));
+            }
+            instances.push(
+                json!({"key":o.key,"prototype":f.key,"group":o.group,"origin_mm":o.origin_mm}),
+            );
+            datums.push(json!({"key":o.key,"lower_elevation_mm":z,"intermediate_elevation_mm":z+mid,"upper_elevation_mm":z+total}));
+        }
+        receipts.push(json!({"family_id":FAMILY_ID,"prototype":f.key,"parameter_recipe":f,"riser_heights_mm":risers,"intermediate_rise_mm":mid,"total_run_mm":run,"placement_datums":datums,"continuous_primary_body_count":1,"primary_material_shape":"single_closed_simple_profile","underside_profile_run_z_mm":[[0,-finish-slab],[run1,mid-finish-slab],[platform_end,mid-finish-slab],[run,total-finish-slab]],"native_blueprint_binding_persisted":false,"regenerate_from_parameter_recipe":true,"structural_or_code_compliance_verified":false}));
+    }
+    v["prototypes"]
+        .as_array_mut()
+        .ok_or_else(|| bad("analytic prototypes array required"))?
+        .extend(protos);
+    v["instances"]
+        .as_array_mut()
+        .ok_or_else(|| bad("analytic instances array required"))?
+        .extend(instances);
+    Ok(Some(
+        json!({"schema":"tomoai.stair-plate-family-plan/1","families":receipts,"actual_geometry_generated":false,"project_write_authorized":false}),
+    ))
+}

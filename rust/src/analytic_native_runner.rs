@@ -86,6 +86,22 @@ fn st(v: &Value) -> Result<&str> {
 fn range(v: &Value, a: f64, b: f64) -> bool {
     v["min"].as_f64() == Some(a) && v["max"].as_f64() == Some(b)
 }
+// The native plane chart can compute its domain from a different floating
+// expression than the pcurve endpoints. Only the new nominal planar path
+// permits bounded roundoff here; original exact-grid proofs remain strict.
+fn profile_chart_range(v: &Value, a: f64, b: f64, nominal: bool) -> bool {
+    if !nominal {
+        return range(v, a, b);
+    }
+    let same = |x: &Value, y: f64| {
+        x.as_f64().is_some_and(|n| {
+            n.is_finite()
+                && y.is_finite()
+                && (n - y).abs() <= 8.0 * f64::EPSILON * n.abs().max(y.abs()).max(1.0)
+        })
+    };
+    same(&v["min"], a) && same(&v["max"], b)
+}
 fn id_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
@@ -109,6 +125,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     let (o, d, r) = match s {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::SimpleProfilePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             return Err(fail("profile has separate native compiler"));
         }
@@ -138,6 +155,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
     let ok = match s {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::SimpleProfilePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
         AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
@@ -178,6 +196,15 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     {
         return profile_commands(&b.id, origin_mm, axis, outline_mm, depth_mm);
     }
+    if let AnalyticShape::SimpleProfilePrism {
+        origin_mm,
+        axis,
+        outline_mm,
+        depth_mm,
+    } = b.shape
+    {
+        return simple_profile_commands(&b.id, origin_mm, axis, outline_mm, depth_mm);
+    }
     let (o, d, [r, rr]) = dimensions(b.shape)?;
     let id = &b.id;
     let arc =
@@ -185,6 +212,7 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     let mut out = vec![match b.shape {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::SimpleProfilePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -206,6 +234,88 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
 }
 
 use crate::profile_prism::{self, Outline};
+use crate::simple_profile::{self, SimpleOutline};
+const NOMINAL_ENDPOINT_TOLERANCE_M: f64 = 1e-8;
+fn nominal_scalar(mm: i64) -> Result<f64> {
+    need(
+        mm.unsigned_abs() <= 1_000_000_000,
+        "nominal mm outside layout domain",
+    )?;
+    Ok(mm as f64 / 1000.)
+}
+fn nominal_m3(mm: [i64; 3]) -> Result<V3> {
+    Ok([
+        nominal_scalar(mm[0])?,
+        nominal_scalar(mm[1])?,
+        nominal_scalar(mm[2])?,
+    ])
+}
+fn simple_profile_commands(
+    id: &str,
+    origin: [i64; 3],
+    axis: usize,
+    outline: SimpleOutline,
+    depth: i64,
+) -> Result<Vec<Value>> {
+    outline.triangles()?;
+    let [u, v, n] = profile_prism::axes(axis)?;
+    let unit = |a| std::array::from_fn(|i| if i == a { 1. } else { 0. });
+    let o = nominal_m3(origin)?;
+    let points = outline
+        .slice()
+        .iter()
+        .map(|q| Ok([nominal_scalar(q[0])?, nominal_scalar(q[1])?]))
+        .collect::<Result<Vec<_>>>()?;
+    let d = nominal_scalar(depth)?;
+    need(d > 0., "positive simple profile depth")?;
+    let ring = (0..points.len())
+        .map(|i| json!({"kind":"line","start":points[i],"end":points[(i+1)%points.len()]}))
+        .collect::<Vec<_>>();
+    let mut out = vec![
+        json!({"type":"extrude_profile_options","id":id,"profile":{"frame":{"origin":vec(O),"x_axis":vec(unit(u)),"y_axis":vec(unit(v)),"normal":vec(unit(n))},"outer":ring,"holes":[]},"direction":vec(unit(n)),"distance":d,"both_sides":false}),
+    ];
+    if o != O {
+        out.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
+    }
+    Ok(out)
+}
+fn certify_simple_profile(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    axis: usize,
+    outline: SimpleOutline,
+    depth: i64,
+) -> Result<Value> {
+    simple_profile_commands(&expected.id, origin, axis, outline, depth)?;
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "native simple profile placement or identity",
+    )?;
+    let coords = simple_profile::vertices([0; 3], axis, outline.slice(), depth)?
+        .iter()
+        .map(|p| nominal_m3(p.map(|x| x as i64)))
+        .collect::<Result<Vec<_>>>()?;
+    let counts = prove_section_topology(b, &coords, true)?;
+    let residual = arr(&b["vertices"])?
+        .iter()
+        .map(|v| {
+            let p = xy(&v["position"])?;
+            Ok(coords
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] - p[i]).abs()).fold(0., f64::max))
+                .fold(f64::INFINITY, f64::min))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .fold(0., f64::max);
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"volume_m3":{"numerator":(outline.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"volume_basis":"nominal_integer_profile","material_proof":"simple_integer_polygon_positive_volume_and_actual_closed_planar_boundary","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"native_chart_domain_relative_epsilon_multiplier":8,"chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
 
 fn loft_commands(
     id: &str,
@@ -352,6 +462,16 @@ fn certify_planar_sections(
 /// Confirm true stored plane faces and line masters against the complete ordered
 /// lower/upper endpoint rings; volume and placement claims remain caller-owned.
 pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> Result<[usize; 5]> {
+    prove_section_topology(b, coords, false)
+}
+fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Result<[usize; 5]> {
+    let same = |a: V3, b: V3| {
+        if nominal {
+            (0..3).all(|i| (a[i] - b[i]).abs() <= NOMINAL_ENDPOINT_TOLERANCE_M)
+        } else {
+            a == b
+        }
+    };
     let n = coords.len() / 2;
     need(
         n >= 3 && coords.len() == 2 * n,
@@ -365,7 +485,7 @@ pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> R
         let p = xy(&v["position"])?;
         let ix = coords
             .iter()
-            .position(|q| *q == p)
+            .position(|q| same(*q, p))
             .ok_or_else(|| fail("native polygon endpoint differs"))?;
         need(seen.insert(ix), "repeated profile vertex")?;
         indices.insert(*id, ix);
@@ -391,8 +511,8 @@ pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> R
             wanted_edges.remove(&pair(a, z))
                 && e["curve"]["kind"] == "line"
                 && range(&e["domain"], 0., 1.)
-                && xy(&e["curve"]["start"])? == coords[a]
-                && xy(&e["curve"]["end"])? == coords[z],
+                && same(xy(&e["curve"]["start"])?, coords[a])
+                && same(xy(&e["curve"]["end"])?, coords[z]),
             "native profile line master differs",
         )?;
     }
@@ -454,19 +574,63 @@ pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> R
         }
         need(
             ring.len() >= 3
-                && range(&f["domain"]["u"], uv_lo[0], uv_hi[0])
-                && range(&f["domain"]["v"], uv_lo[1], uv_hi[1]),
+                && profile_chart_range(&f["domain"]["u"], uv_lo[0], uv_hi[0], nominal)
+                && profile_chart_range(&f["domain"]["v"], uv_lo[1], uv_hi[1], nominal),
             "profile face bounds or loop mismatch",
         )?;
-        let geometric = cross(
-            sub(coords[ring[1]], coords[ring[0]]),
-            sub(coords[ring[2]], coords[ring[1]]),
-        );
-        need(
-            dot(geometric, normal) * sign > 0.
-                && dot(sub(center, coords[ring[0]]), normal) * sign < 0.,
-            "native profile inward or inconsistent face",
-        )?;
+        if nominal {
+            // A concave cap's first corner and average vertex centroid need not
+            // classify its true outward side. Use the cyclic complete area
+            // normal and each ordered original boundary edge instead.
+            let area_normal = |ring: &[usize]| {
+                let mut a = [0.; 3];
+                for i in 0..ring.len() {
+                    let c = cross(coords[ring[i]], coords[ring[(i + 1) % ring.len()]]);
+                    for k in 0..3 {
+                        a[k] += c[k];
+                    }
+                }
+                a
+            };
+            let extrusion = sub(coords[n], coords[0]);
+            let orientation = dot(area_normal(&(0..n).collect::<Vec<_>>()), extrusion).signum();
+            need(orientation != 0., "simple profile orientation collapsed")?;
+            let outward = if ring.iter().all(|i| *i < n) {
+                extrusion.map(|q| -q)
+            } else if ring.iter().all(|i| *i >= n) {
+                extrusion
+            } else {
+                let bottom = ring.iter().copied().filter(|i| *i < n).collect::<Vec<_>>();
+                need(
+                    bottom.len() == 2,
+                    "simple profile side must connect one boundary edge",
+                )?;
+                let (i, j) = if (bottom[0] + 1) % n == bottom[1] {
+                    (bottom[0], bottom[1])
+                } else {
+                    need(
+                        (bottom[1] + 1) % n == bottom[0],
+                        "simple profile side adjacency",
+                    )?;
+                    (bottom[1], bottom[0])
+                };
+                cross(sub(coords[j], coords[i]), extrusion).map(|q| q * orientation)
+            };
+            need(
+                dot(area_normal(&ring), normal) * sign > 0. && dot(outward, normal) * sign > 0.,
+                "native simple profile inward or inconsistent face",
+            )?;
+        } else {
+            let geometric = cross(
+                sub(coords[ring[1]], coords[ring[0]]),
+                sub(coords[ring[2]], coords[ring[1]]),
+            );
+            need(
+                dot(geometric, normal) * sign > 0.
+                    && dot(sub(center, coords[ring[0]]), normal) * sign < 0.,
+                "native profile inward or inconsistent face",
+            )?;
+        }
         ring.sort_unstable();
         need(
             wanted_faces.remove(&ring),
@@ -880,6 +1044,16 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     {
         return certify_profile(bytes, &b, expected, origin_mm, axis, outline_mm, depth_mm);
     }
+    if let AnalyticShape::SimpleProfilePrism {
+        origin_mm,
+        axis,
+        outline_mm,
+        depth_mm,
+    } = expected.shape
+    {
+        return certify_simple_profile(bytes, &b, expected, origin_mm, axis, outline_mm, depth_mm);
+    }
+
     let (o, d, [r, rr]) = dimensions(expected.shape)?;
     need(
         b["schema"] == "tomo.brep/2"
@@ -890,6 +1064,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     let counts = match expected.shape {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::SimpleProfilePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -907,6 +1082,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
     let (numerator, pi) = match expected.shape {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
+        | AnalyticShape::SimpleProfilePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -993,11 +1169,23 @@ pub fn preflight_analytic_occurrence_placement(plan: &Value) -> Result<()> {
         plan["schema"] == "tomoai.component-layout-analytic-plan/1",
         "expected typed analytic layout plan",
     )?;
+    let simple_ids = arr(&plan["native_bodies"])?
+        .iter()
+        .filter(|b| b["shape"]["kind"] == "simple_profile_prism")
+        .filter_map(|b| b["id"].as_str())
+        .collect::<BTreeSet<_>>();
     for p in arr(&plan["document_manifest_template"]["prototypes"])? {
+        let nominal = arr(&p["members"])?
+            .iter()
+            .all(|id| id.as_str().is_some_and(|x| simple_ids.contains(x)));
         for i in arr(&p["instances"])? {
             let mm: [i64; 3] = serde_json::from_value(i["translation_mm"].clone())
                 .map_err(|_| fail("invalid analytic occurrence placement"))?;
-            m3(mm)?;
+            if nominal {
+                nominal_m3(mm)?;
+            } else {
+                m3(mm)?;
+            }
         }
     }
     Ok(())
@@ -1152,7 +1340,15 @@ pub fn verify_analytic_occurrences(
             .remove(iid)
             .ok_or_else(|| fail("ungrouped native occurrence"))?;
         let def = lookup(&defs, st(&instance["definition"])?)?;
-        let delta = exact_metre_translation(instance)?;
+        let nominal = arr(&def["members"])?.iter().all(|member| {
+            member
+                .as_str()
+                .and_then(|id| objects.get(id))
+                .and_then(|o| o["name"].as_str())
+                .and_then(|id| seeds.get(id))
+                .is_some_and(|b| matches!(b.shape, AnalyticShape::SimpleProfilePrism { .. }))
+        });
+        let delta = exact_metre_translation(instance, nominal)?;
         for member in arr(&def["members"])? {
             let obj = lookup(&objects, st(member)?)?;
             let er = &obj["geometry"]["entity"];
@@ -1258,7 +1454,7 @@ pub fn verify_analytic_occurrences(
 
 /// Our graph contract uses only pure translation and compares both native
 /// and metre lifts. Multiplication by eight exactly tests the 1/8 metre grid.
-fn exact_metre_translation(instance: &Value) -> Result<[i64; 3]> {
+fn exact_metre_translation(instance: &Value, nominal: bool) -> Result<[i64; 3]> {
     let matrix = arr(&instance["metre_transform"])?;
     let native = arr(&instance["native_transform"])?;
     need(
@@ -1277,12 +1473,21 @@ fn exact_metre_translation(instance: &Value) -> Result<[i64; 3]> {
             let x = num(&a[j])?;
             need(x == num(&b[j])?, "native and metre translation disagree")?;
             if i < 3 && j == 3 {
-                let q = x * 8.;
-                need(
-                    q.fract() == 0. && q.abs() <= 8_000_000.,
-                    "uncertified metre occurrence grid",
-                )?;
-                world[i] = (q as i64) * 125;
+                if nominal {
+                    let q = (x * 1000.).round();
+                    need(
+                        q.abs() <= 1_000_000_000. && nominal_scalar(q as i64)? == x,
+                        "uncertified nominal millimetre occurrence translation",
+                    )?;
+                    world[i] = q as i64;
+                } else {
+                    let q = x * 8.;
+                    need(
+                        q.fract() == 0. && q.abs() <= 8_000_000.,
+                        "uncertified metre occurrence grid",
+                    )?;
+                    world[i] = (q as i64) * 125;
+                }
             } else {
                 need(
                     x == if i == j { 1. } else { 0. },

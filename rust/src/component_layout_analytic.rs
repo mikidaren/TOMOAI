@@ -2,6 +2,7 @@
 //! Contact without positive-volume intersection is permitted. No tessellation or
 //! AABB substitute for material overlap; this module does not execute native CAD.
 use crate::profile_prism::{self, Outline};
+use crate::simple_profile::{self, SimpleOutline};
 use crate::{
     request::strict_json_bounded,
     types::{ErrorCode, Fault, Result},
@@ -47,6 +48,12 @@ pub enum AnalyticShape {
         origin_mm: V3,
         axis: usize,
         outline_mm: Outline,
+        depth_mm: i64,
+    },
+    SimpleProfilePrism {
+        origin_mm: V3,
+        axis: usize,
+        outline_mm: SimpleOutline,
         depth_mm: i64,
     },
     RectPrism {
@@ -311,6 +318,10 @@ fn quadrant_xy(center: [i64; 2], r: i64, q: u8) -> ([i128; 2], [i128; 2]) {
     ([xl, yl], [xh, yh])
 }
 impl AnalyticShape {
+    pub(crate) fn nominal_bounds(self) -> Result<[[i64; 3]; 2]> {
+        let b = self.bounds("floor material shape")?;
+        Ok([b.low, b.high])
+    }
     fn bounds(self, label: &str) -> Result<Bounds> {
         match self {
             Self::RoundedCornerBandLoft {
@@ -379,6 +390,16 @@ impl AnalyticShape {
                 let (lo, hi) = profile_prism::bounds(&vertices);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
             }
+            Self::SimpleProfilePrism {
+                origin_mm,
+                axis,
+                outline_mm,
+                depth_mm,
+            } => {
+                let vs = simple_profile::vertices(origin_mm, axis, outline_mm.slice(), depth_mm)?;
+                let (lo, hi) = profile_prism::bounds(&vs);
+                Bounds::check(lo, hi, Bounds::WORLD, label)
+            }
             Self::RectPrism { origin_mm, size_mm } => Bounds::rect(origin_mm, size_mm, label),
             Self::DiskPrism {
                 center_mm,
@@ -413,6 +434,7 @@ impl AnalyticShape {
         match self {
             Self::RoundedCornerBandLoft { .. }
             | Self::ProfilePrism { .. }
+            | Self::SimpleProfilePrism { .. }
             | Self::RectangularLoft { .. } => {
                 unreachable!("profile/loft uses separate intersection proof")
             }
@@ -503,6 +525,21 @@ impl AnalyticShape {
                 outline_mm,
                 depth_mm,
             },
+            Self::SimpleProfilePrism {
+                origin_mm,
+                axis,
+                outline_mm,
+                depth_mm,
+            } => Self::SimpleProfilePrism {
+                origin_mm: [
+                    add(origin_mm[0], 0)?,
+                    add(origin_mm[1], 1)?,
+                    add(origin_mm[2], 2)?,
+                ],
+                axis,
+                outline_mm,
+                depth_mm,
+            },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -575,10 +612,56 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         }
         return Err(Fault::new(ErrorCode::Unsupported,"rounded corner band pair lacks a certified separating coordinate plane; no curved boolean inferred"));
     }
+    if matches!(a, AnalyticShape::SimpleProfilePrism { .. })
+        || matches!(b, AnalyticShape::SimpleProfilePrism { .. })
+    {
+        let pieces = |s, bb: Bounds| -> Result<Vec<Vec<[i128; 3]>>> {
+            match s {
+                AnalyticShape::SimpleProfilePrism {
+                    origin_mm,
+                    axis,
+                    outline_mm,
+                    depth_mm,
+                } => simple_profile::pieces(origin_mm, axis, outline_mm, depth_mm),
+                AnalyticShape::ProfilePrism {
+                    origin_mm,
+                    axis,
+                    outline_mm,
+                    depth_mm,
+                } => Ok(vec![profile_prism::vertices(
+                    origin_mm, axis, outline_mm, depth_mm,
+                )?]),
+                AnalyticShape::RectangularLoft {
+                    origin_mm,
+                    bottom_size_mm,
+                    top_offset_mm,
+                    top_size_mm,
+                    height_mm,
+                } => Ok(vec![profile_prism::rectangular_loft(
+                    origin_mm,
+                    bottom_size_mm,
+                    top_offset_mm,
+                    top_size_mm,
+                    height_mm,
+                )?]),
+                AnalyticShape::RectPrism { .. } => Ok(vec![profile_prism::rect(bb.low, bb.high)]),
+                _ => Err(Fault::new(
+                    ErrorCode::Unsupported,
+                    "simple profile/round material overlap is not admitted when bounds overlap",
+                )),
+            }
+        };
+        return Ok(simple_profile::positive_overlap(
+            &pieces(a, x)?,
+            &pieces(b, y)?,
+        ));
+    }
     let profile = |s| {
         matches!(
             s,
-            AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. }
+            AnalyticShape::ProfilePrism { .. }
+                | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::RectangularLoft { .. }
         )
     };
     if profile(a) || profile(b) {
@@ -931,6 +1014,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     let mut v = strict_json_bounded(input, MAX_INPUT)
         .map_err(|_| bad("strict analytic component layout JSON required"))?;
     crate::component_layout::normalize_identifiers(&mut v)?;
+    let stair_plate_families = crate::stair_plate_family::expand(&mut v)?;
     if !named(&v) {
         return Err(bad("named analytic layout records required"));
     }
@@ -1155,10 +1239,16 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if instances.len() != seeds.len() {
         return Err(bad("unused analytic prototype"));
     }
+    let has_simple_profile = world
+        .iter()
+        .chain(protected.iter())
+        .any(|p| matches!(p.shape, AnalyticShape::SimpleProfilePrism { .. }));
     let has_profile = world.iter().chain(protected.iter()).any(|p| {
         matches!(
             p.shape,
-            AnalyticShape::ProfilePrism { .. } | AnalyticShape::RectangularLoft { .. }
+            AnalyticShape::ProfilePrism { .. }
+                | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::RectangularLoft { .. }
         )
     });
     let has_loft = world
@@ -1185,12 +1275,14 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
             json!({"key":k,"members":members,"instances":instances[k.as_str()]})
         })
         .collect::<Vec<_>>();
-    Ok(
-        json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_rounded_band {"rounded_corner_band_component_concept"} else if has_loft {"two_station_rectangular_loft_component_concept"} else if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
+    let mut plan = json!({"schema":"tomoai.component-layout-analytic-plan/1","scope":if has_rounded_band {"rounded_corner_band_component_concept"} else if has_loft {"two_station_rectangular_loft_component_concept"} else if has_simple_profile {"simple_profile_component_concept"} else if has_profile {"cardinal_profile_analytic_component_concept"} else {"vertical_analytic_component_concept"},"evidence":evidence,
         "footprint_method":if has_rounded_band {ROUNDED_FOOTPRINT_METHOD} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
         "document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},
-        "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false}),
-    )
+        "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false});
+    if let Some(f) = stair_plate_families {
+        plan["stair_plate_families"] = f;
+    }
+    Ok(plan)
 }
 
 pub fn analytic_layout_schema() -> Value {
@@ -1215,6 +1307,7 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
         obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
+        obj(json!({"kind":{"const":"simple_profile_prism"},"origin_mm":xyz,"axis":int(0,2),"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":simple_profile::MAX_POINTS,"description":"Ordered simple planar closed polygon, no repeated final vertex. Axis 0/1/2 means YZ/ZX/XY. Concave allowed; nominal integer mm checked against actual native boundary."},"depth_mm":s})),
         obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed unless scale_datum_mm supplied; both radii share exact positive binary top scale. Curved pairs require exact affine station separation or same-center/same-height concentric radial proof."}})),
         obj(json!({"kind":{"const":"ring_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s}))
     ]});
@@ -1251,6 +1344,10 @@ pub fn analytic_layout_schema() -> Value {
         json!({"schema":{"const":"tomoai.component-layout/2"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":k,"evidence":evidence,"materials":arr(material,1,32),"prototypes":arr(prototype,1,16),"instances":arr(instance,1,128)}),
     );
     request["properties"]["world_protected_voids"] = arr(shape, 0, 32);
+    request["properties"]["stair_plate_families"] = crate::stair_plate_family::schema();
+    request["properties"]["prototypes"]["minItems"] = json!(0);
+    request["properties"]["instances"]["minItems"] = json!(0);
+    request["allOf"] = json!([{"if":{"not":{"required":["stair_plate_families"]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
     request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
     request
 }

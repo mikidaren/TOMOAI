@@ -30,6 +30,30 @@ pub(crate) fn valid_scope(scope: &Value) -> bool {
         && scope["elevation_mm"].is_i64()
         && scope["group"].is_string()
 }
+pub(crate) fn stage_instances_match(scope: &Value, args: &Value) -> bool {
+    let mut found = 0usize;
+    let correct =
+        |r: &Value| r["group"] == scope["group"] && r["origin_mm"][2] == scope["elevation_mm"];
+    let Some(rows) = args["instances"].as_array() else {
+        return false;
+    };
+    found += rows.len();
+    if !rows.iter().all(correct) {
+        return false;
+    }
+    if let Some(families) = args["stair_plate_families"].as_array() {
+        for f in families {
+            let Some(rows) = f["occurrences"].as_array() else {
+                return false;
+            };
+            found += rows.len();
+            if !rows.iter().all(correct) {
+                return false;
+            }
+        }
+    }
+    found > 0
+}
 pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
     if !local_mode(scope) || !valid_scope(scope) {
         return Err(invalid("explicit registered floor-local scope required"));
@@ -42,36 +66,74 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
         .ok_or_else(|| invalid("nominal floor elevation required"))?;
     let raw_sha = hash(args);
     let mut proposed = args.clone();
-    let rows = proposed["instances"]
-        .as_array_mut()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| invalid("floor-stage instances required"))?;
     let mut mappings = Vec::new();
-    for row in rows {
-        if row["group"] != scope["group"] {
-            return Err(invalid(
-                "floor-local stage must use only the host-selected level group",
-            ));
+    fn register_rows(
+        rows: &mut [Value],
+        scope: &Value,
+        anchor: [i64; 2],
+        elevation: i64,
+        mappings: &mut Vec<Value>,
+    ) -> Result<()> {
+        for row in rows {
+            if row["group"] != scope["group"] {
+                return Err(invalid(
+                    "floor-local stage must use only the host-selected level group",
+                ));
+            }
+            let local: [i64; 3] = serde_json::from_value(row["origin_mm"].clone())
+                .map_err(|_| invalid("floor-local instance origin requires integer mm"))?;
+            if local[2] != 0 {
+                return Err(invalid(
+                    "floor-local instance Z must be 0; host supplies nominal elevation",
+                ));
+            }
+            let world = [
+                anchor[0]
+                    .checked_add(local[0])
+                    .ok_or_else(|| invalid("registered X overflow"))?,
+                anchor[1]
+                    .checked_add(local[1])
+                    .ok_or_else(|| invalid("registered Y overflow"))?,
+                elevation,
+            ];
+            mappings.push(
+                json!({"instance":row["key"],"local_origin_mm":local,"world_origin_mm":world}),
+            );
+            row["origin_mm"] = json!(world);
         }
-        let local: [i64; 3] = serde_json::from_value(row["origin_mm"].clone())
-            .map_err(|_| invalid("floor-local instance origin requires integer mm"))?;
-        if local[2] != 0 {
-            return Err(invalid(
-                "floor-local instance Z must be 0; host supplies nominal elevation",
-            ));
+        Ok(())
+    }
+    let instances = proposed["instances"]
+        .as_array_mut()
+        .ok_or_else(|| invalid("floor-stage instances array required"))?;
+    register_rows(instances, scope, anchor, elevation, &mut mappings)?;
+    if let Some(families) = proposed
+        .get_mut("stair_plate_families")
+        .and_then(Value::as_array_mut)
+    {
+        for family in families {
+            let occurrences = family["occurrences"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("stair family occurrences required"))?;
+            register_rows(occurrences, scope, anchor, elevation, &mut mappings)?;
         }
-        let world = [
-            anchor[0]
-                .checked_add(local[0])
-                .ok_or_else(|| invalid("registered X overflow"))?,
-            anchor[1]
-                .checked_add(local[1])
-                .ok_or_else(|| invalid("registered Y overflow"))?,
-            elevation,
-        ];
-        mappings
-            .push(json!({"instance":row["key"],"local_origin_mm":local,"world_origin_mm":world}));
-        row["origin_mm"] = json!(world);
+    }
+    if mappings.is_empty() {
+        return Err(invalid("floor-stage instances required"));
+    }
+    // Explicit top-level clear shapes are authored in the same floor-local frame.
+    if let Some(voids) = proposed
+        .get_mut("world_protected_voids")
+        .and_then(Value::as_array_mut)
+    {
+        for v in voids {
+            let shape = serde_json::from_value(v.clone())
+                .map_err(|_| invalid("floor local protected analytic shape"))?;
+            *v = json!(crate::component_layout_analytic::translate_shape(
+                shape,
+                [anchor[0], anchor[1], elevation]
+            )?);
+        }
     }
     let transformed_sha = hash(&proposed);
     *args = proposed;
@@ -198,6 +260,8 @@ mod tests {
         assert_eq!(proof["local_arguments_sha256"], hash(&raw));
         assert_eq!(proof["world_arguments_sha256"], hash(&a));
         assert_eq!(proof["geometry_rounding_performed"], false);
+        assert!(a.get("stair_plate_families").is_none());
+        assert!(a.get("world_protected_voids").is_none());
         assert!(translate(&scope, &mut a).is_err());
         let obs = json!({"source_sha256":"source","kind":"geometry","region_xy":[0,0,100,100],"rows":[{"row":{"curve":{"kind":"line","start":[11,20,0],"end":[10,22,0]}}}]});
         let projection = project_observation(&scope, &obs).unwrap();
