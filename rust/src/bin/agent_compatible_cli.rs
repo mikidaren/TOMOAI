@@ -654,6 +654,8 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
                 || switches.contains("--allow-public-draft-review")
                 || !(matches!(provider, CompatibleProvider::OpenCodeGo)
                     && model == "deepseek-v4.1-flash"
+                    || crate::agent_provider::compatible::active_go_model(provider, &model)
+                        .is_some_and(|m| m.vision())
                     || matches!(provider, CompatibleProvider::Local { .. })))
     {
         return Err(invalid("local reference image grant requires fresh isolated build, selected documented model, no public research/vision/reuse"));
