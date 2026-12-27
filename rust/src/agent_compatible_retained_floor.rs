@@ -284,6 +284,15 @@ pub fn load_retained_floor_review(
     let review_ledger = ledger
         .is_object()
         .then(|| crate::architectural_intent::review_summary(ledger, true));
+    let mut stage = stage.clone();
+    if stage["current_floor_cross_level_review"].is_null() {
+        if let Some(draft) = original_cp.parent().and_then(Path::parent) {
+            stage["current_floor_cross_level_review"] =
+                crate::reference_runner::progressive_floor::retained_cross_level_review(
+                    &cp, cp_pin, &stage, draft,
+                );
+        }
+    }
     let candidate = SupervisorCandidate {
         checkpoint: cp,
         checkpoint_sha256: cp_pin.into(),

@@ -127,3 +127,16 @@ source, remaining allowance or one-request claim. Catalog context and output
 limits are owner-verified advertised limits, not a live model capability probe.
 If a selected provider does not advertise response-format support, it can omit
 that request option while retaining strict returned JSON parsing.
+
+For locating a drawing sheet by decoded title, `cad_region` optionally accepts
+`kind: find_sheet_candidates`, `text_contains` (a nonempty local-language
+substring such as plan/section/elevation), `rank_keywords` (optional), and
+`region_xy` (defaults to the actual source presentation). This uses the pinned
+native carrier's `--evidence-kind annotations --evidence-text-contains` filter,
+not repeated model-side pagination through unrelated text. Returned annotation
+rows retain actual source handles, nested paths and anchor coordinates; candidates
+rank lexical matches and proximity to prior actual source-image navigation regions.
+A candidate's `suggested_crop_region_xy` can be used for one subsequent `visual`
+call. Association is not a verified sheet role, metric scale or registration.
+Unknown/multiple candidates do not prevent an explicitly nominal concept. Older
+native carriers may return unavailable; ordinary region queries still work.

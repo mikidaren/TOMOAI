@@ -271,7 +271,7 @@ fn query_matches_args(args: &Value, result: &Value) -> bool {
     }
     let source_evidence = match kind {
         "source_curves" => Some("curves"),
-        "source_annotations" => Some("annotations"),
+        "source_annotations" | "find_sheet_candidates" => Some("annotations"),
         "source_dimensions" => Some("dimension"),
         "source_elevations" => Some("elevations"),
         _ => None,
@@ -290,6 +290,14 @@ fn query_matches_args(args: &Value, result: &Value) -> bool {
     } else if result["kind"] != kind {
         return false;
     }
+    if kind == "find_sheet_candidates"
+        && (result["sheet_search"]["text_contains"].as_str()
+            != args["text_contains"].as_str().map(str::trim)
+            || result["sheet_search"]["rank_keywords"]
+                != args.get("rank_keywords").cloned().unwrap_or(json!([])))
+    {
+        return false;
+    }
     if kind == "visual" {
         return result["region_xy"] == args["region_xy"]
             && result["image"]["layer"] == args["layer"];
@@ -298,7 +306,10 @@ fn query_matches_args(args: &Value, result: &Value) -> bool {
         if !result["region_xy"].is_null() {
             return false;
         }
-    } else if result["region_xy"] != args["region_xy"] || result["layer"] != args["layer"] {
+    } else if ((kind != "find_sheet_candidates" || !args["region_xy"].is_null())
+        && result["region_xy"] != args["region_xy"])
+        || result["layer"] != args["layer"]
+    {
         return false;
     }
     let offset = args["offset"].as_u64().unwrap_or(0);
@@ -666,6 +677,11 @@ fn native_query_matches(
                 || p["selected_root_handle_hex"] != result["selected_root_handle_hex"]
                 || p["layer_filter"] != result["layer"]
                 || p["eligible_region_rows"] != result["region_candidate_rows"]
+                || (result["sheet_search"].is_object()
+                    && (p["annotation_text_filter"] != result["sheet_search"]["text_contains"]
+                        || p["eligible_annotation_rows_before_text_filter"]
+                            != result["sheet_search"]
+                                ["eligible_annotation_rows_before_text_filter"]))
             {
                 return Ok(false);
             }

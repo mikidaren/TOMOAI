@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 pub mod facade_pattern;
 #[path = "component_split/grouped_revision.rs"]
 mod grouped_revision;
+pub(crate) fn read_current_floor_rect_bounds(
+    body: &Value,
+    instance: &Value,
+) -> Result<([[i64; 3]; 2], [[f64; 3]; 2])> {
+    grouped_revision::review_world_rect_bounds(body, instance)
+}
+
 #[path = "component_split/material.rs"]
 mod material;
 #[path = "component_split/material_groups.rs"]

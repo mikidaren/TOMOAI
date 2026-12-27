@@ -1,6 +1,7 @@
 //! One registered floor at a time. Each accepted stage is authored by the native
 //! kernel; accumulation is an isolated native append transaction, not JSON merge.
 use super::*;
+mod cross_level_review;
 pub(crate) mod reuse;
 use crate::agent_provider::compatible::{
     SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState,
@@ -26,6 +27,7 @@ pub(crate) struct FloorHead {
     voids: Vec<[[i64; 3]; 2]>,
     accepted: bool,
     reuse_catalog: Vec<Value>,
+    declared_uses: BTreeMap<String, cross_level_review::DeclaredUse>,
 }
 fn level_key(s: &str) -> bool {
     !s.is_empty()
@@ -141,6 +143,54 @@ fn read_cp(path: &Path, pin: &str) -> Result<Value> {
         ));
     }
     Ok(v)
+}
+/// Historical first-floor candidates predate the advisory receipt. Recompute
+/// from the pinned actual checkpoint; use declared roles only if the original
+/// draft candidate still matches its native draft result digest.
+pub(crate) fn retained_cross_level_review(
+    cp: &Path,
+    pin: &str,
+    stage: &Value,
+    draft: &Path,
+) -> Value {
+    let fallback = || json!({"state":"current_group_bounds_unavailable","advisory_only":true});
+    let Some(base) = stage["elevation_mm"].as_i64() else {
+        return fallback();
+    };
+    let Ok(native) = read_cp(cp, pin) else {
+        return fallback();
+    };
+    let Ok(g) = graph(&native) else {
+        return fallback();
+    };
+    let candidate = (|| -> Option<Value> {
+        let c: Value = serde_json::from_slice(
+            &read_bounded(&draft.join("agent-candidate.json"), 8 * 1024 * 1024).ok()?,
+        )
+        .ok()?;
+        let r: Value = serde_json::from_slice(
+            &read_bounded(&draft.join("agent-draft-result.json"), 8 * 1024 * 1024).ok()?,
+        )
+        .ok()?;
+        if r["state"] != "isolated_native_document_verified"
+            || r["candidate_sha256"] != digest(&serde_json::to_vec(&c).ok()?)
+        {
+            return None;
+        }
+        Some(c)
+    })();
+    let uses = candidate
+        .as_ref()
+        .map(cross_level_review::declared_uses)
+        .unwrap_or_default();
+    cross_level_review::project(
+        g,
+        &stage["group_id"],
+        base,
+        stage["next_elevation_mm"].as_i64(),
+        stage["floor_occurrences"].as_u64().unwrap_or(0),
+        &uses,
+    )
 }
 fn graph(v: &Value) -> Result<&Value> {
     rows(&v["edits"], "history")?
@@ -368,6 +418,7 @@ pub(crate) fn stage_current_floor(
         return Err(bad("verified bound floor draft required"));
     }
     let (mut boxes, mut voids) = scoped_candidate(scope, &candidate, old)?;
+    let declared_uses = cross_level_review::declared_uses(&candidate);
     let cross_level_occurrences = boxes
         .iter()
         .filter(|q| {
@@ -427,6 +478,7 @@ pub(crate) fn stage_current_floor(
         }
     }
     fs::create_dir(dir).map_err(|_| bad("new floor stage directory"))?;
+    let cross_level_review;
     let (checkpoint, sha, revision, count, append_receipt) = if let Some(old) = old {
         let prev = read_cp(&old.checkpoint, &old.sha)?;
         let output = dir.join("accumulated.checkpoint.json");
@@ -460,6 +512,20 @@ pub(crate) fn stage_current_floor(
         {
             return Err(bad("floor input bytes changed"));
         }
+        cross_level_review = graph(&after)
+            .map(|g| {
+                cross_level_review::project(
+                    g,
+                    &groups[0]["id"],
+                    scope.elevation_mm,
+                    scope.next_elevation_mm,
+                    source_count,
+                    &declared_uses,
+                )
+            })
+            .unwrap_or_else(
+                |_| json!({"state":"current_group_bounds_unavailable","advisory_only":true}),
+            );
         boxes.extend(old.boxes.clone());
         voids.extend(old.voids.clone());
         (
@@ -470,6 +536,14 @@ pub(crate) fn stage_current_floor(
             receipt,
         )
     } else {
+        cross_level_review = cross_level_review::project(
+            g,
+            &groups[0]["id"],
+            scope.elevation_mm,
+            scope.next_elevation_mm,
+            source_count,
+            &declared_uses,
+        );
         (
             source.clone(),
             source_sha.clone(),
@@ -488,7 +562,7 @@ pub(crate) fn stage_current_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
@@ -500,6 +574,7 @@ pub(crate) fn stage_current_floor(
         voids,
         accepted: false,
         reuse_catalog,
+        declared_uses,
     })
 }
 impl FloorHead {
@@ -669,6 +744,16 @@ impl FloorHead {
         r["native_revision"] = json!(new.revision);
         r["preview"] = draft.receipt["preview"].clone();
         r["nominal_material_bounds_conservative_after_reduction"] = json!(true);
+        if let Some(base) = r["elevation_mm"].as_i64() {
+            r["current_floor_cross_level_review"] = cross_level_review::project(
+                h,
+                &r["group_id"],
+                base,
+                r["next_elevation_mm"].as_i64(),
+                r["floor_occurrences"].as_u64().unwrap_or(0),
+                &new.declared_uses,
+            );
+        }
         // Existing definitions are unchanged and remain valid prior reuse
         // catalog entries. New fork variants are not yet offered for reuse.
         json_new(&dir.join("stage.json"), r)?;
@@ -684,7 +769,7 @@ impl FloorHead {
     /// Only bounded architectural summary may enter independent model review;
     /// the full native append receipt (including local paths) remains on host.
     pub(crate) fn review_summary(&self) -> Value {
-        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
+        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_cross_level_review":self.receipt["current_floor_cross_level_review"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
     }
     pub(crate) fn supervisor_candidate(
         &self,

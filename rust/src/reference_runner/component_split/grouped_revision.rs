@@ -363,6 +363,26 @@ fn actual_world_box(b: &Value, i: &Value) -> Result<WorldBox> {
         hi: h,
     })
 }
+// Read-only advisory display of an already admitted exact rectangle's
+// factorized bounds. The nominal endpoints are recognized, not geometry edits.
+pub(super) fn review_world_rect_bounds(
+    body: &Value,
+    instance: &Value,
+) -> Result<([[i64; 3]; 2], [[f64; 3]; 2])> {
+    let b = actual_world_box(body, instance)?;
+    let raw_mm = |q: crate::architectural_dyadic::Q| -> Result<f64> {
+        Ok(q.error_numerator(0)
+            .ok_or_else(|| bad("review bound magnitude"))? as f64
+            / Q_SCALE as f64)
+    };
+    let mut raw = [[0.; 3]; 2];
+    for k in 0..3 {
+        raw[0][k] = raw_mm(b.raw.lo[k])?;
+        raw[1][k] = raw_mm(b.raw.hi[k])?;
+    }
+    Ok(([b.lo, b.hi], raw))
+}
+
 fn raw_overlap_mm(n: Span) -> Result<[i128; 3]> {
     let mut dim = [0; 3];
     for k in 0..3 {
