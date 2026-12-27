@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub mod facade_pattern;
 #[path = "component_split/grouped_revision.rs"]
 mod grouped_revision;
+#[path = "component_split/stair_family_revision.rs"]
+pub mod stair_family_revision;
 pub(crate) fn read_current_floor_rect_bounds(
     body: &Value,
     instance: &Value,
@@ -363,6 +365,16 @@ pub(crate) fn inspect_agent_controls_with_facade(
     previous: &[PathBuf],
     allow_facade_pattern: bool,
 ) -> Result<Value> {
+    let candidate = read_bounded(&draft.join("agent-candidate.json"), 8 * 1024 * 1024)?;
+    let c: Value = serde_json::from_slice(&candidate).map_err(|_| bad("component candidate"))?;
+    if c["stair_plate_families"]["families"].is_array() {
+        if !previous.is_empty() {
+            return Err(bad(
+                "further stair revisions require a bound current family recipe",
+            ));
+        }
+        return stair_family_revision::inspect(draft);
+    }
     let h = load_chain(draft, previous)?;
     let facade_count = h.placed;
     let facade = if allow_facade_pattern {
@@ -424,6 +436,10 @@ pub(crate) fn inspect_agent_controls_with_facade(
 }
 
 pub(crate) fn frame(prompt: &str, controls: &Value) -> Result<Vec<u8>> {
+    if controls["schema"] == "tomoai.stair-family-revision-controls/1" {
+        return stair_family_revision::frame(prompt, controls);
+    }
+
     let public=rows(&controls["controls"])?.iter().map(|v|json!({"prototype":v["prototype"],"part":v["part"],"role":v["role"],"size_mm":v["size_mm"],"first_world_origin_mm":v["first_world_origin_mm"],"occurrence_count":v["occurrence_count"],"rgb":v["rgb"],"material":v["material"]})).collect::<Vec<_>>();
     let mut packet = json!({"schema":"tomoai.component-split-turn/1","original":prompt,"current_controls":public,"offers":["split_rect_member","set_material","resize_member","stop"],"existing_palette":controls["palette_public"],"scope":"Replace one existing solid rectangular part with 2–64 distinct rectangular subparts. Every subpart origin is relative to the selected old box minimum (0,0,0), not world/staging; X,Y,Z positive integer mm sizes, all inside original size. No positive overlap; separate rails/posts at shared faces and leave requested visible gaps. No resize or movement of other components. Split inherits the current material. Alternatively set_material assigns one existing palette material to one current logical member; all its Block instances change together, no geometry changes. Choose only an exact palette name. resize_member changes one rectangular member preserving the same object/body and all shared instances. Give signed offset_mm relative to current minimum and positive size_mm; all values integer mm. Expansion or translation outside old volume requires exact native no-added-overlap and protected-void verification. Existing physical contacts may change, so do not claim bearing or structural safety. This creates editable concept detail, not measurement or structural verification. If uncertain or requested edit is unsupported, stop. Do not invent other fields or native IDs.","reply_contract":{"exactly_one_json_object":[{"type":"split_rect_member","prototype":"exact current prototype","part":"exact current part","parts":[{"key":"short unique lowercase ASCII","origin_mm":["X offset","Y offset","Z offset"],"size_mm":["positive X mm","positive Y mm","positive Z mm"]}]},{"type":"set_material","prototype":"exact current prototype","part":"exact current part","material":"exact existing palette name"},{"type":"resize_member","prototype":"exact current prototype","part":"exact current part","offset_mm":[0,0,0],"size_mm":["positive X mm","positive Y mm","positive Z mm"]},{"type":"stop","reason":"ambiguous_or_unsupported"}]}});
     if let Some(tiers) = controls.get("tier_taper_controls") {
@@ -560,6 +576,10 @@ fn boxes(parts: &[Part], size: Mm) -> Result<Vec<(Mm, Mm)>> {
     Ok(out)
 }
 pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
+    if controls["schema"] == "tomoai.stair-family-revision-controls/1" {
+        return stair_family_revision::bind(raw, controls);
+    }
+
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict split decision JSON"))?;
     if value["type"] == "revise_grouped_members" {
@@ -1270,6 +1290,13 @@ pub fn run_chain_local(
     }
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict component edit request"))?;
+    if value["schema"] == "tomoai.stair-family-revision/1" {
+        if !previous.is_empty() {
+            return Err(bad("stair revision requires its current bound recipe"));
+        }
+        let req = serde_json::from_value(value).map_err(|_| bad("bound stair request shape"))?;
+        return stair_family_revision::run(&req, draft, native, pin, out);
+    }
     if value["schema"] == "tomoai.grouped-member-revision/1" {
         return grouped_revision::run(raw, draft, previous, native, pin, out);
     }

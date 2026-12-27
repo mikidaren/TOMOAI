@@ -1561,24 +1561,24 @@ impl CompatibleHost {
             let mut packet=if split {component_split::frame(prompt,&offered_controls)?}else{refinement_frame(prompt,&offered_controls)?};
             if let Some(b)=&local_image_binding{
                 let mut frame=crate::request::strict_json_bounded(&packet,self.config.max_context_bytes).map_err(|_|err(ErrorCode::InvalidIntent,"local image edit frame encoding"))?;
-                if let Some(offers)=frame["offers"].as_array_mut(){offers.retain(|v|v=="revise_grouped_members"||v=="stop");}
-                if let Some(choices)=frame["reply_contract"]["exactly_one_json_object"].as_array_mut(){choices.retain(|v|v["type"]=="revise_grouped_members"||v["type"]=="stop");}
-                frame["scope"]=frame["grouped_member_scope"].clone();
-                frame["local_image_edit_context"]=json!({"original_image_count":b["image_count"],"only_supplied_images":true,"no_public_research":true,"current_preview_is_comparison_only":true,"instruction":"Compare ONLY the supplied original images with the separately labelled current native preview. Make a bounded local grouped member edit using actual offered logical selections, preserve unselected geometry and source history. No whole rebuild, no outside source or measured claims.","construction_relationship_method":crate::reference_skill::CONSTRUCTION_RELATIONSHIPS.trim()});
+                if let Some(offers)=frame["offers"].as_array_mut(){offers.retain(|v|v=="revise_grouped_members"||v=="regenerate_stair_family"||v=="stop");}
+                if let Some(choices)=frame["reply_contract"]["exactly_one_json_object"].as_array_mut(){choices.retain(|v|v["type"]=="revise_grouped_members"||v["type"]=="regenerate_stair_family"||v["type"]=="stop");}
+                if controls["schema"]!="tomoai.stair-family-revision-controls/1"{frame["scope"]=frame["grouped_member_scope"].clone();}
+                frame["local_image_edit_context"]=json!({"original_image_count":b["image_count"],"only_supplied_images":true,"no_public_research":true,"current_preview_is_comparison_only":true,"instruction":"Compare ONLY the supplied original images with the separately labelled current native preview. Use the actual offered logical member or family parameter edit, preserve all unselected geometry and source history. No whole rebuild, no outside source or measured claims.","construction_relationship_method":crate::reference_skill::CONSTRUCTION_RELATIONSHIPS.trim()});
                 packet=serde_json::to_vec(&frame).map_err(|_|err(ErrorCode::Unknown,"local image edit frame encoding"))?;
             }
             let deadline=Instant::now()+self.config.timeout;
             let mut decision=self.infer(&packet,deadline,if split {32768}else{8192})?;
             if self.cancel.is_cancelled() || self.receipts.len()!=1 || self.receipts[0]["state"]!="valid_reply" {return Err(err(ErrorCode::WriteNotAuthorized,"refinement provider decision unavailable or cancelled"));}
             let proposed_type=crate::request::strict_json_bounded(&decision,32768).map_err(|_|err(ErrorCode::InvalidIntent,"strict refinement decision required"))?;
-            if local_image_binding.is_some() && !matches!(proposed_type["type"].as_str(),Some("revise_grouped_members"|"stop")) {return Err(err(ErrorCode::InvalidIntent,"visual grouped edit requires offered grouped member decision or stop"));}
+            if local_image_binding.is_some() && !matches!(proposed_type["type"].as_str(),Some("revise_grouped_members"|"regenerate_stair_family"|"stop")) {return Err(err(ErrorCode::InvalidIntent,"visual grouped edit requires offered grouped member decision or stop"));}
             let facade_decision=split && proposed_type["type"]=="refine_facade_pattern";
             let grouped_decision=split && proposed_type["type"]=="revise_grouped_members";
             if facade_decision {
                 if !allow_facade_pattern || controls.get("facade_pattern_controls").is_none(){return Err(err(ErrorCode::InvalidIntent,"facade pattern capability not offered"));}
                 proposal_reviews.push(json!({"state":"facade_pattern_proposed","decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"native_started":false}));
             }
-            if split && !facade_decision && !grouped_decision {
+            if split && !facade_decision && !grouped_decision && controls["schema"]!="tomoai.stair-family-revision-controls/1" {
                 if let Some(first)=component_split::prewrite::review(&decision,&controls)? {
                     proposal_reviews.push(json!({"decision_sha256":hash(&decision),"exact_model_reply":std::str::from_utf8(&decision).map_err(|_|err(ErrorCode::Unknown,"admitted decision UTF-8"))?,"state":if first.fault.is_some(){"prewrite_geometry_rejected"}else{"prewrite_geometry_admitted"},"review":first.public}));
                     if let Some(fault)=first.fault {
@@ -1684,7 +1684,7 @@ impl CompatibleHost {
             }
             let result=if split {component_split::run_chain_local(&request,draft,previous,native,pin,out,true)?}else{run_local(&request,draft,native,pin,out,true)?};
             let request:Value=serde_json::from_slice(&request).map_err(|_|err(ErrorCode::Unknown,"bound refinement encoding"))?;
-            let selected = if request["schema"]=="tomoai.grouped-member-revision/1" {json!({"type":"revise_grouped_members","targets":request["targets"]})} else if request["schema"]=="tomoai.component-facade-pattern/1" {
+            let selected = if request["schema"]=="tomoai.stair-family-revision/1" {json!({"type":"regenerate_stair_family","prototype":request["prototype"],"changes":request["changes"]})} else if request["schema"]=="tomoai.grouped-member-revision/1" {json!({"type":"revise_grouped_members","targets":request["targets"]})} else if request["schema"]=="tomoai.component-facade-pattern/1" {
                 request["decision"].clone()
             } else if request["schema"]=="tomoai.component-tier-world-profile/1" {
                 json!({"type":"taper_world_profile","instances":request["instances"],"stations":request["stations"],"deform_owned_voids":request["deform_owned_voids"],"selected_nominal_concept_reconstruction":true})

@@ -37,11 +37,22 @@ pub(super) fn verified_materials(
     {
         return Err(bad("actual analytic floor occurrence proof differs"));
     }
+    bind_verified_world(
+        rows(
+            &proof["actual_world_components"],
+            "actual analytical occurrences",
+        )?,
+        g,
+        count,
+    )
+}
+pub(super) fn bind_verified_world(
+    world: &[Value],
+    g: &Value,
+    count: u64,
+) -> Result<Vec<MaterialBounds>> {
     let mut matches = BTreeMap::new();
-    for r in rows(
-        &proof["actual_world_components"],
-        "actual analytical occurrences",
-    )? {
+    for r in world {
         let key = (
             r["instance"]
                 .as_str()
