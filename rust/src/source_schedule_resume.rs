@@ -878,3 +878,115 @@ pub fn load_source_schedule_resume(
         max_rpc_id: history.max_rpc,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_source_run_without_immutable_contract_cannot_resume() {
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-missing-resume-contract-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("professional")).unwrap();
+        let req = SourceScheduleResumeRequest {
+            prior_root: root.clone(),
+            prior_complete_sha256: "0".repeat(64),
+            prior_schedule_sha256: "0".repeat(64),
+            prior_contract_sha256: "0".repeat(64),
+            source: root.join("a.dwg"),
+            source_sha256: "0".repeat(64),
+            prompt_sha256: "0".repeat(64),
+            native: root.join("native"),
+            native_sha256: "0".repeat(64),
+            curl: root.join("curl"),
+            curl_sha256: "0".repeat(64),
+            provider: "local".into(),
+            provider_local_port: None,
+            model: "fixture".into(),
+            supervisor_provider: "local".into(),
+            supervisor_local_port: None,
+            supervisor_model: "fixture".into(),
+            supervisor_vision_documentation: None,
+            logical_output_token_ceiling: None,
+            operator_unit_assumption: None,
+            total_token_budget: 1000,
+            time_budget_seconds: 100,
+            max_rounds: 2,
+        };
+        let err = load_source_schedule_resume(&req)
+            .err()
+            .expect("old run cannot be resumed");
+        assert!(err.message.contains("lacks immutable resume contract"));
+        assert!(!root.join("professional/resume-contract.json").exists());
+        fs::remove_dir(root.join("professional")).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    /// Independent load of a genuine local first-segment fixture produced by
+    /// the actual Professional runner, never a manufactured provider journal.
+    #[test]
+    #[ignore = "requires actual completed generic source-only fixture from local integrated protocol"]
+    fn actual_completed_source_only_fixture_loads() {
+        let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
+        let root = path("TOMOAI_RESUME_FIXTURE_ROOT");
+        let source = path("TOMOAI_RESUME_FIXTURE_SOURCE");
+        let native = path("TOMOAI_CAD_ARCH_NATIVE");
+        let curl = path("TOMOAI_RESUME_FIXTURE_CURL");
+        let p = root.join("professional");
+        let c = read_json(
+            &fs::canonicalize(&root).unwrap(),
+            &p.join("resume-contract.json"),
+            RECEIPT_BYTES,
+        )
+        .unwrap();
+        let opt_string = |key: &str| c[key].as_str().map(str::to_owned);
+        let opt_port = |key: &str| c[key].as_u64().map(|v| u16::try_from(v).unwrap());
+        let req = SourceScheduleResumeRequest {
+            prior_root: root.clone(),
+            prior_complete_sha256: digest_file(&p.join("complete.json"), RECEIPT_BYTES as u64)
+                .unwrap(),
+            prior_schedule_sha256: digest_file(&p.join("schedule.json"), RECEIPT_BYTES as u64)
+                .unwrap(),
+            prior_contract_sha256: digest_file(
+                &p.join("resume-contract.json"),
+                RECEIPT_BYTES as u64,
+            )
+            .unwrap(),
+            source_sha256: digest_file(&source, 8 * 1024 * 1024).unwrap(),
+            source,
+            prompt_sha256: string(&c["prompt_sha256"]).unwrap().into(),
+            native_sha256: digest_file(&native, 256 * 1024 * 1024).unwrap(),
+            native,
+            curl_sha256: digest_file(&curl, 64 * 1024 * 1024).unwrap(),
+            curl,
+            provider: string(&c["provider"]).unwrap().into(),
+            provider_local_port: opt_port("provider_local_port"),
+            model: string(&c["model"]).unwrap().into(),
+            supervisor_provider: string(&c["supervisor_provider"]).unwrap().into(),
+            supervisor_local_port: opt_port("supervisor_local_port"),
+            supervisor_model: string(&c["supervisor_model"]).unwrap().into(),
+            supervisor_vision_documentation: opt_string("supervisor_vision_documentation"),
+            logical_output_token_ceiling: c["logical_output_token_ceiling"].as_u64(),
+            operator_unit_assumption: opt_string("operator_unit_assumption"),
+            total_token_budget: number(&c["total_token_budget"]).unwrap(),
+            time_budget_seconds: number(&c["time_budget_seconds"]).unwrap(),
+            max_rounds: number(&c["max_rounds"]).unwrap(),
+        };
+        let retained =
+            load_source_schedule_resume(&req).expect("actual source-only fixture must load");
+        assert!(retained.prior_provider_attempts > 0 && retained.consumed_tokens > 0);
+        assert!(!retained.observations.is_empty() && !retained.images.is_empty());
+        assert_eq!(retained.source_context["source_sha256"], req.source_sha256);
+        assert_eq!(
+            digest_file(&p.join("complete.json"), RECEIPT_BYTES as u64).unwrap(),
+            req.prior_complete_sha256
+        );
+        println!("actual source-only receipt loaded: {} provider attempts, {} tokens, {} observations, {} selected crop receipts, max RPC {}",retained.prior_provider_attempts,retained.consumed_tokens,retained.observations.len(),retained.query_images.len(),retained.max_rpc_id);
+    }
+}
