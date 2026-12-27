@@ -213,11 +213,14 @@ impl EmbeddedDesktopAgentRun {
             .iter()
             .filter(|a| matches!(a.kind, DesktopAttachmentKind::Image))
             .count();
-        let pdf_image_grant = o.attachments.len() == 1
-            && matches!(o.attachments[0].kind, DesktopAttachmentKind::PdfPage(_));
+        let drawing_image_grant = o.attachments.len() == 1
+            && matches!(
+                o.attachments[0].kind,
+                DesktopAttachmentKind::PdfPage(_) | DesktopAttachmentKind::DwgReference(_)
+            );
         if o.attachments.len() > 6
             || (image_count > 0 && !o.allow_image_vision)
-            || (o.allow_image_vision && image_count == 0 && !pdf_image_grant)
+            || (o.allow_image_vision && image_count == 0 && !drawing_image_grant)
             || (!o.attachments.is_empty() && g.public_research)
         {
             return Err(bad(
@@ -257,7 +260,7 @@ impl EmbeddedDesktopAgentRun {
                     selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
                 }
                 DesktopAttachmentKind::DwgReference(opts)|DesktopAttachmentKind::DxfReference(opts)=>{
-                    if o.attachments.len()!=1||professional.is_some()||o.allow_image_vision||g.public_research{
+                    if o.attachments.len()!=1||professional.is_some()||(o.allow_image_vision&&matches!(&a.kind,DesktopAttachmentKind::DxfReference(_)))||g.public_research{
                         return Err(bad("select one DWG/DXF and its separate derived-reference scope"));
                     }
                     selected_cad=Some((a.path.clone(),a.sha256.clone(),opts.clone(),matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))));
@@ -421,6 +424,68 @@ impl EmbeddedDesktopAgentRun {
                 }
                 if let Some((path, source_sha, opts, dxf)) = selected_cad {
                     worker_phase.store(1, Ordering::Relaxed);
+                    if !dxf && scan_vision {
+                        let architecture = work.join("cad-architecture");
+                        let mut report = host.run_local_dwg_architecture_agent(
+                            &prompt,
+                            &path,
+                            &source_sha,
+                            opts.explicit_units.as_deref(),
+                            &native,
+                            &pin,
+                            &architecture,
+                            opts.allow_derived_text,
+                            true,
+                            true,
+                        );
+                        let mut status = if report["native_report"].is_object() {
+                            project_native(&report["native_report"], &architecture.join("draft"))?
+                        } else {
+                            json!({"state":"finished_without_verified_draft","orchestration":"embedded_tomoai_core","provider_boundary_attempts":report["provider_boundary_attempts"],"fault":report["fault"],"native_preview_state":"not_started","project_write_authorized":false})
+                        };
+                        status["cli_reported_state"] = report["state"].clone();
+                        status["geometry_kind"] = json!("dwg_architectural_concept");
+                        status["source_sha256"] =
+                            report["source_observation"]["source_sha256"].clone();
+                        status["scale_verified"] = json!(false);
+                        status["source_whole_file_imported"] = json!(false);
+                        status["append_eligible"] =
+                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["drawing_review"] = json!({"admitted_source_rows":report["source_observation"]["admitted_exact_rows"],"unselected_or_unsupported_count":report["source_observation"]["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":report["source_observation"]["model_scale_assumption_required"]});
+                        if let Some(leaf) = status["checkpoint_leaf"].as_str() {
+                            status["checkpoint_leaf"] = json!(format!("cad-architecture/{leaf}"));
+                        }
+                        if preview
+                            && !cancel.is_cancelled()
+                            && status["checkpoint_leaf"].is_string()
+                        {
+                            worker_phase.store(3, Ordering::Relaxed);
+                            let cp = work.join(status["checkpoint_leaf"].as_str().unwrap());
+                            match capture_local_preview(
+                                &cp,
+                                status["checkpoint_sha256"].as_str().unwrap(),
+                                &native,
+                                &pin,
+                                &work.join("preview"),
+                                status["native_revision"].as_u64().unwrap(),
+                                status["occurrence_count"].as_u64().unwrap(),
+                                true,
+                            ) {
+                                Ok(p) => {
+                                    status["preview_leaf"] = json!("preview/preview.png");
+                                    status["preview_sha256"] = p["png_sha256"].clone();
+                                    status["native_preview_state"] = json!("captured");
+                                    report["native_preview"] = p;
+                                }
+                                Err(e) => {
+                                    status["native_preview_state"] = json!("not_verified");
+                                    status["preview_fault"] = json!(e);
+                                }
+                            }
+                        }
+                        write_new(&work.join("receipt.json"), &report)?;
+                        return Ok(status);
+                    }
                     let report = if dxf {
                         host.run_local_dxf_agent(
                             &prompt,

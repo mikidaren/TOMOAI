@@ -187,7 +187,12 @@ pub(super) fn read_reference(research: &Path, binding: &Value) -> Result<(String
 }
 // Keep original PNG bytes and source receipts unchanged. Only transport may
 // use a smaller lossless RGB8 representation; never resize or crop.
-fn compact_rgb_png(raw: Vec<u8>, w: usize, h: usize, rgb: &[u8]) -> Result<(Vec<u8>, bool)> {
+pub(crate) fn compact_rgb_png(
+    raw: Vec<u8>,
+    w: usize,
+    h: usize,
+    rgb: &[u8],
+) -> Result<(Vec<u8>, bool)> {
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, w as u32, h as u32);

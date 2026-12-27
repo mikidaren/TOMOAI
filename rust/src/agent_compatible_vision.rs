@@ -1363,6 +1363,6 @@ mod draft_review_tests {
 }
 
 #[path = "agent_compatible_cold_review.rs"]
-mod cold_review;
+pub(super) mod cold_review;
 #[path = "agent_compatible_reference_reuse.rs"]
 pub(super) mod reference_reuse;

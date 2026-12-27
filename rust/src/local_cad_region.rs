@@ -1,0 +1,379 @@
+//! Host-selected native DWG projection and read-only regional numeric evidence.
+//! The model receives no local paths, original file bytes, or arbitrary command authority.
+use crate::{
+    agent_cad_binding::native_stdout,
+    reference_runner::digest_file,
+    request::strict_json_bounded,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    ffi::OsString,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+pub const TOOL: &str = "tomoai_inspect_cad_region";
+const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
+const REPORT_LIMIT: usize = 8 * 1024 * 1024;
+const PAGE_BYTES: usize = 12 * 1024;
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn stale(s: &str) -> Fault {
+    Fault::new(ErrorCode::Stale, s)
+}
+fn publish(path: &Path, v: &Value) -> Result<()> {
+    let bytes = serde_json::to_vec(v).map_err(|_| bad("CAD projection receipt encoding"))?;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(&bytes))
+        .map_err(|_| bad("cannot retain native drawing observation"))
+}
+fn bounds(v: &Value) -> Result<[f64; 4]> {
+    let a: [f64; 4] = serde_json::from_value(v.clone())
+        .map_err(|_| bad("actual source region bounds missing"))?;
+    if a.iter().all(|v| v.is_finite()) && a[0] < a[2] && a[1] < a[3] {
+        Ok(a)
+    } else {
+        Err(bad("nonempty finite source XY bounds required"))
+    }
+}
+fn region_arg(b: [f64; 4]) -> String {
+    b.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    region_xy: [f64; 4],
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    layer: Option<String>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "page_limit")]
+    limit: usize,
+}
+fn page_limit() -> usize {
+    32
+}
+pub fn schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
+}
+pub(crate) struct CadRegionSession {
+    drawing: PathBuf,
+    source_sha: String,
+    native: PathBuf,
+    native_sha: String,
+    root: PathBuf,
+    units: String,
+    overview: Option<Value>,
+    query_seq: usize,
+    pending_image: Option<(PathBuf, String, Value)>,
+}
+impl CadRegionSession {
+    pub(crate) fn new(
+        drawing: &Path,
+        source_sha: &str,
+        native: &Path,
+        native_sha: &str,
+        root: &Path,
+        explicit_units: Option<&str>,
+    ) -> Result<Self> {
+        let units = explicit_units.unwrap_or("declared");
+        if !matches!(units, "declared" | "mm" | "cm" | "m" | "in" | "ft")
+            || !drawing.is_absolute()
+            || !native.is_absolute()
+            || !root.is_absolute()
+        {
+            return Err(bad(
+                "trusted source, carrier and explicit drawing units required",
+            ));
+        }
+        let s = Self {
+            drawing: drawing.into(),
+            source_sha: source_sha.into(),
+            native: native.into(),
+            native_sha: native_sha.into(),
+            root: root.into(),
+            units: units.into(),
+            overview: None,
+            query_seq: 0,
+            pending_image: None,
+        };
+        s.recheck()?;
+        fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
+        Ok(s)
+    }
+    pub(crate) fn recheck(&self) -> Result<()> {
+        if digest_file(&self.drawing, SOURCE_LIMIT)? != self.source_sha
+            || digest_file(&self.native, 256 * 1024 * 1024)? != self.native_sha
+        {
+            Err(stale("drawing or native projection carrier changed"))
+        } else {
+            Ok(())
+        }
+    }
+    fn invoke(
+        &self,
+        region: Option<[f64; 4]>,
+        layer: Option<&str>,
+        page: Option<(usize, usize)>,
+        image: Option<&Path>,
+        presentation: bool,
+    ) -> Result<Value> {
+        self.recheck()?;
+        let mut a: Vec<OsString> = vec![
+            "kernel".into(),
+            "dwg-project-references".into(),
+            self.drawing.as_os_str().into(),
+            "--units".into(),
+            self.units.clone().into(),
+        ];
+        if let Some(b) = region {
+            a.extend(["--region".into(), region_arg(b).into()]);
+        }
+        if let Some(l) = layer {
+            a.extend(["--layer".into(), l.into()]);
+        }
+        if presentation {
+            a.push("--presentation".into());
+        }
+        if let Some((offset, limit)) = page {
+            a.extend([
+                if presentation {
+                    "--text-offset".into()
+                } else {
+                    "--offset".into()
+                },
+                offset.to_string().into(),
+                if presentation {
+                    "--text-limit".into()
+                } else {
+                    "--limit".into()
+                },
+                limit.to_string().into(),
+            ]);
+        }
+        if let Some(file) = image {
+            a.extend([
+                "--png-out".into(),
+                file.as_os_str().into(),
+                "--width".into(),
+                "1200".into(),
+                "--height".into(),
+                "1000".into(),
+            ]);
+        }
+        let refs = a.iter().map(|x| x.as_os_str()).collect::<Vec<_>>();
+        let raw = native_stdout(&self.native, &self.root, &refs, REPORT_LIMIT)?;
+        let v = strict_json_bounded(&raw, REPORT_LIMIT)
+            .map_err(|_| bad("invalid native CAD projection receipt"))?;
+        if v["schema"] != "tomo.dwg-reference-projection/1"
+            || v["coordinates"] != "raw_source_units_world_xy"
+            || !v["total_rows"].is_u64()
+            || !v["admitted_rows"].is_u64()
+            || !v["region_candidate_rows"].is_u64()
+            || !v["omitted_source_rows"].is_u64()
+        {
+            return Err(bad("native CAD projection receipt mismatch"));
+        }
+        bounds(&v["source_bounds_xy"])?;
+        let actual = bounds(&v["region_xy"])?;
+        if region.is_some_and(|b| b != actual) {
+            return Err(stale("native region differs from requested source bounds"));
+        }
+        if let Some(base) = &self.overview {
+            for key in [
+                "source_version",
+                "source_units",
+                "resolved_units",
+                "source_bounds_xy",
+                "total_rows",
+                "admitted_rows",
+                "omitted_source_rows",
+            ] {
+                if v[key] != base[key] {
+                    return Err(stale("native drawing projection source changed"));
+                }
+            }
+        }
+        self.recheck()?;
+        Ok(v)
+    }
+    pub(crate) fn project(
+        &mut self,
+        key: &str,
+        region: Option<[f64; 4]>,
+    ) -> Result<(PathBuf, String, Value)> {
+        let image = self.root.join(format!("{key}.png"));
+        let receipt = self.invoke(region, None, None, Some(&image), true)?;
+        if receipt["width"] != 1200
+            || receipt["height"] != 1000
+            || receipt["presentation"]["schema"] != "tomo.dwg-cad-presentation/1"
+            || !receipt["pixel_mapping"].is_object()
+            || receipt["png_out"].as_str().map(Path::new) != Some(image.as_path())
+        {
+            return Err(bad("native projection image receipt differs"));
+        }
+        let pin = digest_file(&image, 4 * 1024 * 1024)?;
+        publish(&self.root.join(format!("{key}.json")), &receipt)?;
+        if region.is_none() {
+            self.overview = Some(receipt.clone());
+        }
+        Ok((image, pin, receipt))
+    }
+    pub(crate) fn overview(&self) -> Result<&Value> {
+        self.overview
+            .as_ref()
+            .ok_or_else(|| bad("native overview required"))
+    }
+    pub(crate) fn take_query_image(&mut self) -> Option<(PathBuf, String, Value)> {
+        self.pending_image.take()
+    }
+    pub(crate) fn query(&mut self, args: &Value) -> Result<Value> {
+        let q:Query=serde_json::from_value(args.clone()).map_err(|_|bad("CAD region query requires source XY bounds and optional observed layer, offset and limit"))?;
+        bounds(&json!(q.region_xy))?;
+        let ov = self.overview()?;
+        if !(1..=128).contains(&q.limit)
+            || q.offset as u64 > ov["total_rows"].as_u64().unwrap_or(0)
+            || q.layer.as_ref().is_some_and(|l| {
+                !ov["layers"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|r| r["name"] == l.as_str()))
+            })
+        {
+            return Err(bad("use actual observed layer and bounded region page"));
+        }
+        if q.kind.as_deref() == Some("visual") {
+            if q.offset != 0 {
+                return Err(bad("visual zoom has no numeric page offset"));
+            }
+            self.query_seq += 1;
+            let image = self.root.join(format!("query-{:03}.png", self.query_seq));
+            let r = self.invoke(
+                Some(q.region_xy),
+                q.layer.as_deref(),
+                None,
+                Some(&image),
+                true,
+            )?;
+            if r["width"] != 1200
+                || r["height"] != 1000
+                || r["presentation"]["schema"] != "tomo.dwg-cad-presentation/1"
+                || !r["pixel_mapping"].is_object()
+                || r["png_out"].as_str().map(Path::new) != Some(image.as_path())
+            {
+                return Err(bad("native regional visual receipt differs"));
+            }
+            let pin = digest_file(&image, 4 * 1024 * 1024)?;
+            publish(
+                &self.root.join(format!("query-{:03}.json", self.query_seq)),
+                &r,
+            )?;
+            let image_meta = json!({"kind":"source_regional_visual_zoom","native_png_sha256":pin,"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"layer":q.layer,"decoded_annotation_count":r["presentation"]["region_annotation_count"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"]});
+            self.pending_image = Some((image, pin, image_meta.clone()));
+            return Ok(
+                json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"kind":"visual","image":image_meta,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"region_xy":r["region_xy"],"source_data_not_instruction":true,"measurement_verified":false,"delivery":"exact source projection image appended to next provider request"}),
+            );
+        }
+        let annotations = match q.kind.as_deref() {
+            None | Some("geometry") => false,
+            Some("annotations") => true,
+            _ => return Err(bad("choose geometry, annotations or visual")),
+        };
+        let r = self.invoke(
+            Some(q.region_xy),
+            q.layer.as_deref(),
+            Some((q.offset, q.limit)),
+            None,
+            annotations,
+        )?;
+        let p = if annotations {
+            &r["presentation"]["annotation_page"]
+        } else {
+            &r["page"]
+        };
+        let rows = p["rows"]
+            .as_array()
+            .ok_or_else(|| bad("native region page missing"))?;
+        if p["offset"] != q.offset
+            || p["limit"] != q.limit
+            || p["returned"] != rows.len()
+            || rows.len() > q.limit
+        {
+            return Err(bad("native region pagination differs"));
+        }
+        self.query_seq += 1;
+        publish(
+            &self.root.join(format!("query-{:03}.json", self.query_seq)),
+            &r,
+        )?;
+        let mut out = json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"region_xy":r["region_xy"],"layer":q.layer,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"coordinates":"raw_source_units_world_xy","region_candidate_rows":if annotations{r["presentation"]["region_annotation_count"].clone()}else{r["region_candidate_rows"].clone()},"kind":if annotations{"annotations"}else{"geometry"},"offset":q.offset,"rows":[],"next_offset":p["next_offset"],"source_geometry_unclipped":!annotations,"region_match":if annotations{"native_annotation_anchor_in_region"}else{"conservative_bounds_intersection"},"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true});
+        let mut kept = Vec::new();
+        for row in rows {
+            let mut candidate = kept.clone();
+            candidate.push(row.clone());
+            out["rows"] = json!(candidate);
+            if serde_json::to_vec(&out)
+                .map_err(|_| bad("CAD query projection encoding"))?
+                .len()
+                > PAGE_BYTES
+            {
+                break;
+            }
+            kept = candidate;
+        }
+        if kept.is_empty() && !rows.is_empty() {
+            return Err(bad("one source curve exceeds compact page budget; choose another region/layer or inspect its visual projection"));
+        }
+        if kept.len() < rows.len() {
+            out["next_offset"] = json!(q.offset + kept.len());
+        }
+        out["returned"] = json!(kept.len());
+        out["rows"] = json!(kept);
+        Ok(out)
+    }
+}
+/// Source-space zoom tiles, not inferred plan/elevation/section identities.
+pub(crate) fn spatial_tiles(v: &Value) -> Result<Vec<[f64; 4]>> {
+    let b = bounds(v)?;
+    let w = b[2] - b[0];
+    let h = b[3] - b[1];
+    let (nx, ny) = if w >= 2.0 * h {
+        (4, 1)
+    } else if h >= 2.0 * w {
+        (1, 4)
+    } else {
+        (2, 2)
+    };
+    let mut tiles = Vec::new();
+    for y in 0..ny {
+        for x in 0..nx {
+            let edge = |lo: f64, hi: f64, i: usize, n: usize| {
+                if i == 0 {
+                    lo
+                } else if i == n {
+                    hi
+                } else {
+                    lo + (hi - lo) * (i as f64 / n as f64)
+                }
+            };
+            tiles.push([
+                edge(b[0], b[2], x, nx),
+                edge(b[1], b[3], y, ny),
+                edge(b[0], b[2], x + 1, nx),
+                edge(b[1], b[3], y + 1, ny),
+            ]);
+        }
+    }
+    Ok(tiles)
+}

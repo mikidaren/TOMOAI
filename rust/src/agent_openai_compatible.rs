@@ -918,6 +918,7 @@ pub struct CompatibleHost {
     public_draft_review_refs: Vec<(String, Vec<u8>)>,
     local_reference_images: Option<local_images::LocalImages>,
     allow_grouped_member_revision: bool,
+    turn_progress: Option<progress::TurnProgress>,
 }
 impl CompatibleHost {
     pub fn new(
@@ -966,6 +967,7 @@ impl CompatibleHost {
             public_draft_review_refs: Vec::new(),
             local_reference_images: None,
             allow_grouped_member_revision: false,
+            turn_progress: None,
         })
     }
 
@@ -1629,7 +1631,16 @@ impl CompatibleHost {
             return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"local_reference_images_scope_refused","actual_provider_attempts":0,"actual_remote_model_calls":0,"actual_geometry_generated":false,"automatic_replay_authorized":false});
         }
         let mut j = Journal::default();
-        let allowed = if local_image_binding.is_some() {
+        let allowed = if local_image_binding
+            .as_ref()
+            .is_some_and(|v| v["cad_drawing"]["schema"] == "tomoai.local-cad-drawing-context/1")
+        {
+            &[
+                PrepareTool::ComponentLayout,
+                PrepareTool::AnalyticComponentLayout,
+                PrepareTool::CadRegion,
+            ][..]
+        } else if local_image_binding.is_some() {
             &[
                 PrepareTool::ComponentLayout,
                 PrepareTool::AnalyticComponentLayout,
@@ -1659,6 +1670,14 @@ impl CompatibleHost {
         let complete_streams = valid
             && self.receipts.len() == total_boundary_attempts
             && self.receipts.iter().all(resolved_provider_stream);
+        if self.turn_progress.is_some() {
+            if let Err(fault) = self.progress(
+                "planning_finished",
+                json!({"outcome":outcome,"candidate":candidate,"journal":j}),
+            ) {
+                return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"progress_write_failed","fault":fault,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+            }
+        }
         let native_draft = match (
             isolated,
             outcome["receipt_id"]
@@ -1670,9 +1689,25 @@ impl CompatibleHost {
                     && complete_streams
                     && !self.cancel.is_cancelled() =>
             {
+                if self.turn_progress.is_some() {
+                    if let Err(fault) = self.progress(
+                        "native_started",
+                        json!({"state":"in_flight_unknown","receipt_id":id}),
+                    ) {
+                        return json!({"schema":"tomoai.compatible-agent-plan-run/1","state":"progress_write_failed","fault":fault,"actual_geometry_generated":false,"automatic_replay_authorized":false});
+                    }
+                }
                 let executed = if local_image_binding.is_some() {
                     let sha = hash(prompt.as_bytes());
-                    if self.local_reference_image_binding(&sha) != local_image_binding {
+                    if local_image_binding.as_ref().is_some_and(|v| {
+                        v["cad_drawing"]["schema"] == "tomoai.local-cad-drawing-context/1"
+                    }) && self.mcp.recheck_local_cad_region().is_err()
+                    {
+                        Err(err(
+                            ErrorCode::Stale,
+                            "local CAD source changed before native execution",
+                        ))
+                    } else if self.local_reference_image_binding(&sha) != local_image_binding {
                         Err(err(
                             ErrorCode::Stale,
                             "local image reference binding changed",
@@ -1742,6 +1777,11 @@ impl CompatibleHost {
         }
         if let Some(binding) = local_image_binding {
             result["local_reference_images"] = binding;
+        }
+        if self.turn_progress.is_some() {
+            if let Err(fault) = self.progress("run_finished", result.clone()) {
+                result["progress_write_fault"] = json!(fault);
+            }
         }
         result
     }
@@ -1895,8 +1935,26 @@ impl LoopHost for CompatibleHost {
                 }
             }
         }
-        let reply = self.mcp.exchange(frame, deadline)?;
-        self.after_research_image(frame, reply, deadline)
+        let saved = self.turn_progress.is_some();
+        if saved {
+            self.progress(
+                "tool_started",
+                json!({"frame":String::from_utf8_lossy(frame)}),
+            )?;
+        }
+        let reply = self.mcp.exchange(frame, deadline);
+        if saved {
+            self.progress(
+                "tool_finished",
+                match &reply {
+                    Ok(value) => {
+                        json!({"response":value.as_ref().map(|v|String::from_utf8_lossy(v))})
+                    }
+                    Err(fault) => json!({"fault":fault}),
+                },
+            )?;
+        }
+        self.after_research_image(frame, reply?, deadline)
     }
     fn allow_provider_payload(&mut self, exact: &[u8]) -> bool {
         self.allow_text
@@ -1922,18 +1980,28 @@ impl LoopHost for CompatibleHost {
         verify_carrier(&self.curl, &self.curl_pin)?;
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
         let body = body(&self.config, exact, remaining)?;
+        self.admit_pending_cad_query_image()?;
         let body = if let Some(images) = &self.local_reference_images {
             images.append(body)?
         } else {
             body
         };
         let before = self.receipts.len();
+        if self.turn_progress.is_some() {
+            self.progress("provider_started", json!({"turn":before+1,"frame":String::from_utf8_lossy(exact),
+                "wire_sha256":hash(&body),"wire_bytes":body.len(),"reported_usage":null,"state":"in_flight_unknown"}))?;
+        }
         let result = self.send_compatible_body(body, deadline, max_reply);
         if let (Some(images), Some(receipt)) =
             (&self.local_reference_images, self.receipts.get_mut(before))
         {
             receipt["request_kind"] = json!("local_reference_image_planning");
             receipt["local_reference_image_count"] = images.receipt()["image_count"].clone();
+            if let Some(zoom) = images.cad_query_image_receipt() {
+                receipt["cad_query_image"] = zoom.clone();
+                receipt["request_image_count"] =
+                    json!(images.receipt()["image_count"].as_u64().unwrap_or(0) + 1);
+            }
             receipt["local_reference_image_sha256"] = json!(images.receipt()["images"]
                 .as_array()
                 .into_iter()
@@ -1953,6 +2021,15 @@ impl LoopHost for CompatibleHost {
                 receipt["provider_context_window_tokens"] =
                     json!(self.config.provider_context_window_tokens());
             }
+        }
+        if self.turn_progress.is_some() {
+            self.progress(
+                "provider_finished",
+                json!({"turn":before+1,
+                "receipt":self.receipts.get(before),"total_reported_tokens":self.receipts.iter().any(|r| r["reported_usage"].is_object()).then_some(self.total_tokens),
+                "reply":result.as_ref().ok().map(|v|String::from_utf8_lossy(v)),
+                "fault":result.as_ref().err()}),
+            )?;
         }
         result
     }
@@ -2694,3 +2771,9 @@ mod tests {
 mod local_dwg;
 #[path = "agent_compatible_dxf.rs"]
 mod local_dxf;
+
+#[path = "agent_compatible_dwg_architecture.rs"]
+mod local_dwg_architecture;
+
+#[path = "agent_compatible_progress.rs"]
+mod progress;
