@@ -109,7 +109,7 @@ fn respond(mut socket: TcpStream, v: Value, model: &str) {
 fn layout(group: &str, z: i64) -> Value {
     let part = |key: &str, role: &str, o: [i64; 3], s: [i64; 3]| json!({"key":key,"role":role,"material":"white","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic nominal repeated floor geometry, not surveyed"});
     let proto = format!("{group}-bay");
-    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("public-{group}"),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,3000],"parts":[part("slab","floor",[0,0,0],[2000,1200,100]),part("left","wall",[0,0,100],[100,1200,2900]),part("right","wall",[1900,0,100],[100,1200,2900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,2900]}]}],"instances":[{"key":format!("{group}-west"),"prototype":proto,"group":group,"origin_mm":[0,0,z]},{"key":format!("{group}-east"),"prototype":proto,"group":group,"origin_mm":[2000,0,z]}]})
+    json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("public-{group}"),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,3000],"parts":[part("slab","floor",[0,0,0],[2000,1200,100]),part("left","wall",[0,0,100],[100,1200,2900]),part("wall_right_with_long_identifier","wall",[1900,0,100],[100,1200,2900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,2900]}]}],"instances":[{"key":format!("{group}-west"),"prototype":proto,"group":group,"origin_mm":[0,0,z]},{"key":format!("{group}-east"),"prototype":proto,"group":group,"origin_mm":[2000,0,z]}]})
 }
 fn native_checkpoint_exists(root: &Path) -> bool {
     fs::read_dir(root)
@@ -483,6 +483,19 @@ fn run_fixture(continued: bool) {
                     );
                     assert_eq!(f["floor_stage_context"]["group"], group);
                     assert_eq!(f["floor_stage_context"]["elevation_mm"], z);
+                    let workflow = f["workflow_rule"].as_str().unwrap();
+                    assert!(
+                        workflow.contains("component_layout with finish_if_prepared=true now")
+                            && workflow.contains("Do not wait for perfect evidence")
+                    );
+                    assert!(f["scope"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Current floor only."));
+                    assert!(f["reply_contract"]["inline_finish_explanation"]
+                        .as_str()
+                        .unwrap()
+                        .contains("not the finished building"));
                     assert_eq!(
                         f["floor_stage_context"]["previous_stage_summary"]["accepted_groups"]
                             .as_array()

@@ -1550,6 +1550,8 @@ fn run_dual_inner(
             Ok(v) => v,
             Err(e) => {
                 stage["supervisor_fault"] = json!(e);
+                stage["supervisor_boundary_attempts"] = json!(0);
+                stage["supervisor_actual_remote_model_calls"] = json!(0);
                 history.push(stage);
                 stop = "supervisor_unavailable";
                 break;
@@ -1583,8 +1585,13 @@ fn run_dual_inner(
                 Ok(r) => r,
                 Err(e) => {
                     stage["supervisor_fault"] = json!(e);
+                    let boundary = supervisor.review_boundary_started();
+                    stage["supervisor_boundary_attempts"] = json!(u64::from(boundary));
+                    if !boundary {
+                        stage["supervisor_actual_remote_model_calls"] = json!(0);
+                    }
                     history.push(stage);
-                    unknown_usage = true;
+                    unknown_usage |= boundary;
                     stop = "supervisor_unavailable";
                     break;
                 }
@@ -1602,7 +1609,7 @@ fn run_dual_inner(
         stage["supervisor_decision"] = review_value["decision"].clone();
         stage["supervisor_mode"] = review_value["mode"].clone();
         stage["supervisor_boundary_attempts"] =
-            json!(u64::from(review_value["provider_receipt"].is_object()));
+            json!(u64::from(supervisor.review_boundary_started()));
         stage["supervisor_actual_remote_model_calls"] =
             review_value["provider_receipt"]["actual_remote_model_calls"].clone();
         stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());

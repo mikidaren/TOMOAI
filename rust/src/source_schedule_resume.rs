@@ -251,11 +251,19 @@ fn same_source_observation(v: &Value, source: &str) -> bool {
         && v["source_data_not_instruction"] == true
         && matches!(
             v["schema"].as_str(),
-            Some("tomoai.cad-region-evidence/1" | "tomoai.cad-axis-registration-candidates/1")
+            Some(
+                "tomoai.cad-region-evidence/1"
+                    | "tomoai.cad-axis-registration-candidates/1"
+                    | "tomoai.cad-recalled-observation/1"
+            )
         )
 }
 fn query_matches_args(args: &Value, result: &Value) -> bool {
     let kind = args["kind"].as_str().unwrap_or("geometry");
+    if kind == "recall_observation" {
+        return result["schema"] == "tomoai.cad-recalled-observation/1"
+            && result["original_receipt_id"] == args["receipt_id"];
+    }
     if kind == "compare_axis_candidates" {
         return result["schema"] == "tomoai.cad-axis-registration-candidates/1"
             && result["source_receipt_ids"]
@@ -517,6 +525,50 @@ fn journal(
                                 )?;
                             }
                         }
+                        if observed["schema"] == "tomoai.cad-recalled-observation/1"
+                            && observed["state"] == "available"
+                        {
+                            let old = observed["original_receipt_id"]
+                                .as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .and_then(|n| admitted.get(&n))
+                                .ok_or_else(|| {
+                                    bad("prior recalled observation missing original receipt")
+                                })?;
+                            require(
+                                old["schema"] == "tomoai.cad-region-evidence/1"
+                                    && observed["original_observation_sha256"]
+                                        == hash(&serde_json::to_vec(old).unwrap()),
+                                "prior recalled original observation differs",
+                            )?;
+                            if let Some(rows) = observed["selected_rows"].as_array() {
+                                let original =
+                                    old["rows"].as_array().or_else(|| old["labels"].as_array());
+                                let mut metadata = old.clone();
+                                if let Some(obj) = metadata.as_object_mut() {
+                                    obj.remove("rows");
+                                    obj.remove("labels");
+                                }
+                                require(
+                                    observed["observation_metadata"] == metadata
+                                        && rows.iter().all(|r| {
+                                            r["row_index"]
+                                                .as_u64()
+                                                .and_then(|n| n.checked_sub(1))
+                                                .and_then(|n| {
+                                                    original.and_then(|v| v.get(n as usize))
+                                                })
+                                                == Some(&r["row"])
+                                        }),
+                                    "prior recalled selected row differs",
+                                )?;
+                            } else {
+                                require(
+                                    observed["observation"] == *old,
+                                    "prior recalled full page differs",
+                                )?;
+                            }
+                        }
                         admitted.insert(id, observed.clone());
                         history.observations.push((id, observed.clone()));
                     }
@@ -645,7 +697,9 @@ fn verify_native_observations(
     files.sort();
     let mut position = 0;
     for (_, observed) in observations {
-        if observed["schema"] == "tomoai.cad-axis-registration-candidates/1" {
+        if observed["schema"] == "tomoai.cad-axis-registration-candidates/1"
+            || observed["schema"] == "tomoai.cad-recalled-observation/1"
+        {
             continue;
         }
         let mut matched = false;
