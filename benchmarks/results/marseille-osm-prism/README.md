@@ -2,7 +2,7 @@
 
 Data attribution: © OpenStreetMap contributors, ODbL-1.0. See the
 [public source and projection evidence](../../wish/real-site-marseille/manifest.json)
-and [site-pilot qualifications](../../../docs/REAL-SITE-PILOT.md).
+(historical pilot notes archived in git history before doc pruning).
 This is a local-zero, reported-height solid prism concept, **not actual
 building occupancy, ground elevation, structural or as-built geometry**.
 

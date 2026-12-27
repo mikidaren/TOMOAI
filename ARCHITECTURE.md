@@ -1,188 +1,83 @@
 # TOMOAI × TOMO3D 顶层架构
 
-**设计基线 v0.3 · Rust-first** · [开发职责](AGENTS.md) · [试点规格 v0.1](benchmarks/pilot/TOMO-AI-pilot.json) · [原始设计 v0.1](https://github.com/mikidaren/TOMOAI/blob/ef2e21f8559f7d477963b7b416d22a0bd8a03151/ARCHITECTURE.md)
+**设计基线 v0.4 · Pure Rust Core (`tomoai-core`)** · [仓库准则](AGENTS.md) · [中文主页](README.md) · [当前状态](docs/STATUS.md) · [试点规格](benchmarks/pilot/TOMO-AI-pilot.json)
 
-**TOMOAI 理解设计意图，TOMO3D 持有工程，建筑师决定是否采纳。** 用户应能看清将改动什么、拖动参数比较结果、一次撤销整次修改，并在下一次设计迭代中保留已有成果。
+**TOMOAI 理解建筑设计意图、组织多源证据与规划提案；TOMO3D 持有精确几何真源与修订历史；建筑师决定是否采纳。**
 
-本仓当前交付架构、评审和验收规格。下文的模块、消息和交互是实施约定。上游已有源码单独列证，双仓尚未完成运行时联调。
+---
 
-## 1. 用一根柱定义第一版
+## 1. 双仓边界与唯一所有权
 
-> 选中一根柱，沿世界 +X，中心距 8 米，含原柱共 8 根。
+依赖方向固定为 **TOMO3D 宿主单向引入 TOMOAI**（桌面 Tauri 端引入 `tomoai-core` Rust crate，Web 端通过 `desktop-session/1` + WASM 接口接入）。TOMOAI 不导入 TOMO3D 的 React、Three.js、Rust 私有几何类型或仓内路径。
 
-1. TOMO3D 固定本次选择，TOMOAI 在本地识别阵列。预览标出方向、首末柱和间距，摘要显示“保留原柱，新增 7 根，末柱距原柱 56 米”。
-2. 用户把间距调到 6 米。立即废弃旧预览，本地重算为 42 米，模型调用增量为零。此时正式工程和撤销栈仍然不变。
-3. 用户确认后，TOMO3D 发布刚才看到的草稿。独立读回检查 7 根新柱，核对原柱和其余 999 根。一次撤销回到初始场景，重做恢复同一结果。
-4. 若用户在确认前改选另一根柱，旧确认失效。若确认后丢失了回执，先核实提交状态，防止再次生成 7 根。
-
-这一条路径同时约束正确性、交互、计算、授权和成本。首版支持预览期改参。保存重开后还能编辑阵列，需要第 6 节的关系持久化能力。
-
-## 2. 两个仓库，一份工程状态
-
-**首版部署决定（2026-12-22 用户确认）**采用嵌入式本地 Rust 规划库与版本化 JSON 契约，与 TOMO3D 的 Rust 技术栈一致。原 v0.2 TypeScript M0 是可复现行为对照基线，不作为第二套生产规划器继续扩展。Rust 持有本地规划、语义、事务编排、反馈、CLI/MCP；TypeScript 仅保留薄 Web/WASM 绑定及旧基线验证载体。Web 和桌面共用 Rust 规划逻辑，由宿主按固定版本连接 WASM 或原生执行端。离线操作不依赖云服务、常驻 AI 进程或本地端口。迁移验收沿用原试点，不把 Rust 编译通过或 headless WASM 结果冒称真实桌面联调。
-
-```mermaid
-flowchart TB
-    U["建筑师 · 选择 / 输入 / 调参 / 确认"]
-    subgraph Host["TOMO3D · 工程与交互"]
-      UI["面板、命令行与 Blueprint"]
-      Port["宿主适配器 · 能力、选择、授权、版本"]
-      K["Rust KernelSession · 草稿、提交、历史"]
-      View["视口、空间索引、图纸与算量"]
-      UI --> Port
-      Port -->|"受控操作"| K
-      K -->|"已发布的变更"| View
-      View --> UI
-    end
-    subgraph Core["TOMOAI · 本地规划库"]
-      Route["路由与建筑技能"]
-      Intent["类型化意图与设计约束"]
-      Check["独立判定 · 草稿与提交后读回"]
-      Route --> Intent
-    end
-    U <--> UI
-    Port -->|"最小上下文"| Route
-    Intent -->|"提案"| Port
-    K -->|"只读几何与关系"| Check
-    Check -->|"差异与冲突"| Port
-    Route <-->|"可选，按授权发送"| Model["模型供应商"]
-```
-
-| 决策或数据 | 唯一维护方 | 另一方如何使用 |
+| 决策或数据 | 唯一维护方 | 边界约束 |
 | --- | --- | --- |
-| 意图词汇、参数含义、缺参规则、建筑约束、判定规则 | TOMOAI | 宿主按契约显示表单、摘要和结果 |
-| 文档、构件身份、精确几何、图层锁、坐标变换、选择和工作平面 | TOMO3D | 本地绑定只读取当前任务需要的快照，模型只见选择槽位 |
-| 运行端可用动作、数量上限、是否允许写入 | TOMO3D | TOMOAI 取当前能力、用户授权与任务预算的交集 |
-| 预览凭据、确认事件、提交去重记录、撤销栈、持久化 | TOMO3D | TOMOAI 只能提出编辑计划、读取结果和解释冲突 |
-| 关系定义与工程中的实例 | TOMOAI 定义语义，TOMO3D 保存实例 | 同一次用户操作的几何、关系与人工覆盖共同提交和撤销 |
-| 凭据、端点许可和网络发送 | TOMO3D 宿主服务 | TOMOAI 在本地构造有限请求，使用受控调用接口，凭据不入模型上下文 |
-| 试题、独立判定与比较协议 | TOMOAI | 测试驱动从宿主只读接口取证，答案不进入规划请求 |
+| 意图路由、缺参澄清、建筑语义、Skills 与知识检索 | TOMOAI | 产出结构化类型化提案，不分配真实对象 ID |
+| 文档、精确 B-Rep (`tomo.brep/2`)、选集、工作平面、图层锁 | TOMO3D | 宿主只传递当前任务所需的最小快照 |
+| 能力声明、预算上限、预览租约（lease）、确认事件与 Undo/Redo | TOMO3D | 任何提案均须经宿主复检、原生预览、人工确认后写入 |
+| 多源证据（DWG / DXF / PDF / 照片 / OSM）与原始字节 | 本机宿主 | 原文件默认留本机；派生图/文本须显式授权方可出站 |
+| 顺序断点日志、预算账本、模型目录筛选与候选审查 | TOMOAI | 中断后保留已知事实，未知状态冻结，禁止自动重放付费调用 |
+| 独立几何校验与基准答案（`benchmarks/`） | TOMOAI | 答案与规划输入隔离；禁止以模型自评或提交回执作为唯一判据 |
 
-**依赖方向**为 TOMO3D 引入 TOMOAI 的版本化 Rust 库。TOMOAI 只依赖抽象宿主接口，不导入 TOMO3D 的 React、Three.js、Rust 私有类型或仓库路径。自然语言、表单、CLI、MCP 和 Blueprint 可以生成同一类提案，写入仍须经过同一宿主控制点。没有交互确认能力的首版调用端只能查询或生成提案。
+---
 
-### 2.1 从现有实现迁移
+## 2. 系统架构图（v0.4 · 15 节点闭环）
 
-以下是对 [TOMO3D 661abd7](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78) 的静态核查。早期 [评审](docs/REVIEW-AND-PILOT.md) 使用 `55c9a18`，其中视口与批处理结论已有更新。
+![TOMOAI 顶层系统架构图](docs/assets/architecture-zh.svg)
 
-| 现有基础 | 集成决策与仍需验证的部分 |
-| --- | --- |
-| [本地规划和供应商调用](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/apps/desktop/src/ai/tomoAiEngine.ts#L1028-L1065)、[面板](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/apps/desktop/src/components/TomoAIPanel.tsx#L1140-L1176) | 先记录本地早退及远程回退原因。用固定请求回放比较新旧路由。按动作迁移，已接管的动作只能有一个执行入口。保留现有发送确认 |
-| [精确动作封装](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/apps/desktop/src/ai/exactAiActionV2.ts)、[内核会话](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/crates/tomo-nurbs/src/brep/v2/session.rs)、[原子阵列](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/crates/tomo-nurbs/src/brep/v2/session_array_v2.rs) | 复用草稿及一次确认语义，首选单条精确阵列。逐端验证真实选集、撤销、重做及过期处理 |
-| [混合批处理 #855](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/crates/tomo-nurbs/src/brep/v2/session_batch.rs) 与 [临时 MCP 批处理](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/crates/tomo-cli/src/mcp/cad_batch.rs) | 内核已有受限混合编辑。只暴露已验证的目标与操作组合。临时会话不能充当当前项目的写入通道 |
-| [精确视口增量复用 #853](https://github.com/mikidaren/OpenRhino-RS/blob/661abd72a8a7d9f336d8f2422757348b33c1ed78/apps/desktop/src/viewport/kernelReadDisplay.ts) | 已有同文档复用路径。用 C4 测实际缓冲重建、拾取有效性和到屏耗时，按证据定位剩余开销 |
-| [浏览器自动保存与按需恢复 #856](https://github.com/mikidaren/OpenRhino-RS/pull/856) | 恢复后创建新会话，丢弃旧预览。需另验建筑关系和历史是否可恢复，不能据此声称 AI 已支持跨会话重编辑 |
+> 英文版：[`docs/assets/architecture-en.svg`](docs/assets/architecture-en.svg) · 生成脚本：[`tools/generate_architecture_svg.mjs`](tools/generate_architecture_svg.mjs)
 
-## 3. 规划边界
+三条关键路径：
+- **主干控制流（黑色实线）**：用户输入与本地资料 → 四分法路由（本地规划 / 知识库与 Skills / 双代理推理）→ 统一结构化提案（Typed MCP / `desktop-session/1`）→ 建筑语义与构件依赖双向绑定。
+- **门禁执行与提交主脊（红色实线）**：参数/授权/预算校验 → TOMO3D `KernelSession` 草稿 → 精确几何与原生 PNG 预览 → 独立几何与双代理视觉验收 → 用户确认与幂等原子提交。
+- **回退与证据闭环（虚线）**：可确定性修复/局部修改回送校验层重算；缺证或需设计决策回送路由层追问用户；通过后经操作历史回写构件依赖并局部刷新视口。
 
-### 3.1 入口分流
+---
 
-| 识别结果 | 动作 | 用户可见结果 |
+## 3. 四大运行时核心管线
+
+### 3.1 确定性本地规划与桌面会话（零模型调用）
+- **统一入口**：`tomoai ask` / `tomoai_ask` 将自然语言严格分流为可执行提案、缺参澄清、建筑目标工作流、未识别或能力拒绝。
+- **高频编辑算子**：线性阵列（`plan` / `tomoai_plan`）、单体精确毫米移动（`move` / `tomoai_move` → `move_mm`）、窗洞相对平移证据校验（`opening` / `tomoai_opening_check`）、受限单轴柱网对比（`optimize` / `tomoai_optimize_column_grid`）。
+- **桌面会话协议 `desktop-session/1`**：绑定 `session / document / revision / selectionVersion / planeVersion` 与可编辑 loose exact 选集，输出 `ArrayLinear`、`MoveMm`、`simple_box` 或 `create_planar_wall_opening_mm` 提案；改参、改选、切文档或冷重开即令旧草稿失效。
+
+### 3.2 多源图纸与场地证据管线
+- **DWG 预构建参考集（`dwg_reference_set`）**：建模前先生成可检视 `reference-set.json`、总览图、候选裁切 PNG 与分页原生观察，避免把整份大图纸塞进单轮上下文。
+- **`cad_region` 区域按需读取**：动态会话工具支持 `reference_set_catalog`（分页目录）、`reference_set_sheet`（按 ID 附裁切图）、`find_sheet_candidates`（按标题关键词定位）、`elevation_candidates`（聚合原始标高标注）、`geometry`（原生曲线页）、`annotations`（解码标注页）、`visual`（区域放大图）、`compare_axis_candidates`（跨视图轴网候选比对）与 `recall_observation`（按回执零成本回溯历史页）。
+- **PDF / 照片 / OSM 辅助证据**：Poppler 本地工具支撑矢量提取与扫描件渲染（`local-pdf-*`）；`osm-site-review` 与 `osm-inventory` 核验有界 XML 清单及缺失关系成员；`source-receipt` 执行原字节 SHA-256 绑定。
+
+### 3.3 参数化构件编译与 Quick / Professional 双代理管线
+- **结构化构件编译器**：
+  - `component_layout`：可复用正交构件原型、Block 实例、楼层 Group、材质槽、保护空区、`support_graph`（竖向承托与横向侧接声明）、`fixed_rectangular_window/1` 与 `straight_solid_stair/1`。
+  - `analytic_component_layout`：解析体（矩形棱柱、圆柱、环形闭墙、带凹口简洁轮廓拉伸、连续楼梯板 `stair_plate_families`、双截面放样、圆角转角带、凸直边棱柱），原生分析构件容量 **2,048 实体 / 2,048 放置实例**，宿主按完整构件以 **1,024 命令/批**自动分批提交。
+- **Quick 单代理（`agent-compatible-build`）**：单路建模 Agent 通过 MCP 生成隔离原生草案并产出多视角原生 PNG。
+- **Professional 双代理（`agent-compatible-dual-build`）**：Builder 负责调用 MCP 建模与修订；独立 Supervisor 会话仅读取原始目标、参考图与当前真实原生 PNG 预览，输出“接受 / 局部纠正 / 需要用户决定”。局部纠正沿同一文档历史执行，支持：
+  - **分楼层渐进建模与局部配准**：跨层坐标配准、复用已通过楼层的可编辑 Block 派生上层、连续参数化楼梯族与选定楼梯族重生成；
+  - **语义组规范化与失败恢复**：`recover-grouped-member-revision-local` 在分组局改被拒绝时仅恢复当前目标而不丢弃已验收楼层。
+
+### 3.4 本地构造知识库与建模 Skills
+- **构造知识库**：本地挂载 **20 册 / 568 张结构化卡片**（其中 24 份含 3DM 资产侧车绑定，契约见 [`docs/KNOWLEDGE-CAD-ASSET-CONTRACT.md`](docs/KNOWLEDGE-CAD-ASSET-CONTRACT.md)）。通过独立只读 `construction-knowledge-catalog-mcp` / `construction-knowledge-mcp` 按检索句柄（handle）访问，默认不外发给远端模型。
+- **内嵌建模 Skills（`skills/`）**：`reference-architecture-modeling`（参考建筑建模）、`wishful-masterwork-reconstruction`（愿望式重建）与 `architectural-detail-modeling`（细部构造与承托关系核验），以 SHA-256 锁定并按需加载。
+
+---
+
+## 4. 安全、隐私、预算与故障恢复
+
+1. **分项显式授权**：文本外发（`--allow-public-text`）、公网研究（`--allow-public-research`）、本地图片视觉（`--allow-local-reference-image-vision`）、孤立草案（`--allow-isolated-draft`）、分组局改（`--allow-grouped-member-revision`）、双代理监督（`--allow-supervisor-review`）独立开关。缺少凭据或授权时自动退守本地只读 `ask`。
+2. **模型目录与预算裁剪**：支持 OpenAI 兼容端点及 `OpenCode Go` 账号可见模型目录（读取真实广告的上下文/输出上限与模态支持）。单轮逻辑输出与任务总 Token / 墙钟预算分离计算；触达上限、用量缺失或服务端拒绝即刻停止。
+3. **顺序断点日志（`turn-progress/`）**：在发起推理前先行落盘并刷新 `provider_started`（状态 `in_flight_unknown`，用量 `null`），返回后配对记录 `provider_finished`；原生执行同样成对记录。崩溃或丢回执时保留全部已知事实，绝不自动续跑或重放付费请求。
+4. **交付真实性声明**：所有未测绘/无单位图纸均显式标为名义假设，严禁伪称测绘、结构安全或施工认证；严禁以 Mesh 或 STEP 冒充可编辑原生 B-Rep 交付。
+
+---
+
+## 5. 独立验收体系（S / P / K / D 与试点基准）
+
+| 验收层级 | 含义 | 对应文档 / 载体 |
 | --- | --- | --- |
-| 明确、支持、参数齐全 | 本地规划，不调用模型 | 展示目标、变更和可调参数 |
-| 缺参或歧义 | 只询问影响结果的字段 | “总共 8 根”与“再加 8 根”明确区分 |
-| 本地未识别 | 先查技能与能力，在获准且有预算时调用模型 | 返回可校验的提案。未授权时保留输入并提供本地选项 |
-| 明确不支持、超限或冲突 | 停止写入，报告限制与可选改法 | 不自动换对象、删约束、拆批或降级成网格 |
+| **S（模拟协议）** | 本地模拟响应驱动真实 MCP，验合同、拒绝与预算护栏 | `cargo test --locked` |
+| **P（真实模型）** | 授权真实 Provider 返回严格参数，记录实际请求与用量 | [`docs/AGENT-AUTONOMY-ACCEPTANCE.md`](docs/AGENT-AUTONOMY-ACCEPTANCE.md) |
+| **K（原生几何）** | 同一运行的 MCP 计划生成并通过 TOMO3D 原生冷读/B-Rep 校验 | `benchmarks/results/*` |
+| **D（桌面宿主）** | 真实 Tauri UI 预览、确认、一次撤销与冷重开闭环 | [`docs/NATIVE-OWNER-DESKTOP.md`](docs/NATIVE-OWNER-DESKTOP.md) · [`docs/HOST-INTEGRATION-GAPS.md`](docs/HOST-INTEGRATION-GAPS.md) |
 
-模型的返回值与导入技能都按外部数据解析。未知操作、伪造确认字段、非法数值、错误单位和越权对象引用在绑定前拒绝。可修复的输出格式错误最多重试一次，复用原预算。设计冲突交回用户，不能靠反复调用把限制改掉。
-
-### 3.2 首个意图契约
-
-C1 的规范化提案示例。字段名为本仓设计，尚未发布 SDK。
-
-```json
-{
-  "schema": "tomoai.intent/1",
-  "operation": "array_linear",
-  "source": "single_selected_body",
-  "frame": "world",
-  "step_mm": [8000, 0, 0],
-  "total_including_source": 8
-}
-```
-
-- 只接受一个可编辑的精确实体。步长向量必须有三个有限分量且非零。总数为至少 2 的整数。宿主校验新增数、拓扑预算、图层锁和精度限制。试点单次最多新增 256 根。
-- 规划器用显式单位表达意图，宿主在内核边界换算一次。C1 向内核传入世界步长 `[8, 0, 0]` 米并在本地分配 7 个新身份。实体位置由源位置加步长的整数倍确定。
-- 不接受真实对象 ID、凭据、可执行脚本、预期答案或直接提交标志。对参数的任何改动都生成新提案版本，旧草稿失效。
-
-## 4. 宿主接口与版本
-
-首版通过同进程函数传递可序列化消息。以下为逻辑接口，允许宿主用已有内核方法实现。模型不能直接调用写接口。
-
-| 接口 | 输入与返回 | 必须保证 |
-| --- | --- | --- |
-| `capabilities` | 宿主版本、协议主版本、当前文档可用操作、单位、限额、预览与撤销能力 | 运行端发生变化时重新获取。不能从菜单名推断支持 |
-| `snapshot` | 按任务获取会话、文档、修订、选择版本、工作平面版本、局部只读摘要 | 定位数据留在本机。选集改变即使文档未变也能检测 |
-| `plan` | 用户请求、允许的能力和局部上下文 → 提案、澄清或拒绝 | 纯规划不改变文档，模型回包须匹配当前任务与参数版本 |
-| `preview` | 本地绑定的提案与快照 → 临时草稿凭据、预期变更和预览数据 | 宿主保管凭据。正式模型、保存文件、撤销栈均不变 |
-| `inspect` | 草稿或已发布修订、目标和保护范围 → 实际属性、几何和关系 | 从对应版本重新读取数据。无法核验必需项时不得判通过 |
-| `cancel` | 草稿凭据 → 已释放或已失效 | 重复取消安全，不回滚用户稍后完成的其他编辑 |
-| `commit` | 宿主确认事件、草稿凭据、请求标识 → 结果与变更回执 | 复查快照，只发布所见草稿。相同请求不能产生第二次写入 |
-| `status` | 原会话、文档和提交请求标识 → 进行中、已提交、已拒绝或未知 | 优先查询已有结果，未知不推定为失败 |
-
-**版本策略**。设计文档 v0.2、试点数据 v0.1、意图协议主版本 1 分别演进。新增可选响应字段可以向后兼容。修改单位、计数含义、写入条件或必填字段必须升级协议主版本。宿主只接受双方支持的版本与能力。无兼容版本、缺少必要的写入保障或接口未接通时，仅提供可安全完成的只读操作与提案。
-
-**集成顺序**。先在 TOMOAI 固定契约、正反例和兼容性测试，再在 TOMO3D 接适配器并锁定消费版本。回放通过后逐个动作切换。新旧规划可以离线对照，禁止双写。若回退规划库，先处理待确认或结果未知的请求，保留已提交的工程和历史，不能以旧执行器重放。
-
-## 5. 从提案到一次可撤销提交
-
-| 状态 | 允许发生什么 | 不满足条件时 |
-| --- | --- | --- |
-| 规划中 | 读取当前能力，生成或修订意图 | 缺参等待用户，旧回包丢弃 |
-| 预览中 | 绑定快照，生成草稿，独立核对目标、关系和保护范围 | 拒绝、取消或失效均不增加正式历史 |
-| 待确认 | 显示差异，标出覆盖范围、尺寸及冲突 | 改参重新预览，改选、换工程、恢复、撤销或工作平面变化令旧确认失效 |
-| 提交中 | 宿主在同一写入临界区复查版本及凭据，原子发布一次 | 重复点击共用原请求，取消界面等待不能宣称已撤销已发出的提交 |
-| 结果未知 | 查询原请求，必要时只读对比修订与历史 | 无可靠证据时提示人工核对，冻结有关重试，不自动重发 |
-| 已提交，待核验 | 读回指定修订并核对实际变化 | 检查失败时明确显示“已写入，核验失败”，保留差异与安全撤销入口 |
-| 已核验 | 显示结果和本次历史项，更新局部视口、算量与图纸 | 派生结果刷新失败单独标为过期，不能再次提交几何 |
-
-**身份与并发**。任务标识关联规划与计量。每次改参产生独立提案版本。草稿绑定会话、文档、基准修订、选择、工作平面和提案版本。提交标识由宿主在首次确认时生成并绑定唯一草稿。相同标识与相同内容只返回原结果，不同内容拒绝。先查去重记录，再判断草稿是否已经消费。跨重启缺少可靠记录时保持未知。
-
-**提交边界**。预览失败零写入。提交成功产生一次历史记录，撤销恢复全部受影响数据。发布后若独立核验失败，不能声称零写入。只有当前历史头仍对应此次操作时才提供直接撤销，否则展示差异供用户处理，不能覆盖后续人工修改。
-
-**回执边界**。宿主回执记录请求、文档、前后修订、历史项、增加、更新与删除的对象。下游通过依赖查找受影响视图、图纸和统计。验收结果独立记录，不能用一项 `success` 同时表示写入、显示和设计正确。
-
-## 6. 持续可编辑的建筑关系
-
-| 第一批关系 | 需要保存的设计信息 | 必须处理的反例 |
-| --- | --- | --- |
-| 柱阵列 | 源柱、方向、中心距、含源总数、派生柱身份、人工覆盖 | 手动挪动一根后改间距，先展示冲突，让用户选择保留覆盖或恢复规则 |
-| 墙与洞口 | 宿主墙、本地参考系、边界、洞口尺寸、偏移、窗台高 | 移窗后原洞应封回，新洞应贯穿。误改邻墙或改变洞口尺寸均失败 |
-
-关系记录随工程保存。视口、参数表、自然语言与 Blueprint 修改同一组设计参数。变更仅沿真实依赖传播，出现循环、分裂合并后映射不唯一或人工覆盖时停止并定位冲突。缺少关系的导入模型只能按已识别的几何能力操作，不能猜测宿主。保存、重开、撤销、重做须保持几何和关系一致。
-
-按工程、楼层、构件、局部拓扑逐级读取必要信息。缓存按文档、修订和依赖版本校验。允许复用未变的显示缓冲，拾取身份与版本必须更新。增量回执有缺口时重新读取一致快照。大场景局部修改成本是否稳定，以实测结果判断。
-
-后续方案优化沿用同一套机制。模型解析目标、变量、硬约束与偏好，本地求解器生成候选并列出取舍。候选方案在隔离草稿中计算，只有用户选定且通过校验的方案才能进入正式工程。
-
-## 7. 数据与成本
-
-- **离线优先**。明确指令、预览调参、几何校验和撤销不需要云端模型。远程不可用时保留本地能力和原始参数。
-- **授权按用途区分**。发送提示、附加场景摘要、附图与用于训练分别处理。默认不外发工程、名称、路径、原始坐标、截图或技能正文。用户可在发送前查看目标和数据范围。项目文本无权更改权限。
-- **观察一次任务**。按任务关联路由结果、模型请求次数、供应商用量、回退原因、预览到屏、确认等待、提交、读回、错误与重建数量。默认不记录原始提示、几何文件或凭据。
-- **先看正确性，再看成本**。严格成功率、错误写入数与超时率先报。全部建模尝试费用包含失败和重试，除以严格成功数。没有成功时标注无成功。用量缺失保留未知，不重复累加已计入输入的缓存或图像。用户等待、模型时间和内核时间分列，重叠区间不重复相加。
-
-## 8. 交付顺序与验收
-
-| 阶段 | 交付物 | 通过条件 |
-| --- | --- | --- |
-| M0 契约与回放 | 固定能力样例、路由、提案、错误与任务计量格式 | 本地可重放四类路由。缺授权、旧端、非法字段、迟到响应均不会触发写入。模拟结果单列 |
-| M1 选柱阵列 | TOMO3D 当前文档中的首个精确编辑流程 | C1、C2、C3、C5 和 N1–N5 全部通过。另验预览从 8 米改 6 米、旧确认作废、无新增模型调用 |
-| M2 局部性能 | C4 在单体和千体场景的对照记录 | 只移动选中柱 600 mm。记录到屏时间、999 个保护体实际重建数及拾取正确性，目标是未变几何缓冲零重建 |
-| M3 墙与洞口 | W1、W2 及独立截面检查 | W1 的 X 范围为 1800–3300 mm，窗台 900 mm，双探针、贯穿和邻墙保护通过。W2 越界 700 mm 时零写入 |
-| M4 持久编辑 | 保存重开、手改派生柱、参数再编辑 | 人工覆盖可见可选，几何、关系与撤销一致。此项在现有 12 题之外 |
-
-**第一项实现工作**是把 C1、N1、N2 做成无需模型和 CAD 的契约测试，用同一输入产生规范提案、澄清或明确拒绝。再把同一批输入交给真实宿主，记录预览、提交、读回与历史。任何错误写入、部分提交、重复历史或覆盖无关对象都阻止扩大动作范围。
-
-[12 项用例](benchmarks/pilot/TOMO-AI-pilot.json) 当前是测试规格。按预期结果分别统计 6 项建模与 6 项非写入行为，不用正确拒绝抬高建模成功率。后续进入 Blueprint 联动、方案求解和 [研究评测](docs/EVIDENCE-AND-BENCHMARKS.md)，先复用成熟能力，再根据实测瓶颈决定是否训练专用模型。
-
-## 9. 设计资料
-
-下图保留 v0.1 的产品流程，展示从用户输入到参数与历史更新的完整路径。双仓责任、提交后读回和异常恢复以本文为准。
-
-![TOMOAI 设计流程 v0.1](docs/assets/architecture-zh.svg)
-
-[英文流程图](docs/assets/architecture-en.svg) · [生成脚本](tools/generate_architecture_svg.mjs) · [试点评审](docs/REVIEW-AND-PILOT.md) · [实验与研究假设](docs/EVIDENCE-AND-BENCHMARKS.md)
-
-## 10. 自然语言愿望与证据链（后续设计，未实现）
-
-参见 [目标协议](docs/GOAL-PROTOCOL.md)、[产品对标](docs/WISH-PRODUCT-REVIEW.md)、[图纸与设计工作流](docs/CAD-TO-DESIGN-WORKFLOW.md)、[场地白模证据](docs/SITE-EVIDENCE-PIPELINE.md) 及 [许愿式独立验收](benchmarks/wish/TOMOAI-wish-v0.1.json)。原 M0–M4 验收仍有效。研究假设单独记录于 [论文](论文/README.md)，不作为既成创新或产品能力。
+- **12 项机器可读改模试点**：[`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json)（`C1–C5` 柱阵列与幂等移动、`N1–N5` 澄清/超限/取消/过期护栏、`W1–W2` 窗洞平移与越界冲突）。
+- **基准与研究评估**：[`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) 定义 `TOMO-AgentBench` 六组对照（A–F + 无模型回放）及 `Cost per Successful Task` 核心指标。

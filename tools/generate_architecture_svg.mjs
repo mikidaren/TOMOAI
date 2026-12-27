@@ -288,8 +288,8 @@ const zh = {
   font: FONT_ZH,
   ariaLabel: "TOMOAI 顶层架构图",
   title: "TOMOAI · 顶层架构图",
-  subtitle: "AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（基于 Astra 架构演进）",
-  badge: "ARCHITECTURE v0.3",
+  subtitle: "AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（设计基线 v0.4）",
+  badge: "ARCHITECTURE v0.4",
   lblFix: "可确定修复 / 局改",
   lblFixW: 102,
   lblDec: "缺证 / 需设计决策",
@@ -302,47 +302,47 @@ const zh = {
   ],
   B: [
     { t: "意图识别与任务路由", size: 10.6, weight: 700, gap: 14 },
-    { t: "ask · goal · workflow · Quick / Pro", size: 7.9, gap: 12 },
+    { t: "ask · desktop-session · Quick / Pro", size: 7.9, gap: 12 },
   ],
   C: [
     { t: "本地确定性规划", size: 10.2, weight: 700, gap: 14 },
     { t: "阵列 · 移动 · 洞口 · 列阵优化", size: 7.8, gap: 12 },
   ],
   D: [
-    { t: "建筑知识卡与技能", size: 10.2, weight: 700, gap: 14 },
-    { t: "568 构造知识卡 · 3 套 Skills", size: 7.8, gap: 12 },
+    { t: "建筑知识库与建模 Skills", size: 9.8, weight: 700, gap: 14 },
+    { t: "568 构造卡 · 3 套 Skills · 阶梯/窗族", size: 7.5, gap: 12 },
   ],
   E: [
     { t: "大模型双代理推理", size: 10.0, weight: 700, gap: 14 },
     { t: "Quick 建模 / Pro 独立监督", size: 7.8, gap: 12 },
   ],
   H: [
-    { t: "文档、图纸证据与场景索引", size: 10.0, weight: 700, gap: 14 },
-    { t: "cad_region · 标高解码 · 原件留本机", size: 7.8, gap: 12 },
+    { t: "文档、图纸参考集与索引", size: 10.0, weight: 700, gap: 14 },
+    { t: "dwg_reference_set · cad_region · 标高", size: 7.6, gap: 12 },
   ],
   F: [
     { t: "统一结构化设计提案", size: 10.8, weight: 700, gap: 15 },
-    { t: "Typed MCP · desktop-session/1", size: 8.0, gap: 12 },
+    { t: "30+ Typed MCP · 2048 构件自动分批", size: 7.8, gap: 12 },
   ],
   G: [
     { t: "建筑语义与构件依赖", size: 10.4, weight: 700, gap: 15 },
-    { t: "楼层坐标系配准 · Block / Group", size: 7.9, gap: 12 },
+    { t: "分楼层配准 · Block / Group · 支承图", size: 7.6, gap: 12 },
   ],
   I: [
     { t: "参数、授权与预算校验", size: 10.4, weight: 700, gap: 14 },
-    { t: "出站授权 · Token 预算 · 断点日志", size: 7.9, gap: 12 },
+    { t: "显式授权 · Token 预算 · 断点日志", size: 7.9, gap: 12 },
   ],
   J: [
     { t: "TOMO3D Rust KernelSession", size: 12.2, weight: 700, ls: 0.4, gap: 16 },
-    { t: "外部宿主内核 · 只提提案不写模", size: 8.2, gap: 12 },
+    { t: "外部宿主内核 · 只提案不写模", size: 8.2, gap: 12 },
   ],
   K: [
     { t: "精确几何与原生 PNG 预览", size: 10.6, weight: 700, gap: 14 },
-    { t: "幽灵草案 · 多视角原生投影", size: 7.9, gap: 12 },
+    { t: "幽灵草案 · 原生多视角投影", size: 7.9, gap: 12 },
   ],
   L: [
     { t: "独立几何与双代理视觉验收", size: 10.4, weight: 700, gap: 14 },
-    { t: "四层几何检查 · 监督同历史局改", size: 7.8, gap: 12 },
+    { t: "四层检查 · 同历史局改 · 失败保楼层", size: 7.5, gap: 12 },
   ],
   M: [
     { t: "用户确认与原子提交", size: 10.6, weight: 700, gap: 15 },
@@ -362,15 +362,15 @@ const zh = {
   legRed: "门禁执行 / 验收 / 原子提交",
   leg3: "主干指令与参数回写",
   leg4: "反馈回路与证据读取",
-  footer: "TOMOAI · 顶层架构设计 v0.3 · github.com/mikidaren/TOMOAI",
+  footer: "TOMOAI · 顶层架构设计 v0.4 · github.com/mikidaren/TOMOAI",
 };
 
 const en = {
   font: FONT_EN,
   ariaLabel: "TOMOAI System Architecture Diagram",
   title: "TOMOAI · SYSTEM ARCHITECTURE",
-  subtitle: "AI-NATIVE ARCHITECTURAL PLANNING & EXACT MODELING · PURE-RUST CORE · 15-NODE CLOSED LOOP",
-  badge: "ARCHITECTURE v0.3",
+  subtitle: "AI-NATIVE ARCHITECTURAL PLANNING & EXACT MODELING · PURE-RUST CORE · 15-NODE CLOSED LOOP (v0.4)",
+  badge: "ARCHITECTURE v0.4",
   lblFix: "LOCAL FIX / REVISE",
   lblFixW: 108,
   lblDec: "ASK / DECISION",
@@ -383,31 +383,31 @@ const en = {
   ],
   B: [
     { t: "INTENT & TASK ROUTING", size: 9.0, weight: 700, ls: 0.2, gap: 14 },
-    { t: "ask · goal · workflow · Quick / Pro", size: 7.5, gap: 12 },
+    { t: "ask · desktop-session · Quick / Pro", size: 7.4, gap: 12 },
   ],
   C: [
     { t: "LOCAL DETERMINISTIC PLAN", size: 8.1, weight: 700, ls: 0.1, gap: 14 },
     { t: "Array · Move · Opening · Grid", size: 7.4, gap: 12 },
   ],
   D: [
-    { t: "KNOWLEDGE CARDS & SKILLS", size: 8.1, weight: 700, ls: 0.1, gap: 14 },
-    { t: "568 Cards · 3 Modeling Skills", size: 7.4, gap: 12 },
+    { t: "KNOWLEDGE & MODEL SKILLS", size: 8.0, weight: 700, ls: 0.08, gap: 14 },
+    { t: "568 Cards · 3 Skills · Stair/Window", size: 7.1, gap: 12 },
   ],
   E: [
     { t: "LLM DUAL-AGENT REASONING", size: 8.0, weight: 700, ls: 0.08, gap: 14 },
     { t: "Quick Builder / Pro Supervisor", size: 7.4, gap: 12 },
   ],
   H: [
-    { t: "DOC, CAD EVIDENCE & INDEX", size: 8.5, weight: 700, ls: 0.15, gap: 14 },
-    { t: "cad_region · Elevation · Local Only", size: 7.5, gap: 12 },
+    { t: "DOC, REFERENCE SET & INDEX", size: 8.4, weight: 700, ls: 0.12, gap: 14 },
+    { t: "dwg_reference_set · cad_region · Level", size: 7.1, gap: 12 },
   ],
   F: [
     { t: "STRUCTURED DESIGN PROPOSALS", size: 9.0, weight: 700, ls: 0.18, gap: 15 },
-    { t: "Typed MCP · desktop-session/1", size: 7.7, gap: 12 },
+    { t: "30+ Typed MCP · 2048-Part Batching", size: 7.4, gap: 12 },
   ],
   G: [
     { t: "ARCH SEMANTICS & RELATIONS", size: 8.6, weight: 700, ls: 0.15, gap: 15 },
-    { t: "Floor Registration · Block / Group", size: 7.6, gap: 12 },
+    { t: "Floor Reg · Block / Group · Support", size: 7.3, gap: 12 },
   ],
   I: [
     { t: "PARAM, CONSENT & BUDGET GATE", size: 8.6, weight: 700, ls: 0.12, gap: 14 },
@@ -422,8 +422,8 @@ const en = {
     { t: "Ghost Draft · Native PNG", size: 7.6, gap: 12 },
   ],
   L: [
-    { t: "INDEPENDENT GEOMETRY & VISUAL QA", size: 8.4, weight: 700, ls: 0.08, gap: 14 },
-    { t: "4-Layer Check · Supervisor Fix", size: 7.5, gap: 12 },
+    { t: "INDEPENDENT GEOMETRY & VISUAL QA", size: 8.3, weight: 700, ls: 0.06, gap: 14 },
+    { t: "4-Layer Check · Keep Good Floors", size: 7.3, gap: 12 },
   ],
   M: [
     { t: "USER CONFIRM & ATOMIC COMMIT", size: 8.6, weight: 700, ls: 0.12, gap: 15 },
@@ -443,7 +443,7 @@ const en = {
   legRed: "Gate / Verify / Commit Spine",
   leg3: "Primary Command / Writeback",
   leg4: "Feedback / Context Read",
-  footer: "TOMOAI · Top-Level Architecture v0.3 · github.com/mikidaren/TOMOAI",
+  footer: "TOMOAI · Top-Level Architecture v0.4 · github.com/mikidaren/TOMOAI",
 };
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));

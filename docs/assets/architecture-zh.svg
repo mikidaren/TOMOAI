@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 850" width="1420" height="850" role="img" aria-label="TOMOAI 顶层架构图">
   <title>TOMOAI · 顶层架构图</title>
-  <desc>AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（基于 Astra 架构演进）</desc>
+  <desc>AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（设计基线 v0.4）</desc>
   <rect x="0" y="0" width="1420" height="850" fill="#FFFFFF"/>
   <rect x="32" y="26" width="4" height="36" fill="#D92626"/>
   <text x="46" y="42" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2" fill="#111111">TOMOAI · 顶层架构图</text>
-  <text x="46" y="59" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.8" fill="#555555">AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（基于 Astra 架构演进）</text>
+  <text x="46" y="59" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.8" fill="#555555">AI 原生建筑规划与精确建模闭环 · 纯 RUST 核心 · 15 节点主干（设计基线 v0.4）</text>
   <rect x="1240" y="28" width="148" height="26" fill="#FFFFFF" stroke="#111111" stroke-width="1.1"/>
   <rect x="1240" y="28" width="4" height="26" fill="#D92626"/>
-  <text x="1316" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">ARCHITECTURE v0.3</text>
+  <text x="1316" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">ARCHITECTURE v0.4</text>
   <line x1="470" y1="134" x2="470" y2="164" stroke="#111111" stroke-width="2"/>
   <path d="M 465.58 158.8 L 470 164 L 474.42 158.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
   <polyline points="470,212 470,231 245,231 245,248" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="miter"/>
@@ -56,40 +56,40 @@
   <text x="470" y="122" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.08" fill="#555555">自然语言 · 选集 · DWG / DXF / PDF / 照片</text>
   <rect x="350" y="166" width="240" height="46" fill="#111111"/>
   <text x="470" y="186" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">意图识别与任务路由</text>
-  <text x="470" y="200" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">ask · goal · workflow · Quick / Pro</text>
+  <text x="470" y="200" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">ask · desktop-session · Quick / Pro</text>
   <rect x="150" y="250" width="190" height="48" fill="#111111"/>
   <text x="245" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">本地确定性规划</text>
   <text x="245" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">阵列 · 移动 · 洞口 · 列阵优化</text>
   <rect x="375" y="250" width="190" height="48" fill="#111111"/>
-  <text x="470" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">建筑知识卡与技能</text>
-  <text x="470" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">568 构造知识卡 · 3 套 Skills</text>
+  <text x="470" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.8" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">建筑知识库与建模 Skills</text>
+  <text x="470" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.5" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">568 构造卡 · 3 套 Skills · 阶梯/窗族</text>
   <rect x="600" y="250" width="190" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
   <text x="695" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.3" fill="#111111">大模型双代理推理</text>
   <text x="695" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#555555">Quick 建模 / Pro 独立监督</text>
   <rect x="870" y="250" width="250" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="995" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.3" fill="#111111">文档、图纸证据与场景索引</text>
-  <text x="995" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#555555">cad_region · 标高解码 · 原件留本机</text>
+  <text x="995" y="271.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.3" fill="#111111">文档、图纸参考集与索引</text>
+  <text x="995" y="285.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.6" font-weight="400" letter-spacing="0.08" fill="#555555">dwg_reference_set · cad_region · 标高</text>
   <rect x="330" y="354" width="280" height="50" fill="#111111"/>
   <text x="470" y="376" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">统一结构化设计提案</text>
-  <text x="470" y="391" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">Typed MCP · desktop-session/1</text>
+  <text x="470" y="391" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">30+ Typed MCP · 2048 构件自动分批</text>
   <rect x="870" y="354" width="250" height="50" fill="#111111"/>
   <text x="995" y="376" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">建筑语义与构件依赖</text>
-  <text x="995" y="391" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">楼层坐标系配准 · Block / Group</text>
+  <text x="995" y="391" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.6" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">分楼层配准 · Block / Group · 支承图</text>
   <rect x="330" y="446" width="280" height="48" fill="#FFFFFF" stroke="#D92626" stroke-width="1.4" stroke-dasharray="5 3"/>
   <rect x="330" y="446" width="4" height="48" fill="#D92626"/>
   <text x="471.5" y="467.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.3" fill="#D92626">参数、授权与预算校验</text>
-  <text x="471.5" y="481.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#555555">出站授权 · Token 预算 · 断点日志</text>
+  <text x="471.5" y="481.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#555555">显式授权 · Token 预算 · 断点日志</text>
   <rect x="330" y="530" width="280" height="58" fill="#111111"/>
   <rect x="330" y="530" width="280" height="4" fill="#D92626"/>
   <text x="470" y="556.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="12.2" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">TOMO3D Rust KernelSession</text>
-  <text x="470" y="572.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">外部宿主内核 · 只提提案不写模</text>
+  <text x="470" y="572.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.2" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">外部宿主内核 · 只提案不写模</text>
   <rect x="330" y="624" width="280" height="48" fill="#111111"/>
   <text x="470" y="645.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">精确几何与原生 PNG 预览</text>
-  <text x="470" y="659.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">幽灵草案 · 多视角原生投影</text>
+  <text x="470" y="659.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.9" font-weight="400" letter-spacing="0.08" fill="#D4D4D4">幽灵草案 · 原生多视角投影</text>
   <rect x="330" y="712" width="280" height="54" fill="#FFFFFF" stroke="#D92626" stroke-width="1.5" stroke-dasharray="6 4"/>
   <rect x="336" y="718" width="268" height="42" fill="#FFFFFF" stroke="#111111" stroke-width="1" stroke-dasharray="3 3"/>
   <text x="470" y="737" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.3" fill="#111111">独立几何与双代理视觉验收</text>
-  <text x="470" y="751" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.8" font-weight="400" letter-spacing="0.08" fill="#555555">四层几何检查 · 监督同历史局改</text>
+  <text x="470" y="751" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="7.5" font-weight="400" letter-spacing="0.08" fill="#555555">四层检查 · 同历史局改 · 失败保楼层</text>
   <rect x="870" y="713" width="250" height="52" fill="#111111"/>
   <rect x="870" y="761" width="250" height="4" fill="#D92626"/>
   <text x="995" y="736" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.3" fill="#FFFFFF">用户确认与原子提交</text>
@@ -115,5 +115,5 @@
   <line x1="1170" y1="783" x2="1188" y2="783" stroke="#555555" stroke-width="1.3" stroke-dasharray="4 3"/>
   <path d="M 1184.2 779.77 L 1188 783 L 1184.2 786.23" fill="none" stroke="#555555" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
   <text x="1194" y="786.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="600" fill="#111111">反馈回路与证据读取</text>
-  <text x="32" y="826" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" fill="#666666">TOMOAI · 顶层架构设计 v0.3 · github.com/mikidaren/TOMOAI</text>
+  <text x="32" y="826" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" fill="#666666">TOMOAI · 顶层架构设计 v0.4 · github.com/mikidaren/TOMOAI</text>
 </svg>
