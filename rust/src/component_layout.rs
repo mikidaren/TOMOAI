@@ -771,6 +771,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     normalize_identifiers(&mut v)?;
     expand_prototype_variants(&mut v)?;
     let window_families = crate::window_family::expand(&mut v)?;
+    let stair_families = crate::stair_family::expand(&mut v)?;
     if !v.is_object()
         || !v["evidence"].is_object()
         || !["materials", "prototypes", "instances"]
@@ -1247,6 +1248,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if let Some(s) = window_families {
         plan["fixed_window_families"] = s;
     }
+    if let Some(s) = stair_families {
+        plan["stair_families"] = s;
+    }
     Ok(plan)
 }
 fn derive_module_repeat(r: &Request, photo: bool) -> Result<Option<Value>> {
@@ -1546,8 +1550,9 @@ pub fn layout_schema() -> Value {
         32,
     );
     r["properties"]["hosted_window_families"] = crate::window_family::schema();
+    r["properties"]["stair_families"] = crate::stair_family::schema();
     r["properties"]["prototypes"]["minItems"] = json!(0);
-    r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"required":["hosted_window_families"]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
+    r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"anyOf":[{"required":["hosted_window_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
     let mut override_part = obj(json!({"key":key.clone()}));
     override_part["properties"]["origin_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
     override_part["properties"]["size_mm"] = arr(int(1, LIMIT), 3, 3);

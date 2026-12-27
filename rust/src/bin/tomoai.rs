@@ -616,12 +616,15 @@ fn main() {
             Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         });
     }
-    if args.first().and_then(|s| s.to_str()) == Some("window-family-catalog") {
+    if matches!(
+        args.first().and_then(|s| s.to_str()),
+        Some("window-family-catalog" | "standard-family-catalog")
+    ) {
         let c = if args.len() == 1 {
             emit(&tomoai_core::window_family::catalog(), 0)
         } else {
             emit(
-                &json!({"ok":false,"message":"window-family-catalog takes no arguments"}),
+                &json!({"ok":false,"message":"standard-family-catalog takes no arguments"}),
                 2,
             )
         };
