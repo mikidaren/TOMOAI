@@ -758,6 +758,14 @@ fn run_fixture(revise_upper: bool, recover_cross: bool) {
 #[test]
 #[ignore = "actual catalog candidate floor delivery and two native floors, local roles only"]
 fn actual_catalog_candidate_floor_delivery() {
+    run_catalog_candidate_floor_delivery(false);
+}
+#[test]
+#[ignore = "actual prior accepted Block derived into independent target-floor native geometry"]
+fn actual_prior_floor_block_variant_delivery() {
+    run_catalog_candidate_floor_delivery(true);
+}
+fn run_catalog_candidate_floor_delivery(derive: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -844,7 +852,32 @@ fn actual_catalog_candidate_floor_delivery() {
                     assert_eq!(selected["sha256"], plan["native_png_sha256"]);
                     assert_eq!(images(&req), 2);
                     let g = if i == 5 { "floor-a" } else { "floor-b" };
-                    json!({"type":"call","tool":"component_layout","arguments":layout(g,0),"finish_if_prepared":true})
+                    if i == 6 && derive {
+                        let offered = f["floor_stage_context"]["reuse_catalog"]
+                            .as_array()
+                            .unwrap();
+                        let base = offered
+                            .iter()
+                            .find(|r| r["source_level_id"] == "ground")
+                            .unwrap();
+                        assert_eq!(base["parts"].as_array().unwrap().len(), 3);
+                        assert_eq!(base["source_world_instances"].as_array().unwrap().len(), 2);
+                        let members = base["parts"].as_array().unwrap();
+                        assert!(members.iter().any(|p| p["key"] == "left"
+                            && p["role"] == "wall"
+                            && p["rect"]["size_mm"] == json!([100, 1200, 2900])));
+                        let mut arguments = layout(g, 0);
+                        arguments["prototypes"] = json!([]);
+                        arguments["materials"] = json!([]);
+                        let key = "upper-rebuild";
+                        for row in arguments["instances"].as_array_mut().unwrap() {
+                            row["prototype"] = json!(key);
+                        }
+                        let part = |k: &str, o: [i64; 3], s: [i64; 3]| json!({"key":k,"role":"wall","material":"white","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic variant opening"});
+                        json!({"type":"call","tool":"component_layout","arguments":arguments,"derive_definition_variants":[{"definition_id":base["definition_id"],"variant":{"key":key,"extent_mm":[2000,1200,3400],"part_overrides":[{"key":"left","size_mm":[100,1200,3300]}],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,3300]},{"origin_mm":[1900,300,100],"size_mm":[100,600,2100]}]},"remove_part_keys":["right"],"additional_parts":[part("right-a",[1900,0,100],[100,300,3300]),part("right-b",[1900,900,100],[100,300,3300]),part("lintel",[1900,300,2200],[100,600,1200])]}],"finish_if_prepared":true})
+                    } else {
+                        json!({"type":"call","tool":"component_layout","arguments":layout(g,0),"finish_if_prepared":true})
+                    }
                 }
             };
             respond(socket, decision, "builder-fixture");
@@ -989,6 +1022,68 @@ fn actual_catalog_candidate_floor_delivery() {
                 .any(|v| v == p)
         );
         assert_eq!(l["source_confirmation_required"], true);
+    }
+    if derive {
+        let rows = done["progressive_floor_workflow"]["accepted_floors"]
+            .as_array()
+            .unwrap();
+        let proof = &rows[1]["derived_definition_variants"]["derived"][0];
+        assert_ne!(
+            proof["source_definition_id"],
+            proof["derived_definition_id"]
+        );
+        assert_eq!(proof["source_definition_modified"], false);
+        assert_eq!(proof["native_target_definition_present"], true);
+        assert_eq!(proof["previous_floor_geometry_and_graph_preserved"], true);
+        assert_ne!(
+            proof["source_plan_candidate"]["sheet_id"],
+            proof["target_plan_candidate"]["sheet_id"]
+        );
+        assert_eq!(proof["source_registration_verified"], false);
+        assert_eq!(rows[1]["cross_floor_definition_reuse_verified"], false);
+        assert_eq!(rows[1]["native_occurrences"], 16);
+        assert!(notices
+            .iter()
+            .any(|n| n["kind"] == "prior_floor_block_variant_confirmation"
+                && n["confirmation_required"] == true));
+        let lower = read(
+            &run_root.join("professional/floor-01/round-01/native/document/master.checkpoint.json"),
+        );
+        let upper =
+            read(&run_root.join(
+                "professional/floor-02/round-01/floor-accumulation/accumulated.checkpoint.json",
+            ));
+        let before = &lower["edits"][lower["cursor"].as_u64().unwrap() as usize - 1]["document"];
+        let after = &upper["edits"][upper["cursor"].as_u64().unwrap() as usize - 1]["document"];
+        for table in ["definitions", "objects", "instances", "groups"] {
+            for original in before[table].as_array().unwrap() {
+                assert!(
+                    after[table]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row == original),
+                    "preceding accepted native row changed in {table}"
+                );
+            }
+        }
+        assert_eq!(after["definitions"].as_array().unwrap().len(), 2);
+        let recipe = read(
+            &run_root.join("professional/floor-02/round-01/native/accepted-layout-recipe.json"),
+        );
+        let p = &recipe["prototypes"][0];
+        assert_eq!(p["extent_mm"], json!([2000, 1200, 3400]));
+        assert!(p["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == "lintel"));
+        assert!(p["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["key"] == "left" && p["rect"]["size_mm"] == json!([100, 1200, 3300])));
+        assert_eq!(p["protected_voids"].as_array().unwrap().len(), 2);
     }
     b.join().unwrap();
     s.join().unwrap();

@@ -135,7 +135,7 @@ pub(super) fn catalog_rows(
         if materials.len() != used.len() {
             continue;
         }
-        catalog.push(json!({"definition_id":definition_id,"building_key":ns,"prototype_key":key,"prototype":p,"materials":materials}));
+        catalog.push(json!({"definition_id":definition_id,"building_key":ns,"prototype_key":key,"prototype":p,"materials":materials,"source_world_instances":recipe["instances"].as_array().into_iter().flatten().filter(|i|i["prototype"]==key).map(|i|json!({"key":i["key"],"origin_mm":i["origin_mm"]})).collect::<Vec<_>>()}));
     }
     Ok(catalog)
 }
@@ -168,4 +168,112 @@ pub(super) fn reused_row(key: &str, row: &Value, reuse: &BTreeSet<String>) -> bo
         }
         _ => false,
     }
+}
+/// Rebuild a new current-floor Block from the accepted prior exact recipe.
+/// The existing variant lowering validates named overrides; added/removed
+/// members are explicit, and the ordinary layout compiler checks all geometry.
+pub(crate) fn derive_selected_variants(
+    scope: &Value,
+    variants: &[Value],
+    layout: &mut Value,
+) -> Result<Value> {
+    if layout["schema"] != "tomoai.component-layout/1" || variants.is_empty() {
+        return Err(bad("prior Block variants require component_layout"));
+    }
+    let catalog = rows(&scope["reuse_catalog"], "reuse catalog")?;
+    let mut ns: Option<String> = None;
+    let mut derived = Vec::new();
+    for variant in variants {
+        let definition_id = variant["definition_id"]
+            .as_str()
+            .ok_or_else(|| bad("actual prior Block definition ID required"))?;
+        let base = catalog
+            .iter()
+            .find(|r| r["definition_id"] == definition_id)
+            .ok_or_else(|| bad("prior variant definition not offered"))?;
+        let base_ns = base["building_key"]
+            .as_str()
+            .ok_or_else(|| bad("prior variant namespace"))?;
+        if ns.as_ref().is_some_and(|n| n != base_ns) {
+            return Err(bad("derive from a single offered prior namespace"));
+        }
+        ns = Some(base_ns.to_owned());
+        let mut change = variant["variant"].clone();
+        let key = change["key"]
+            .as_str()
+            .ok_or_else(|| bad("new independent prototype key required"))?
+            .to_owned();
+        if catalog
+            .iter()
+            .any(|r| r["building_key"] == base_ns && r["prototype_key"] == key)
+            || rows(&layout["prototypes"], "floor prototypes")?
+                .iter()
+                .any(|r| r["key"] == key)
+        {
+            return Err(bad(
+                "new derived prototype must not overwrite a prior Block or another prototype",
+            ));
+        }
+        if !rows(&layout["instances"], "floor instances")?
+            .iter()
+            .any(|i| i["prototype"] == key)
+        {
+            return Err(bad(
+                "new derived prototype needs a current floor occurrence",
+            ));
+        }
+        // Reuse the existing syntax lowering, without placing its original base
+        // in the target floor. No native shared definition is claimed.
+        if !change.is_object() {
+            return Err(bad("variant override object required"));
+        }
+        change["base"] = base["prototype_key"].clone();
+        let mut temporary = json!({"evidence":{"kind":"explicit_concept"},"prototypes":[base["prototype"].clone()],"prototype_variants":[change]});
+        crate::component_layout::expand_prototype_variants(&mut temporary)?;
+        let mut prototype = temporary["prototypes"]
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .ok_or_else(|| bad("derived prototype lowering failed"))?;
+        let removed = variant
+            .get("remove_part_keys")
+            .map(|x| rows(x, "removed part keys"))
+            .transpose()?
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let parts = prototype["parts"]
+            .as_array_mut()
+            .ok_or_else(|| bad("derived prototype parts"))?;
+        let mut removed_keys = BTreeSet::new();
+        for item in removed {
+            let k = item.as_str().ok_or_else(|| bad("removed part key"))?;
+            if !removed_keys.insert(k.to_owned()) || !parts.iter().any(|p| p["key"] == k) {
+                return Err(bad("remove only a distinct actual prior member key"));
+            }
+        }
+        parts.retain(|p| !p["key"].as_str().is_some_and(|k| removed_keys.contains(k)));
+        if let Some(add) = variant.get("additional_parts") {
+            parts.extend(rows(add, "additional part recipes")?.iter().cloned());
+        }
+        let materials = layout["materials"]
+            .as_array_mut()
+            .ok_or_else(|| bad("floor materials"))?;
+        for m in rows(&base["materials"], "prior materials")? {
+            if let Some(existing) = materials.iter().find(|r| r["key"] == m["key"]) {
+                if existing != m {
+                    return Err(bad("derived prior material definition differs"));
+                }
+            } else {
+                materials.push(m.clone());
+            }
+        }
+        layout["prototypes"]
+            .as_array_mut()
+            .ok_or_else(|| bad("floor prototypes"))?
+            .push(prototype);
+        derived.push(json!({"source_definition_id":definition_id,"source_level_id":base["source_level_id"],"source_prototype_key":base["prototype_key"],"derived_prototype_key":key,"derived_definition_id":uid(base_ns,"definition",&key),"source_plan_similarity_verified":false,"source_registration_verified":false,"selection_basis":"model_selected_adjustable_concept","model_similarity_note":variant["source_similarity_note"],"source_plan_candidate":if base["source_level_id"]==scope["previous_stage_summary"]["last_level_id"] {scope["previous_stage_summary"]["last_plan_reference"].clone()}else{Value::Null},"target_plan_candidate":scope["plan_reference"],"native_definition_reused":false,"source_definition_modified":false,"explicit_variant":variant}));
+    }
+    layout["building_key"] = json!(ns.unwrap());
+    Ok(
+        json!({"schema":"tomoai.prior-floor-block-variants/1","derived":derived,"previous_floor_geometry_modified":false,"physical_registration_verified":false}),
+    )
 }
