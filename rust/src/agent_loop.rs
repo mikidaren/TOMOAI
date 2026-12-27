@@ -2345,7 +2345,7 @@ pub fn run_loop(
                 }
                 frame_value["floor_stage_context"] = model_scope;
                 frame_value["workflow_rule"] = if crate::floor_registration::local_mode(scope) {
-                    json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence; use the actual crop-local navigation_regions.region_xy for a tighter visual zoom when useful, not semantic labels; preserve prototype dimensions, group, and prior accepted floors. Do not create other floors.")
+                    json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence. If no plan is bound for this level, identify its plan from the supplied actual overview and use cad_region geometry/visual crop-local navigation when useful; if still unavailable, continue an editable adjustable concept and disclose the unknown. Never use navigation indices as semantic labels. Preserve prototype dimensions, group, and prior accepted floors. Do not create other floors.")
                 } else {
                     json!("Create only the host-selected registered floor at the declared nominal elevation and group. Preserve shared world anchor, registration and prior stage boundaries; do not create the rest of the building in this floor-stage call.")
                 };
