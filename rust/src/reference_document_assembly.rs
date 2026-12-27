@@ -76,7 +76,7 @@ fn sha(b: &[u8]) -> String {
         .map(|v| format!("{v:02x}"))
         .collect()
 }
-fn uid(ns: &str, kind: &str, id: &str) -> String {
+pub(crate) fn uid(ns: &str, kind: &str, id: &str) -> String {
     let h = sha(format!("tomoai.reference.document/1|{ns}|{kind}|{id}").as_bytes());
     // RFC 9562 custom deterministic v8, variant 10xx; disjoint kind domains.
     format!(
