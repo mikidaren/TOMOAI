@@ -1,6 +1,7 @@
 //! Operator-invoked, isolated native CLI runner. This is deliberately not an
 //! MCP/remote model tool. The executable and destination come from explicit
 //! local invocation, never from model/source payloads. No live document path.
+pub(crate) mod progressive_floor;
 use crate::{
     reference_session::plan_reference_session,
     types::{ErrorCode, Fault, Result},

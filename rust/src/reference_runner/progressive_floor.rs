@@ -1,0 +1,625 @@
+//! One registered floor at a time. Each accepted stage is authored by the native
+//! kernel; accumulation is an isolated native append transaction, not JSON merge.
+use super::*;
+use crate::agent_provider::compatible::{
+    SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState,
+};
+
+#[derive(Clone, Debug)]
+pub(crate) struct FloorScope {
+    pub level_id: String,
+    pub group: String,
+    pub elevation_mm: i64,
+    pub next_elevation_mm: Option<i64>,
+    pub anchor_id: String,
+    pub world_anchor_xy_mm: [i64; 2],
+}
+#[derive(Clone)]
+pub(crate) struct FloorHead {
+    pub checkpoint: PathBuf,
+    pub sha: String,
+    pub revision: u64,
+    pub count: u64,
+    pub receipt: Value,
+    boxes: Vec<[[i64; 3]; 2]>,
+    voids: Vec<[[i64; 3]; 2]>,
+    accepted: bool,
+}
+fn level_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 96
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+fn rows<'a>(v: &'a Value, label: &str) -> Result<&'a Vec<Value>> {
+    v.as_array()
+        .ok_or_else(|| bad(format!("floor stage {label} missing")))
+}
+fn integer3(v: &Value) -> Result<[i64; 3]> {
+    let a = rows(v, "integer bounds")?;
+    if a.len() != 3 {
+        return Err(bad("floor bound must have three coordinates"));
+    }
+    let n = |i: usize| {
+        a[i].as_i64()
+            .ok_or_else(|| bad("floor bounds must be integer mm"))
+    };
+    Ok([n(0)?, n(1)?, n(2)?])
+}
+fn bound(v: &Value) -> Result<[[i64; 3]; 2]> {
+    let lo = integer3(&v["origin_mm"])?;
+    let size = integer3(&v["size_mm"])?;
+    let mut hi = lo;
+    for k in 0..3 {
+        if size[k] <= 0 {
+            return Err(bad("floor bound collapsed"));
+        }
+        hi[k] = lo[k]
+            .checked_add(size[k])
+            .ok_or_else(|| bad("floor bound overflow"))?;
+    }
+    Ok([lo, hi])
+}
+fn overlaps(a: &[[i64; 3]; 2], b: &[[i64; 3]; 2]) -> bool {
+    (0..3).all(|k| a[0][k].max(b[0][k]) < a[1][k].min(b[1][k]))
+}
+fn scoped_candidate(
+    scope: &FloorScope,
+    candidate: &Value,
+    old: Option<&FloorHead>,
+) -> Result<(Vec<[[i64; 3]; 2]>, Vec<[[i64; 3]; 2]>)> {
+    if !level_key(&scope.level_id)
+        || !level_key(&scope.group)
+        || !level_key(&scope.anchor_id)
+        || scope
+            .next_elevation_mm
+            .is_some_and(|z| z <= scope.elevation_mm)
+        || candidate["schema"] != "tomoai.component-layout-plan/1"
+        || candidate["execution_authorized"] != false
+    {
+        return Err(bad("registered orthogonal floor candidate required"));
+    }
+    let groups = rows(&candidate["document_manifest_template"]["groups"], "groups")?;
+    if groups.len() != 1 || groups[0]["key"] != scope.group {
+        return Err(bad("candidate must contain one registered floor group"));
+    }
+    let components = rows(&candidate["world_components"], "components")?;
+    if components.is_empty() || components.iter().any(|r| r["group"] != scope.group) {
+        return Err(bad("all floor occurrences must belong to registered group"));
+    }
+    let mut boxes = Vec::new();
+    for r in components {
+        // A floor is ownership, not a clipping cage: stairs, slab thickness,
+        // columns and other parts may extend beyond its nominal level interval.
+        boxes.push(bound(&r["bounds_mm"])?);
+    }
+    let voids = rows(&candidate["world_protected_voids"], "protected voids")?
+        .iter()
+        .map(|v| bound(&v["bounds_mm"]))
+        .collect::<Result<Vec<_>>>()?;
+    if let Some(old) = old {
+        if !old.accepted
+            || old.receipt["anchor_id"] != scope.anchor_id
+            || old.receipt["world_anchor_xy_mm"] != json!(scope.world_anchor_xy_mm)
+            || old.receipt["elevation_mm"]
+                .as_i64()
+                .is_none_or(|z| z >= scope.elevation_mm)
+        {
+            return Err(bad(
+                "previous floor must be accepted at the same registered anchor and lower datum",
+            ));
+        }
+        if boxes.iter().any(|a| {
+            old.boxes
+                .iter()
+                .chain(old.voids.iter())
+                .any(|b| overlaps(a, b))
+        }) || voids
+            .iter()
+            .any(|a| old.boxes.iter().any(|b| overlaps(a, b)))
+        {
+            return Err(bad(
+                "positive nominal cross-floor material overlap or protected void obstruction",
+            ));
+        }
+    }
+    Ok((boxes, voids))
+}
+fn read_cp(path: &Path, pin: &str) -> Result<Value> {
+    let raw = read_bounded(path, MAX_CP)?;
+    if digest(&raw) != pin {
+        return Err(bad("floor checkpoint pin differs"));
+    }
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| bad("floor native history JSON"))?;
+    if v["schema"] != "tomo.session-history/4"
+        || v["cursor"].as_u64() != Some(rows(&v["edits"], "history")?.len() as u64)
+    {
+        return Err(bad(
+            "floor requires current cold native history without pending redo",
+        ));
+    }
+    Ok(v)
+}
+fn graph(v: &Value) -> Result<&Value> {
+    rows(&v["edits"], "history")?
+        .iter()
+        .rev()
+        .find_map(|e| e.get("document").filter(|d| d.is_object()))
+        .ok_or_else(|| bad("floor native authored graph missing"))
+}
+fn active(v: &Value) -> Result<BTreeMap<String, Value>> {
+    let mut indexes = BTreeMap::new();
+    for e in rows(&v["edits"], "history")? {
+        for r in rows(&e["records"], "history records")? {
+            let id = r["id"].as_str().ok_or_else(|| bad("floor native ID"))?;
+            if let Some(i) = r["after"].as_u64() {
+                indexes.insert(id.to_owned(), i as usize);
+            } else {
+                indexes.remove(id);
+            }
+        }
+    }
+    let declared = rows(&v["current"], "current IDs")?
+        .iter()
+        .map(|x| {
+            x.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad("floor current ID"))
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    if indexes.keys().cloned().collect::<BTreeSet<_>>() != declared {
+        return Err(bad("floor native current history differs"));
+    }
+    let snapshots = rows(&v["snapshots"], "snapshots")?;
+    indexes
+        .into_iter()
+        .map(|(id, i)| {
+            Ok((
+                id,
+                snapshots
+                    .get(i)
+                    .ok_or_else(|| bad("floor native snapshot index"))?
+                    .clone(),
+            ))
+        })
+        .collect()
+}
+fn row_map(v: &Value, k: &str) -> Result<BTreeMap<String, Value>> {
+    let mut out = BTreeMap::new();
+    for r in rows(&v[k], k)? {
+        let id = r["id"].as_str().ok_or_else(|| bad("floor graph ID"))?;
+        if out.insert(id.to_owned(), r.clone()).is_some() {
+            return Err(bad("duplicate floor graph row"));
+        }
+    }
+    Ok(out)
+}
+fn verify_append(old: &Value, source: &Value, after: &Value) -> Result<()> {
+    let old_edits = rows(&old["edits"], "prior edits")?;
+    let edits = rows(&after["edits"], "appended edits")?;
+    if after["revision"].as_u64() != old["revision"].as_u64().and_then(|n| n.checked_add(1))
+        || edits.len() != old_edits.len() + 1
+        || edits.get(..old_edits.len()) != Some(old_edits.as_slice())
+    {
+        return Err(bad(
+            "native floor append must preserve history and add one transaction",
+        ));
+    }
+    let mut live = active(old)?;
+    for (id, row) in active(source)? {
+        if live.insert(id, row).is_some() {
+            return Err(bad("independent floor native IDs collide"));
+        }
+    }
+    if active(after)? != live {
+        return Err(bad("native append changed protected floor bodies"));
+    }
+    let (a, b, c) = (graph(old)?, graph(source)?, graph(after)?);
+    for key in ["unit_system", "metres_per_unit", "source_omissions"] {
+        if a[key] != b[key] || a[key] != c[key] {
+            return Err(bad("native append graph context differs"));
+        }
+    }
+    for key in [
+        "layers",
+        "materials",
+        "groups",
+        "definitions",
+        "objects",
+        "instances",
+    ] {
+        let mut union = row_map(a, key)?;
+        for (id, row) in row_map(b, key)? {
+            if let Some(existing) = union.get(&id) {
+                if !matches!(key, "layers" | "materials") || existing != &row {
+                    return Err(bad("floor graph identity collision"));
+                }
+            } else {
+                union.insert(id, row);
+            }
+        }
+        if row_map(c, key)? != union {
+            return Err(bad("native floor graph union differs"));
+        }
+    }
+    Ok(())
+}
+fn append_native(
+    native: &Path,
+    native_sha: &str,
+    old: &FloorHead,
+    source: &Path,
+    source_sha: &str,
+    output: &Path,
+    dir: &Path,
+) -> Result<Value> {
+    if digest_file(native, 256 * 1024 * 1024)? != native_sha {
+        return Err(bad("native carrier pin differs"));
+    }
+    let stdout = dir.join("append.stdout.json");
+    let stderr = dir.join("append.stderr.txt");
+    let file = |p: &Path| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .map_err(|_| bad("floor append output receipt"))
+    };
+    let mut child = Command::new(native)
+        .args(["kernel", "append-document"])
+        .arg(&old.checkpoint)
+        .arg("--source")
+        .arg(source)
+        .arg("--expect-revision")
+        .arg(old.revision.to_string())
+        .arg("--expect-target-sha256")
+        .arg(&old.sha)
+        .arg("--expect-source-sha256")
+        .arg(source_sha)
+        .arg("--checkpoint-out")
+        .arg(output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(file(&stdout)?))
+        .stderr(Stdio::from(file(&stderr)?))
+        .spawn()
+        .map_err(|_| bad("native floor append unavailable"))?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(s) = child
+            .try_wait()
+            .map_err(|_| bad("native floor append status"))?
+        {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(300) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(bad("native floor append timed out; no replay"));
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    if !status.success() {
+        return Err(bad(
+            "native floor append failed; retained verified previous floor; no replay",
+        ));
+    }
+    serde_json::from_slice(&read_bounded(&stdout, 65536)?)
+        .map_err(|_| bad("native floor append receipt"))
+}
+/// Accept only a genuine current isolated agent draft already produced by the
+/// existing same-run MCP→native path. Render the actual accumulating floor graph.
+pub(crate) fn stage_verified_floor(
+    scope: &FloorScope,
+    draft: &Path,
+    old: Option<&FloorHead>,
+    native: &Path,
+    native_sha: &str,
+    dir: &Path,
+) -> Result<FloorHead> {
+    if !draft.is_absolute() || !dir.is_absolute() || !native.is_absolute() || dir.exists() {
+        return Err(bad("new isolated floor stage destination required"));
+    }
+    let candidate: Value = serde_json::from_slice(&read_bounded(
+        &draft.join("agent-candidate.json"),
+        8 * 1024 * 1024,
+    )?)
+    .map_err(|_| bad("floor candidate JSON"))?;
+    let result: Value = serde_json::from_slice(&read_bounded(
+        &draft.join("agent-draft-result.json"),
+        8 * 1024 * 1024,
+    )?)
+    .map_err(|_| bad("floor native receipt JSON"))?;
+    if result["state"] != "isolated_native_document_verified"
+        || result["project_write_authorized"] != false
+        || result["candidate_sha256"]
+            != digest(&serde_json::to_vec(&candidate).map_err(|_| bad("floor candidate encoding"))?)
+    {
+        return Err(bad("verified bound floor draft required"));
+    }
+    let (mut boxes, mut voids) = scoped_candidate(scope, &candidate, old)?;
+    let cross_level_occurrences = boxes
+        .iter()
+        .filter(|q| {
+            q[0][2] < scope.elevation_mm || scope.next_elevation_mm.is_some_and(|z| q[1][2] > z)
+        })
+        .count();
+    let source = draft.join("document/master.checkpoint.json");
+    let native_doc = &result["native_document"];
+    let source_sha = native_doc["native_checkpoint_sha256"]
+        .as_str()
+        .ok_or_else(|| bad("floor native pin absent"))?
+        .to_owned();
+    let source_cp = read_cp(&source, &source_sha)?;
+    let source_rev = source_cp["revision"]
+        .as_u64()
+        .ok_or_else(|| bad("floor revision absent"))?;
+    let source_count = result["actual_occurrence_bounds_checked"]
+        .as_u64()
+        .ok_or_else(|| bad("native floor occurrence count"))?;
+    if native_doc["native_graph_verified"] != true
+        || native_doc["native_revision"] != source_rev
+        || source_count != boxes.len() as u64
+    {
+        return Err(bad("native floor proof differs"));
+    }
+    let g = graph(&source_cp)?;
+    let groups = rows(&g["groups"], "native groups")?;
+    if groups.len() != 1 || groups[0]["name"] != scope.group {
+        return Err(bad("actual native registered floor group differs"));
+    }
+    fs::create_dir(dir).map_err(|_| bad("new floor stage directory"))?;
+    let (checkpoint, sha, revision, count, append_receipt) = if let Some(old) = old {
+        let prev = read_cp(&old.checkpoint, &old.sha)?;
+        let output = dir.join("accumulated.checkpoint.json");
+        let receipt = append_native(native, native_sha, old, &source, &source_sha, &output, dir)?;
+        let pin = digest_file(&output, MAX_CP as u64)?;
+        let after = read_cp(&output, &pin)?;
+        verify_append(&prev, &source_cp, &after)?;
+        if digest_file(&old.checkpoint, MAX_CP as u64)? != old.sha
+            || digest_file(&source, MAX_CP as u64)? != source_sha
+        {
+            return Err(bad("floor input bytes changed"));
+        }
+        boxes.extend(old.boxes.clone());
+        voids.extend(old.voids.clone());
+        (
+            output,
+            pin,
+            old.revision + 1,
+            old.count + source_count,
+            receipt,
+        )
+    } else {
+        (
+            source.clone(),
+            source_sha.clone(),
+            source_rev,
+            source_count,
+            Value::Null,
+        )
+    };
+    let preview = crate::native_preview_capture::capture_local_preview(
+        &checkpoint,
+        &sha,
+        native,
+        native_sha,
+        &dir.join("preview"),
+        revision,
+        count,
+        true,
+    )?;
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"preview":preview});
+    json_new(&dir.join("stage.json"), &receipt)?;
+    Ok(FloorHead {
+        checkpoint,
+        sha,
+        revision,
+        count,
+        receipt,
+        boxes,
+        voids,
+        accepted: false,
+    })
+}
+impl FloorHead {
+    pub(crate) fn supervisor_candidate(
+        &self,
+        dir: &Path,
+        context: Value,
+    ) -> Result<SupervisorCandidate> {
+        let preview = dir.join("preview/preview.png");
+        let report = dir.join("preview/complete.json");
+        let preview_pin = digest_file(&preview, 16 * 1024 * 1024)?;
+        let report_pin = digest_file(&report, 65536)?;
+        Ok(SupervisorCandidate {
+            checkpoint: self.checkpoint.clone(),
+            checkpoint_sha256: self.sha.clone(),
+            preview,
+            preview_sha256: preview_pin,
+            preview_receipt: report,
+            preview_receipt_sha256: report_pin,
+            document_summary: context,
+        })
+    }
+    pub(crate) fn accept_supervisor(
+        &mut self,
+        review: &SupervisorReview,
+        dir: &Path,
+    ) -> Result<()> {
+        let preview_pin = digest_file(&dir.join("preview/preview.png"), 16 * 1024 * 1024)?;
+        if review.state != SupervisorState::Reviewed
+            || review.decision != Some(SupervisorDecision::Accept)
+            || review.checkpoint_sha256 != self.sha
+            || review.preview_sha256 != preview_pin
+            || review.project_write_authorized
+            || review
+                .provider_receipt
+                .as_ref()
+                .is_none_or(|r| r["usage_complete"] != true)
+        {
+            return Err(bad(
+                "current floor requires independent accepted review before following floor",
+            ));
+        }
+        json_new(
+            &dir.join("accepted-review.json"),
+            &serde_json::to_value(review).map_err(|_| bad("floor supervisor receipt encoding"))?,
+        )?;
+        self.accepted = true;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_provider::compatible::{
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+    };
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    fn candidate(level: &str, z: i64) -> Value {
+        let part = |key: &str, role: &str, o: [i64; 3], s: [i64; 3]| json!({"key":key,"role":role,"material":"white","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic editable floor, nominal only"});
+        let proto = format!("{level}-bay");
+        let recipe = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("public-{level}"),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,2000],"parts":[part("slab","floor",[0,0,0],[2000,1200,100]),part("left","wall",[0,0,100],[100,1200,1900]),part("right","wall",[1900,0,100],[100,1200,1900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,1900]}]}],"instances":[{"key":format!("{level}-west"),"prototype":proto,"group":level,"origin_mm":[0,0,z]},{"key":format!("{level}-east"),"prototype":proto,"group":level,"origin_mm":[2000,0,z]}]});
+        let mut mcp = crate::mcp::LocalAgentMcp::default();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for frame in [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"floor-stage-test","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        ] {
+            mcp.exchange(&serde_json::to_vec(&frame).unwrap(), deadline)
+                .unwrap();
+        }
+        let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_component_layout","arguments":recipe}});
+        let reply: Value = serde_json::from_slice(
+            &mcp.exchange(&serde_json::to_vec(&call).unwrap(), deadline)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        reply["result"]["structuredContent"].clone()
+    }
+    fn review(head: &mut FloorHead, stage: &Path, native_curl: &Path, curl_sha: &str) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut len = None;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = Some(v.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut raw = vec![0; len.unwrap()];
+            reader.read_exact(&mut raw).unwrap();
+            let request: Value = serde_json::from_slice(&raw).unwrap();
+            assert!(request["messages"][1]["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["image_url"]["url"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("data:image/png;base64,"))));
+            let answer = json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null});
+            let chunk = json!({"object":"chat.completion.chunk","id":"floor-review","model":"fixture","choices":[{"index":0,"delta":{"content":answer.to_string()},"finish_reason":"stop"}]});
+            let usage = json!({"object":"chat.completion.chunk","id":"floor-review","model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+            let body = format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\n{}",body.len(),body).unwrap();
+        });
+        let config =
+            CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, 120)
+                .unwrap()
+                .with_max_task_tokens(80000)
+                .unwrap();
+        let mut supervisor = CompatibleHost::new(
+            config,
+            native_curl.to_path_buf(),
+            curl_sha.to_owned(),
+            true,
+            CancelToken::default(),
+        )
+        .unwrap();
+        let c = head
+            .supervisor_candidate(
+                stage,
+                json!({"floor_stage_scope":head.receipt,"pending_levels_not_expected":true}),
+            )
+            .unwrap();
+        let result = supervisor
+            .supervise_once(
+                "Review the registered floor stage of this generic nominal editable assembly.",
+                &[],
+                &c,
+                true,
+                None,
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(result.decision, Some(SupervisorDecision::Accept));
+        head.accept_supervisor(&result, stage).unwrap();
+    }
+    #[test]
+    #[ignore = "requires explicitly pinned actual native kernel with append-document and curl"]
+    fn actual_two_floor_native_append_and_review() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_ROOT").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_FLOOR_TEST_NATIVE_SHA").unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+        let curl_sha = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+        fs::create_dir(&root).unwrap();
+        let mut old = None;
+        for (i, (level, z)) in [("level-one", 0), ("level-two", 2000)]
+            .into_iter()
+            .enumerate()
+        {
+            let scope = FloorScope {
+                level_id: level.into(),
+                group: level.into(),
+                elevation_mm: z,
+                next_elevation_mm: Some(z + 2000),
+                anchor_id: "common-anchor".into(),
+                world_anchor_xy_mm: [0, 0],
+            };
+            let candidate = candidate(level, z);
+            let draft = root.join(format!("draft-{i}"));
+            let binding =
+                json!({"source_evidence":{"state":"explicit_concept"},"test_fixture":true});
+            let result = run_agent_draft(&candidate, &binding, &native, &pin, &draft).unwrap();
+            assert_eq!(result["actual_occurrence_bounds_checked"], 6);
+            let stage = root.join(format!("floor-{i}"));
+            let mut head =
+                stage_verified_floor(&scope, &draft, old.as_ref(), &native, &pin, &stage).unwrap();
+            assert_eq!(head.count, (i as u64 + 1) * 6);
+            assert_eq!(head.receipt["same_history_append_verified"], i != 0);
+            assert!(!head.accepted);
+            review(&mut head, &stage, &curl, &curl_sha);
+            assert!(head.accepted);
+            old = Some(head);
+        }
+        let h = old.unwrap();
+        assert_eq!(h.count, 12);
+        let cp = read_cp(&h.checkpoint, &h.sha).unwrap();
+        assert_eq!(
+            rows(&graph(&cp).unwrap()["groups"], "groups")
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            rows(&graph(&cp).unwrap()["definitions"], "definitions")
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+}
