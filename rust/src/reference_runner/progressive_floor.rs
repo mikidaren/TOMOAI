@@ -69,7 +69,7 @@ fn bound(v: &Value) -> Result<[[i64; 3]; 2]> {
 fn overlaps(a: &[[i64; 3]; 2], b: &[[i64; 3]; 2]) -> bool {
     (0..3).all(|k| a[0][k].max(b[0][k]) < a[1][k].min(b[1][k]))
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct MaterialBounds {
     instance: String,
     member: String,
@@ -812,6 +812,137 @@ pub(crate) fn stage_current_floor(
     })
 }
 impl FloorHead {
+    pub(crate) fn validate_accepted_prefix(&self, accepted: &[Value]) -> Result<()> {
+        let cp = read_cp(&self.checkpoint, &self.sha)?;
+        let g = graph(&cp)?;
+        let groups = rows(&g["groups"], "accepted native groups")?;
+        if groups.len() != accepted.len()
+            || accepted.iter().any(|f| {
+                !groups
+                    .iter()
+                    .any(|g| g["id"] == f["group_id"] && g["name"] == f["group"])
+            })
+        {
+            return Err(bad(
+                "accepted native floor groups differ from retained prefix",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn pause_snapshot(&self, stage_dir: &Path) -> Result<Value> {
+        if !self.accepted {
+            return Err(bad("pause requires independent accepted native floor"));
+        }
+        let stage = stage_dir.join("stage.json");
+        let review = stage_dir.join("accepted-review.json");
+        let preview = stage_dir.join("preview/preview.png");
+        let preview_pin = digest_file(&preview, 16 * 1024 * 1024)?;
+        let r: Value = serde_json::from_slice(&read_bounded(&review, 8 * 1024 * 1024)?)
+            .map_err(|_| bad("accepted floor review"))?;
+        if r["state"] != "reviewed"
+            || r["decision"] != "accept"
+            || r["checkpoint_sha256"] != self.sha
+            || r["preview_sha256"] != preview_pin
+        {
+            return Err(bad("accepted floor review binding"));
+        }
+        Ok(
+            json!({"schema":"tomoai.professional-accepted-head/1","checkpoint":self.checkpoint,"checkpoint_sha256":self.sha,"native_revision":self.revision,"native_occurrences":self.count,"stage_path":stage,"stage_sha256":digest_file(&stage,8*1024*1024)?,"review_path":review,"review_sha256":digest_file(&review,8*1024*1024)?,"preview_path":preview,"preview_sha256":preview_pin,"stage_receipt":self.receipt,"boxes":self.boxes,"protected_voids":self.voids,"reuse_catalog":self.reuse_catalog,"declared_uses":self.declared_uses,"supervisor_accepted":true,"survey_verified":false}),
+        )
+    }
+    pub(crate) fn restore_paused(root: &Path, s: &Value) -> Result<Self> {
+        if s["schema"] != "tomoai.professional-accepted-head/1"
+            || s["supervisor_accepted"] != true
+            || s["survey_verified"] != false
+        {
+            return Err(bad("accepted head schema"));
+        }
+        let artifact = |field: &str, sha_field: &str, cap: u64| -> Result<(PathBuf, String)> {
+            let p = PathBuf::from(
+                s[field]
+                    .as_str()
+                    .ok_or_else(|| bad("accepted head artifact path"))?,
+            );
+            let sha = s[sha_field]
+                .as_str()
+                .ok_or_else(|| bad("accepted head artifact pin"))?
+                .to_owned();
+            let canonical =
+                fs::canonicalize(&p).map_err(|_| bad("accepted head artifact missing"))?;
+            if !canonical.starts_with(root) || digest_file(&canonical, cap)? != sha {
+                return Err(bad("accepted head artifact differs"));
+            }
+            Ok((canonical, sha))
+        };
+        let (checkpoint, sha) = artifact("checkpoint", "checkpoint_sha256", MAX_CP as u64)?;
+        let (stage, _) = artifact("stage_path", "stage_sha256", 8 * 1024 * 1024)?;
+        let (review, _) = artifact("review_path", "review_sha256", 8 * 1024 * 1024)?;
+        let (_, preview_pin) = artifact("preview_path", "preview_sha256", 16 * 1024 * 1024)?;
+        let receipt: Value = serde_json::from_slice(&read_bounded(&stage, 8 * 1024 * 1024)?)
+            .map_err(|_| bad("accepted floor stage"))?;
+        let r: Value = serde_json::from_slice(&read_bounded(&review, 8 * 1024 * 1024)?)
+            .map_err(|_| bad("accepted floor review"))?;
+        let cp = read_cp(&checkpoint, &sha)?;
+        let revision = s["native_revision"]
+            .as_u64()
+            .ok_or_else(|| bad("accepted revision"))?;
+        let count = s["native_occurrences"]
+            .as_u64()
+            .ok_or_else(|| bad("accepted occurrences"))?;
+        if receipt != s["stage_receipt"]
+            || receipt["native_checkpoint_sha256"] != sha
+            || receipt["native_revision"] != revision
+            || receipt["native_occurrences"] != count
+            || cp["revision"] != revision
+            || r["state"] != "reviewed"
+            || r["decision"] != "accept"
+            || r["checkpoint_sha256"] != sha
+            || r["preview_sha256"] != preview_pin
+        {
+            return Err(bad("accepted floor identity differs"));
+        }
+        let boxes: Vec<MaterialBounds> =
+            serde_json::from_value(s["boxes"].clone()).map_err(|_| bad("accepted floor bounds"))?;
+        let g = graph(&cp)?;
+        let actual = actual_material_bounds_with_analytic(g, count, &boxes)?;
+        let canonical = |xs: &[MaterialBounds]| -> Result<Vec<String>> {
+            let mut rows = xs
+                .iter()
+                .map(|v| serde_json::to_string(v).map_err(|_| bad("accepted bounds encoding")))
+                .collect::<Result<Vec<_>>>()?;
+            rows.sort();
+            Ok(rows)
+        };
+        if canonical(&actual)? != canonical(&boxes)? {
+            return Err(bad("accepted native material bounds differ"));
+        }
+        let voids = serde_json::from_value(s["protected_voids"].clone())
+            .map_err(|_| bad("accepted protected voids"))?;
+        let reuse_catalog: Vec<Value> = serde_json::from_value(s["reuse_catalog"].clone())
+            .map_err(|_| bad("accepted reuse catalog"))?;
+        if reuse_catalog.iter().any(|v| {
+            !g["definitions"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|d| d["id"] == v["definition_id"]))
+        }) {
+            return Err(bad("accepted reuse definition absent"));
+        }
+        let declared_uses = serde_json::from_value(s["declared_uses"].clone())
+            .map_err(|_| bad("accepted semantic uses"))?;
+        Ok(Self {
+            checkpoint,
+            sha,
+            revision,
+            count,
+            receipt,
+            boxes,
+            voids,
+            accepted: true,
+            reuse_catalog,
+            declared_uses,
+        })
+    }
+
     /// A reused definition in a provisional floor must not be edited through
     /// its original isolated source: that would contradict native shared IDs.
     pub(crate) fn needs_scoped_shared_revision(&self) -> bool {

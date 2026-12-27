@@ -87,22 +87,22 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false, false, false, false, false);
+    run_fixture(false, false, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false, false, false, false, false);
+    run_fixture(true, false, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false, false, false, false, false);
+    run_fixture(false, true, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true, false, false, false, false);
+    run_fixture(false, false, true, false, false, false, false, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
@@ -111,22 +111,45 @@ fn analytic_lower(group: &str) -> Value {
 #[test]
 #[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
 fn actual_professional_stair_family_auto_revision() {
-    run_fixture(false, false, false, true, false, false, false);
+    run_fixture(false, false, false, true, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native supervisor rejection and correction, loopback only"]
 fn actual_grouped_supervisor_rejection_recovery() {
-    run_fixture(false, false, false, false, true, false, false);
+    run_fixture(false, false, false, false, true, false, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native closed wall corner normalization and repeated Block"]
 fn actual_wall_endpoint_junction_native_floor_reuse() {
-    run_fixture(false, false, false, false, false, true, false);
+    run_fixture(false, false, false, false, false, true, false, false);
 }
 #[test]
 #[ignore = "actual room semantics to native walls and same-history typed room parameter edit"]
 fn actual_room_enclosure_parameters_professional() {
-    run_fixture(false, false, false, false, false, false, true);
+    run_fixture(false, false, false, false, false, false, true, false);
+}
+#[test]
+#[ignore = "actual clean accepted floor pause and cold continued native Professional task"]
+fn actual_professional_floor_pause_and_continue() {
+    run_fixture(false, false, false, false, false, false, false, true);
+}
+fn hash_tree(root: &Path) -> std::collections::BTreeMap<String, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.insert(
+                    p.strip_prefix(root).unwrap().to_string_lossy().into_owned(),
+                    hash(&p),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
 }
 fn run_fixture(
     revise_upper: bool,
@@ -136,6 +159,7 @@ fn run_fixture(
     recover_grouped: bool,
     wall_corner: bool,
     room_family: bool,
+    continue_floor: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -626,10 +650,14 @@ fn run_fixture(
         }],
         allow_image_vision: true,
     };
-    let run_root = root.join("run");
+    let prior_root = root.join("run");
+    let mut run_root = prior_root.clone();
     let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
+    if continue_floor {
+        run.request_pause_after_floor().unwrap();
+    }
     let deadline = Instant::now() + Duration::from_secs(900);
-    let status = loop {
+    let mut status = loop {
         let s = run.poll();
         if s["phase"] == "terminal" {
             break s;
@@ -640,6 +668,96 @@ fn run_fixture(
         );
         thread::sleep(Duration::from_millis(100));
     };
+    if continue_floor {
+        assert_eq!(status["state"], "paused_after_accepted_floor", "{status}");
+        assert_eq!(status["floor_continuation_available"], true);
+        assert_eq!(status["append_eligible"], false);
+        let prof = prior_root.join("professional");
+        assert!(!prof.join("floor-02").exists());
+        let original = read(&prof.join("complete.json"));
+        assert_eq!(original["reported_tokens"], 650);
+        let before = hash_tree(&prior_root);
+        let request = tomoai_core::professional_floor_resume::ProfessionalFloorResumeRequest {
+            prior_root: prior_root.clone(),
+            prior_complete_sha256: hash(&prof.join("complete.json")),
+            prior_contract_sha256: hash(&prof.join("resume-contract.json")),
+            prior_schedule_sha256: hash(&prof.join("schedule.json")),
+            paused_head_sha256: hash(&prof.join("paused-head.json")),
+        };
+        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+            &config,
+            &grant,
+            &opts,
+            &root.join("no-grant"),
+            user,
+            &request,
+            false
+        )
+        .is_err());
+        drop(run);
+        run_root = root.join("continued");
+        let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
+            &config, &grant, &opts, &run_root, user, &request, true,
+        )
+        .unwrap();
+        status = loop {
+            let s = continued.poll();
+            if s["phase"] == "terminal" {
+                break s;
+            }
+            assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(
+            status["state"], "isolated_native_draft_verified",
+            "{status}"
+        );
+        assert_eq!(status["new_segment_reported_tokens"], 520);
+        assert_eq!(status["prior_provider_boundary_attempts"], 5);
+        assert_eq!(status["new_segment_provider_boundary_attempts"], 4);
+        assert_eq!(status["reported_tokens"], 1170);
+        assert!(!run_root.join("professional/schedule").exists());
+        assert_eq!(
+            hash(&run_root.join("professional/schedule.json")),
+            request.prior_schedule_sha256
+        );
+        assert_eq!(before, hash_tree(&prior_root));
+        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+            &config,
+            &grant,
+            &opts,
+            &root.join("duplicate"),
+            user,
+            &request,
+            true
+        )
+        .is_err());
+        let first = read(&prof.join("floor-01/round-01/floor-accumulation/stage.json"));
+        let second =
+            read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
+        assert_eq!(
+            second["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(second["previous_floor_geometry_and_graph_preserved"], true);
+        assert_eq!(second["cross_floor_definition_reuse_verified"], true);
+        assert_eq!(
+            status["progressive_floor_workflow"]["accepted_floors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(hash(&drawing), drawing_sha);
+        std::fs::write(
+            root.join("status.json"),
+            serde_json::to_vec_pretty(&status).unwrap(),
+        )
+        .unwrap();
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
     fs::write(
         root.join("status.json"),
         serde_json::to_vec_pretty(&status).unwrap(),

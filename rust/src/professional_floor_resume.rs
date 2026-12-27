@@ -1,0 +1,227 @@
+//! Cold continuation of a deliberately paused, independently accepted floor.
+//! No request is carried across an unknown or in-flight provider boundary.
+use crate::{
+    reference_runner::progressive_floor::FloorHead,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProfessionalFloorResumeRequest {
+    pub prior_root: PathBuf,
+    pub prior_complete_sha256: String,
+    pub prior_contract_sha256: String,
+    pub prior_schedule_sha256: String,
+    pub paused_head_sha256: String,
+}
+pub(crate) struct ProfessionalFloorResume {
+    pub prior_root: PathBuf,
+    pub request: ProfessionalFloorResumeRequest,
+    pub head: FloorHead,
+    pub scheduled: Value,
+    pub complete: Value,
+    pub next_level: usize,
+    pub rounds_left: usize,
+    pub consumed: u64,
+    pub elapsed_ms: u64,
+}
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn pin(root: &Path, p: &Path, sha: &str) -> Result<Value> {
+    let path = fs::canonicalize(p).map_err(|_| bad("paused artifact missing"))?;
+    if !path.starts_with(root)
+        || crate::reference_runner::digest_file(&path, 32 * 1024 * 1024)? != sha
+    {
+        return Err(bad("paused artifact pin differs"));
+    }
+    let raw = fs::read(path).map_err(|_| bad("paused artifact read"))?;
+    serde_json::from_slice(&raw).map_err(|_| bad("paused artifact JSON"))
+}
+fn num(v: &Value) -> Result<u64> {
+    v.as_u64().ok_or_else(|| bad("known paused usage required"))
+}
+fn val(v: &Value) -> Result<&str> {
+    v.as_str().ok_or_else(|| bad("paused pin/path required"))
+}
+fn ledger(root: &Path, rows: &[Value], contract: &Value) -> Result<u64> {
+    let mut total = 0u64;
+    for stage in rows {
+        let builder = pin(
+            root,
+            Path::new(val(&stage["builder_receipt"])?),
+            val(&stage["builder_receipt_sha256"])?,
+        )?;
+        let report = if stage["stage"] == "level_schedule" {
+            &builder["provider_report"]
+        } else {
+            &builder
+        };
+        let receipts = report["provider_http_receipts"]
+            .as_array()
+            .ok_or_else(|| bad("paused builder receipts"))?;
+        if report["token_usage_complete"] != true
+            || receipts.len() as u64 != num(&stage["builder_boundary_attempts"])?
+        {
+            return Err(bad("paused builder boundary unknown"));
+        }
+        let mut subtotal = 0u64;
+        for r in receipts {
+            if r["state"] != "valid_reply"
+                || r["usage_complete"] != true
+                || r["requested_model"] != contract["model"]
+                || r["provider"] != contract["provider"]
+            {
+                return Err(bad("paused builder receipt not resolved"));
+            }
+            subtotal = subtotal
+                .checked_add(num(&r["reported_usage"]["total_tokens"])?)
+                .ok_or_else(|| bad("paused token sum"))?;
+        }
+        if subtotal != num(&stage["builder_reported_tokens"])? {
+            return Err(bad("paused builder usage differs"));
+        }
+        total = total
+            .checked_add(subtotal)
+            .ok_or_else(|| bad("paused token sum"))?;
+        if stage["supervisor_receipt"].is_string() {
+            let review = pin(
+                root,
+                Path::new(val(&stage["supervisor_receipt"])?),
+                val(&stage["supervisor_receipt_sha256"])?,
+            )?;
+            let r = &review["provider_receipt"];
+            if r["state"] != "valid_reply"
+                || r["usage_complete"] != true
+                || r["requested_model"] != contract["supervisor_model"]
+                || r["provider"] != contract["supervisor_provider"]
+                || stage["supervisor_boundary_attempts"] != 1
+                || r["reported_usage"]["total_tokens"] != stage["supervisor_reported_tokens"]
+            {
+                return Err(bad("paused supervisor boundary unknown"));
+            }
+            total = total
+                .checked_add(num(&stage["supervisor_reported_tokens"])?)
+                .ok_or_else(|| bad("paused token sum"))?;
+        } else if stage["supervisor_boundary_attempts"].as_u64().unwrap_or(0) > 0 {
+            return Err(bad("paused supervisor receipt absent"));
+        }
+    }
+    Ok(total)
+}
+pub(crate) fn load(
+    req: &ProfessionalFloorResumeRequest,
+    expected_contract: &Value,
+) -> Result<ProfessionalFloorResume> {
+    let root =
+        fs::canonicalize(&req.prior_root).map_err(|_| bad("paused owner run unavailable"))?;
+    let professional = root.join("professional");
+    let contract = pin(
+        &root,
+        &professional.join("resume-contract.json"),
+        &req.prior_contract_sha256,
+    )?;
+    if contract != *expected_contract {
+        return Err(bad("paused source/roles/grants/budget contract changed"));
+    }
+    let complete = pin(
+        &root,
+        &professional.join("complete.json"),
+        &req.prior_complete_sha256,
+    )?;
+    let scheduled = pin(
+        &root,
+        &professional.join("schedule.json"),
+        &req.prior_schedule_sha256,
+    )?;
+    let paused = pin(
+        &root,
+        &professional.join("paused-head.json"),
+        &req.paused_head_sha256,
+    )?;
+    let workflow = &complete["progressive_floor_workflow"];
+    if paused["schema"] != "tomoai.professional-floor-pause/1"
+        || paused["schedule_sha256"] != req.prior_schedule_sha256
+        || paused["resume_contract_sha256"] != req.prior_contract_sha256
+        || complete["state"] != "floor_workflow_paused"
+        || complete["token_usage_complete"] != true
+        || complete["automatic_replay_authorized"] != false
+        || complete["project_write_authorized"] != false
+        || complete["resume_contract_sha256"] != req.prior_contract_sha256
+        || complete["paused_head_sha256"] != req.paused_head_sha256
+        || !complete["floor_continuation"].is_null()
+        || workflow["source_unchanged"] != true
+        || workflow["schedule_receipt_sha256"] != req.prior_schedule_sha256
+        || scheduled["source_observation"]["source_sha256"] != contract["source_sha256"]
+        || scheduled["level_schedule"]["concept_execution_ready"] != true
+    {
+        return Err(bad("not a clean accepted-floor pause boundary"));
+    }
+    let accepted = workflow["accepted_floors"]
+        .as_array()
+        .ok_or_else(|| bad("paused floors"))?;
+    let mut levels = workflow["planned_levels"]
+        .as_array()
+        .ok_or_else(|| bad("paused levels"))?
+        .clone();
+    levels.sort_by_key(|l| l["elevation_mm"].as_i64());
+    let next_level = num(&paused["next_level_index"])? as usize;
+    if next_level == 0
+        || next_level != accepted.len()
+        || next_level >= levels.len()
+        || accepted.iter().zip(&levels).any(|(a, l)| {
+            a["level_id"] != l["level_id"] || a["group"] != l["group_binding"]["group"]
+        })
+    {
+        return Err(bad("paused accepted sequence differs"));
+    }
+    let head = FloorHead::restore_paused(&root, &paused["head"])?;
+    head.validate_accepted_prefix(accepted)?;
+    if accepted
+        .last()
+        .is_none_or(|a| a["checkpoint_sha256"] != head.sha || a["native_revision"] != head.revision)
+        || complete["latest_verified_native"]["checkpoint_sha256"] != head.sha
+    {
+        return Err(bad("paused latest accepted head differs"));
+    }
+    let rows = complete["stage_receipts"]
+        .as_array()
+        .ok_or_else(|| bad("paused boundary receipts"))?;
+    let consumed = ledger(&root, rows, &contract)?;
+    let elapsed_ms = num(&complete["elapsed_ms"])?;
+    let rounds_left = num(&paused["rounds_left"])? as usize;
+    if consumed != num(&complete["reported_tokens"])?
+        || consumed != num(&paused["reported_tokens"])?
+        || consumed >= num(&contract["total_token_budget"])?
+        || elapsed_ms.div_ceil(1000) >= num(&contract["time_budget_seconds"])?
+        || rounds_left == 0
+        || rounds_left as u64 >= num(&contract["max_rounds"])?
+    {
+        return Err(bad("paused remaining task budget differs or exhausted"));
+    }
+    // No floor beyond the accepted prefix has been opened.
+    if professional
+        .join(format!("floor-{:02}", next_level + 1))
+        .exists()
+        || professional
+            .join(format!("floor-{:02}-registration", next_level + 1))
+            .exists()
+    {
+        return Err(bad("next floor already started; no automatic replay"));
+    }
+    Ok(ProfessionalFloorResume {
+        prior_root: root,
+        request: req.clone(),
+        head,
+        scheduled,
+        complete,
+        next_level,
+        rounds_left,
+        consumed,
+        elapsed_ms,
+    })
+}
