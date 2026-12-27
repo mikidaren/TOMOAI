@@ -542,3 +542,58 @@ pub(crate) fn spatial_tiles(v: &Value) -> Result<Vec<[f64; 4]>> {
     }
     Ok(tiles)
 }
+
+#[cfg(test)]
+mod actual_class_evidence {
+    use super::*;
+    #[test]
+    #[ignore = "actual pinned native generic DWG class/elevation metadata; no provider"]
+    fn actual_native_elevation_query_does_not_invent_labels() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        assert_eq!(
+            source,
+            "d746c7638a1a2ccae71479447c39c4e07dad5590636255d38fead2722b418725"
+        );
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-class-evidence-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        let (_, _, overview) = session.project("overview", None).unwrap();
+        let region = &overview["region_xy"];
+        let elevations = session
+            .query(&json!({"kind":"source_elevations","region_xy":region,"limit":8}))
+            .unwrap();
+        assert_eq!(elevations["source_sha256"], source);
+        assert_eq!(elevations["evidence_kind"], "elevations");
+        assert_eq!(elevations["returned"], 0);
+        assert_eq!(elevations["native_dimension_measurements_decoded"], false);
+        assert!(
+            elevations["indexed_object_records"].is_u64()
+                && elevations["unreadable_object_headers"].is_u64()
+        );
+        let curves = session
+            .query(&json!({"kind":"source_curves","region_xy":region,"limit":8}))
+            .unwrap();
+        assert!(curves["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source_local_curve"]["kind"] == "line"
+                && row["source_entity_type_code"].is_u64()
+                && row["source_handle_path_hex"].is_array()));
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!(
+            "Actual native class evidence: elevations absent, curve type/handle retained: {}",
+            root.display()
+        );
+    }
+}
