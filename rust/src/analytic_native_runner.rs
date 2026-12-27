@@ -19,6 +19,10 @@ use std::{
 };
 
 const CP_MAX: usize = crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES;
+use crate::component_layout_analytic::{
+    MAX_ANALYTIC_BODIES, MAX_ANALYTIC_OCCURRENCES, MAX_ANALYTIC_VOIDS,
+    MAX_NATIVE_COMMANDS_PER_BATCH,
+};
 type V3 = [f64; 3];
 const O: V3 = [0., 0., 0.];
 const X: V3 = [1., 0., 0.];
@@ -952,7 +956,7 @@ pub fn verify_analytic_checkpoint(bytes: &[u8], bodies: &[AnalyticBody]) -> Resu
     let current = arr(&cp["current"])?;
     let snapshots = arr(&cp["snapshots"])?;
     need(
-        current.len() == bodies.len() && !bodies.is_empty() && bodies.len() <= 256,
+        current.len() == bodies.len() && !bodies.is_empty() && bodies.len() <= MAX_ANALYTIC_BODIES,
         "unexpected native root count",
     )?;
     let mut want = BTreeMap::new();
@@ -1000,21 +1004,56 @@ pub fn preflight_analytic_occurrence_placement(plan: &Value) -> Result<()> {
 }
 
 /// Preflight both staged definition commands and actual occurrence translations before any output.
+/// Whole-body staging keeps create/transform commands for the same analytic
+/// seed together, while respecting the actual native 1024-command batch cap.
+fn analytic_command_batches(bodies: &[AnalyticBody]) -> Result<Vec<(usize, Vec<Value>)>> {
+    if bodies.is_empty() || bodies.len() > MAX_ANALYTIC_BODIES {
+        return Err(Fault::new(
+            ErrorCode::LimitExceeded,
+            format!(
+                "analytic definitions: requested {}, limit {MAX_ANALYTIC_BODIES}",
+                bodies.len()
+            ),
+        ));
+    }
+    let mut ids = BTreeSet::new();
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        need(ids.insert(&body.id), "duplicate analytic body")?;
+        let commands = authored_commands(body)
+            .map_err(|e| Fault::new(e.code, format!("analytic seed {}: {}", body.id, e.message)))?;
+        if commands.is_empty() || commands.len() > MAX_NATIVE_COMMANDS_PER_BATCH {
+            return Err(Fault::new(
+                ErrorCode::LimitExceeded,
+                "single analytic body exceeds native stage capacity",
+            ));
+        }
+        if current.len() + commands.len() > MAX_NATIVE_COMMANDS_PER_BATCH {
+            batches.push((index, std::mem::take(&mut current)));
+        }
+        current.extend(commands);
+    }
+    if !current.is_empty() {
+        batches.push((bodies.len(), current));
+    }
+    Ok(batches)
+}
 pub fn preflight_analytic_plan(plan: &Value) -> Result<()> {
     preflight_analytic_occurrence_placement(plan)?;
     let bodies: Vec<AnalyticBody> = serde_json::from_value(plan["native_bodies"].clone())
         .map_err(|_| fail("invalid analytic body list"))?;
-    need(
-        !bodies.is_empty() && bodies.len() <= 256,
-        "analytic body limit",
-    )?;
-    let mut ids = BTreeSet::new();
-    let mut count = 0;
-    for b in &bodies {
-        need(ids.insert(&b.id), "duplicate analytic body")?;
-        count += authored_commands(b)?.len();
-    }
-    need(count <= 256, "native command limit including placements")
+    analytic_command_batches(&bodies).map(|_| ())
+}
+pub(crate) fn analytic_capacity_summary(plan: &Value) -> Result<Value> {
+    let bodies: Vec<AnalyticBody> = serde_json::from_value(plan["native_bodies"].clone())
+        .map_err(|_| fail("invalid analytic body list"))?;
+    let batches = analytic_command_batches(&bodies)?;
+    let occurrences = arr(&plan["world_components"])?.len();
+    let voids = arr(&plan["world_protected_voids"])?.len();
+    Ok(
+        json!({"definition_bodies":{"used":bodies.len(),"limit":MAX_ANALYTIC_BODIES,"remaining":MAX_ANALYTIC_BODIES.saturating_sub(bodies.len())},"placed_occurrences":{"used":occurrences,"limit":MAX_ANALYTIC_OCCURRENCES,"remaining":MAX_ANALYTIC_OCCURRENCES.saturating_sub(occurrences)},"protected_voids":{"used":voids,"limit":MAX_ANALYTIC_VOIDS,"remaining":MAX_ANALYTIC_VOIDS.saturating_sub(voids)},"seed_commands":batches.iter().map(|(_,b)|b.len()).sum::<usize>(),"seed_stages":batches.iter().map(|(_,b)|b.len()).collect::<Vec<_>>(),"native_stage_command_limit":MAX_NATIVE_COMMANDS_PER_BATCH,"checkpoint_byte_limit":CP_MAX}),
+    )
 }
 /// Cold-read readback for one isolated graph generated from the exact staged
 /// analytic layout. Protected voids remain declared non-geometry constraints.
@@ -1087,7 +1126,10 @@ pub fn verify_analytic_occurrences(
     }
     let mut want = BTreeMap::new();
     for row in arr(&plan["world_components"])? {
-        need(want.len() < 1024, "analytic occurrence witness limit")?;
+        need(
+            want.len() < MAX_ANALYTIC_OCCURRENCES,
+            "analytic occurrence witness limit",
+        )?;
         let key = (st(&row["instance"])?, st(&row["definition_body"])?);
         need(
             want.insert(key, row).is_none(),
@@ -1158,7 +1200,10 @@ pub fn verify_analytic_occurrences(
         "incomplete analytic instance footprint coverage",
     )?;
     let voids = arr(&plan["world_protected_voids"])?;
-    need(voids.len() <= 1024, "analytic protected void witness limit")?;
+    need(
+        voids.len() <= MAX_ANALYTIC_VOIDS,
+        "analytic protected void witness limit",
+    )?;
     let mut void_ids = BTreeSet::new();
     for row in voids {
         let index = row["void_index"]
@@ -1308,81 +1353,113 @@ pub fn run_analytic_native(
             && bin_sha(native)? == pin,
         "absolute pinned native binary and new output required",
     )?;
-    need(
-        !bodies.is_empty() && bodies.len() <= 256,
-        "analytic body limit",
-    )?;
-    let mut ids = BTreeSet::new();
-    let mut commands = Vec::new();
-    for b in bodies {
-        need(ids.insert(&b.id), "duplicate native ID")?;
-        commands.extend(authored_commands(b)?);
-    }
-    need(
-        commands.len() <= 256,
-        "native command limit including placements",
-    )?;
+    let batches = analytic_command_batches(bodies)?;
     fs::create_dir(out).map_err(|_| unknown("fresh output directory required"))?;
-    let batch = out.join("analytic.batch.json");
-    let checkpoint = out.join("master.checkpoint.json");
-    let mut f = fresh(&batch)?;
-    writeln!(
-        f,
-        "{}",
-        json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":0,"commands":commands})
-    )
-    .map_err(|_| unknown("native batch write failed"))?;
-    f.sync_all()
-        .map_err(|_| unknown("native batch sync failed"))?;
-    let log = out.join("native-receipt.json");
-    let mut child = Command::new(native)
-        .args(["kernel", "apply", "--commands"])
-        .arg(&batch)
-        .arg("--checkpoint-out")
-        .arg(&checkpoint)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(fresh(&log)?))
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| unknown("native subprocess unavailable"))?;
-    let until = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(unknown("native result unavailable; no replay"));
-            }
+    let mut previous = None;
+    let mut previous_proofs = BTreeMap::<String, String>::new();
+    let mut revision = 0u64;
+    let mut stage_receipts = Vec::new();
+    let mut actual = Vec::new();
+    let mut final_sha = String::new();
+    for (i, (end, commands)) in batches.iter().enumerate() {
+        let last = i + 1 == batches.len();
+        let batch = out.join(if batches.len() == 1 {
+            "analytic.batch.json".into()
+        } else {
+            format!("analytic-{i:03}.batch.json")
+        });
+        let checkpoint = out.join(if last {
+            "master.checkpoint.json".into()
+        } else {
+            format!("stage-{i:03}.checkpoint.json")
+        });
+        let log = out.join(if batches.len() == 1 {
+            "native-receipt.json".into()
+        } else {
+            format!("native-{i:03}.receipt.json")
+        });
+        let mut f = fresh(&batch)?;
+        writeln!(f,"{}",json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":commands})).map_err(|_|unknown("native batch write failed"))?;
+        f.sync_all()
+            .map_err(|_| unknown("native batch sync failed"))?;
+        drop(f);
+        need(
+            bin_sha(native)? == pin,
+            "native carrier pin changed between analytic stages",
+        )?;
+        let mut command = Command::new(native);
+        command.args(["kernel", "apply", "--commands"]).arg(&batch);
+        if let Some(prior) = &previous {
+            command.arg("--checkpoint-in").arg(prior);
         }
-    };
-    need(status.success(), "native analytic batch refused")?;
-    let report = strict_json_bounded_depth(&read_bounded(&log, 65536)?, 65536, 16)
-        .map_err(|_| unknown("native apply receipt invalid"))?;
-    let revision = commands.len() as u64;
-    need(
-        report["ok"] == true
-            && report["base_revision"] == 0
-            && report["revision"] == revision
-            && report["body_count"] == bodies.len() as u64,
-        "native apply receipt does not match expected effects",
-    )?;
-    let bytes = read_bounded(&checkpoint, CP_MAX)?;
-    let cp = strict_json_bounded_depth(&bytes, CP_MAX, 32)
-        .map_err(|_| unknown("cold native readback failed"))?;
-    need(
-        cp["revision"] == revision && cp["cursor"] == revision,
-        "cold native history marker mismatch",
-    )?;
-    let actual = verify_analytic_checkpoint(&bytes, bodies)?;
+        let mut child = command
+            .arg("--checkpoint-out")
+            .arg(&checkpoint)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(fresh(&log)?))
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| unknown("native subprocess unavailable"))?;
+        let until =
+            Instant::now() + Duration::from_secs(120 * ((commands.len() + 255) / 256) as u64);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break s,
+                Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(25)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(unknown(
+                        "native analytic stage result unavailable; no replay",
+                    ));
+                }
+            }
+        };
+        need(
+            status.success(),
+            &format!("native analytic stage {i} refused; local receipt retained"),
+        )?;
+        let report = strict_json_bounded_depth(&read_bounded(&log, 65536)?, 65536, 16)
+            .map_err(|_| unknown("native apply receipt invalid"))?;
+        let base = revision;
+        revision += commands.len() as u64;
+        need(
+            report["ok"] == true
+                && report["base_revision"] == base
+                && report["revision"] == revision
+                && report["body_count"] == *end as u64,
+            "native apply receipt does not match expected staged effects",
+        )?;
+        let bytes = read_bounded(&checkpoint, CP_MAX)?;
+        let cp = strict_json_bounded_depth(&bytes, CP_MAX, 32)
+            .map_err(|_| unknown("cold native readback failed"))?;
+        need(
+            cp["revision"] == revision && cp["cursor"] == revision,
+            "cold native history marker mismatch",
+        )?;
+        actual = verify_analytic_checkpoint(&bytes, &bodies[..*end])?;
+        let mut current = BTreeMap::new();
+        for proof in &actual {
+            current.insert(
+                st(&proof["id"])?.to_owned(),
+                st(&proof["archive_sha256"])?.to_owned(),
+            );
+        }
+        need(
+            previous_proofs
+                .iter()
+                .all(|(id, sha)| current.get(id) == Some(sha)),
+            "previous analytic seed archives changed during staging",
+        )?;
+        final_sha = hash(&bytes);
+        stage_receipts.push(json!({"stage":i,"base_revision":base,"revision":revision,"native_command_count":commands.len(),"body_count":end,"prior_archives_unchanged":previous_proofs.len(),"checkpoint_sha256":final_sha,"checkpoint_bytes":bytes.len(),"checkpoint_file":checkpoint.file_name().and_then(|s|s.to_str())}));
+        previous_proofs = current;
+        previous = Some(checkpoint);
+    }
     Ok(
-        json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":hash(&bytes),
- "native_revision":revision,"actual_solids":actual,"actual_geometry_generated":true,"project_write_authorized":false,
- "verification_scope":"isolated_native_body_archives","model_calls":0}),
+        json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":final_sha,"native_revision":revision,"actual_solids":actual,"native_stage_receipts":stage_receipts,"actual_geometry_generated":true,"project_write_authorized":false,"verification_scope":"isolated_native_body_archives","model_calls":0}),
     )
 }
-
 #[cfg(test)]
 #[path = "analytic_native_runner_tests.rs"]
 mod tests;

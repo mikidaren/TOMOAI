@@ -111,11 +111,26 @@ impl LoopHost for Harness {
     }
 
     fn remaining_provider_token_budget(&self) -> Option<u64> {
-        matches!(self.mode, 84 | 85 | 86)
+        if self.mode == 88 {
+            return Some(5_000u64.saturating_sub(self.calls as u64 * 1000));
+        }
+        matches!(self.mode, 84 | 85 | 86 | 87)
             .then_some(1_000_000u64.saturating_sub(self.calls as u64 * 1000))
     }
+    fn extended_planning_turn_limit(&self) -> Option<usize> {
+        matches!(self.mode, 87 | 88).then_some(256)
+    }
+    fn provider_frame_byte_limit(&self) -> usize {
+        if matches!(self.mode, 87 | 88) {
+            1024 * 1024
+        } else {
+            tomoai_core::agent_loop::DEFAULT_PROVIDER_FRAME_BYTES
+        }
+    }
     fn deadline_seconds(&self, public_research: bool) -> u64 {
-        if matches!(self.mode, 84 | 85 | 86) {
+        if matches!(self.mode, 87 | 88) {
+            10_800
+        } else if matches!(self.mode, 84 | 85 | 86) {
             3600
         } else if public_research {
             180
@@ -324,6 +339,27 @@ impl LoopHost for Harness {
     fn infer(&mut self, exact: &[u8], _: Instant, _: usize) -> Result<Vec<u8>> {
         self.calls += 1;
         let turn: Value = serde_json::from_slice(exact).unwrap();
+        if matches!(self.mode, 87 | 88) {
+            assert_eq!(turn["task_time_limit_seconds"], 10800);
+            assert_eq!(
+                turn["remaining_decision_turns"],
+                257 - usize::from(self.calls)
+            );
+            assert_eq!(
+                turn["extended_planning_budget"]["reply_byte_limit"],
+                4 * 1024 * 1024
+            );
+            assert_eq!(
+                turn["extended_planning_budget"]["total_provider_byte_limit"],
+                32 * 1024 * 1024
+            );
+            let args = generated_args(if self.calls == 32 {
+                3000
+            } else {
+                i64::from(self.calls)
+            });
+            return Ok(json!({"type":"call","tool":"component_layout","arguments":args,"finish_if_prepared":true}).to_string().into_bytes());
+        }
         if self.mode == 251 {
             assert_eq!(self.calls, 1);
             return Ok(json!({"type":"call","tool":"component_layout","arguments":pre_revision_storey_fixture(),"finish_if_prepared":true}).to_string().into_bytes());
@@ -2916,4 +2952,45 @@ fn actual_storey_core_revision_atomic_new_deck_and_air() {
     assert_eq!(std::fs::read(&after_path).unwrap(), after_raw);
     assert_eq!(std::fs::read(&cpath).unwrap(), original);
     eprintln!("actual 8→26 closed placed leaves, 4 new clear air regions, 2 original floor groups, single native Undo/Redo; no remote model");
+}
+
+#[test]
+fn extended_task_uses_metered_token_and_wall_budget_not_old_turn_cap() {
+    let prompt="Please make an editable concept model of a fictional building entrance; dimensions are adjustable assumptions.";
+    let mut h = Harness::new(true, 87);
+    let mut journal = Journal::default();
+    let result = run_loop(
+        &mut h,
+        prompt,
+        &[PrepareTool::ComponentLayout],
+        &mut journal,
+    )
+    .unwrap();
+    assert!(matches!(result, End::PreparedDraft { .. }));
+    assert_eq!(h.calls, 32);
+    assert_eq!(journal.provider_attempts, 32);
+    assert_eq!(
+        journal
+            .events
+            .iter()
+            .filter(|e| e["event"] == "correction_requested")
+            .count(),
+        31
+    );
+    let mut h = Harness::new(true, 88);
+    let mut journal = Journal::default();
+    let result = run_loop(
+        &mut h,
+        prompt,
+        &[PrepareTool::ComponentLayout],
+        &mut journal,
+    )
+    .unwrap();
+    assert!(matches!(
+        result,
+        End::BudgetExhausted {
+            reason: "provider_token_budget"
+        }
+    ));
+    assert_eq!(h.calls, 5);
 }

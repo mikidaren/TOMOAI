@@ -267,7 +267,7 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
         }
         commands.push(edit("group",json!({"op":"group","id":uid(&r.building_key,"group",&g.key),"name":g.key,"members":members})));
     }
-    if commands.len() > 256 {
+    if commands.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS {
         return Err(bad("document edit batch limit"));
     }
     Ok(

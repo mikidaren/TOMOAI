@@ -19,6 +19,7 @@ use std::{
 /// Local native session-history bytes; matches the native checkpoint carrier.
 /// Not a provider, public-source, report, or wire budget.
 pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_NATIVE_KERNEL_BATCH_COMMANDS: usize = 1024;
 const MAX_CP: usize = MAX_NATIVE_CHECKPOINT_BYTES;
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)

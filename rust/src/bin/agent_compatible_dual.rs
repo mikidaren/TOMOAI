@@ -5,6 +5,7 @@ use crate::{
     agent_provider::compatible::{
         CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
         DocumentedVisionCapability, SupervisorCandidate, SupervisorReview,
+        MAX_LOGICAL_OUTPUT_TOKENS,
     },
     types::{ErrorCode, Fault, Result},
 };
@@ -24,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..7200 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
+const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..10800 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
 pub fn dual_help() -> Value {
     json!({"schema":"tomoai.compatible-dual-help/1","usage":USAGE,
         "scope":"Explicit isolated concept build and independent read-only preview supervision. Revisions use current native grouped component edit, not whole-model rebuild. Original goal and authorized references are kept; automatic rounds share one reported-token ceiling and wall-time window.",
@@ -296,9 +297,9 @@ fn options(args: &[OsString]) -> Result<Options> {
         rounds: opt_num(&values, "--max-rounds", 1, 8)?.ok_or_else(|| invalid(USAGE))? as usize,
         total: opt_num(&values, "--max-task-tokens", 1, 2_000_000)?
             .ok_or_else(|| invalid(USAGE))?,
-        seconds: opt_num(&values, "--time-budget-seconds", 1, 7200)?
+        seconds: opt_num(&values, "--time-budget-seconds", 1, 10800)?
             .ok_or_else(|| invalid(USAGE))?,
-        output_tokens: opt_num(&values, "--max-output-tokens", 1, 200_000)?,
+        output_tokens: opt_num(&values, "--max-output-tokens", 1, MAX_LOGICAL_OUTPUT_TOKENS)?,
         context: opt_num(&values, "--max-context-bytes", 65536, 1048576)?.map(|n| n as usize),
         cancel,
     })
@@ -659,6 +660,10 @@ pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
             total: rem,
             output: o.output_tokens,
             context: o.context,
+            wall_seconds: deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1),
         };
         let stage_start = Instant::now();
         eprintln!("dual-agent round {}: building", i + 1);
@@ -791,7 +796,7 @@ pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
                 config = config.with_expected_model(m)?;
             }
             if let Some(limit) = o.output_tokens {
-                config = config.with_max_output_tokens(limit.min(o.total - used).min(8192))?;
+                config = config.with_max_output_tokens(limit.min(o.total - used))?;
             }
             if p.non_streaming {
                 config = config.with_non_streaming();

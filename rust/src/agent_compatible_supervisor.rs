@@ -221,11 +221,11 @@ impl CompatibleHost {
             "max_completion_tokens"
         } else {
             "max_tokens"
-        }] = json!(self
-            .config
-            .output_limit()
-            .min(self.config.total_limit())
-            .min(8192));
+        }] = json!(super::turn_output_limit(
+            &self.config,
+            text.as_bytes(),
+            self.config.total_limit()
+        ));
         if let Some(img) = &images {
             let v = serde_json::to_vec(&body)
                 .map_err(|_| err(ErrorCode::Unknown, "supervisor frame encoding"))?;

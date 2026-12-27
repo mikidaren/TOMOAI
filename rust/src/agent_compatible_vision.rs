@@ -158,7 +158,7 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
             || !self.host.config.credential_ready()
             || self.host.cancel.is_cancelled()
             || self.host.budget_used() >= self.host.config.total_limit()
-            || self.host.receipts.len() >= MAX_PROVIDER_BOUNDARY_ATTEMPTS
+            || self.host.receipts.len() >= self.host.config.provider_attempt_limit()
             || self
                 .host
                 .receipts
@@ -171,20 +171,8 @@ impl ReferencePerceptionTransport for VisionTransport<'_> {
         let Ok(body) = vision_body(&self.host.config, self.capability, p) else {
             return TransportOutcome::Refused;
         };
-        if self.host.config.large_deepseek()
-            && self
-                .host
-                .config
-                .total_limit()
-                .saturating_sub(self.host.budget_used())
-                <= self
-                    .host
-                    .config
-                    .output_limit()
-                    .saturating_add(body.len() as u64 + 2048)
-        {
-            return TransportOutcome::Refused;
-        }
+        // The provider bridge checks the actual requested output against remaining tokens.
+        // Encoded image bytes are not token counts.
         let before = self.host.receipts.len();
         let deadline = Instant::now() + Duration::from_millis(p.manifest().budget.timeout_ms);
         let result =
@@ -1246,7 +1234,7 @@ impl CompatibleHost {
             && result["native_draft"]["state"] == "isolated_native_document_verified"
             && !self.cancel.is_cancelled()
             && self.receipts.iter().all(resolved_provider_stream)
-            && self.receipts.len() <= MAX_PROVIDER_BOUNDARY_ATTEMPTS
+            && self.receipts.len() <= self.config.provider_attempt_limit()
             && self.config.total_limit().saturating_sub(self.budget_used())
                 > self.config.output_limit().min(16_384)
             && verify_carrier(&self.curl, &self.curl_pin).is_ok();
