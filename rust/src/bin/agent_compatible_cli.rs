@@ -262,7 +262,11 @@ fn parse(args: &[OsString]) -> Result<Parsed> {
             }
             "--previous-split" => {
                 let p = PathBuf::from(it.next().ok_or_else(|| invalid(USAGE))?);
-                if !split || !p.is_absolute() || previous_splits.len() >= 8 {
+                if !split
+                    || !p.is_absolute()
+                    || previous_splits.len()
+                        >= crate::reference_runner::component_split::MAX_COMPONENT_PREDECESSORS
+                {
                     return Err(invalid(
                         "previous-split only for bounded ordered isolated split chain",
                     ));
@@ -1263,7 +1267,7 @@ pub fn cold_review(args: &[OsString]) -> Result<Value> {
         match a{
             "--previous-split"=>{
                 let p=PathBuf::from(it.next().ok_or_else(||invalid("previous split directory required"))?);
-                if !p.is_absolute()||previous.len()>=8{return Err(invalid("bounded ordered split chain required"));}
+                if !p.is_absolute()||previous.len()>=crate::reference_runner::component_split::MAX_COMPONENT_PREDECESSORS{return Err(invalid("bounded ordered split chain required"));}
                 previous.push(fs::canonicalize(&p).map_err(|_|invalid("previous split directory unavailable"))?);
             }
             "--previous-facade"=>{

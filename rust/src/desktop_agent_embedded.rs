@@ -124,9 +124,11 @@ pub struct EmbeddedDesktopAgentRun {
     deadline_reached: Arc<AtomicBool>,
     source: Option<DesktopSourceContext>,
 }
+pub const MAX_DESKTOP_TASK_SECONDS: u64 = 10800;
+pub const MAX_PROFESSIONAL_ROUNDS: u64 = 64;
 fn provider_call_timeout(c: &DesktopEmbeddedConfig) -> Result<u64> {
-    if !(1..=7200).contains(&c.timeout_seconds) {
-        return Err(bad("desktop task wall budget must be 1..7200 seconds"));
+    if !(1..=MAX_DESKTOP_TASK_SECONDS).contains(&c.timeout_seconds) {
+        return Err(bad("desktop task wall budget must be 1..10800 seconds"));
     }
     let max = if matches!(
         c.provider,
@@ -185,7 +187,8 @@ impl EmbeddedDesktopAgentRun {
         let professional = match &o.mode {
             DesktopAgentMode::Quick => None,
             DesktopAgentMode::Professional(p) => {
-                if !p.allow_supervisor_review
+                if !(1..=MAX_PROFESSIONAL_ROUNDS).contains(&p.rounds)
+                    || !p.allow_supervisor_review
                     || !g.preview
                     || g.public_research
                     || g.researched_concept
@@ -351,8 +354,10 @@ impl EmbeddedDesktopAgentRun {
                         status["source_sha256"] = source["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
-                        status["append_eligible"] =
-                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["append_eligible"] = json!(
+                            status["state"] == "isolated_native_draft_verified"
+                                && report["state"] != "cad_source_changed"
+                        );
                         status["drawing_review"] = json!({"admitted_source_rows":source["admitted_exact_rows"],"unselected_or_unsupported_count":source["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":source["model_scale_assumption_required"]});
                     }
                     write_new(&work.join("receipt.json"), &report)?;
@@ -416,8 +421,10 @@ impl EmbeddedDesktopAgentRun {
                         status["geometry_kind"] = json!("pdf_scan_visual_concept");
                         status["scale_verified"] = json!(false);
                         status["vector_geometry_extracted"] = json!(false);
-                        status["append_eligible"] =
-                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["append_eligible"] = json!(
+                            status["state"] == "isolated_native_draft_verified"
+                                && report["state"] != "cad_source_changed"
+                        );
                         status["source_image_sha256"] =
                             scan["local_page_image"]["image_sha256"].clone();
                         if scan["state"] == "needs_scan_vision" {
@@ -472,8 +479,10 @@ impl EmbeddedDesktopAgentRun {
                             report["source_observation"]["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
-                        status["append_eligible"] =
-                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["append_eligible"] = json!(
+                            status["state"] == "isolated_native_draft_verified"
+                                && report["state"] != "cad_source_changed"
+                        );
                         status["drawing_review"] = json!({"admitted_source_rows":report["source_observation"]["admitted_exact_rows"],"unselected_or_unsupported_count":report["source_observation"]["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":report["source_observation"]["model_scale_assumption_required"]});
                         if let Some(leaf) = status["checkpoint_leaf"].as_str() {
                             status["checkpoint_leaf"] = json!(format!("cad-architecture/{leaf}"));
@@ -1082,6 +1091,10 @@ mod desktop_budget_tests {
         c.provider = CompatibleProvider::OpenCodeGo;
         c.model = "deepseek-v4.1-flash".into();
         assert_eq!(provider_call_timeout(&c).unwrap(), 1800);
+        c.timeout_seconds = MAX_DESKTOP_TASK_SECONDS;
+        assert_eq!(provider_call_timeout(&c).unwrap(), 1800);
+        c.timeout_seconds += 1;
+        assert!(provider_call_timeout(&c).is_err());
         c.timeout_seconds = 0;
         assert!(provider_call_timeout(&c).is_err());
         let token = CancelToken::default();

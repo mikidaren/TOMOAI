@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..8 --max-task-tokens 1..2000000 --time-budget-seconds 1..10800 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
+const USAGE: &str = "agent-compatible-dual-build --provider NAME --model ID --curl ABS --curl-sha256 SHA --native-cli ABS --native-sha256 SHA --out NEW --allow-public-text --allow-isolated-draft --allow-public-component-controls --allow-grouped-member-revision --allow-supervisor-review --max-rounds 1..64 --max-task-tokens 1..2000000 --time-budget-seconds 1..10800 [--timeout-seconds N] [--max-output-tokens N] [--max-context-bytes N] [--expected-model ID] [--supervisor-provider NAME --supervisor-model ID [--supervisor-expected-model ID] [--supervisor-local-port PORT]] [--supervisor-vision-documentation HTTPS] [--non-streaming] [--local-port PORT] [--cancel-file ABS] [--allow-local-reference-image-vision --local-reference-image ABS SHA (1..6)]; original UTF-8 goal via stdin";
 pub fn dual_help() -> Value {
     json!({"schema":"tomoai.compatible-dual-help/1","usage":USAGE,
         "scope":"Explicit isolated concept build and independent read-only preview supervision. Revisions use current native grouped component edit, not whole-model rebuild. Original goal and authorized references are kept; automatic rounds share one reported-token ceiling and wall-time window.",
@@ -297,7 +297,13 @@ fn options(args: &[OsString]) -> Result<Options> {
         common,
         refs,
         root,
-        rounds: opt_num(&values, "--max-rounds", 1, 8)?.ok_or_else(|| invalid(USAGE))? as usize,
+        rounds: opt_num(
+            &values,
+            "--max-rounds",
+            1,
+            crate::desktop_agent_embedded::MAX_PROFESSIONAL_ROUNDS,
+        )?
+        .ok_or_else(|| invalid(USAGE))? as usize,
         total: opt_num(&values, "--max-task-tokens", 1, 2_000_000)?
             .ok_or_else(|| invalid(USAGE))?,
         seconds: opt_num(&values, "--time-budget-seconds", 1, 10800)?
