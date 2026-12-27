@@ -260,7 +260,7 @@ fn comparison_context(
         let region=cad["images"].as_array().and_then(|v|v.iter().find(|r|r["image_index"]==i+1 && r["sha256"]==sha.as_str()));
         json!({"id":format!("image-{}",i+1),"sha256":sha,"image_index":i+1,
             "region_xy":region.map(|r|&r["region_xy"]),"pixel_mapping":region.map(|r|&r["pixel_mapping"]),
-            "source_kind":region.map(|r|&r["kind"]),"source_region_bound":region.is_some(),"source_view_orientation_verified":false})
+            "source_kind":region.map(|r|&r["kind"]),"source_region_bound":region.is_some(),"source_sha256":cad["source_sha256"],"original_image_index":region.and_then(|r|r.get("original_image_index")),"source_reference_receipt_id":region.and_then(|r|r.get("source_reference_receipt_id")),"native_png_sha256":region.and_then(|r|r.get("native_png_sha256")),"source_view_orientation_verified":false})
     }).collect::<Vec<_>>();
     let mut zones = vec![json!({"id":"whole_model","label":"whole native model"})];
     let mut root_count = 0;
@@ -339,9 +339,19 @@ fn comparison_context(
         "floor_stage_scope":candidate.document_summary["floor_stage_scope"]})
 }
 fn same_review_image(reference: &Value, source: &Value) -> bool {
-    reference["kind"] == "initial_image"
-        && reference["image_index"] == source["image_index"]
-        && reference["encoded_sha256"] == source["sha256"]
+    if reference["kind"] == "initial_image" {
+        (reference["image_index"] == source["image_index"]
+            || reference["image_index"] == source["original_image_index"])
+            && reference["encoded_sha256"] == source["sha256"]
+    } else if reference["kind"] == "cad_region" && reference["observation_kind"] == "visual" {
+        reference["native_png_sha256"].is_string()
+            && reference["native_png_sha256"] == source["native_png_sha256"]
+            && reference["receipt_id"] == source["source_reference_receipt_id"]
+            && reference["region_xy"] == source["region_xy"]
+            && reference["source_sha256"] == source["source_sha256"]
+    } else {
+        false
+    }
 }
 fn bind_comparisons(advice: &Advice, context: &Value, summary: &Value) -> Value {
     let rows=advice.evidence_comparisons.iter().map(|c|{
