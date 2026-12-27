@@ -14,7 +14,7 @@ A **pure-Rust AI-native architectural planning engine** uniting natural-language
 
 ---
 
-## System Architecture (Top-to-Bottom: Inputs → Gate → Core → Controlled Delivery)
+## System Architecture (15-Node Closed Loop)
 
 ![TOMOAI System Architecture](docs/assets/architecture-en.svg)
 
