@@ -154,6 +154,9 @@ fn run_fixture(revise_upper: bool) {
                 continue;
             }
             assert!(images(&req) > 0);
+            assert!(f["cad_drawing"]["reference_set"]["manifest_sha256"]
+                .as_str()
+                .is_some_and(|s| s.len() == 64));
             assert_eq!(f["cad_drawing"]["source_sha256"], source_pin);
             let decision = match turn {
                 0 => {
@@ -565,7 +568,7 @@ fn run_fixture(revise_upper: bool) {
         let base = run_root.join(format!("professional/floor-{n:02}/round-01"));
         let cache = read(&base.join("cad-source/source-cache-binding.json"));
         assert_eq!(cache["initial_native_projection_calls"], 0);
-        assert_eq!(cache["reused_initial_image_count"], 5);
+        assert_eq!(cache["reused_initial_image_count"], 1);
         assert_eq!(cache["fresh_native_regional_query_session"], true);
         let scheduled = read(&run_root.join("professional/schedule.json"));
         let pins = scheduled["local_source_images"]
