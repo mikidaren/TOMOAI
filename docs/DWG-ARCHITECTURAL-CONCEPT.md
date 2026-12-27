@@ -170,3 +170,34 @@ they want additional by-ID views. Missing frames, title labels or registration
 do not prevent ordinary CAD region/curve/annotation queries or nominal concepts.
 The catalogue is an association aid, not a measured floor schedule or a verified
 semantic sheet partition.
+### Independent read-only reference set
+
+Before any modeling, an owning host can call `dwg_reference_set::build_dwg_reference_set`
+with the selected local DWG, exact source and native carrier pins, and a new
+local output directory. It produces `reference-set.json`, native overview and
+candidate crop PNGs, native receipt pins, and actual paginated source observations.
+No provider inference or geometry write occurs. The time-bounded variant retains
+unprocessed navigation candidates rather than silently claiming coverage.
+
+A direct closed source rectangle is an optional frame candidate, not a
+semantic sheet. Native raster navigation, title-anchored tighter native
+projections, and provably blank full-axis raster gutters provide independent
+candidate views. A drawing frame can contain multiple views; a smaller
+detail/ROI need not itself be a sheet. The parent remains inspectable.
+If an actual gutter is absent, overlapping low-density candidate ROIs can
+suggest a next native query without a verified cut or automatic rendering.
+Repeated actual title-block template occurrences remain in the source ledger
+but do not create additional title-based sheets. Same-role, same raw-level
+title occurrences can organize candidate reference groups, never verify a
+physical floor assignment or registration.
+
+A host-selected raw source subregion within an actual retained parent can
+be independently projected through `project_dwg_reference_roi`; the output
+retains source coordinates, actual native pixel mapping, image and receipt
+pins. It is a read-only view. `compare_dwg_reference_sheets` uses the existing
+actual source-curves comparison and unlabeled line-family fingerprint
+evidence. A single matched axis family constrains only one direction;
+along-axis translation remains unknown. Even multiple raw-coordinate
+candidate transforms do not establish physical units or survey fidelity.
+No reference-plane placement or building reconstruction is performed by
+this stage.

@@ -293,28 +293,82 @@ fn assemble(sheets: &mut [Value], titles: &[Value]) -> Value {
             } else {
                 "nearby_title_candidate"
             };
-        if state == "single_title_region_candidate" {
-            let labels: BTreeSet<_> = title["level_candidates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|l| {
-                    l["raw_level_label"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_lowercase)
-                })
-                .collect();
-            if labels.len() == 1 {
-                let label = labels.into_iter().next().unwrap();
-                groups.entry(label).or_default().insert(primary_id.clone());
-                assigned.insert(primary_id.clone());
-            }
-        }
         bindings.push(json!({"title_occurrence_id":title["title_occurrence_id"],"primary_candidate_sheet_id":primary_id,
             "association_state":state,"alternate_sheet_ids":candidates.iter().skip(1).map(|(s,_,_)|s["sheet_id"].clone()).collect::<Vec<_>>(),
             "association_verified":false}));
+    }
+    let title_by_id: BTreeMap<_, _> = titles
+        .iter()
+        .filter_map(|t| t["title_occurrence_id"].as_str().map(|id| (id, t)))
+        .collect();
+    let mut primary_titles: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for binding in &bindings {
+        if binding["association_state"] == "nearby_title_candidate" {
+            continue;
+        }
+        if let (Some(sheet), Some(title)) = (
+            binding["primary_candidate_sheet_id"].as_str(),
+            binding["title_occurrence_id"].as_str(),
+        ) {
+            primary_titles
+                .entry(sheet.to_owned())
+                .or_default()
+                .push(title.to_owned());
+        }
+    }
+    for sheet in sheets.iter_mut() {
+        let sheet_id = sheet["sheet_id"]
+            .as_str()
+            .expect("actual crop ID")
+            .to_owned();
+        let Some(ids) = primary_titles.get(&sheet_id) else {
+            continue;
+        };
+        let rows = ids
+            .iter()
+            .filter_map(|id| title_by_id.get(id.as_str()).copied())
+            .collect::<Vec<_>>();
+        let roles: BTreeSet<_> = rows
+            .iter()
+            .flat_map(|t| t["role_candidates"].as_array().into_iter().flatten())
+            .filter_map(|r| r["role"].as_str())
+            .collect();
+        let levels: BTreeSet<_> = rows
+            .iter()
+            .flat_map(|t| t["level_candidates"].as_array().into_iter().flatten())
+            .filter_map(|r| r["raw_level_label"].as_str())
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let texts: BTreeSet<_> = rows
+            .iter()
+            .filter_map(|t| t["raw_title"].as_str())
+            .collect();
+        let leaf = sheet["segmentation_state"] != "parent_with_nested_candidates";
+        let state = if !leaf {
+            "parent_context_only"
+        } else if roles.len() == 1 && levels.len() == 1 {
+            "coherent_same_role_and_level_candidate"
+        } else if roles.len() == 1 && levels.is_empty() && texts.len() == 1 {
+            "coherent_same_caption_level_unknown"
+        } else if levels.len() > 1 {
+            "multiple_level_hints_review_required"
+        } else {
+            "role_or_level_coherence_unknown"
+        };
+        sheet["title_coherence_state"] = json!(state);
+        sheet["primary_title_occurrence_ids"] = json!(ids);
+        for binding in bindings
+            .iter_mut()
+            .filter(|b| b["primary_candidate_sheet_id"] == sheet_id)
+        {
+            binding["coherence_state"] = json!(state);
+        }
+        if leaf && roles.len() == 1 && levels.len() == 1 {
+            let label = levels.into_iter().next().unwrap();
+            groups.entry(label).or_default().insert(sheet_id.clone());
+            assigned.insert(sheet_id);
+        }
     }
     let group_rows=groups.into_iter().map(|(label,ids)|{
         let hash=crate::agent_loop::hash(label.as_bytes());
@@ -328,10 +382,20 @@ fn assemble(sheets: &mut [Value], titles: &[Value]) -> Value {
 }
 
 fn projection(key: &str, pin: &str, receipt: &Value, parent: Option<&str>, nav: &Value) -> Value {
+    let scope = if key == "overview" {
+        "drawing_overview"
+    } else {
+        match nav["candidate_origin"].as_str() {
+            Some("native_direct_rectangular_frame") => "direct_source_frame_candidate",
+            Some("native_png_white_gutter") => "separated_view_region_candidate",
+            Some("owner_selected_source_roi") => "owner_selected_view_roi_candidate",
+            _ => "native_navigation_region_candidate",
+        }
+    };
     json!({"sheet_id":key,"parent_sheet_id":parent,"region_xy":receipt["region_xy"],
-        "image_path":format!("{key}.png"),"sha256":pin,"native_receipt_path":format!("{key}.json"),
+        "image_path":format!("{key}.png"),"sha256":pin,"native_receipt_path":format!("{key}.json"),"native_receipt_sha256":crate::agent_loop::hash(&serde_json::to_vec(receipt).expect("native receipt JSON")),
         "pixel_mapping":receipt["pixel_mapping"],"width":receipt["width"],"height":receipt["height"],
-        "navigation_origin":nav,"segmentation_state":"native_crop_candidate",
+        "navigation_origin":nav,"segmentation_state":"native_crop_candidate","reference_scope":scope,
         "semantic_role_verified":false,"measurement_verified":false,"registration_state":"unknown","registration_transform":null})
 }
 
@@ -524,6 +588,16 @@ pub fn build_dwg_reference_set_with_budget(
                 Err(e) => item["untitled_split_state"] = json!({"state":"unavailable","error":e}),
             }
         }
+        if depth == 0 && inside_titles != 1 && gutter.is_empty() {
+            match crate::cad_ink_roi::suggest_ambiguous_ink_rois(
+                &image,
+                &native_receipt["pixel_mapping"],
+                b,
+            ) {
+                Ok(rois) => item["fallback_ink_roi_candidates"] = json!(rois),
+                Err(e) => item["fallback_ink_roi_state"] = json!({"state":"unavailable","error":e}),
+            }
+        }
         // Do not flood the inventory with every small connected ink fragment.
         // Title-guided native children and safe full-axis gutter children are
         // rendered; all other native child regions remain inspectable context.
@@ -552,6 +626,7 @@ pub fn build_dwg_reference_set_with_budget(
             .collect::<Vec<_>>());
         if !children.is_empty() {
             item["segmentation_state"] = json!("parent_with_nested_candidates");
+            item["reference_scope"] = json!("drawing_context_with_view_candidates");
             for child in children {
                 queue.push((Some(key.clone()), child, depth + 1));
             }
@@ -578,7 +653,7 @@ pub fn build_dwg_reference_set_with_budget(
     session.recheck()?;
     let result = json!({"schema":"tomoai.dwg-reference-set/1",
         "source_sha256":source_sha,"native_sha256":native_sha,"source_unchanged":true,
-        "source_units":overview["source_units"],"resolved_units":overview["resolved_units"],
+        "source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,
         "source_bounds_xy":overview["source_bounds_xy"],"overview":projection("overview",&overview_pin,&overview,None,&Value::Null),
         "sheets":sheets,"inventory_state":"native_crop_candidates_not_semantic_sheets",
         "unprocessed_navigation_candidates":queue[cursor..].iter().map(|(parent,row,_)| json!({"parent_sheet_id":parent,"navigation_origin":row})).collect::<Vec<_>>(),
@@ -634,7 +709,14 @@ pub fn compare_dwg_reference_sheets(
     if a == b {
         return Err(fail("distinct native source regions required"));
     }
-    let mut session = CadRegionSession::new(drawing, source_sha, native, native_sha, out, None)?;
+    let mut session = CadRegionSession::new(
+        drawing,
+        source_sha,
+        native,
+        native_sha,
+        out,
+        manifest["operator_unit_assumption"].as_str(),
+    )?;
     session.set_context_page_budget(1024 * 1024);
     let (_, _, overview) = session.project("overview", None)?;
     if overview["source_bounds_xy"] != manifest["source_bounds_xy"] {
@@ -665,4 +747,115 @@ pub fn compare_dwg_reference_sheets(
         "registration_state":"unknown","registration_transform":null,"source_unchanged":true,"provider_calls":0,"geometry_written":false});
     save(&out.join("reference-sheet-comparison.json"), &receipt)?;
     Ok(receipt)
+}
+
+/// Inspect a caller-selected subregion inside an actual retained reference crop.
+/// The result is a new local native projection, never a registration or edit.
+pub fn project_dwg_reference_roi(
+    drawing: &Path,
+    source_sha: &str,
+    native: &Path,
+    native_sha: &str,
+    manifest_path: &Path,
+    manifest_sha: &str,
+    parent_sheet_id: &str,
+    region_xy: [f64; 4],
+    out: &Path,
+) -> Result<Value> {
+    if digest_file(manifest_path, RECEIPT_LIMIT)? != manifest_sha {
+        return Err(fail("retained reference manifest pin differs"));
+    }
+    let bytes = std::fs::read(manifest_path).map_err(|_| fail("cannot read reference manifest"))?;
+    let manifest = crate::request::strict_json_bounded(&bytes, RECEIPT_LIMIT as usize)
+        .map_err(|_| fail("invalid reference manifest"))?;
+    if manifest["schema"] != "tomoai.dwg-reference-set/1"
+        || manifest["source_sha256"] != source_sha
+        || manifest["native_sha256"] != native_sha
+    {
+        return Err(fail("retained source or native carrier differs"));
+    }
+    let parent = if manifest["overview"]["sheet_id"] == parent_sheet_id {
+        Some(&manifest["overview"])
+    } else {
+        manifest["sheets"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["sheet_id"] == parent_sheet_id))
+    };
+    let parent = parent
+        .and_then(|r| bounds(&r["region_xy"]))
+        .ok_or_else(|| fail("unknown retained reference parent crop"))?;
+    if bounds(&json!(region_xy)).is_none() || !inside(region_xy, parent) {
+        return Err(fail(
+            "requested source ROI must lie inside actual retained parent",
+        ));
+    }
+    let mut session = CadRegionSession::new(
+        drawing,
+        source_sha,
+        native,
+        native_sha,
+        out,
+        manifest["operator_unit_assumption"].as_str(),
+    )?;
+    let id_hash = crate::agent_loop::hash(
+        &serde_json::to_vec(&(source_sha, region_xy)).expect("finite raw ROI"),
+    );
+    let id = format!("roi-{}", &id_hash[..24]);
+    let (_, pin, receipt) = session.project(&id, Some(region_xy))?;
+    if receipt["source_bounds_xy"] != manifest["source_bounds_xy"] {
+        return Err(fail("native ROI source bounds differ"));
+    }
+    let item = projection(
+        &id,
+        &pin,
+        &receipt,
+        Some(parent_sheet_id),
+        &json!({"candidate_origin":"owner_selected_source_roi","parent_region_xy":parent}),
+    );
+    session.recheck()?;
+    let result = json!({"schema":"tomoai.dwg-reference-roi/1","source_sha256":source_sha,"native_sha256":native_sha,
+        "manifest_sha256":manifest_sha,"parent_sheet_id":parent_sheet_id,"crop":item,
+        "source_units":receipt["source_units"],"resolved_units":receipt["resolved_units"],"source_unchanged":true,
+        "semantic_role_verified":false,"measurement_verified":false,"registration_state":"unknown","provider_calls":0,"geometry_written":false});
+    save(&out.join("reference-roi.json"), &result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn coherent_multi_title_group_preserves_distinct_occurrences() {
+        let mut sheets = vec![
+            json!({"sheet_id":"s","region_xy":[0,0,100,100],"segmentation_state":"native_crop_candidate"}),
+        ];
+        let title = |id: &str, x: f64, level: &str| {
+            json!({"title_occurrence_id":id,"anchor_xyz":[x,10,0],
+            "raw_title":"Generic floor plan","role_candidates":[{"role":"plan"}],
+            "level_candidates":[{"raw_level_label":level}],"segmentation_title_guide_eligible":true})
+        };
+        let a = title("a", 10.0, "Level 1");
+        let b = title("b", 20.0, "Level 1");
+        let result = assemble(&mut sheets, &[a.clone(), b]);
+        assert_eq!(
+            sheets[0]["title_coherence_state"],
+            "coherent_same_role_and_level_candidate"
+        );
+        assert_eq!(result["title_bindings"].as_array().unwrap().len(), 2);
+        assert_eq!(result["groups"][0]["member_sheet_ids"], json!(["s"]));
+        assert_eq!(
+            result["groups"][0]["level_evidence_refs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(result["physical_alignment_verified"], false);
+        let conflict = assemble(&mut sheets, &[a, title("c", 20.0, "Level 2")]);
+        assert_eq!(
+            sheets[0]["title_coherence_state"],
+            "multiple_level_hints_review_required"
+        );
+        assert_eq!(conflict["groups"], json!([]));
+    }
 }

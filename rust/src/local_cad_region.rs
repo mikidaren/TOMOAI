@@ -648,6 +648,8 @@ impl CadRegionSession {
                         && a["region_xy"] != b["region_xy"] =>
                 {
                     let mut r = crate::cad_axis_registration::compare_axis_candidates(a, b);
+                    r["axis_grid_fingerprint"] =
+                        crate::axis_grid_fingerprint::compare_axis_grid_fingerprints(a, b);
                     r["source_observation_sha256"] = json!([
                         crate::agent_loop::hash(
                             &serde_json::to_vec(a).expect("retained source JSON")

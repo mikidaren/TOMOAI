@@ -31,13 +31,7 @@ impl Ink<'_> {
         }
         (b[0] < b[2] && b[1] < b[3]).then_some(b)
     }
-    fn split(
-        &self,
-        scope: Rect,
-        depth: usize,
-        history: &[Value],
-        out: &mut Vec<(Rect, Rect, Vec<Value>)>,
-    ) {
+    fn split(&self, scope: Rect, history: &[Value], out: &mut Vec<(Rect, Rect, Vec<Value>)>) {
         let Some(b) = self.bbox(scope) else {
             return;
         };
@@ -46,7 +40,10 @@ impl Ink<'_> {
         let h = y1 - y0;
         let min_gap = 10.max(w.min(h).div_ceil(40));
         let mut best: Option<(usize, usize, usize, usize, Rect, Rect)> = None;
-        if depth < 5 {
+        {
+            // Each admissible split leaves substantial occupied ink on both sides.
+            // The half-open children strictly shrink by at least the minimum
+            // side span, so recursion terminates without a fixed depth cap.
             for axis in 0..2 {
                 let n = if axis == 0 { w } else { h };
                 let cross = if axis == 0 { h } else { w };
@@ -116,8 +113,8 @@ impl Ink<'_> {
                     [scope[0], mid, scope[2], scope[3]],
                 )
             };
-            self.split(left, depth + 1, &next, out);
-            self.split(right, depth + 1, &next, out);
+            self.split(left, &next, out);
+            self.split(right, &next, out);
         } else {
             out.push((scope, b, history.to_vec()))
         }
@@ -154,7 +151,7 @@ pub(crate) fn split_untitled_native_ink(
     }
     let ink = Ink { w, rgb: &rgb };
     let mut leaves = Vec::new();
-    ink.split([0, 0, w, h], 0, &[], &mut leaves);
+    ink.split([0, 0, w, h], &[], &mut leaves);
     let split = leaves.len() > 1;
     let pin = crate::agent_loop::hash(&raw);
     Ok(leaves.into_iter().map(|(scope,b,history)|{
@@ -173,17 +170,41 @@ mod tests {
     #[ignore = "actual retained native source projections; local no model"]
     fn actual_untitled_native_ink() {
         let root = std::path::PathBuf::from(std::env::var_os("TOMOAI_INK_BUNDLE").unwrap());
-        let m: Value = serde_json::from_slice(
-            &std::fs::read(root.join("sheet-reference-bundle.json")).unwrap(),
-        )
-        .unwrap();
+        let formal = root.join("reference-set.json").is_file();
+        let filename = if formal {
+            "reference-set.json"
+        } else {
+            "sheet-reference-bundle.json"
+        };
+        let m: Value =
+            serde_json::from_slice(&std::fs::read(root.join(filename)).unwrap()).unwrap();
         let mut result = Vec::new();
-        for r in m["untitled_navigation_candidates"].as_array().unwrap() {
-            let q = &r["projection"];
-            let path = root.join(q["path"].as_str().unwrap());
+        let index = std::env::var("TOMOAI_INK_CANDIDATE_INDEX")
+            .ok()
+            .map(|s| s.parse::<usize>().unwrap());
+        let rows = if formal {
+            &m["sheets"]
+        } else {
+            &m["untitled_navigation_candidates"]
+        };
+        for (i, r) in rows.as_array().unwrap().iter().enumerate() {
+            if index.is_some_and(|x| x != i) {
+                continue;
+            }
+            let q = if formal { r } else { &r["projection"] };
+            let path = root.join(
+                q[if formal { "image_path" } else { "path" }]
+                    .as_str()
+                    .unwrap(),
+            );
+            let native_pin = &q[if formal {
+                "sha256"
+            } else {
+                "native_png_sha256"
+            }];
             assert_eq!(
                 crate::agent_loop::hash(&std::fs::read(&path).unwrap()),
-                q["native_png_sha256"]
+                *native_pin
             );
             let children = split_untitled_native_ink(
                 &path,
@@ -192,10 +213,10 @@ mod tests {
             )
             .unwrap();
             for child in &children {
-                assert_eq!(child["parent_native_png_sha256"], q["native_png_sha256"]);
+                assert_eq!(&child["parent_native_png_sha256"], native_pin);
                 assert_eq!(child["sheet_completeness_verified"], false);
             }
-            result.push(json!({"candidate_id":r["candidate_id"],"count":children.len(),"children":children}));
+            result.push(json!({"candidate_id":if formal{&r["sheet_id"]}else{&r["candidate_id"]},"count":children.len(),"children":children}));
         }
         let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_INK_OUTPUT").unwrap());
         use std::io::Write;
