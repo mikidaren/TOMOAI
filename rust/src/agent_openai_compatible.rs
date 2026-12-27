@@ -2546,8 +2546,6 @@ mod tests {
         let frame = serde_json::to_vec(
             &json!({"schema":"tomoai.agent-turn/1","context":"x".repeat(96*1024)}),
         )
-        .unwrap()
-        .with_max_context_bytes(64 * 1024)
         .unwrap();
         assert_eq!(
             body(&config, &frame, config.total_limit())
