@@ -177,6 +177,8 @@ pub mod parametric_building_native;
 
 mod cad_axis_registration;
 mod cad_sheet_titles;
+mod cad_untitled_ink;
+mod crop_role_evidence;
 pub mod dwg_reference_set;
 mod local_cad_region;
 pub mod local_pdf_drawing;

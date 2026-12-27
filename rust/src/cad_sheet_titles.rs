@@ -128,8 +128,62 @@ pub(crate) fn extract_title_occurrences(pages: &[(u64, Value)]) -> Vec<Value> {
                 }
                 continue;
             }
-            rows.insert(id.clone(),json!({"title_occurrence_id":id,"source_sha256":source,"raw_title":title,"source_handle_path_hex":path,"anchor_xyz":anchor,"source_region_xy":page["region_xy"],"receipt_id":receipt_id,"row_index":i+1,"observation_sha256":observation_sha256,"duplicate_query_references":[],"role_candidates":roles,"level_candidates":vocab.level_matches(title),"title_candidate_basis":"lexical_role_word_in_actual_located_annotation","semantic_title_verified":false,"role_verified":false,"level_verified":false,"measurement_verified":false}));
+            rows.insert(id.clone(),json!({"title_occurrence_id":id,"source_sha256":source,"raw_title":title,"source_handle_path_hex":path,"anchor_xyz":anchor,"source_region_xy":page["region_xy"],"source_local_annotation_height":annotation["source_local_height"],"source_dxf_class_name":row["source_dxf_class_name"],"source_layer":row["source_layer"],"receipt_id":receipt_id,"row_index":i+1,"observation_sha256":observation_sha256,"duplicate_query_references":[],"role_candidates":roles,"level_candidates":vocab.level_matches(title),"title_candidate_basis":"lexical_role_word_in_actual_located_annotation","semantic_title_verified":false,"role_verified":false,"level_verified":false,"measurement_verified":false}));
         }
+    }
+    // Repeated block-template text is a weak title signal, not a new
+    // floor. Same raw text and actual nested leaf, distinct root occurrences,
+    // and no lexical level hint are joint evidence. Preserve every raw row.
+    let mut templates: BTreeMap<(String, String, String), BTreeSet<String>> = BTreeMap::new();
+    fn template_key(v: &Value) -> Option<((String, String, String), String)> {
+        if !v["level_candidates"].as_array()?.is_empty() {
+            return None;
+        }
+        let path = v["source_handle_path_hex"].as_array()?;
+        if path.len() < 2 {
+            return None;
+        }
+        let root = path.first()?.as_str()?.to_owned();
+        let leaf = path.last()?.as_str()?.to_owned();
+        Some((
+            (
+                v["source_sha256"].as_str()?.into(),
+                leaf,
+                v["raw_title"].as_str()?.into(),
+            ),
+            root,
+        ))
+    }
+    for v in rows.values() {
+        if let Some((key, root)) = template_key(v) {
+            templates.entry(key).or_default().insert(root);
+        }
+    }
+    for v in rows.values_mut() {
+        let distinct_roots = template_key(v)
+            .and_then(|(key, _)| templates.get(&key).map(BTreeSet::len))
+            .unwrap_or(0);
+        let repeated = distinct_roots >= 3;
+        let explicit_phrase = v["role_candidates"].as_array().is_some_and(|a| {
+            a.iter().any(|r| {
+                r["matched_text"].as_str().is_some_and(|m| {
+                    m.contains('图') || m.contains('圖') || m.eq_ignore_ascii_case("floor plan")
+                })
+            })
+        });
+        let has_level = v["level_candidates"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty());
+        v["repeated_template_label"] = json!(repeated);
+        v["repeated_template_distinct_root_count"] = json!(distinct_roots);
+        v["title_hint_strength"] = json!(if repeated {
+            "repeated_template_candidate"
+        } else if explicit_phrase || has_level {
+            "explicit_role_or_level_candidate"
+        } else {
+            "weak_lexical_candidate"
+        });
+        v["segmentation_title_guide_eligible"] = json!(!repeated);
     }
     rows.into_values().collect()
 }

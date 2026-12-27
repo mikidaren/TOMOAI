@@ -76,19 +76,123 @@ fn close_distance(b: [f64; 4], title: &Value) -> Option<f64> {
 
 /// Keep all direct native frame alternatives. Prefer the largest containing
 /// frame that contains only this title occurrence, not all element rectangles.
+fn guide_title(title: &Value) -> bool {
+    // A repeated-template lexical clue is not erased; it simply does not
+    // steer segmentation by itself. Bare unique titles remain candidates.
+    title["segmentation_title_guide_eligible"] != false
+}
+
+fn parent_guides(
+    queue: &[(Option<String>, Value, usize)],
+    titles: &[Value],
+) -> BTreeMap<usize, Vec<Value>> {
+    let mut out: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+    for title in titles.iter().filter(|t| guide_title(t)) {
+        let best = queue
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, r, _))| {
+                let b = bounds(&r["region_xy"])?;
+                let d = close_distance(b, title)?;
+                if d > 0.5 {
+                    return None;
+                }
+                let rank = if r["candidate_origin"] == "native_direct_rectangular_frame" && d == 0.0
+                {
+                    0
+                } else if d == 0.0 {
+                    1
+                } else {
+                    2
+                };
+                Some((i, rank, d, area(b)))
+            })
+            .min_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| a.2.total_cmp(&b.2))
+                    .then_with(|| a.3.total_cmp(&b.3))
+            });
+        if let Some((i, _, _, _)) = best {
+            out.entry(i).or_default().push(title.clone());
+        }
+    }
+    out
+}
+
+fn guide_children(
+    parent: [f64; 4],
+    titles: &[Value],
+    navigation: &[Value],
+    gutter: &[Value],
+) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for title in titles {
+        let best = gutter
+            .iter()
+            .chain(navigation)
+            .filter_map(|row| {
+                let b = bounds(&row["region_xy"])?;
+                let d = close_distance(b, title)?;
+                if !inside(b, parent) || d > 0.5 {
+                    return None;
+                }
+                let rank = if d == 0.0 && row["candidate_origin"] == "native_png_white_gutter" {
+                    0
+                } else if d == 0.0 {
+                    1
+                } else {
+                    2
+                };
+                Some((row, rank, d, area(b)))
+            })
+            .min_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| a.2.total_cmp(&b.2))
+                    .then_with(|| a.3.total_cmp(&b.3))
+            });
+        if let Some((row, _, _, _)) = best {
+            let mut selected = row.clone();
+            let b = bounds(&row["region_xy"]).unwrap();
+            // A real title anchor can lie just outside a drawing's ink. Include
+            // it only when the expanded crop stays inside the actual parent.
+            if let Some(t) = title_point(title) {
+                let expanded = [
+                    b[0].min(t[0]),
+                    b[1].min(t[1]),
+                    b[2].max(t[0]),
+                    b[3].max(t[1]),
+                ];
+                if inside(expanded, parent) {
+                    selected["original_native_child_region_xy"] = json!(b);
+                    selected["region_xy"] = json!(expanded);
+                }
+            }
+            if !out.iter().any(|p| p["region_xy"] == selected["region_xy"]) {
+                selected["selected_title_occurrence_id"] = title["title_occurrence_id"].clone();
+                out.push(selected);
+            }
+        }
+    }
+    out
+}
+
 fn chosen_frames(frames: &Value, titles: &[Value]) -> Vec<Value> {
     let rows = frames["rows"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
     let mut selected = Vec::new();
-    for title in titles {
+    for title in titles.iter().filter(|t| guide_title(t)) {
         let choice = rows
             .iter()
             .filter(|r| {
                 bounds(&r["region_xy"]).is_some_and(|b| {
                     contains_title(b, title)
-                        && titles.iter().filter(|t| contains_title(b, t)).count() == 1
+                        && titles
+                            .iter()
+                            .filter(|t| guide_title(t) && contains_title(b, t))
+                            .count()
+                            == 1
                 })
             })
             .max_by(|a, b| {
@@ -121,7 +225,7 @@ fn assemble(sheets: &mut [Value], titles: &[Value]) -> Value {
         let b = bounds(&item["region_xy"]).expect("verified native crop");
         let inside = titles
             .iter()
-            .filter(|t| contains_title(b, t))
+            .filter(|t| guide_title(t) && contains_title(b, t))
             .collect::<Vec<_>>();
         item["title_occurrences"] = json!(inside);
         item["role_candidates"] = json!(inside
@@ -138,7 +242,7 @@ fn assemble(sheets: &mut [Value], titles: &[Value]) -> Value {
             _ => "ambiguous_multiple_titles",
         });
     }
-    for title in titles {
+    for title in titles.iter().filter(|t| guide_title(t)) {
         let mut candidates: Vec<_> = sheets
             .iter()
             .filter_map(|s| {
@@ -220,7 +324,7 @@ fn assemble(sheets: &mut [Value], titles: &[Value]) -> Value {
     }).collect::<Vec<_>>();
     json!({"groups":group_rows,"title_bindings":bindings,"unmatched_title_occurrences":unmatched,
         "unassigned_sheet_ids":sheets.iter().filter_map(|s|s["sheet_id"].as_str()).filter(|id|!assigned.contains(*id)).collect::<Vec<_>>(),
-        "registration_state":"unknown","registration_transform":null,"physical_alignment_verified":false})
+        "registration_state":"unknown","registration_transform":null,"physical_alignment_verified":false,"weak_lexical_title_occurrence_ids":titles.iter().filter(|t|!guide_title(t)).map(|t|t["title_occurrence_id"].clone()).collect::<Vec<_>>()})
 }
 
 fn projection(key: &str, pin: &str, receipt: &Value, parent: Option<&str>, nav: &Value) -> Value {
@@ -291,6 +395,30 @@ pub fn build_dwg_reference_set(
     out: &Path,
     explicit_units: Option<&str>,
 ) -> Result<Value> {
+    build_dwg_reference_set_with_budget(
+        drawing,
+        source_sha,
+        native,
+        native_sha,
+        out,
+        explicit_units,
+        1800,
+    )
+}
+
+/// Time-bounded local scanning; any unprocessed native regions remain in the
+/// manifest. The owning caller can choose the wall budget without a fixed
+/// maximum crop count.
+pub fn build_dwg_reference_set_with_budget(
+    drawing: &Path,
+    source_sha: &str,
+    native: &Path,
+    native_sha: &str,
+    out: &Path,
+    explicit_units: Option<&str>,
+    max_wall_time_seconds: u64,
+) -> Result<Value> {
+    let started = std::time::Instant::now();
     let mut session =
         CadRegionSession::new(drawing, source_sha, native, native_sha, out, explicit_units)?;
     session.set_context_page_budget(1024 * 1024);
@@ -338,13 +466,15 @@ pub fn build_dwg_reference_set(
     for row in chosen_frames(&frames, &titles) {
         queue.push((None, row, 0));
     }
+    let guidance = parent_guides(&queue, &titles);
     let mut sheets = Vec::new();
     let mut seen: Vec<[f64; 4]> = Vec::new();
     let mut cursor = 0;
     // A local inspection can continue with the retained navigation candidates.
     // Record unprocessed regions explicitly rather than asserting completeness.
-    let max_crops = 256;
-    while cursor < queue.len() && sheets.len() < max_crops {
+    while cursor < queue.len()
+        && started.elapsed() < std::time::Duration::from_secs(max_wall_time_seconds)
+    {
         let (parent, row, depth) = queue[cursor].clone();
         cursor += 1;
         let Some(b) = bounds(&row["region_xy"]) else {
@@ -358,22 +488,91 @@ pub fn build_dwg_reference_set(
             &serde_json::to_vec(&(source_sha, b)).expect("finite native crop bounds"),
         );
         let key = format!("sheet-{}", &identity[..24]);
-        let (_, pin, native_receipt) = session.project(&key, Some(b))?;
+        let (image, pin, native_receipt) = session.project(&key, Some(b))?;
         let mut item = projection(&key, &pin, &native_receipt, parent.as_deref(), &row);
+        item["native_receipt_sha256"] = json!(digest_file(
+            &out.join(format!("{key}.json")),
+            RECEIPT_LIMIT
+        )?);
         let child_rows = navigation(&native_receipt, b);
         let finer: Vec<Value> = child_rows
             .into_iter()
             .filter(|r| bounds(&r["region_xy"]).is_some_and(|child| area(child) < 0.65 * area(b)))
             .collect();
-        let title_count = titles.iter().filter(|t| contains_title(b, t)).count();
-        let split = depth == 0 && finer.len() > 1 && title_count != 1;
-        if split {
+        let inside_titles = titles
+            .iter()
+            .filter(|t| guide_title(t) && contains_title(b, t))
+            .count();
+        let assigned = guidance.get(&(cursor - 1)).cloned().unwrap_or_default();
+        let mut gutter = Vec::new();
+        if depth == 0 && inside_titles != 1 {
+            match crate::cad_untitled_ink::split_untitled_native_ink(
+                &image,
+                &native_receipt["pixel_mapping"],
+                b,
+            ) {
+                Ok(mut pieces) if pieces.len() > 1 => {
+                    item["untitled_split_state"] = json!("native_pixels_white_gutter_candidates");
+                    for piece in &mut pieces {
+                        piece["candidate_origin"] = json!("native_png_white_gutter");
+                    }
+                    gutter = pieces;
+                }
+                Ok(pieces) => {
+                    item["untitled_split_state"] = json!({"state":"no_multiple_safe_gutter_regions","candidate_count":pieces.len()})
+                }
+                Err(e) => item["untitled_split_state"] = json!({"state":"unavailable","error":e}),
+            }
+        }
+        // Do not flood the inventory with every small connected ink fragment.
+        // Title-guided native children and safe full-axis gutter children are
+        // rendered; all other native child regions remain inspectable context.
+        let children = if depth != 0 {
+            Vec::new()
+        } else if !assigned.is_empty() && (assigned.len() > 1 || inside_titles > 1) {
+            let mut children = guide_children(b, &assigned, &finer, &gutter);
+            for piece in &gutter {
+                if !children
+                    .iter()
+                    .any(|r| r["region_xy"] == piece["region_xy"])
+                {
+                    children.push(piece.clone());
+                }
+            }
+            children
+        } else if inside_titles == 0 && assigned.is_empty() {
+            gutter.clone()
+        } else {
+            Vec::new()
+        };
+        item["alternate_native_navigation_candidates"] = json!(finer);
+        item["unrendered_navigation_candidates"] = json!(finer
+            .iter()
+            .filter(|r| !children.iter().any(|c| c["region_xy"] == r["region_xy"]))
+            .collect::<Vec<_>>());
+        if !children.is_empty() {
             item["segmentation_state"] = json!("parent_with_nested_candidates");
-            for child in finer {
+            for child in children {
                 queue.push((Some(key.clone()), child, depth + 1));
             }
         }
         sheets.push(item);
+    }
+    let elevation_pages = elevations
+        .iter()
+        .filter_map(|(id, value)| {
+            let sha = evidence.iter().find(|r| r["receipt_id"] == *id)?["sha256"]
+                .as_str()?
+                .to_owned();
+            Some((*id, sha, value.clone()))
+        })
+        .collect::<Vec<_>>();
+    for sheet in &mut sheets {
+        sheet["elevation_role_cues"] = crate::crop_role_evidence::project_crop_marker_evidence(
+            source_sha,
+            sheet,
+            &elevation_pages,
+        );
     }
     let assembly = assemble(&mut sheets, &titles);
     session.recheck()?;
@@ -386,7 +585,84 @@ pub fn build_dwg_reference_set(
         "evidence":evidence,"annotation_state":annotation_state,"elevation_state":elevation_state,"elevation_candidates":elevation,"alignment_candidates":[],
         "assembly":assembly,"title_occurrences":titles,"native_frame_candidates":frames,
         "registration_state":"unknown","scale_state":"unknown","measurement_verified":false,
-        "provider_calls":0,"geometry_written":false});
+        "work_budget":{"wall_time_seconds":max_wall_time_seconds,"elapsed_ms":started.elapsed().as_millis(),"time_limit_reached":cursor<queue.len()},"provider_calls":0,"geometry_written":false});
     save(&out.join("reference-set.json"), &result)?;
     Ok(result)
+}
+
+/// Compare two owner-selected reference crop IDs with the existing real
+/// source-curves / axis candidate tool. This is an isolated new read-only
+/// receipt, not an automatic reference-plane registration or a metric fit.
+pub fn compare_dwg_reference_sheets(
+    drawing: &Path,
+    source_sha: &str,
+    native: &Path,
+    native_sha: &str,
+    manifest_path: &Path,
+    manifest_sha: &str,
+    first_sheet: &str,
+    second_sheet: &str,
+    observed_layer: Option<&str>,
+    out: &Path,
+) -> Result<Value> {
+    if first_sheet == second_sheet {
+        return Err(fail("distinct retained reference candidate IDs required"));
+    }
+    if digest_file(manifest_path, RECEIPT_LIMIT)? != manifest_sha {
+        return Err(fail("retained reference set pin differs"));
+    }
+    let bytes =
+        std::fs::read(manifest_path).map_err(|_| fail("cannot read retained reference set"))?;
+    let manifest = crate::request::strict_json_bounded(&bytes, RECEIPT_LIMIT as usize)
+        .map_err(|_| fail("invalid retained reference set"))?;
+    if manifest["schema"] != "tomoai.dwg-reference-set/1"
+        || manifest["source_sha256"] != source_sha
+        || manifest["native_sha256"] != native_sha
+    {
+        return Err(fail("retained reference source or native carrier differs"));
+    }
+    let selected = |id: &str| -> Result<[f64; 4]> {
+        let sheet = manifest["sheets"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["sheet_id"] == id))
+            .ok_or_else(|| fail("unknown retained reference crop id"))?;
+        bounds(&sheet["region_xy"])
+            .ok_or_else(|| fail("retained reference crop region unavailable"))
+    };
+    let a = selected(first_sheet)?;
+    let b = selected(second_sheet)?;
+    if a == b {
+        return Err(fail("distinct native source regions required"));
+    }
+    let mut session = CadRegionSession::new(drawing, source_sha, native, native_sha, out, None)?;
+    session.set_context_page_budget(1024 * 1024);
+    let (_, _, overview) = session.project("overview", None)?;
+    if overview["source_bounds_xy"] != manifest["source_bounds_xy"] {
+        return Err(fail("retained reference source bounds differ"));
+    }
+    let mut pages = Vec::new();
+    for (id, region, sheet_id) in [(1, a, first_sheet), (2, b, second_sheet)] {
+        let page = session.query_for_receipt(
+            Some(id),
+            &json!({
+                "kind":"source_curves","region_xy":region,"layer":observed_layer,"limit":128
+            }),
+        )?;
+        let filename = format!("axis-observation-{id}.json");
+        let sha = save(&out.join(&filename), &page)?;
+        pages.push(json!({"receipt_id":id,"sheet_id":sheet_id,"path":filename,"sha256":sha,"returned":page["returned"],"next_offset":page["next_offset"]}));
+    }
+    let comparison = session.query_for_receipt(
+        None,
+        &json!({"kind":"compare_axis_candidates","first_receipt_id":1,"second_receipt_id":2}),
+    )?;
+    session.recheck()?;
+    let receipt = json!({"schema":"tomoai.dwg-reference-sheet-comparison/1",
+        "manifest_sha256":manifest_sha,"source_sha256":source_sha,"native_sha256":native_sha,
+        "first_sheet_id":first_sheet,"second_sheet_id":second_sheet,"observed_layer":observed_layer,
+        "source_observations":pages,"comparison":comparison,
+        "source_coordinate_scale":1,"physical_scale_verified":false,"physical_alignment_verified":false,
+        "registration_state":"unknown","registration_transform":null,"source_unchanged":true,"provider_calls":0,"geometry_written":false});
+    save(&out.join("reference-sheet-comparison.json"), &receipt)?;
+    Ok(receipt)
 }
