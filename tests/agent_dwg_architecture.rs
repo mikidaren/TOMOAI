@@ -43,6 +43,14 @@ fn base64(b: &[u8]) -> String {
 #[test]
 #[ignore = "actual pinned local native DWG projection and compatible protocol; no remote provider"]
 fn actual_dwg_architectural_agent_visual_region_and_native_building() {
+    run_cad_fixture(false);
+}
+#[test]
+#[ignore = "actual pinned local native DWG projection and compatible protocol; no remote provider"]
+fn actual_dwg_layout_metadata_correction_query_and_native() {
+    run_cad_fixture(true);
+}
+fn run_cad_fixture(repair: bool) {
     let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
     let native = path("TOMOAI_CAD_ARCH_NATIVE");
     let source = path("TOMOAI_CAD_ARCH_SYNTHETIC_DWG");
@@ -95,8 +103,9 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
     assert!(!root.exists());
     let shared = root.clone();
     let source_path = source.clone();
+    let turns = if repair { 3 } else { 4 };
     let server = std::thread::spawn(move || {
-        for turn in 0..4 {
+        for turn in 0..turns {
             let (mut s, _) = listener.accept().unwrap();
             s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
             let mut reader = BufReader::new(&s);
@@ -126,10 +135,12 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
                 assert!(progress.iter().any(|v| v["event"] == "provider_finished"
                     && v["data"]["turn"] == turn
                     && v["data"]["receipt"]["state"] == "valid_reply"));
-                assert!(progress.iter().any(|v| v["event"] == "tool_finished"
-                    && v["data"]["response"]
-                        .as_str()
-                        .is_some_and(|s| s.contains("tomoai.cad-region-evidence/1"))));
+                if !repair || turn > 1 {
+                    assert!(progress.iter().any(|v| v["event"] == "tool_finished"
+                        && v["data"]["response"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("tomoai.cad-region-evidence/1"))));
+                }
             }
             let req: Value = serde_json::from_slice(&body).unwrap();
             let content = req["messages"][1]["content"].as_array().unwrap();
@@ -154,8 +165,11 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
                 .collect::<Vec<_>>();
             let initial = frame["cad_drawing"]["images"].as_array().unwrap();
             assert!(!initial.is_empty());
-            assert_eq!(images.len(), initial.len() + usize::from(turn > 0));
-            if turn > 0 {
+            assert_eq!(
+                images.len(),
+                initial.len() + usize::from(!repair && turn > 0)
+            );
+            if !repair && turn > 0 {
                 let candidates = [
                     shared.join("projections/query-001.transport.png"),
                     shared.join("projections/query-001.png"),
@@ -172,7 +186,37 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
                 let x1 = region[2].as_f64().unwrap();
                 region[2] = json!((x0 + x1) / 2.0);
             }
-            let decision = if turn < 3 {
+            let decision = if repair {
+                let part = |key: &str, role: &str, origin, size| json!({"key":key,"role":role,"material":"stone","shape":{"kind":"rect_prism","origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic nominal 1 mm/source unit, adjustable; no survey."});
+                let mut layout = json!({"building_key":"generic-room","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],"prototypes":[{"key":"room","extent_mm":[4000,3000,3000],"parts":[part("deck","floor",[0,0,0],[4000,3000,250]),part("west","wall",[0,0,250],[250,3000,2500]),part("east","wall",[3750,0,250],[250,3000,2500]),part("roof","roof",[0,0,2750],[4000,3000,250])],"protected_voids":[]}],"instances":[{"key":"room-1","prototype":"room","group":"room","origin_mm":[0,0,0]}]});
+                match turn {
+                    0 => {
+                        layout["units"] = json!("m");
+                        json!({"tool":"analytic_component_layout","arguments":layout,"finish_if_prepared":true})
+                    }
+                    1 => {
+                        let obs = frame["observations"].as_array().unwrap().last().unwrap();
+                        assert_eq!(obs["status"], "rejected");
+                        assert!(obs["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("arguments.units must equal"));
+                        assert!(frame["offers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| v["tool"] == "cad_region"));
+                        json!({"type":"call","tool":"cad_region","arguments":{"kind":"annotations","region_xy":region,"limit":8},"finish_if_prepared":true})
+                    }
+                    _ => {
+                        let obs = frame["observations"].as_array().unwrap().last().unwrap();
+                        assert_eq!(obs["status"], "cad_region_observed");
+                        assert_eq!(obs["result"]["returned"], 1);
+                        layout["finish_if_prepared"] = json!(true);
+                        json!({"tool":"analytic_component_layout","arguments":layout,"finish_if_prepared":true})
+                    }
+                }
+            } else if turn < 3 {
                 let kind = ["visual", "annotations", "geometry"][turn];
                 if turn == 2 {
                     let row = frame["observations"]
@@ -230,8 +274,30 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
     assert_eq!(r["source_unchanged"], true);
     assert_eq!(r["survey_verified"], false);
     assert_eq!(r["native_report"]["actual_remote_model_calls"], 0);
-    assert_eq!(r["native_report"]["provider_boundary_attempts"], 4);
-    assert_eq!(r["native_report"]["total_reported_tokens"], 520);
+    assert_eq!(r["native_report"]["provider_boundary_attempts"], turns);
+    assert_eq!(r["native_report"]["total_reported_tokens"], turns * 130);
+    if repair {
+        let events = r["native_report"]["mcp_journal"]["events"]
+            .as_array()
+            .unwrap();
+        assert!(events
+            .iter()
+            .any(|e| e["event"] == "cad_region_inline_finish_ignored"));
+        let normalized = events
+            .iter()
+            .find(|e| e["event"] == "layout_protocol_metadata_normalized")
+            .unwrap();
+        assert_eq!(
+            normalized["fields"],
+            json!([
+                "redundant nested finish_if_prepared",
+                "schema",
+                "destination",
+                "units"
+            ])
+        );
+        assert_eq!(normalized["geometry_dimensions_changed"], false);
+    }
     assert_eq!(
         r["native_report"]["native_draft"]["actual_occurrence_bounds_checked"],
         4
@@ -244,12 +310,12 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
             .iter()
             .filter(|r| r["event"] == "provider_finished")
             .count(),
-        4
+        turns
     );
     assert_eq!(progress.last().unwrap()["event"], "run_finished");
     assert_eq!(
         progress.last().unwrap()["data"]["total_reported_tokens"],
-        520
+        turns * 130
     );
     assert_eq!(
         progress.last().unwrap()["data"]["actual_geometry_generated"],

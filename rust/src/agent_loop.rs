@@ -229,6 +229,71 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
     }
     serde_json::from_value(value).map_err(|_| invalid("unknown agent action or field"))
 }
+/// The selected layout tool has one immutable protocol, as shown in its
+/// actual offered schema. Fill only those omitted constants; never scale
+/// coordinates, infer evidence, or alter a conflicting declaration.
+fn normalize_layout_metadata(
+    args: &mut Value,
+    schema: &Value,
+    inline: Option<bool>,
+) -> Result<Vec<String>> {
+    let Some(mut fields) = args.as_object().cloned() else {
+        return Err(invalid("layout arguments must be a named object"));
+    };
+    let properties = schema["properties"]
+        .as_object()
+        .ok_or_else(|| invalid("offered layout properties unavailable"))?;
+    let mut normalized = Vec::new();
+    if let Some(nested) = fields.get("finish_if_prepared") {
+        if nested
+            .as_bool()
+            .is_some_and(|v| inline == Some(v) || (inline.is_none() && !v))
+        {
+            fields.remove("finish_if_prepared");
+            normalized.push("redundant nested finish_if_prepared".into());
+        } else {
+            return Err(invalid("arguments.finish_if_prepared is not a layout field; use only the top-level boolean, with no conflicting nested flag"));
+        }
+    }
+    for key in ["schema", "destination", "units"] {
+        if let Some(expected) = properties.get(key).and_then(|v| v.get("const")) {
+            match fields.get(key) {
+                Some(value) if value != expected => {
+                    return Err(invalid(&format!("arguments.{key} must equal {expected} (fixed tool protocol; no conversion)")));
+                }
+                None => {
+                    fields.insert(key.into(), expected.clone());
+                    normalized.push(key.into());
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(required) = schema["required"].as_array() {
+        let missing: Vec<_> = required
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|k| !fields.contains_key(*k))
+            .collect();
+        if !missing.is_empty() {
+            return Err(invalid(&format!(
+                "Missing layout arguments: {}",
+                missing.join(", ")
+            )));
+        }
+    }
+    if schema["additionalProperties"] == false {
+        if let Some(key) = fields.keys().find(|k| !properties.contains_key(*k)) {
+            let key: String = key.chars().filter(|c| !c.is_control()).take(48).collect();
+            return Err(invalid(&format!(
+                "Unknown layout field arguments.{key}; use only the offered properties"
+            )));
+        }
+    }
+    *args = Value::Object(fields);
+    Ok(normalized)
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
@@ -1817,7 +1882,11 @@ pub fn run_loop(
             offers
                 .iter()
                 .filter(|v| {
-                    v["tool"] == json!(t) || v["tool"] == json!(PrepareTool::PublicResearch)
+                    v["tool"] == json!(t)
+                        || v["tool"] == json!(PrepareTool::PublicResearch)
+                        || (local_cad_visual
+                            && turn_index + 1 < turn_budget
+                            && v["tool"] == json!(PrepareTool::CadRegion))
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -1902,6 +1971,9 @@ pub fn run_loop(
             offered
         };
         let mut offered = offered;
+        if local_cad_visual && turn_index + 1 == turn_budget {
+            offered.retain(|v| v["tool"] != json!(PrepareTool::CadRegion));
+        }
         if !building_candidate_available {
             if let Some(research) = offered
                 .iter_mut()
@@ -2074,7 +2146,11 @@ pub fn run_loop(
             let mut actions = vec![
                 json!({"type":"call","tool":"choose an exact offered tool","arguments":"complete object matching its inputSchema","finish_if_prepared":true}),
             ];
-            if local_cad_visual {
+            if local_cad_visual
+                && offered
+                    .iter()
+                    .any(|v| v["tool"] == json!(PrepareTool::CadRegion))
+            {
                 actions.push(json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry, annotations or visual","region_xy":["actual minX","minY","maxX","maxY"],"limit":32}}));
             }
             if !ready.is_empty() {
@@ -2111,11 +2187,6 @@ pub fn run_loop(
         }
         frame_value["remaining_task_seconds"] =
             json!(deadline.saturating_duration_since(Instant::now()).as_secs());
-        if local_cad_visual && turn_index + 1 == turn_budget {
-            if let Some(offers) = frame_value["offers"].as_array_mut() {
-                offers.retain(|v| v["tool"] != json!(PrepareTool::CadRegion));
-            }
-        }
         let frame_limit = h
             .provider_frame_byte_limit()
             .clamp(DEFAULT_PROVIDER_FRAME_BYTES, MAX_PROVIDER_FRAME_BYTES);
@@ -2364,13 +2435,21 @@ pub fn run_loop(
                     continue;
                 }
                 if t == PrepareTool::CadRegion {
+                    if local_cad_visual && turn_index + 1 == turn_budget {
+                        return Ok(End::BudgetExhausted {
+                            reason: "decision_turn_limit",
+                        });
+                    }
                     if !local_cad_visual
-                        || turn_index + 1 == turn_budget
                         || !offered.iter().any(|item| item["tool"] == json!(t))
-                        || finish_if_prepared.is_some()
                         || reported_envelope.is_some()
                     {
                         return Err(invalid("CAD region query is read-only and only offered for this actual drawing"));
+                    }
+                    if finish_if_prepared.is_some() {
+                        j.events.push(
+                            json!({"event":"cad_region_inline_finish_ignored","read_only":true}),
+                        );
                     }
                     let args_sha = hash(&bytes(&a));
                     if !tried.insert((t, args_sha.clone())) {
@@ -2545,6 +2624,23 @@ pub fn run_loop(
                 {
                     return Err(invalid("unoffered tool or wrong correction target"));
                 }
+                let layout_metadata = if matches!(
+                    t,
+                    PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                ) {
+                    let original_sha = hash(&bytes(&a));
+                    let schema = &offered
+                        .iter()
+                        .find(|item| item["tool"] == json!(t))
+                        .expect("offered above")["inputSchema"];
+                    normalize_layout_metadata(&mut a,schema,finish_if_prepared).map(|fields|{
+                        if !fields.is_empty() {
+                            j.events.push(json!({"event":"layout_protocol_metadata_normalized","tool":t,"fields":fields,"original_arguments_sha256":original_sha,"effective_arguments_sha256":hash(&bytes(&a)),"geometry_dimensions_changed":false}));
+                        }
+                    })
+                } else {
+                    Ok(())
+                };
                 let mut args_sha = hash(&bytes(&a));
                 let mut request_sha = hash(&bytes(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
@@ -2642,7 +2738,7 @@ pub fn run_loop(
                 let tool_started = Instant::now();
                 let mut source_binding = None;
                 let before_rpc = rpc_id;
-                let invoked=t.validate(&a,input).and_then(|()|{
+                let invoked=layout_metadata.and_then(|()| t.validate(&a,input)).and_then(|()|{
                     if let Some(admitted)=&admission { source_binding=Some(admitted.receipt().clone()); }
                     else if let Some(binding)=&preview_binding { source_binding=Some(binding.clone()); }
                     else if research_ready&&researched_geometry(t) {let pins=research_pins.values().cloned().collect::<Vec<_>>();recheck_researched_context(h,&requested_sha,&pins,visual_context.as_ref())?;let mut binding=json!({"state":"research_context_assumption_isolated","original_prompt_sha256":requested_sha,"source_pins":pins,"subject_identity_verified":false,"epoch_verified":false,"measurement_verified":false,"nominal_values":"explicit_adjustable_concept_assumptions","reported_envelope_bound":false,"named_reconstruction_completed":false,"asset_egress_authorized":false,"project_write_authorized":false});
