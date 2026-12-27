@@ -87,22 +87,22 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false, false);
+    run_fixture(false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false, false);
+    run_fixture(true, false, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false, false);
+    run_fixture(false, true, false, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true, false);
+    run_fixture(false, false, true, false, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
@@ -111,9 +111,20 @@ fn analytic_lower(group: &str) -> Value {
 #[test]
 #[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
 fn actual_professional_stair_family_auto_revision() {
-    run_fixture(false, false, false, true);
+    run_fixture(false, false, false, true, false);
 }
-fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair_revision: bool) {
+#[test]
+#[ignore = "actual two-floor native supervisor rejection and correction, loopback only"]
+fn actual_grouped_supervisor_rejection_recovery() {
+    run_fixture(false, false, false, false, true);
+}
+fn run_fixture(
+    revise_upper: bool,
+    recover_cross: bool,
+    stair_lower: bool,
+    stair_revision: bool,
+    recover_grouped: bool,
+) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -132,7 +143,8 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
         for wire_turn in 0..(7
             + usize::from(revise_upper)
             + usize::from(recover_cross)
-            + usize::from(stair_revision))
+            + usize::from(stair_revision)
+            + 2 * usize::from(recover_grouped))
         {
             let turn = if wire_turn > 2 {
                 wire_turn - 1
@@ -150,6 +162,20 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
                 respond(
                     socket,
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"visual","region_xy":roi}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if recover_grouped && turn >= 6 {
+                let original = f["original"].as_str().unwrap();
+                if turn == 7 {
+                    assert!(original.contains("Native local revision refused before editing"));
+                    assert!(original.contains("added_protected_void_intrusion"));
+                }
+                let width = if turn == 6 { 200 } else { 75 };
+                respond(
+                    socket,
+                    json!({"type":"revise_grouped_members","targets":[{"prototype":"floor-b-bay","part":"left","repeat_indices":[0],"replacements":[{"key":"left-local","origin_mm":[0,0,0],"size_mm":[width,1200,2900]}]}]}),
                     "builder-fixture",
                 );
                 continue;
@@ -376,7 +402,7 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
                             );
                             continue;
                         }
-                        if recover_cross {
+                        if recover_cross || recover_grouped {
                             respond(
                                 socket,
                                 json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true}),
@@ -398,7 +424,11 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
         }
     });
     let review_thread = thread::spawn(move || {
-        for i in 0..(2 + usize::from(revise_upper) + usize::from(stair_revision)) {
+        for i in 0..(2
+            + usize::from(revise_upper)
+            + usize::from(stair_revision)
+            + usize::from(recover_grouped))
+        {
             let (socket, _) = supervisor.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
@@ -423,7 +453,7 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
                     (i.min(1) + 1) * 6
                 }
             );
-            if i == 2 && !stair_revision {
+            if i == 2 && !stair_revision && !recover_grouped {
                 assert_eq!(
                     summary["floor_stage_scope"]["stage"]["current_floor_scoped_reduction"]
                         ["choice"]["new_size_mm"],
@@ -473,7 +503,7 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
                 );
                 continue;
             }
-            if revise_upper && i == 1 {
+            if (revise_upper || recover_grouped) && i == 1 {
                 respond(
                     socket,
                     json!({"decision":"revise","deviations":["Current upper floor concept needs locally wider opening"],"local_corrections":["Only on the current upper floor, reduce the left side rectangular wall X dimension to 75 mm, preserve the earlier floor and original shared definition."],"user_question":null}),
@@ -567,7 +597,9 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
     );
     assert_eq!(
         status["reported_tokens"],
-        if revise_upper || stair_revision {
+        if recover_grouped {
+            1560
+        } else if revise_upper || stair_revision {
             1430
         } else if recover_cross {
             1300
@@ -578,7 +610,9 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
     assert_eq!(status["actual_remote_model_calls"], 0);
     assert_eq!(
         status["provider_boundary_attempts"],
-        if revise_upper || stair_revision {
+        if recover_grouped {
+            12
+        } else if revise_upper || stair_revision {
             11
         } else if recover_cross {
             10
@@ -641,6 +675,35 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair
                 |r| r["local_change"]["state"] == "isolated_same_history_stair_family_regenerated"
             ));
         assert_eq!(hash(&drawing), drawing_sha);
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
+    if recover_grouped {
+        let original =
+            run_root.join("professional/floor-02/round-01/native/document/master.checkpoint.json");
+        let rejected = run_root.join("professional/floor-02/round-02/native");
+        let bad = read(&rejected.join("grouped-geometry-rejection.json"));
+        assert_eq!(bad["source_checkpoint_sha256"], hash(&original));
+        assert_eq!(bad["source_document_started"], false);
+        assert!(!rejected.join("source.checkpoint.json").exists());
+        assert!(bad["world_proof"]["conflicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "added_protected_void_intrusion"));
+        let good =
+            read(&run_root.join("professional/floor-02/round-03/floor-accumulation/stage.json"));
+        assert_eq!(
+            good["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(good["previous_floor_geometry_and_graph_preserved"], true);
+        assert!(proof["design_confirmation_notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["local_change"]["state"] == "actual_grouped_local_revision_resolved"));
         build_thread.join().unwrap();
         review_thread.join().unwrap();
         return;

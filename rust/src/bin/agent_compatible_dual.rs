@@ -1127,6 +1127,7 @@ fn run_progressive_dwg(
         completed,
     )?;
     let mut confirmation_notices=receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()||r["stair_family_regeneration"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":if r["stair_family_regeneration"].is_object(){r["stair_family_regeneration"].clone()}else{r["cross_floor_repair_result"].clone()},"confirmation_required":true})).collect::<Vec<_>>();
+    confirmation_notices.extend(receipts.iter().filter(|r|r["grouped_geometry_rejection"].is_object()||r["grouped_geometry_repair_result"].is_object()).map(|r|json!({"kind":"grouped_geometry_confirmation","classification":"evidence_insufficient","confirmation_required":true,"conflict":r["grouped_geometry_rejection"],"source_context":r["source_conflict_context"],"local_change":r["grouped_geometry_repair_result"],"notice":"A local revision conflicted with nominal material or protected voids. Review the retained concept and source evidence; no drawing or earlier accepted floor was changed."})));
     for floor in &accepted {
         if floor["derived_definition_variants"].is_object() {
             confirmation_notices.push(json!({"kind":"prior_floor_block_variant_confirmation","classification":"evidence_insufficient","confirmation_required":true,"level_id":floor["level_id"],"source_context":floor["derived_definition_variants"],"notice":"The model selected an existing accepted Block recipe and produced a new target-floor Block with explicit local edits. Shared source-plan similarity, physical axis registration and dimensions remain unverified; confirm before engineering use."}));
@@ -1176,6 +1177,7 @@ fn run_dual_inner(
     let mut initial_receipt = None;
     let initial_dir = o.root.join("round-01");
     let mut last_feedback: Option<(String, Value)> = None;
+    let mut grouped_rejections = std::collections::BTreeSet::new();
     let mut last_review = Value::Null;
     let mut stop = "round_limit";
     let mut unknown_usage = false;
@@ -1399,6 +1401,90 @@ fn run_dual_inner(
                     stage["native"] = overview(latest.as_ref().unwrap());
                 }
                 Ok(None) => {
+                    // A rejected local seed never starts a source-document transaction.
+                    // Reuse the retained accepted edit chain, not the rejected directory.
+                    if let (Some(f), Some(local), Some(rejection)) = (
+                        floor.as_deref_mut(),
+                        latest.as_ref(),
+                        fs::read(dir.join("native/grouped-geometry-rejection.json"))
+                            .ok()
+                            .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()),
+                    ) {
+                        if i > 0
+                            && builder_complete
+                            && builder_stop.is_none()
+                            && result["outcome"]["state"] == "refinement_refused_or_failed"
+                            && result["actual_native_document_edited"] == false
+                            && rejection["schema"] == "tomoai.grouped-geometry-rejection/1"
+                            && rejection["source_document_started"] == false
+                            && rejection["source_checkpoint_sha256"] == local.sha
+                            && rejection["world_proof"]["conflict_count"]
+                                .as_u64()
+                                .is_some_and(|n| n > 0)
+                        {
+                            stage["grouped_geometry_rejection"] = rejection.clone();
+                            stage["source_conflict_context"]=cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|v|json!({"level_id":f.scope.level_id,"source_sha256":v["source_sha256"],"plan_reference":v["plan_reference"],"elevation_references":v["elevation_references"],"registration":v["registration"]})).unwrap_or(Value::Null);
+                            let signature =
+                                format!("{}:{}", local.sha, rejection["world_proof"]["conflicts"]);
+                            let mut retry = goal.to_owned();
+                            retry.push_str("\n\nNative local revision refused before editing. Keep the existing protected voids and prior accepted floors; correct only the offending current-floor members. Determine whether the drawing is inconsistent, your model is wrong, or evidence is insufficient. Preserve other geometry and report unresolved source assumptions for architect confirmation. Actual nominal millimetre conflicts (bounds are min/max):\n");
+                            for row in rejection["world_proof"]["conflicts"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                            {
+                                let line = format!(
+                                    "{}: {} {:?}; other {} {:?}; overlap {:?}\n",
+                                    row["kind"],
+                                    row["first"],
+                                    row["first_nominal_world_mm"],
+                                    if row["protected_void_index"].is_number() {
+                                        row["protected_void_index"].clone()
+                                    } else {
+                                        row["second"].clone()
+                                    },
+                                    if row["protected_void_bounds_mm"].is_object() {
+                                        row["protected_void_bounds_mm"].clone()
+                                    } else {
+                                        row["second_nominal_world_mm"].clone()
+                                    },
+                                    row["actual_overlap_size_mm"]
+                                );
+                                if retry.encode_utf16().count() + line.encode_utf16().count() > 1900
+                                {
+                                    break;
+                                }
+                                retry.push_str(&line);
+                            }
+                            if let Some(corrections) = last_review["local_corrections"].as_array() {
+                                for c in corrections.iter().filter_map(Value::as_str) {
+                                    if retry.encode_utf16().count() + c.encode_utf16().count() + 80
+                                        > 1950
+                                    {
+                                        break;
+                                    }
+                                    retry.push_str("Supervisor correction: ");
+                                    retry.push_str(c);
+                                    retry.push('\n');
+                                }
+                            }
+                            retry.push_str(&format!(
+                                "Total {} conflicts; inspect current controls and resolve all.\n",
+                                rejection["world_proof"]["conflict_count"]
+                            ));
+                            if i + 1 < o.rounds
+                                && retry.encode_utf16().count() <= 2048
+                                && available(&watch, deadline, used, o.total).is_none()
+                                && grouped_rejections.insert(signature)
+                            {
+                                stage["grouped_geometry_repair_requested"] = json!(true);
+                                history.push(stage);
+                                prompt = retry;
+                                f.progress.emit("floor_building", Some("revise"), false)?;
+                                continue;
+                            }
+                        }
+                    }
                     history.push(stage);
                     stop = builder_stop.unwrap_or("builder_no_verified_progress");
                     break;
@@ -1524,6 +1610,12 @@ fn run_dual_inner(
                         .filter(|r| r["cross_floor_repair_requested"] == true)
                     {
                         stage["cross_floor_repair_result"] = json!({"level_id":f.scope.level_id,"before_checkpoint_sha256":previous["cross_floor_conflict"]["current_checkpoint_sha256"],"after_checkpoint_sha256":h.sha,"state":"actual_nominal_cross_floor_conflict_resolved_before_append","classification":"evidence_insufficient","source_consistency_verified":false,"accepted_predecessor_preserved":true,"user_confirmation_notice":"Local geometry changed to resolve a material conflict. Review nominal source/elevation assumptions; no original drawing was changed."});
+                    }
+                    if let Some(previous) = history
+                        .last()
+                        .filter(|r| r["grouped_geometry_repair_requested"] == true)
+                    {
+                        stage["grouped_geometry_repair_result"] = json!({"level_id":f.scope.level_id,"before_checkpoint_sha256":previous["grouped_geometry_rejection"]["source_checkpoint_sha256"],"after_checkpoint_sha256":local.sha,"state":"actual_grouped_local_revision_resolved","classification":"evidence_insufficient","source_consistency_verified":false,"accepted_predecessor_preserved":true,"confirmation_required":true});
                     }
                     if scoped_requested {
                         stage["native"] =

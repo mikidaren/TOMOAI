@@ -331,7 +331,7 @@ fn plan(h: &Head, r: &Request) -> Result<Planned> {
     })
 }
 // Exact factorized raw spans and integer-mm nominal endpoints. A nominal
-// face contact may be represented by a microscopic positive native residual.
+// face, edge or point contact may be represented by a microscopic positive native residual.
 // Admit it only when the exact two endpoint errors explain the entire overlap
 // and both the overlap and endpoint errors are <= 1 nm (not design tolerance).
 #[derive(Clone, Copy)]
@@ -395,17 +395,23 @@ fn raw_overlap_mm(n: Span) -> Result<[i128; 3]> {
 }
 fn contact_residual(a: WorldBox, b: WorldBox, n: Span) -> Result<Option<i128>> {
     let dim = raw_overlap_mm(n)?;
+    let mut max_residual = 0;
     for k in 0..3 {
+        let lo = a.lo[k].max(b.lo[k]);
+        let hi = a.hi[k].min(b.hi[k]);
+        if hi < lo {
+            return Ok(None);
+        }
+        if hi > lo {
+            continue;
+        }
         let (first, second) = if a.hi[k] == b.lo[k] {
             (a, b)
         } else if b.hi[k] == a.lo[k] {
             (b, a)
         } else {
-            continue;
+            return Ok(None);
         };
-        if (0..3).any(|j| j != k && a.hi[j].min(b.hi[j]) <= a.lo[j].max(b.lo[j])) {
-            continue;
-        }
         let plane = first.hi[k];
         let e1 = first.raw.hi[k]
             .error_numerator(plane)
@@ -415,16 +421,17 @@ fn contact_residual(a: WorldBox, b: WorldBox, n: Span) -> Result<Option<i128>> {
             .error_numerator(plane)
             .ok_or_else(|| bad("contact endpoint error"))?
             .abs();
-        if dim[k] > 0
-            && dim[k] <= ONE_NM_Q_MM
-            && e1 <= ONE_NM_Q_MM
-            && e2 <= ONE_NM_Q_MM
-            && dim[k] <= e1 + e2
+        if dim[k] <= 0
+            || dim[k] > ONE_NM_Q_MM
+            || e1 > ONE_NM_Q_MM
+            || e2 > ONE_NM_Q_MM
+            || dim[k] > e1 + e2
         {
-            return Ok(Some(dim[k]));
+            return Ok(None);
         }
+        max_residual = max_residual.max(dim[k]);
     }
-    Ok(None)
+    Ok((max_residual > 0).then_some(max_residual))
 }
 fn verify_world_revision(
     h: &Head,
@@ -532,14 +539,14 @@ fn verify_world_revision(
                     {
                         conflict_count += 1;
                         if conflicts.len() < 8 {
-                            conflicts.push(json!({"first":describe(ia,oa),"protected_void_index":j,"first_nominal_world_mm":[a.lo,a.hi],"actual_overlap_size_mm":raw_overlap_mm(n)?.map(|v|v as f64/Q_SCALE as f64),"kind":"added_protected_void_intrusion"}));
+                            conflicts.push(json!({"first":describe(ia,oa),"protected_void_index":j,"protected_void_bounds_mm":h.candidate["world_protected_voids"][j]["bounds_mm"],"first_nominal_world_mm":[a.lo,a.hi],"actual_overlap_size_mm":raw_overlap_mm(n)?.map(|v|v as f64/Q_SCALE as f64),"kind":"added_protected_void_intrusion"}));
                         }
                     }
                 }
             }
         }
     }
-    let check = json!({"world_occurrences":new_spans.len(),"changed_body_pairs_checked":pairs,"changed_void_pairs_checked":void_pairs,"protected_voids":voids.len(),"no_added_positive_intersections":conflict_count==0&&contacts==0,"no_added_design_material_overlap":conflict_count==0,"concept_contact_raw_positive_pair_count":contacts,"max_contact_raw_overlap_thickness_mm":max_thickness as f64/Q_SCALE as f64,"max_contact_raw_overlap_mm_numerator":max_thickness.to_string(),"max_contact_raw_overlap_mm_denominator":Q_SCALE.to_string(),"contact_raw_overlap_volume_m3_approx":volume,"contact_basis":"nominal_integer_mm_face_contact_explained_by_actual_binary64_endpoint_errors_le_1nm","conflict_count":conflict_count,"conflicts":conflicts});
+    let check = json!({"world_occurrences":new_spans.len(),"changed_body_pairs_checked":pairs,"changed_void_pairs_checked":void_pairs,"protected_voids":voids.len(),"no_added_positive_intersections":conflict_count==0&&contacts==0,"no_added_design_material_overlap":conflict_count==0,"concept_contact_raw_positive_pair_count":contacts,"max_contact_raw_overlap_thickness_mm":max_thickness as f64/Q_SCALE as f64,"max_contact_raw_overlap_mm_numerator":max_thickness.to_string(),"max_contact_raw_overlap_mm_denominator":Q_SCALE.to_string(),"contact_raw_overlap_volume_m3_approx":volume,"contact_basis":"nominal_integer_mm_face_edge_or_point_contact_explained_by_actual_binary64_endpoint_errors_le_1nm","conflict_count":conflict_count,"conflicts":conflicts});
     let fault = (conflict_count != 0).then(|| {
         bad(format!(
             "grouped revision has {conflict_count} actual material/void conflicts; {}",
@@ -1133,6 +1140,41 @@ mod contact_tests {
         let b = box1(200, 300);
         let n = a.raw.positive_intersection(b.raw).unwrap();
         assert!(contact_residual(a, b, n).unwrap().is_none());
+    }
+    #[test]
+    fn exact_endpoint_residual_classifies_face_edge_point_not_volume() {
+        // Native sums of canonical metre factors can narrowly cross an exactly
+        // touching nominal integer-mm boundary; use the same Q arithmetic.
+        let hi = add3(q3([10; 3]).unwrap(), q3([200; 3]).unwrap()).unwrap()[0];
+        for zero_axes in 1..=3 {
+            let mut a = WorldBox {
+                raw: Span::checked(q3([0; 3]).unwrap(), q3([210; 3]).unwrap()).unwrap(),
+                lo: [0; 3],
+                hi: [210; 3],
+            };
+            let mut b_lo = [100; 3];
+            for k in 0..zero_axes {
+                a.raw.hi[k] = hi;
+                b_lo[k] = 210;
+            }
+            let b = WorldBox {
+                raw: Span::checked(q3(b_lo).unwrap(), q3([500; 3]).unwrap()).unwrap(),
+                lo: b_lo,
+                hi: [500; 3],
+            };
+            assert!(
+                contact_residual(a, b, a.raw.positive_intersection(b.raw).unwrap())
+                    .unwrap()
+                    .is_some()
+            );
+            let mut b_gap = b;
+            b_gap.lo[0] += 1;
+            assert!(
+                contact_residual(a, b_gap, a.raw.positive_intersection(b.raw).unwrap())
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
     #[test]
     #[ignore = "actual native retained seed reuse and nominal face contact; no provider"]
