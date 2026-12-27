@@ -87,6 +87,14 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
+    run_fixture(false);
+}
+#[test]
+#[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
+fn actual_shared_floor_supervisor_scoped_revision() {
+    run_fixture(true);
+}
+fn run_fixture(revise_upper: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -102,10 +110,33 @@ fn actual_literal_dwg_two_floor_professional() {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..6 {
+        for turn in 0..(6 + usize::from(revise_upper)) {
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
+            if turn == 6 {
+                assert_eq!(f["schema"], "tomoai.scoped-box-agent-turn/1");
+                assert!(f["original"].as_str().unwrap().contains(user));
+                assert!(f["original"].as_str().unwrap().contains("75 mm"));
+                assert_eq!(images(&req), 0);
+                assert_eq!(f["current_controls"]["scope"], "this_floor_instances");
+                assert_eq!(f["current_controls"]["affected_instance_count"], 2);
+                let left = f["current_controls"]["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"].as_str().unwrap().contains("-left-"))
+                    .unwrap();
+                assert_eq!(left["size_mm"][0], 100);
+                let tool = &f["offers"][0]["tool"];
+                assert_eq!(tool, "tomoai_prepare_scoped_box_reduction");
+                respond(
+                    socket,
+                    json!({"type":"call","tool":tool,"arguments":{"member_index":left["member_index"],"axis":0,"new_size_mm":75}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
             assert_eq!(f["original"], user);
             if turn == 3 {
                 assert_eq!(f["schema"], "tomoai.floor-registration-revision-turn/1");
@@ -225,14 +256,26 @@ fn actual_literal_dwg_two_floor_professional() {
         }
     });
     let review_thread = thread::spawn(move || {
-        for i in 0..2 {
+        for i in 0..(2 + usize::from(revise_upper)) {
             let (socket, _) = supervisor.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
             assert_eq!(f["original_task"], user);
             assert!(images(&req) >= 2);
             let summary = &f["current_document_summary"];
-            assert_eq!(summary["occurrence_count"], (i + 1) * 6);
+            assert_eq!(summary["occurrence_count"], (i.min(1) + 1) * 6);
+            if i == 2 {
+                assert_eq!(
+                    summary["floor_stage_scope"]["stage"]["current_floor_scoped_reduction"]
+                        ["choice"]["new_size_mm"],
+                    75
+                );
+                assert_eq!(
+                    summary["floor_stage_scope"]["stage"]["current_floor_scoped_reduction"]
+                        ["affected_instance_count"],
+                    2
+                );
+            }
             assert_eq!(
                 summary["floor_stage_scope"]["current_level_id"],
                 if i == 0 { "ground" } else { "upper" }
@@ -242,7 +285,7 @@ fn actual_literal_dwg_two_floor_professional() {
                     .as_array()
                     .unwrap()
                     .len(),
-                1 - i
+                1 - i.min(1)
             );
             let comparison = &f["comparison_context"];
             let projection = &comparison["floor_projection_context"];
@@ -263,6 +306,14 @@ fn actual_literal_dwg_two_floor_professional() {
                 .iter()
                 .find(|z| z["group"] == if i == 0 { "floor-a" } else { "floor-b" })
                 .unwrap();
+            if revise_upper && i == 1 {
+                respond(
+                    socket,
+                    json!({"decision":"revise","deviations":["Current upper floor concept needs locally wider opening"],"local_corrections":["Only on the current upper floor, reduce the left side rectangular wall X dimension to 75 mm, preserve the earlier floor and original shared definition."],"user_question":null}),
+                    "supervisor-fixture",
+                );
+                continue;
+            }
             respond(
                 socket,
                 json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null,"evidence_comparisons":[{"source_observation_id":plan["source_observation_id"],"source_view":"plan","native_view":"top","native_zone_id":zone["id"],"feature":"anchor_registration","basis":"adjustable_assumption","finding":"unknown","detail":"Actual source and native panels are registered nominally only; synthetic line/circle cannot verify physical building alignment.","source_claim_index":null,"source_level_index":null}]}),
@@ -271,7 +322,7 @@ fn actual_literal_dwg_two_floor_professional() {
         }
     });
     let config = DesktopEmbeddedConfig {
-        native,
+        native: native.clone(),
         native_sha,
         curl,
         curl_sha,
@@ -338,9 +389,15 @@ fn actual_literal_dwg_two_floor_professional() {
     assert_eq!(status["supervisor_accepted"], true);
     assert_eq!(status["append_eligible"], true);
     assert_eq!(status["occurrence_count"], 12);
-    assert_eq!(status["reported_tokens"], 1040);
+    assert_eq!(
+        status["reported_tokens"],
+        if revise_upper { 1300 } else { 1040 }
+    );
     assert_eq!(status["actual_remote_model_calls"], 0);
-    assert_eq!(status["provider_boundary_attempts"], 8);
+    assert_eq!(
+        status["provider_boundary_attempts"],
+        if revise_upper { 10 } else { 8 }
+    );
     let proof = read(&run_root.join("professional/complete.json"));
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
@@ -373,7 +430,7 @@ fn actual_literal_dwg_two_floor_professional() {
     assert_eq!(second["cross_floor_definition_reuse_verified"], true);
     assert_eq!(
         proof["progressive_floor_workflow"]["cross_floor_definition_reuse_verified"],
-        true
+        !revise_upper
     );
     let final_cp = read(Path::new(
         proof["latest_verified_native"]["checkpoint"]
@@ -381,14 +438,52 @@ fn actual_literal_dwg_two_floor_professional() {
             .unwrap(),
     ));
     let graph = &final_cp["edits"].as_array().unwrap().last().unwrap()["document"];
-    assert_eq!(graph["definitions"].as_array().unwrap().len(), 1);
-    assert_eq!(graph["objects"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        graph["definitions"].as_array().unwrap().len(),
+        if revise_upper { 3 } else { 1 }
+    );
+    assert_eq!(
+        graph["objects"].as_array().unwrap().len(),
+        if revise_upper { 9 } else { 3 }
+    );
     assert_eq!(graph["instances"].as_array().unwrap().len(), 4);
     assert_eq!(graph["groups"].as_array().unwrap().len(), 2);
     let definition = &graph["definitions"][0]["id"];
     for instance in graph["instances"].as_array().unwrap() {
-        assert_eq!(&instance["definition"], definition);
         let name = instance["name"].as_str().unwrap();
+        if revise_upper && name.starts_with("floor-b") {
+            assert_ne!(&instance["definition"], definition);
+        } else {
+            assert_eq!(&instance["definition"], definition);
+        }
+        let instance_def = graph["definitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == instance["definition"])
+            .unwrap();
+        let left = instance_def["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|id| {
+                graph["objects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["id"] == *id && o["name"].as_str().unwrap().contains("-left-"))
+            })
+            .unwrap();
+        let b: Value =
+            serde_json::from_str(left["geometry"]["entity"]["archive"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            b["vertices"].as_array().unwrap().last().unwrap()["position"]["x"].as_f64(),
+            Some(if revise_upper && name.starts_with("floor-b") {
+                0.075
+            } else {
+                0.1
+            })
+        );
         let world = [
             instance["metre_transform"][0][3].as_f64().unwrap(),
             instance["metre_transform"][1][3].as_f64().unwrap(),
@@ -405,6 +500,65 @@ fn actual_literal_dwg_two_floor_professional() {
                     0.0
                 }
             ]
+        );
+    }
+    if revise_upper {
+        assert_eq!(
+            proof["progressive_floor_workflow"]
+                ["cross_floor_reuse_before_scoped_revision_verified"],
+            true
+        );
+        let upper = &proof["progressive_floor_workflow"]["accepted_floors"][1];
+        assert_eq!(upper["native_revision"], 12);
+        assert_eq!(upper["scoped_revision"]["base_revision"], 11);
+        assert_eq!(
+            upper["scoped_revision"]["affected_instance_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let before =
+            read(&run_root.join(
+                "professional/floor-02/round-01/floor-accumulation/accumulated.checkpoint.json",
+            ));
+        let prior = &before["edits"].as_array().unwrap().last().unwrap()["document"];
+        assert_eq!(graph["groups"], prior["groups"]);
+        assert_eq!(
+            graph["instances"].as_array().unwrap()[..2],
+            prior["instances"].as_array().unwrap()[..2]
+        );
+        assert_eq!(graph["definitions"][0], prior["definitions"][0]);
+        assert_eq!(
+            graph["objects"].as_array().unwrap()[..3],
+            prior["objects"].as_array().unwrap()[..]
+        );
+        assert_eq!(
+            final_cp["edits"].as_array().unwrap()[..before["edits"].as_array().unwrap().len()],
+            before["edits"].as_array().unwrap()[..]
+        );
+        let undo_batch = root.join("undo.batch.json");
+        let undo = root.join("undo.checkpoint.json");
+        fs::write(&undo_batch,json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":12,"commands":[{"type":"undo"}]}).to_string()).unwrap();
+        let r = std::process::Command::new(&native)
+            .args(["kernel", "apply", "--commands"])
+            .arg(&undo_batch)
+            .arg("--checkpoint-in")
+            .arg(
+                proof["latest_verified_native"]["checkpoint"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .arg("--checkpoint-out")
+            .arg(&undo)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let u = read(&undo);
+        assert_eq!(u["cursor"], before["cursor"]);
+        assert_eq!(
+            &u["edits"][u["cursor"].as_u64().unwrap() as usize - 1]["document"],
+            prior
         );
     }
     for n in 1..=2 {
