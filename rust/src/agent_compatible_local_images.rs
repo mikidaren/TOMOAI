@@ -455,9 +455,7 @@ impl CompatibleHost {
             || self.retained_public_reference.is_some()
             || !self.allow_text
             || self.cancel.is_cancelled()
-            || !(matches!(self.config.provider, CompatibleProvider::OpenCodeGo)
-                && self.config.model == "deepseek-v4.1-flash"
-                || self.config.provider.is_local())
+            || !self.config.local_reference_vision()
         {
             return Err(err(
                 ErrorCode::WriteNotAuthorized,

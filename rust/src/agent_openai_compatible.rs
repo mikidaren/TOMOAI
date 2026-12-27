@@ -29,6 +29,13 @@ pub use scoped_box::ScopedBoxDraft;
 #[path = "agent_compatible_registration_revision.rs"]
 mod registration_revision;
 
+#[path = "agent_compatible_go_catalog.rs"]
+mod go_catalog;
+pub(crate) use go_catalog::{active_go_model, GoCatalogScope};
+pub use go_catalog::{
+    fetch_go_model_catalog, GoCatalogModel, GoModelCatalog, GO_MODEL_CATALOG_URL,
+};
+
 const MAX_FRAME: usize = crate::agent_loop::DEFAULT_PROVIDER_FRAME_BYTES;
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
@@ -121,6 +128,7 @@ pub struct CompatibleConfig {
     non_streaming: bool,
     stop_after_unreported_usage: bool,
     documented_catalog_limits: Option<(u64, u64, String)>,
+    catalog_vision: bool,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -174,6 +182,7 @@ impl CompatibleConfig {
             non_streaming: false,
             stop_after_unreported_usage: false,
             documented_catalog_limits: None,
+            catalog_vision: false,
         })
     }
 
@@ -194,7 +203,11 @@ impl CompatibleConfig {
             },
             None => None,
         };
-        Self::new(provider, model, credential, timeout_seconds)
+        let c = Self::new(provider, model, credential, timeout_seconds)?;
+        match active_go_model(provider, model) {
+            Some(m) => m.apply(c),
+            None => Ok(c),
+        }
     }
 
     /// Where a server reports a canonical ID rather than the requested alias,
@@ -341,6 +354,9 @@ impl CompatibleConfig {
             && self.model == "deepseek-v4.1-flash")
             .then_some(1_000_000)
     }
+    pub(crate) fn local_reference_vision(&self) -> bool {
+        self.catalog_vision || self.go_deepseek() || self.provider.is_local()
+    }
     fn go_deepseek(&self) -> bool {
         matches!(self.provider, CompatibleProvider::OpenCodeGo)
             && self.model == "deepseek-v4.1-flash"
@@ -468,6 +484,11 @@ fn body(config: &CompatibleConfig, exact: &[u8], remaining: u64) -> Result<Vec<u
         ],
         "response_format":{"type":"json_object"}
     });
+    if !config.request_json_object {
+        body.as_object_mut()
+            .expect("object")
+            .remove("response_format");
+    }
     if !config.non_streaming {
         body["stream_options"] = json!({"include_usage":true});
     }

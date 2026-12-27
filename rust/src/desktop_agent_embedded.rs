@@ -2,7 +2,8 @@
 //! native CLI and HTTP carrier remain bounded tools; no TOMOAI subprocess.
 use crate::{
     agent_provider::compatible::{
-        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider, GoCatalogModel,
+        GoCatalogScope,
     },
     desktop_agent_run::DesktopAgentGrant,
     native_preview_capture::capture_local_preview,
@@ -205,7 +206,7 @@ impl EmbeddedDesktopAgentRun {
         root: &Path,
         prompt: &str,
     ) -> Result<Self> {
-        Self::start_internal(c, g, o, root, prompt, None)
+        Self::start_internal(c, g, o, root, prompt, None, vec![])
     }
     /// A new explicitly authorized segment of one completed source-only task.
     /// The host must identify its own immutable prior run and current grants.
@@ -276,7 +277,37 @@ impl EmbeddedDesktopAgentRun {
             return Err(bad("prior source run must belong to the same host owner"));
         }
         let resume = crate::source_schedule_resume::load_source_schedule_resume(prior)?;
-        Self::start_internal(c, g, o, root, prompt, Some(resume))
+        Self::start_internal(c, g, o, root, prompt, Some(resume), vec![])
+    }
+    /// Explicit per-run official Go catalogue selection. No model fallback.
+    pub fn start_with_go_catalog(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        roles: Vec<GoCatalogModel>,
+    ) -> Result<Self> {
+        let pro = match &o.mode {
+            DesktopAgentMode::Professional(p) => Some(p),
+            _ => None,
+        };
+        for m in &roles {
+            let builder = matches!(c.provider, CompatibleProvider::OpenCodeGo) && m.id() == c.model;
+            let supervisor = pro.is_some_and(|p| {
+                matches!(p.supervisor_provider, CompatibleProvider::OpenCodeGo)
+                    && p.supervisor_model == m.id()
+            });
+            if !m.selectable()
+                || !(builder || supervisor)
+                || ((builder && o.allow_image_vision || supervisor) && !m.vision())
+            {
+                return Err(bad(
+                    "catalogue selection does not match enabled role or vision scope",
+                ));
+            }
+        }
+        Self::start_internal(c, g, o, root, prompt, None, roles)
     }
     fn start_internal(
         c: &DesktopEmbeddedConfig,
@@ -285,7 +316,9 @@ impl EmbeddedDesktopAgentRun {
         root: &Path,
         prompt: &str,
         resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
+        roles: Vec<GoCatalogModel>,
     ) -> Result<Self> {
+        let _catalog = GoCatalogScope::enter(&roles);
         let professional = match &o.mode {
             DesktopAgentMode::Quick => None,
             DesktopAgentMode::Professional(p) => {
@@ -410,6 +443,12 @@ impl EmbeddedDesktopAgentRun {
             &root.join("started.json"),
             &json!({"state":"started_unknown_no_replay","project_write_authorized":false,"orchestration":"embedded_tomoai_core"}),
         )?;
+        if !roles.is_empty() {
+            write_new(
+                &root.join("go-catalog-selection.json"),
+                &json!({"provider":"opencode-go","source":crate::agent_provider::compatible::GO_MODEL_CATALOG_URL,"models":roles}),
+            )?;
+        }
         let work = root.clone();
         let cancel = token.clone();
         let native = c.native.clone();
@@ -454,6 +493,7 @@ impl EmbeddedDesktopAgentRun {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let _wall = wall;
+            let _catalog = GoCatalogScope::enter(&roles);
             let r = (|| -> Result<Value> {
                 if let Some(args) = professional_args {
                     if cancel.is_cancelled() {
@@ -753,6 +793,23 @@ impl EmbeddedDesktopAgentRun {
     /// actual desktop-session packet and selected IDs; no ID comes from the
     /// model. A ready result still requires a real owner preview lease and
     /// final user confirmation against the current complete snapshot.
+    pub fn start_selected_with_go_catalog(
+        c: &DesktopEmbeddedConfig,
+        source: &DesktopSourceContext,
+        raw_packet: &[u8],
+        allow_selected_text: bool,
+        root: &Path,
+        model: &GoCatalogModel,
+    ) -> Result<Self> {
+        if !matches!(c.provider, CompatibleProvider::OpenCodeGo)
+            || c.model != model.id()
+            || !model.selectable()
+        {
+            return Err(bad("catalogue selection does not match selected builder"));
+        }
+        let _catalog = GoCatalogScope::enter(std::slice::from_ref(model));
+        Self::start_selected(c, source, raw_packet, allow_selected_text, root)
+    }
     pub fn start_selected(
         c: &DesktopEmbeddedConfig,
         source: &DesktopSourceContext,
