@@ -1445,11 +1445,17 @@ fn run_dual_inner(
             if let Err(e) = eligible {
                 stage["local_revision_supported"] = json!(false);
                 stage["local_revision_fault"] = json!(e);
-                history.push(stage);
-                stop = "local_revision_unsupported";
-                break;
+                if !(floor.is_some()
+                    && leaf["analytic_occurrence_proof"]["schema"].is_string()
+                    && leaf["native_document"]["native_graph_verified"] == true)
+                {
+                    history.push(stage);
+                    stop = "local_revision_unsupported";
+                    break;
+                }
+            } else {
+                stage["local_revision_supported"] = json!(true);
             }
-            stage["local_revision_supported"] = json!(true);
         }
         let local = latest.as_ref().unwrap();
         let mut cumulative = None;
@@ -1533,6 +1539,11 @@ fn run_dual_inner(
                                     json!(local.sha);
                                 stage["cross_floor_conflict"]["level_id"] = json!(f.scope.level_id);
                                 stage["source_conflict_context"]=cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|v|json!({"source_sha256":v["source_sha256"],"plan_reference":v["plan_reference"],"elevation_references":v["elevation_references"],"registration":v["registration"]})).unwrap_or(Value::Null);
+                                if stage["local_revision_supported"] == false {
+                                    history.push(stage);
+                                    stop="analytic_floor_cross_conflict_requires_family_regeneration";
+                                    break;
+                                }
                                 let mut retry = goal.to_owned();
                                 retry.push_str("\n\nNative cross-floor check: current isolated floor conflicts with protected accepted geometry. Determine whether drawing evidence is inconsistent, your modeling is wrong, or evidence is insufficient. Only edit current affected members, keep earlier floor unchanged; don't silently change source or measured claims. Explain adjustable assumptions/confirmation needs in the intent ledger. Legitimate continuous stair/shaft is allowed but positive shared material or obstructed void must be resolved. Actual nominal mm bounds:\n");
                                 for row in conflict["examples"].as_array().into_iter().flatten() {
@@ -1723,6 +1734,7 @@ fn run_dual_inner(
         stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());
         last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"],"reference_evidence_review":review_value["reference_evidence_review"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);
+        let local_revision_supported = stage["local_revision_supported"] != false;
         history.push(stage);
         if review_value["state"] != "reviewed" {
             stop = "supervisor_unavailable";
@@ -1752,6 +1764,10 @@ fn run_dual_inner(
                 break;
             }
             Some("revise") => {
+                if !local_revision_supported {
+                    stop = "analytic_floor_revision_requires_family_regeneration";
+                    break;
+                }
                 if let Some(f) = floor.as_deref_mut() {
                     f.progress.emit("floor_building", Some("revise"), false)?;
                 }

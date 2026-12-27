@@ -476,6 +476,25 @@ impl LoopHost for Harness {
             )
             .unwrap());
         }
+        if matches!(self.mode, 96 | 97) {
+            assert_eq!(self.calls, 1);
+            let offer = turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["tool"] == "analytic_component_layout")
+                .expect("proper analytic family offered for ordinary stair intent");
+            let schema = serde_json::to_string(offer).unwrap();
+            assert!(
+                schema.contains("stair_plate_families") && schema.contains("simple_profile_prism")
+            );
+            assert!(serde_json::to_string(&turn)
+                .unwrap()
+                .contains("continuous_stair_plate/1"));
+            let total = if self.mode == 96 { 2450 } else { 2500 };
+            let arguments = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"stair-gallery","evidence":{"kind":"explicit_concept"},"materials":[{"key":"concrete","rgb":[165,170,175]},{"key":"finish","rgb":[219,195,158]}],"prototypes":[],"instances":[],"stair_plate_families":[{"family_id":"continuous_stair_plate/1","key":"stair-plate","total_rise_mm":total,"riser_counts":[7,7],"intermediate_rise_mm":0,"tread_depths_mm":[300,300],"clear_width_mm":1200,"platform_length_mm":1200,"slab_vertical_thickness_mm":180,"finish_thickness_mm":20,"structure_material":"concrete","finish_material":"finish","direction":"positive_y","source_basis_note":"Generic adjustable conceptual two-flight stair; no source measurement or certification.","occurrences":[{"key":"left-flight","group":"test-level","origin_mm":[0,0,0]},{"key":"right-flight","group":"test-level","origin_mm":[2200,0,0]}]}]});
+            return Ok(serde_json::to_vec(&json!({"type":"call","tool":"analytic_component_layout","arguments":arguments,"finish_if_prepared":true})).unwrap());
+        }
         if matches!(self.mode, 94 | 95) {
             assert_eq!(self.calls, 1);
             let offer = turn["offers"]
@@ -3151,4 +3170,66 @@ fn actual_parameterized_stair_family_regeneration() {
         results.push(result["native_document"]["native_checkpoint_sha256"].clone());
     }
     assert_ne!(results[0], results[1]);
+}
+
+#[test]
+#[ignore = "actual native continuous stair plate two parameter variants, real MCP and native profile/finish/Block"]
+fn actual_continuous_stair_plate_family_regeneration() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("TOMOAI_STAIR_PLATE_PROOF").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let mut hashes = Vec::new();
+    for mode in [96, 97] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let End::PreparedDraft { receipt_id } = run_loop(
+            &mut h,
+            "做一个可编辑的概念模型。用两处重复的整体梯板式楼梯，含中间休息平台和踏步面层。",
+            &PrepareTool::ALL,
+            &mut j,
+        )
+        .unwrap() else {
+            panic!("no actual MCP stair plate plan, calls {}", h.calls)
+        };
+        let plan = j.local_result(receipt_id).unwrap();
+        let family = &plan["stair_plate_families"]["families"][0];
+        let total = if mode == 96 { 2450 } else { 2500 };
+        assert_eq!(
+            family["riser_heights_mm"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_i64().unwrap())
+                .sum::<i64>(),
+            total
+        );
+        assert_eq!(family["continuous_primary_body_count"], 1);
+        assert_eq!(family["placement_datums"][0]["upper_elevation_mm"], total);
+        assert_eq!(family["native_blueprint_binding_persisted"], false);
+        let defs = plan["native_bodies"].as_array().unwrap();
+        assert_eq!(defs.len(), 16);
+        assert_eq!(
+            defs.iter()
+                .filter(|b| b["id"].as_str().unwrap().contains("continuous-plate"))
+                .count(),
+            1
+        );
+        let out = root.join(format!("rise-{total}"));
+        let r = j
+            .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+            .unwrap();
+        assert_eq!(r["state"], "isolated_native_document_verified");
+        assert_eq!(r["actual_occurrence_bounds_checked"], 32);
+        assert_eq!(r["native_document"]["native_definition_count"], 1);
+        assert_eq!(r["native_document"]["native_instance_count"], 2);
+        assert_eq!(
+            r["native_document"]["source_body_archives_byte_identical"],
+            16
+        );
+        assert_eq!(r["native_document"]["native_graph_verified"], true);
+        assert_eq!(j.provider_attempts, 1);
+        hashes.push(r["native_document"]["native_checkpoint_sha256"].clone());
+    }
+    assert_ne!(hashes[0], hashes[1]);
 }

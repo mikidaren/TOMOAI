@@ -325,7 +325,7 @@ pub fn catalog() -> Value {
         "native_compiler":"tomoai_prepare_component_layout / hosted_window_families",
         "native_representation":"shared_definition_members_exact_closed_primitives","placement":"wall_local_zero_translation",
         "single_wall_boolean_cut":false,"live_associative_resize_supported":false,
-        "3dm_reference_is_parameter_authority":false},crate::stair_family::catalog_entry()]})
+        "3dm_reference_is_parameter_authority":false},crate::stair_plate_family::catalog_entry(),crate::stair_family::catalog_entry()]})
 }
 pub(crate) fn schema() -> Value {
     fn object(p: Value) -> Value {

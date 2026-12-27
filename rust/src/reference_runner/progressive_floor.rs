@@ -1,7 +1,9 @@
 //! One registered floor at a time. Each accepted stage is authored by the native
 //! kernel; accumulation is an isolated native append transaction, not JSON merge.
 use super::*;
+mod analytic_floor;
 mod cross_level_review;
+use crate::component_layout_analytic::AnalyticShape;
 pub(crate) mod reuse;
 use crate::agent_provider::compatible::{
     SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState,
@@ -24,7 +26,7 @@ pub(crate) struct FloorHead {
     pub count: u64,
     pub receipt: Value,
     boxes: Vec<MaterialBounds>,
-    voids: Vec<[[i64; 3]; 2]>,
+    voids: Vec<AnalyticShape>,
     accepted: bool,
     reuse_catalog: Vec<Value>,
     declared_uses: BTreeMap<String, cross_level_review::DeclaredUse>,
@@ -72,10 +74,19 @@ struct MaterialBounds {
     instance: String,
     member: String,
     bounds: [[i64; 3]; 2],
+    analytic_shape: Option<Box<AnalyticShape>>,
+    native_binding: Option<String>,
 }
 // Current verified rectangular native graph, not the original recipe that may
 // have been superseded by a legitimate grouped-member removal/replacement.
 fn actual_material_bounds(g: &Value, expected: u64) -> Result<Vec<MaterialBounds>> {
+    actual_material_bounds_with_analytic(g, expected, &[])
+}
+fn actual_material_bounds_with_analytic(
+    g: &Value,
+    expected: u64,
+    retained: &[MaterialBounds],
+) -> Result<Vec<MaterialBounds>> {
     let mut result = Vec::new();
     let definitions = rows(&g["definitions"], "actual floor definitions")?;
     let objects = rows(&g["objects"], "actual floor objects")?;
@@ -92,6 +103,16 @@ fn actual_material_bounds(g: &Value, expected: u64) -> Result<Vec<MaterialBounds
                 .iter()
                 .find(|o| o["id"] == *id)
                 .ok_or_else(|| bad("actual floor member absent"))?;
+            if retained.iter().any(|r| r.native_binding.is_some()) {
+                let binding = analytic_floor::native_binding(instance, obj)?;
+                if let Some(known) = retained
+                    .iter()
+                    .find(|r| r.native_binding.as_ref() == Some(&binding))
+                {
+                    result.push(known.clone());
+                    continue;
+                }
+            }
             let raw = obj["geometry"]["entity"]["archive"]
                 .as_str()
                 .ok_or_else(|| bad("actual floor member archive absent"))?;
@@ -105,6 +126,8 @@ fn actual_material_bounds(g: &Value, expected: u64) -> Result<Vec<MaterialBounds
                 instance: instance["name"].as_str().unwrap_or("").into(),
                 member: obj["name"].as_str().unwrap_or("").into(),
                 bounds,
+                analytic_shape: None,
+                native_binding: None,
             });
         }
     }
@@ -115,72 +138,88 @@ fn actual_material_bounds(g: &Value, expected: u64) -> Result<Vec<MaterialBounds
 }
 fn cross_floor_conflicts(
     current: &[MaterialBounds],
-    voids: &[[[i64; 3]; 2]],
+    voids: &[AnalyticShape],
     old: &FloorHead,
-) -> Option<Value> {
+) -> Result<Option<Value>> {
     let mut count = 0usize;
     let mut examples = Vec::new();
-    let mut record = |a: Value, b: Value, x: &[[i64; 3]; 2], y: &[[i64; 3]; 2], kind: &str| {
-        if overlaps(x, y) {
+    let mut record = |a: Value,
+                      b: Value,
+                      x: AnalyticShape,
+                      y: AnalyticShape,
+                      kind: &str|
+     -> Result<()> {
+        let xb = x.nominal_bounds()?;
+        let yb = y.nominal_bounds()?;
+        if overlaps(&xb, &yb) && crate::component_layout_analytic::shapes_overlap(x, y)? {
             count += 1;
             if examples.len() < 64 {
                 let dims = (0..3)
-                    .map(|k| x[1][k].min(y[1][k]) - x[0][k].max(y[0][k]))
+                    .map(|k| xb[1][k].min(yb[1][k]) - xb[0][k].max(yb[0][k]))
                     .collect::<Vec<_>>();
-                examples.push(json!({"kind":kind,"current":a,"accepted":b,"positive_nominal_overlap_mm":dims}));
+                examples.push(json!({"kind":kind,"current":a,"accepted":b,"positive_nominal_overlap_mm":dims,"overlap_dimensions_are_envelope_only":true,"positive_nominal_material_overlap_verified":true}));
             }
         }
+        Ok(())
     };
-    let describe =
-        |x: &MaterialBounds| json!({"instance":x.instance,"member":x.member,"bounds_mm":x.bounds});
+    let shape = |r: &MaterialBounds| {
+        r.analytic_shape
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| analytic_floor::rect(r.bounds))
+    };
+    let describe = |r: &MaterialBounds| json!({"instance":r.instance,"member":r.member,"bounds_mm":r.bounds,"analytic_shape_kind":r.analytic_shape.as_deref().map(|s|json!(s)["kind"].clone())});
     for a in current {
         for b in &old.boxes {
             record(
                 describe(a),
                 describe(b),
-                &a.bounds,
-                &b.bounds,
+                shape(a),
+                shape(b),
                 "material_overlap",
-            );
+            )?;
         }
         for (i, b) in old.voids.iter().enumerate() {
             record(
                 describe(a),
-                json!({"protected_void_index":i,"bounds_mm":b}),
-                &a.bounds,
-                b,
+                json!({"protected_void_index":i,"bounds_mm":b.nominal_bounds()?}),
+                shape(a),
+                *b,
                 "accepted_void_obstructed",
-            );
+            )?;
         }
     }
     for (i, a) in voids.iter().enumerate() {
         for b in &old.boxes {
             record(
-                json!({"protected_void_index":i,"bounds_mm":a}),
+                json!({"protected_void_index":i,"bounds_mm":a.nominal_bounds()?}),
                 describe(b),
-                a,
-                &b.bounds,
+                *a,
+                shape(b),
                 "current_void_obstructed",
-            );
+            )?;
         }
     }
-    (count>0).then(||json!({"schema":"tomoai.cross-floor-conflict/1","state":"positive_nominal_overlap","classification":"evidence_insufficient","source_consistency_verified":false,"previous_checkpoint_sha256":old.sha,"accepted_floor_immutable":true,"conflict_count":count,"examples_omitted":count-examples.len(),"examples":examples,"measurement_verified":false,"project_write_authorized":false,"requires_confirmation_if_source_conflict_unresolved":true}))
+    Ok((count>0).then(||json!({"schema":"tomoai.cross-floor-conflict/1","state":"positive_nominal_overlap","classification":"evidence_insufficient","source_consistency_verified":false,"previous_checkpoint_sha256":old.sha,"accepted_floor_immutable":true,"conflict_count":count,"examples_omitted":count-examples.len(),"examples":examples,"measurement_verified":false,"project_write_authorized":false,"requires_confirmation_if_source_conflict_unresolved":true})))
 }
 fn scoped_candidate(
     scope: &FloorScope,
     candidate: &Value,
     old: Option<&FloorHead>,
-) -> Result<(Vec<[[i64; 3]; 2]>, Vec<[[i64; 3]; 2]>)> {
+) -> Result<(Vec<[[i64; 3]; 2]>, Vec<AnalyticShape>)> {
     if !level_key(&scope.level_id)
         || !level_key(&scope.group)
         || !level_key(&scope.anchor_id)
         || scope
             .next_elevation_mm
             .is_some_and(|z| z <= scope.elevation_mm)
-        || candidate["schema"] != "tomoai.component-layout-plan/1"
+        || !matches!(
+            candidate["schema"].as_str(),
+            Some("tomoai.component-layout-plan/1" | "tomoai.component-layout-analytic-plan/1")
+        )
         || candidate["execution_authorized"] != false
     {
-        return Err(bad("registered orthogonal floor candidate required"));
+        return Err(bad("registered floor candidate required"));
     }
     let groups = rows(&candidate["document_manifest_template"]["groups"], "groups")?;
     if groups.len() != 1 || groups[0]["key"] != scope.group {
@@ -194,11 +233,21 @@ fn scoped_candidate(
     for r in components {
         // A floor is ownership, not a clipping cage: stairs, slab thickness,
         // columns and other parts may extend beyond its nominal level interval.
-        boxes.push(bound(&r["bounds_mm"])?);
+        boxes.push(if candidate["schema"] == "tomoai.component-layout-plan/1" {
+            bound(&r["bounds_mm"])?
+        } else {
+            analytic_floor::shape(r)?.nominal_bounds()?
+        });
     }
     let voids = rows(&candidate["world_protected_voids"], "protected voids")?
         .iter()
-        .map(|v| bound(&v["bounds_mm"]))
+        .map(|v| {
+            if candidate["schema"] == "tomoai.component-layout-plan/1" {
+                Ok(analytic_floor::rect(bound(&v["bounds_mm"])?))
+            } else {
+                analytic_floor::shape(v)
+            }
+        })
         .collect::<Result<Vec<_>>>()?;
     if let Some(old) = old {
         if !old.accepted
@@ -504,6 +553,12 @@ pub(crate) fn stage_current_floor(
         return Err(bad("verified bound floor draft required"));
     }
     let (initial_boxes, mut voids) = scoped_candidate(scope, &candidate, old)?;
+    let analytic = candidate["schema"] == "tomoai.component-layout-analytic-plan/1";
+    if analytic && successor.is_some() {
+        return Err(bad(
+            "analytic floor grouped successor requires native analytic shape re-verification",
+        ));
+    }
     let declared_uses = cross_level_review::declared_uses(&candidate);
     let source = draft.join("document/master.checkpoint.json");
     let native_doc = &result["native_document"];
@@ -545,7 +600,11 @@ pub(crate) fn stage_current_floor(
     if groups.len() != 1 || groups[0]["name"] != scope.group {
         return Err(bad("actual native registered floor group differs"));
     }
-    let mut boxes = actual_material_bounds(g, source_count)?;
+    let mut boxes = if analytic {
+        analytic_floor::verified_materials(draft, &candidate, &result, &source_cp, g, source_count)?
+    } else {
+        actual_material_bounds(g, source_count)?
+    };
     let cross_level_occurrences = boxes
         .iter()
         .filter(|q| {
@@ -555,7 +614,7 @@ pub(crate) fn stage_current_floor(
         .count();
     let reuse_ids = reuse::selected(&result, old)?;
     let mut reuse_catalog = old.map(|h| h.reuse_catalog.clone()).unwrap_or_default();
-    if successor.is_none() {
+    if successor.is_none() && !analytic {
         for mut row in reuse::catalog_rows(draft, &candidate, &result, g)? {
             row["source_level_id"] = json!(scope.level_id);
             row["source_elevation_mm"] = json!(scope.elevation_mm);
@@ -572,12 +631,22 @@ pub(crate) fn stage_current_floor(
         }
     }
     fs::create_dir(dir).map_err(|_| bad("new floor stage directory"))?;
-    if let Some(conflict) = old.and_then(|head| cross_floor_conflicts(&boxes, &voids, head)) {
+    if let Some(conflict) = match old {
+        Some(head) => cross_floor_conflicts(&boxes, &voids, head)?,
+        None => None,
+    } {
         json_new(&dir.join("cross-floor-conflict.json"), &conflict)?;
         return Err(bad(
             "positive nominal cross-floor material overlap or protected void obstruction",
         ));
     }
+    let current_analytic_material_count =
+        boxes.iter().filter(|r| r.analytic_shape.is_some()).count();
+    let analytic_level_members = if analytic {
+        Some(boxes.iter().take(16).map(|r|json!({"instance":r.instance,"member":r.member,"bounds_mm":r.bounds,"crosses_nominal_floor_interval":r.bounds[0][2]<scope.elevation_mm||scope.next_elevation_mm.is_some_and(|z|r.bounds[1][2]>z)})).collect::<Vec<_>>())
+    } else {
+        None
+    };
     let cross_level_review;
     let (checkpoint, sha, revision, count, append_receipt) = if let Some(old) = old {
         let prev = read_cp(&old.checkpoint, &old.sha)?;
@@ -678,7 +747,7 @@ pub(crate) fn stage_current_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"derived_definition_variants":derived_variants,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"analytic_current_floor":analytic.then(||json!({"verified_occurrence_count":current_analytic_material_count,"member_examples":analytic_level_members,"member_examples_omitted":current_analytic_material_count.saturating_sub(16),"nominal_only":true,"local_revision_supported":false})),"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"derived_definition_variants":derived_variants,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
@@ -848,7 +917,7 @@ impl FloorHead {
         new.checkpoint = c.checkpoint.clone();
         new.sha = c.checkpoint_sha256.clone();
         new.revision = self.revision + 1;
-        new.boxes = actual_material_bounds(h, new.count)?;
+        new.boxes = actual_material_bounds_with_analytic(h, new.count, &self.boxes)?;
         let r = &mut new.receipt;
         r["scoped_revision_source_checkpoint_sha256"] = json!(self.sha);
         r["scoped_revision"] = proof.clone();
@@ -886,7 +955,7 @@ impl FloorHead {
     /// Only bounded architectural summary may enter independent model review;
     /// the full native append receipt (including local paths) remains on host.
     pub(crate) fn review_summary(&self) -> Value {
-        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_cross_level_review":self.receipt["current_floor_cross_level_review"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
+        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_cross_level_review":self.receipt["current_floor_cross_level_review"],"analytic_current_floor":self.receipt["analytic_current_floor"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
     }
     pub(crate) fn supervisor_candidate(
         &self,
@@ -1206,7 +1275,9 @@ mod actual_cross_floor_recovery_probe {
             reuse_catalog: vec![],
             declared_uses: BTreeMap::new(),
         };
-        let conflict = cross_floor_conflicts(&new_boxes, &[], &head).unwrap();
+        let conflict = cross_floor_conflicts(&new_boxes, &[], &head)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             conflict["conflict_count"],
             std::env::var("TOMOAI_CONFLICT_EXPECTED")
