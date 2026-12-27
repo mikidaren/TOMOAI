@@ -2555,12 +2555,12 @@ pub fn run_loop(
             .clamp(DEFAULT_PROVIDER_FRAME_BYTES, MAX_PROVIDER_FRAME_BYTES);
         frame_value["provider_frame_byte_limit"] = json!(frame_limit);
         if let Some(target) = h.context_compaction_token_target() {
-            // A conservative text reservation, not a tokenizer or billed usage.
-            // Keep the actual source/admission context and latest correction;
+            // A conservative soft context projection, not a provider token
+            // reservation, tokenizer or billed usage. Keep current evidence;
             // older rejected attempts are advisory only and remain in the journal.
             frame_value["context_compaction_target_tokens"] = json!(target);
             frame_value["context_token_estimate_method"] =
-                json!("utf8_bytes_plus_1024_text_reservation_not_measured");
+                json!("utf8_bytes_plus_1024_soft_projection_not_provider_token_reservation");
             let mut removed = 0usize;
             while (bytes(&frame_value).len() as u64).saturating_add(1024) > target {
                 let Some(rows) = frame_value["observations"].as_array_mut() else {

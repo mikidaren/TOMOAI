@@ -28,6 +28,9 @@ fn curl() -> (PathBuf, String) {
     (path, pin)
 }
 fn read_request(stream: &TcpStream) -> Value {
+    read_request_bounded(stream, 65536)
+}
+fn read_request_bounded(stream: &TcpStream, max_bytes: usize) -> Value {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -49,7 +52,7 @@ fn read_request(stream: &TcpStream) -> Value {
         }
     }
     let n = n.unwrap();
-    assert!(n < 65536);
+    assert!(n < max_bytes);
     let mut body = vec![0; n];
     reader.read_exact(&mut body).unwrap();
     let r: Value = serde_json::from_slice(&body).unwrap();
@@ -75,6 +78,130 @@ fn host(port: u16, cancel: CancelToken, seconds: u64) -> CompatibleHost {
         cancel,
     )
     .unwrap()
+}
+
+// This exercises real local HTTP and receipt accounting, not a real model
+// tokenizer. The generic CAD-style payload is synthetic and contains no source files.
+#[test]
+#[ignore = "requires explicit pinned curl and allowed loopback socket"]
+fn actual_curl_task_tokens_not_raw_utf8_frame_bytes() {
+    fn frame(target: usize) -> Vec<u8> {
+        let mut rows = Vec::new();
+        let row = |i: usize| json!({"row_index":i+1,"source_handle_hex":format!("{:x}",i+16),"source_local_curve":{"kind":"line","start":[i*10,0,0],"end":[i*10,1000,0]},"measurement_verified":false});
+        let per = serde_json::to_vec(&row(1)).unwrap().len() + 1;
+        rows.extend((0..target / per).map(row));
+        loop {
+            let raw = serde_json::to_vec(
+                &json!({"schema":"tomoai.agent-turn/1","observed_generic_source_rows":rows}),
+            )
+            .unwrap();
+            if raw.len() >= target {
+                return raw;
+            }
+            rows.push(row(rows.len()));
+        }
+    }
+    fn reply(s: &mut TcpStream, usage: Option<(u64, u64)>) {
+        let mut data = chunk(
+            json!({"role":"assistant","content":"{\"type\":\"stop\",\"reason\":\"unsupported\"}"}),
+            json!("stop"),
+        );
+        if let Some((p, c)) = usage {
+            data.push_str(&format!("data: {}\n\n",json!({"id":"local-fixture","object":"chat.completion.chunk","model":"fixture","choices":[],"usage":{"prompt_tokens":p,"completion_tokens":c,"total_tokens":p+c}})));
+        }
+        data.push_str("data: [DONE]\n\n");
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+    }
+    let first = frame(60_000);
+    let second = frame(153_965);
+    let third = frame(6000);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let frames = [first.len(), second.len(), third.len()];
+    let server = thread::spawn(move || {
+        for (i, usage) in [(24_000, 1000), (52_000, 2000), (71_001, 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let (mut s, _) = listener.accept().unwrap();
+            let r = read_request_bounded(&s, 256 * 1024);
+            assert_eq!(
+                r["messages"][1]["content"].as_str().unwrap().len(),
+                frames[i]
+            );
+            assert!(r["max_tokens"].as_u64().unwrap() > 0);
+            reply(&mut s, Some(usage));
+        }
+    });
+    let (path, pin) = curl();
+    let config = CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, 10)
+        .unwrap()
+        .with_max_task_tokens(150_000)
+        .unwrap()
+        .with_max_context_bytes(256 * 1024)
+        .unwrap();
+    let mut h = CompatibleHost::new(config, path, pin, true, CancelToken::default()).unwrap();
+    h.infer(&first, Instant::now() + Duration::from_secs(10), 8192)
+        .unwrap();
+    assert_eq!(h.remaining_provider_token_budget(), Some(125_000));
+    assert!(
+        second.len() > 125_000,
+        "old byte-as-token reservation would refuse before HTTP"
+    );
+    h.infer(&second, Instant::now() + Duration::from_secs(10), 8192)
+        .unwrap();
+    assert_eq!(h.remaining_provider_token_budget(), Some(71_000));
+    assert!(h
+        .infer(&third, Instant::now() + Duration::from_secs(10), 8192)
+        .is_err());
+    server.join().unwrap();
+    assert!(h
+        .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+        .is_err());
+    let [a, b, c] = h.receipts() else {
+        panic!("exactly three actual HTTP receipts")
+    };
+    assert_eq!(a["state"], "valid_reply");
+    assert_eq!(b["state"], "valid_reply");
+    assert_eq!(c["state"], "reported_budget_exceeded");
+    assert_eq!(b["http_status"], 200);
+    assert_eq!(b["remaining_token_budget_before"], 125_000);
+    assert_eq!(b["text_context_bytes"], second.len());
+    assert_eq!(b["input_reservation_measured_history_samples"], 1);
+    assert_eq!(b["input_reservation_is_measured_usage"], false);
+    assert_eq!(b["reported_usage"]["total_tokens"], 54_000);
+    assert!(b["estimated_input_token_reservation"].as_u64().unwrap() < 125_000);
+    assert_eq!(h.remaining_provider_token_budget(), Some(0));
+    println!("actual fixture: prior remaining 125000, old text bytes {}, estimated reservation {}, reported next usage 54000; reported overrun 150002, no fourth request",second.len(),b["estimated_input_token_reservation"]);
+    // Known valid response but no usage: shared-task mode holds its actual
+    // remaining allowance rather than inventing usage or sending a new turn.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        read_request_bounded(&s, 256 * 1024);
+        reply(&mut s, None);
+    });
+    let (path, pin) = curl();
+    let config = CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, 10)
+        .unwrap()
+        .with_max_task_tokens(150_000)
+        .unwrap()
+        .with_max_context_bytes(256 * 1024)
+        .unwrap()
+        .with_stop_after_unreported_usage();
+    let mut h = CompatibleHost::new(config, path, pin, true, CancelToken::default()).unwrap();
+    h.infer(&second, Instant::now() + Duration::from_secs(10), 8192)
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(h.receipts()[0]["usage_state"], "usage_unavailable");
+    assert_eq!(h.receipts()[0]["reported_usage"], Value::Null);
+    assert_eq!(h.receipts()[0]["unreported_token_reservation"], 150_000);
+    assert_eq!(h.remaining_provider_token_budget(), Some(0));
+    assert!(h
+        .infer(b"{}", Instant::now() + Duration::from_secs(10), 8192)
+        .is_err());
+    assert_eq!(h.receipts().len(), 1);
 }
 
 #[test]
