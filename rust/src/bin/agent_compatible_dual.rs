@@ -1117,7 +1117,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":r["cross_floor_repair_result"],"confirmation_required":true})).collect::<Vec<_>>(),"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }
@@ -1481,6 +1481,12 @@ fn run_dual_inner(
                         },
                     });
                     stage["floor_stage"] = h.receipt.clone();
+                    if let Some(previous) = history
+                        .last()
+                        .filter(|r| r["cross_floor_repair_requested"] == true)
+                    {
+                        stage["cross_floor_repair_result"] = json!({"level_id":f.scope.level_id,"before_checkpoint_sha256":previous["cross_floor_conflict"]["current_checkpoint_sha256"],"after_checkpoint_sha256":h.sha,"state":"actual_nominal_cross_floor_conflict_resolved_before_append","classification":"evidence_insufficient","source_consistency_verified":false,"accepted_predecessor_preserved":true,"user_confirmation_notice":"Local geometry changed to resolve a material conflict. Review nominal source/elevation assumptions; no original drawing was changed."});
+                    }
                     if scoped_requested {
                         stage["native"] =
                             overview(cumulative.as_ref().expect("verified scoped cumulative"));
@@ -1496,6 +1502,56 @@ fn run_dual_inner(
                 }
                 Err(e) => {
                     stage["floor_stage_fault"] = json!(e);
+                    // A verified local candidate blocked solely by actual cross-floor
+                    // conflict can return to the existing grouped local-edit route.
+                    // The accepted predecessor is never modified or appended here.
+                    let conflict_path = stage_dir.join("cross-floor-conflict.json");
+                    if let Ok(raw) = fs::read(&conflict_path) {
+                        if let Ok(conflict) = serde_json::from_slice::<Value>(&raw) {
+                            if conflict["schema"] == "tomoai.cross-floor-conflict/1" {
+                                stage["cross_floor_conflict"] = conflict.clone();
+                                stage["cross_floor_conflict"]["current_checkpoint_sha256"] =
+                                    json!(local.sha);
+                                stage["cross_floor_conflict"]["level_id"] = json!(f.scope.level_id);
+                                stage["source_conflict_context"]=cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|v|json!({"source_sha256":v["source_sha256"],"plan_reference":v["plan_reference"],"elevation_references":v["elevation_references"],"registration":v["registration"]})).unwrap_or(Value::Null);
+                                let mut retry = goal.to_owned();
+                                retry.push_str("\n\nNative cross-floor check: current isolated floor conflicts with protected accepted geometry. Determine whether drawing evidence is inconsistent, your modeling is wrong, or evidence is insufficient. Only edit current affected members, keep earlier floor unchanged; don't silently change source or measured claims. Explain adjustable assumptions/confirmation needs in the intent ledger. Legitimate continuous stair/shaft is allowed but positive shared material or obstructed void must be resolved. Actual nominal mm bounds:\n");
+                                for row in conflict["examples"].as_array().into_iter().flatten() {
+                                    let line = format!(
+                                        "{} current {} / {} {:?}; accepted {} / {} {:?}\n",
+                                        row["kind"].as_str().unwrap_or("conflict"),
+                                        row["current"]["instance"].as_str().unwrap_or("void"),
+                                        row["current"]["member"].as_str().unwrap_or(""),
+                                        row["current"]["bounds_mm"],
+                                        row["accepted"]["instance"].as_str().unwrap_or("void"),
+                                        row["accepted"]["member"].as_str().unwrap_or(""),
+                                        row["accepted"]["bounds_mm"]
+                                    );
+                                    if retry.encode_utf16().count() + line.encode_utf16().count()
+                                        > 1950
+                                    {
+                                        break;
+                                    }
+                                    retry.push_str(&line);
+                                }
+                                retry.push_str(&format!("Total {} actual conflicts; inspect current controls and resolve all.\n",conflict["conflict_count"]));
+                                if i + 1 < o.rounds
+                                    && retry.encode_utf16().count() <= 2048
+                                    && available(&watch, deadline, used, o.total).is_none()
+                                    && !last_feedback
+                                        .as_ref()
+                                        .is_some_and(|(p, f)| p == &local.sha && *f == conflict)
+                                {
+                                    last_feedback = Some((local.sha.clone(), conflict));
+                                    stage["cross_floor_repair_requested"] = json!(true);
+                                    history.push(stage);
+                                    prompt = retry;
+                                    f.progress.emit("floor_building", Some("revise"), false)?;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     history.push(stage);
                     stop = "floor_accumulation_unverified";
                     break;

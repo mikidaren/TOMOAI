@@ -546,6 +546,10 @@ impl EmbeddedDesktopAgentRun {
                             status["progressive_floor_workflow"] =
                                 report["progressive_floor_workflow"].clone();
                         }
+                        if report["design_confirmation_notices"].is_array() {
+                            status["design_confirmation_notices"] =
+                                report["design_confirmation_notices"].clone();
+                        }
                         status["append_eligible"] = json!(
                             status["state"] == "isolated_native_draft_verified"
                                 && report["state"] == "supervisor_accepted"

@@ -23,7 +23,7 @@ pub(crate) struct FloorHead {
     pub revision: u64,
     pub count: u64,
     pub receipt: Value,
-    boxes: Vec<[[i64; 3]; 2]>,
+    boxes: Vec<MaterialBounds>,
     voids: Vec<[[i64; 3]; 2]>,
     accepted: bool,
     reuse_catalog: Vec<Value>,
@@ -66,6 +66,105 @@ fn bound(v: &Value) -> Result<[[i64; 3]; 2]> {
 }
 fn overlaps(a: &[[i64; 3]; 2], b: &[[i64; 3]; 2]) -> bool {
     (0..3).all(|k| a[0][k].max(b[0][k]) < a[1][k].min(b[1][k]))
+}
+#[derive(Clone)]
+struct MaterialBounds {
+    instance: String,
+    member: String,
+    bounds: [[i64; 3]; 2],
+}
+// Current verified rectangular native graph, not the original recipe that may
+// have been superseded by a legitimate grouped-member removal/replacement.
+fn actual_material_bounds(g: &Value, expected: u64) -> Result<Vec<MaterialBounds>> {
+    let mut result = Vec::new();
+    let definitions = rows(&g["definitions"], "actual floor definitions")?;
+    let objects = rows(&g["objects"], "actual floor objects")?;
+    for instance in rows(&g["instances"], "actual floor instances")? {
+        if instance["owner"]["kind"] != "model" {
+            continue;
+        }
+        let def = definitions
+            .iter()
+            .find(|d| d["id"] == instance["definition"])
+            .ok_or_else(|| bad("actual floor definition absent"))?;
+        for id in rows(&def["members"], "actual floor definition members")? {
+            let obj = objects
+                .iter()
+                .find(|o| o["id"] == *id)
+                .ok_or_else(|| bad("actual floor member absent"))?;
+            let raw = obj["geometry"]["entity"]["archive"]
+                .as_str()
+                .ok_or_else(|| bad("actual floor member archive absent"))?;
+            let body: Value =
+                serde_json::from_str(raw).map_err(|_| bad("actual floor member archive"))?;
+            let (bounds, _) =
+                crate::reference_runner::component_split::read_current_floor_rect_bounds(
+                    &body, instance,
+                )?;
+            result.push(MaterialBounds {
+                instance: instance["name"].as_str().unwrap_or("").into(),
+                member: obj["name"].as_str().unwrap_or("").into(),
+                bounds,
+            });
+        }
+    }
+    if result.len() as u64 != expected {
+        return Err(bad("actual floor occurrence bounds incomplete"));
+    }
+    Ok(result)
+}
+fn cross_floor_conflicts(
+    current: &[MaterialBounds],
+    voids: &[[[i64; 3]; 2]],
+    old: &FloorHead,
+) -> Option<Value> {
+    let mut count = 0usize;
+    let mut examples = Vec::new();
+    let mut record = |a: Value, b: Value, x: &[[i64; 3]; 2], y: &[[i64; 3]; 2], kind: &str| {
+        if overlaps(x, y) {
+            count += 1;
+            if examples.len() < 64 {
+                let dims = (0..3)
+                    .map(|k| x[1][k].min(y[1][k]) - x[0][k].max(y[0][k]))
+                    .collect::<Vec<_>>();
+                examples.push(json!({"kind":kind,"current":a,"accepted":b,"positive_nominal_overlap_mm":dims}));
+            }
+        }
+    };
+    let describe =
+        |x: &MaterialBounds| json!({"instance":x.instance,"member":x.member,"bounds_mm":x.bounds});
+    for a in current {
+        for b in &old.boxes {
+            record(
+                describe(a),
+                describe(b),
+                &a.bounds,
+                &b.bounds,
+                "material_overlap",
+            );
+        }
+        for (i, b) in old.voids.iter().enumerate() {
+            record(
+                describe(a),
+                json!({"protected_void_index":i,"bounds_mm":b}),
+                &a.bounds,
+                b,
+                "accepted_void_obstructed",
+            );
+        }
+    }
+    for (i, a) in voids.iter().enumerate() {
+        for b in &old.boxes {
+            record(
+                json!({"protected_void_index":i,"bounds_mm":a}),
+                describe(b),
+                a,
+                &b.bounds,
+                "current_void_obstructed",
+            );
+        }
+    }
+    (count>0).then(||json!({"schema":"tomoai.cross-floor-conflict/1","state":"positive_nominal_overlap","classification":"evidence_insufficient","source_consistency_verified":false,"previous_checkpoint_sha256":old.sha,"accepted_floor_immutable":true,"conflict_count":count,"examples_omitted":count-examples.len(),"examples":examples,"measurement_verified":false,"project_write_authorized":false,"requires_confirmation_if_source_conflict_unresolved":true}))
 }
 fn scoped_candidate(
     scope: &FloorScope,
@@ -111,19 +210,6 @@ fn scoped_candidate(
         {
             return Err(bad(
                 "previous floor must be accepted at the same registered anchor and lower datum",
-            ));
-        }
-        if boxes.iter().any(|a| {
-            old.boxes
-                .iter()
-                .chain(old.voids.iter())
-                .any(|b| overlaps(a, b))
-        }) || voids
-            .iter()
-            .any(|a| old.boxes.iter().any(|b| overlaps(a, b)))
-        {
-            return Err(bad(
-                "positive nominal cross-floor material overlap or protected void obstruction",
             ));
         }
     }
@@ -417,14 +503,8 @@ pub(crate) fn stage_current_floor(
     {
         return Err(bad("verified bound floor draft required"));
     }
-    let (mut boxes, mut voids) = scoped_candidate(scope, &candidate, old)?;
+    let (initial_boxes, mut voids) = scoped_candidate(scope, &candidate, old)?;
     let declared_uses = cross_level_review::declared_uses(&candidate);
-    let cross_level_occurrences = boxes
-        .iter()
-        .filter(|q| {
-            q[0][2] < scope.elevation_mm || scope.next_elevation_mm.is_some_and(|z| q[1][2] > z)
-        })
-        .count();
     let source = draft.join("document/master.checkpoint.json");
     let native_doc = &result["native_document"];
     let source_sha = native_doc["native_checkpoint_sha256"]
@@ -440,7 +520,7 @@ pub(crate) fn stage_current_floor(
         .ok_or_else(|| bad("native floor occurrence count"))?;
     if native_doc["native_graph_verified"] != true
         || native_doc["native_revision"] != source_rev
-        || source_count != boxes.len() as u64
+        || source_count != initial_boxes.len() as u64
     {
         return Err(bad("native floor proof differs"));
     }
@@ -465,6 +545,14 @@ pub(crate) fn stage_current_floor(
     if groups.len() != 1 || groups[0]["name"] != scope.group {
         return Err(bad("actual native registered floor group differs"));
     }
+    let mut boxes = actual_material_bounds(g, source_count)?;
+    let cross_level_occurrences = boxes
+        .iter()
+        .filter(|q| {
+            q.bounds[0][2] < scope.elevation_mm
+                || scope.next_elevation_mm.is_some_and(|z| q.bounds[1][2] > z)
+        })
+        .count();
     let reuse_ids = reuse::selected(&result, old)?;
     let mut reuse_catalog = old.map(|h| h.reuse_catalog.clone()).unwrap_or_default();
     if successor.is_none() {
@@ -478,6 +566,12 @@ pub(crate) fn stage_current_floor(
         }
     }
     fs::create_dir(dir).map_err(|_| bad("new floor stage directory"))?;
+    if let Some(conflict) = old.and_then(|head| cross_floor_conflicts(&boxes, &voids, head)) {
+        json_new(&dir.join("cross-floor-conflict.json"), &conflict)?;
+        return Err(bad(
+            "positive nominal cross-floor material overlap or protected void obstruction",
+        ));
+    }
     let cross_level_review;
     let (checkpoint, sha, revision, count, append_receipt) = if let Some(old) = old {
         let prev = read_cp(&old.checkpoint, &old.sha)?;
@@ -732,6 +826,7 @@ impl FloorHead {
         new.checkpoint = c.checkpoint.clone();
         new.sha = c.checkpoint_sha256.clone();
         new.revision = self.revision + 1;
+        new.boxes = actual_material_bounds(h, new.count)?;
         let r = &mut new.receipt;
         r["scoped_revision_source_checkpoint_sha256"] = json!(self.sha);
         r["scoped_revision"] = proof.clone();
@@ -743,7 +838,7 @@ impl FloorHead {
         r["native_checkpoint_sha256"] = json!(new.sha);
         r["native_revision"] = json!(new.revision);
         r["preview"] = draft.receipt["preview"].clone();
-        r["nominal_material_bounds_conservative_after_reduction"] = json!(true);
+        r["nominal_material_bounds_conservative_after_reduction"] = json!(false);
         if let Some(base) = r["elevation_mm"].as_i64() {
             r["current_floor_cross_level_review"] = cross_level_review::project(
                 h,
@@ -1052,5 +1147,55 @@ mod tests {
                 .len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod actual_cross_floor_recovery_probe {
+    use super::*;
+    #[test]
+    #[ignore = "actual owner-retained rectangular floor checkpoints, read-only"]
+    fn actual_current_native_cross_floor_conflicts() {
+        let old_path = PathBuf::from(std::env::var_os("TOMOAI_CONFLICT_PRIOR_CP").unwrap());
+        let new_path = PathBuf::from(std::env::var_os("TOMOAI_CONFLICT_CURRENT_CP").unwrap());
+        let old_pin = digest_file(&old_path, MAX_CP as u64).unwrap();
+        let new_pin = digest_file(&new_path, MAX_CP as u64).unwrap();
+        let old = read_cp(&old_path, &old_pin).unwrap();
+        let new = read_cp(&new_path, &new_pin).unwrap();
+        let old_count = std::env::var("TOMOAI_CONFLICT_PRIOR_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let new_count = std::env::var("TOMOAI_CONFLICT_CURRENT_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let old_boxes = actual_material_bounds(graph(&old).unwrap(), old_count).unwrap();
+        let new_boxes = actual_material_bounds(graph(&new).unwrap(), new_count).unwrap();
+        let head = FloorHead {
+            checkpoint: old_path.clone(),
+            sha: old_pin.clone(),
+            revision: old["revision"].as_u64().unwrap(),
+            count: old_count,
+            receipt: json!({}),
+            boxes: old_boxes,
+            voids: vec![],
+            accepted: true,
+            reuse_catalog: vec![],
+            declared_uses: BTreeMap::new(),
+        };
+        let conflict = cross_floor_conflicts(&new_boxes, &[], &head).unwrap();
+        assert_eq!(
+            conflict["conflict_count"],
+            std::env::var("TOMOAI_CONFLICT_EXPECTED")
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        );
+        assert_eq!(conflict["classification"], "evidence_insufficient");
+        assert_eq!(digest_file(&old_path, MAX_CP as u64).unwrap(), old_pin);
+        assert_eq!(digest_file(&new_path, MAX_CP as u64).unwrap(), new_pin);
+        let out = PathBuf::from(std::env::var_os("TOMOAI_CONFLICT_PROOF").unwrap());
+        json_new(&out, &conflict).unwrap();
     }
 }
