@@ -148,6 +148,7 @@ pub mod component_layout_analytic;
 mod profile_prism;
 mod raw_rect_loft;
 pub mod reference_building_plan;
+mod stair_family;
 mod tier_nominal;
 pub mod window_family;
 

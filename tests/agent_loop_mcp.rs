@@ -476,6 +476,24 @@ impl LoopHost for Harness {
             )
             .unwrap());
         }
+        if matches!(self.mode, 94 | 95) {
+            assert_eq!(self.calls, 1);
+            let offer = turn["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["tool"] == "component_layout")
+                .expect("ordinary component_layout offer");
+            assert!(serde_json::to_string(offer)
+                .unwrap()
+                .contains("stair_families"));
+            let frame = serde_json::to_string(&turn).unwrap();
+            assert!(frame.contains("straight_solid_stair/1"));
+            assert!(frame.contains("source-design discrepancy"));
+            let total = if self.mode == 94 { 1050 } else { 1100 };
+            let arguments = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"stair-gallery","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[180,175,170]}],"prototypes":[],"instances":[],"stair_families":[{"family_id":"straight_solid_stair/1","key":"straight-flight","total_rise_mm":total,"riser_count":6,"tread_depth_mm":300,"clear_width_mm":1200,"landing_depth_mm":1200,"landing_thickness_mm":200,"direction":"positive_y","material":"stone","source_basis_note":"Adjustable synthetic family; no measured drawing.","occurrences":[{"key":"left-flight","group":"test-level","origin_mm":[0,0,0]},{"key":"right-flight","group":"test-level","origin_mm":[2000,0,0]}]}]});
+            return Ok(serde_json::to_vec(&json!({"type":"call","tool":"component_layout","arguments":arguments,"finish_if_prepared":true})).unwrap());
+        }
         if matches!(self.mode, 77 | 78 | 79) {
             let offers = turn["offers"].as_array().unwrap();
             if self.mode == 78 {
@@ -3081,4 +3099,56 @@ fn model_friendly_component_identifiers_native_group_and_undo() {
     );
     assert_eq!(std::fs::read(&cp).unwrap(), raw);
     println!("native identifier proof: {}", root.display());
+}
+
+#[test]
+#[ignore = "requires pinned native local CLI; synthetic Agent, real MCP and native stair Block regeneration"]
+fn actual_parameterized_stair_family_regeneration() {
+    let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_BUILDING_NATIVE_CLI").unwrap());
+    let pin = std::env::var("TOMOAI_BUILDING_NATIVE_SHA256").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("TOMOAI_STAIR_FAMILY_OUT").unwrap());
+    std::fs::create_dir(&root).unwrap();
+    let mut results = Vec::new();
+    for mode in [94, 95] {
+        let mut h = Harness::new(true, mode);
+        let mut j = Journal::default();
+        let end = run_loop(
+            &mut h,
+            "做一个可编辑的概念模型。两套可重复使用的标准直跑楼梯，按可调尺寸建模。",
+            &[PrepareTool::ComponentLayout],
+            &mut j,
+        )
+        .unwrap();
+        let End::PreparedDraft { receipt_id } = end else {
+            panic!("no actual MCP plan, calls {}", h.calls)
+        };
+        let plan = j.local_result(receipt_id).unwrap();
+        let recipe = &plan["stair_families"]["families"][0];
+        let heights = recipe["riser_heights_mm"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64().unwrap())
+            .collect::<Vec<_>>();
+        let total = if mode == 94 { 1050 } else { 1100 };
+        assert_eq!(heights.iter().sum::<i64>(), total);
+        assert!(heights.iter().max().unwrap() - heights.iter().min().unwrap() <= 1);
+        assert_eq!(recipe["placement_datums"][0]["upper_elevation_mm"], total);
+        assert_eq!(recipe["native_blueprint_binding_persisted"], false);
+        let out = root.join(format!("rise-{total}"));
+        let result = j
+            .execute_prepared_isolated(receipt_id, &native, &pin, &out)
+            .unwrap();
+        assert_eq!(result["actual_occurrence_bounds_checked"], 14);
+        assert_eq!(result["native_document"]["native_definition_count"], 1);
+        assert_eq!(result["native_document"]["native_instance_count"], 2);
+        assert_eq!(result["native_document"]["native_graph_verified"], true);
+        assert_eq!(
+            result["native_document"]["source_body_archives_byte_identical"],
+            7
+        );
+        assert_eq!(j.provider_attempts, 1);
+        results.push(result["native_document"]["native_checkpoint_sha256"].clone());
+    }
+    assert_ne!(results[0], results[1]);
 }
