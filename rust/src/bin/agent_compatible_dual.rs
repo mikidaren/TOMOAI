@@ -463,6 +463,8 @@ struct Native {
     rev: u64,
     count: u64,
     preview: Option<(PathBuf, String, PathBuf, String)>,
+    intent_ledger: Option<Value>,
+    intent_revision: u64,
 }
 fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<Native>> {
     let (cp, sha, rev, count) = if old.is_none() {
@@ -561,17 +563,28 @@ fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<N
     } else {
         None
     };
+    let intent_ledger = if let Some(previous) = old {
+        previous.intent_ledger.clone()
+    } else {
+        result["native_draft"]["binding"]["source_evidence"]
+            .get("architectural_intent_ledger")
+            .filter(|v| v.is_object())
+            .cloned()
+    };
+    let intent_revision = old.map_or(rev, |p| p.intent_revision);
     Ok(Some(Native {
         cp,
         sha,
         rev,
         count,
         preview,
+        intent_ledger,
+        intent_revision,
     }))
 }
 fn overview(n: &Native) -> Value {
     json!({"checkpoint":n.cp,"checkpoint_sha256":n.sha,"revision":n.rev,"occurrence_count":n.count,
-        "preview":n.preview.as_ref().map(|p|&p.0),"preview_sha256":n.preview.as_ref().map(|p|&p.1)})
+        "preview":n.preview.as_ref().map(|p|&p.0),"preview_sha256":n.preview.as_ref().map(|p|&p.1),"architectural_evidence":n.intent_ledger.as_ref().map(|v|json!({"summary":v["summary"],"current_native_revision":n.intent_revision==n.rev,"source_native_revision":n.intent_revision}))})
 }
 fn correction(original: &str, r: &SupervisorReview) -> Result<String> {
     let v = serde_json::to_value(r).map_err(|_| invalid("supervisor review encoding"))?;
@@ -895,7 +908,7 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);

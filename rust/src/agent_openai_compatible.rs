@@ -968,6 +968,8 @@ pub struct CompatibleHost {
     public_draft_review_refs: Vec<(String, Vec<u8>)>,
     local_reference_images: Option<local_images::LocalImages>,
     allow_grouped_member_revision: bool,
+    progressive_level_schedule: bool,
+    floor_stage_context: Option<Value>,
     turn_progress: Option<progress::TurnProgress>,
 }
 impl CompatibleHost {
@@ -1017,6 +1019,8 @@ impl CompatibleHost {
             public_draft_review_refs: Vec::new(),
             local_reference_images: None,
             allow_grouped_member_revision: false,
+            progressive_level_schedule: false,
+            floor_stage_context: None,
             turn_progress: None,
         })
     }
@@ -1233,6 +1237,30 @@ impl CompatibleHost {
     }
     /// Single direct-model turn over an operator-approved public/synthetic
     /// isolated draft. No source/browser tools or arbitrary native commands.
+    /// Host-only progressive floor scope from an already reviewed local schedule.
+    pub fn enable_floor_stage_context(&mut self, scope: Value) -> Result<()> {
+        if self.run_started
+            || self.progressive_level_schedule
+            || self.floor_stage_context.is_some()
+            || !scope.is_object()
+            || scope["source_sha256"]
+                .as_str()
+                .is_none_or(|s| !pin_valid(s))
+            || scope["level_id"].as_str().is_none_or(|s| s.is_empty())
+            || scope["group"].as_str().is_none_or(|s| s.is_empty())
+            || !scope["elevation_mm"].is_i64()
+            || !scope["registration"].is_object()
+            || scope["registration"]["anchor_in_plan_region"] != true
+            || serde_json::to_vec(&scope).map_or(true, |b| b.len() > 16 * 1024)
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "explicit reviewed floor-stage scope required",
+            ));
+        }
+        self.floor_stage_context = Some(scope);
+        Ok(())
+    }
     pub fn enable_grouped_member_revision(&mut self) {
         if !self.run_started {
             self.allow_grouped_member_revision = true;
@@ -1673,7 +1701,7 @@ impl CompatibleHost {
         let local_image_binding = self.local_reference_image_binding(&hash(prompt.as_bytes()));
         if self.local_reference_images.is_some()
             && (local_image_binding.is_none()
-                || isolated.is_none()
+                || (isolated.is_none() && !self.progressive_level_schedule)
                 || researched_grant
                 || self.research_requested
                 || self.cancel.is_cancelled())
@@ -1838,6 +1866,12 @@ impl CompatibleHost {
 }
 
 impl LoopHost for CompatibleHost {
+    fn stop_after_level_schedule(&self) -> bool {
+        self.progressive_level_schedule
+    }
+    fn floor_stage_context(&self) -> Option<Value> {
+        self.floor_stage_context.clone()
+    }
     fn local_reference_image_binding(&self, sha: &str) -> Option<Value> {
         if self.cancel.is_cancelled() || self.research_requested || !self.allow_text {
             return None;

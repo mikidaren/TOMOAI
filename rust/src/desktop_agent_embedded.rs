@@ -878,7 +878,7 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
     Ok(
         json!({"state":if cp.is_some(){"isolated_native_draft_verified"}else if r["actual_geometry_generated"]==true{"unknown_no_replay"}else{"finished_without_verified_draft"},
         "orchestration":"embedded_tomoai_core","professional_mode":true,"cli_reported_state":r["state"],"supervisor_accepted":r["supervisor_accepted"]==true,"last_supervisor_review":r["last_supervisor_review"],
-        "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],
+        "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],"architectural_evidence":latest["architectural_evidence"],
         "preview_leaf":png,"preview_sha256":if png.is_some(){latest["preview_sha256"].clone()}else{Value::Null},"native_preview_state":if png.is_some(){"captured"}else{"not_verified"},
         "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"provider_mode":role["provider_mode"],"provider_boundary_attempts":role["provider_boundary_attempts"],"actual_remote_model_calls":role["actual_remote_model_calls"],"role_stages":role["role_stages"],"project_write_authorized":false,"automatic_replay_authorized":false}),
     )
@@ -1063,6 +1063,9 @@ fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     s["checkpoint_sha256"] = json!(sha);
     s["native_revision"] = json!(rev);
     s["occurrence_count"] = json!(count);
+    if let Some(ledger) = leaf["binding"]["source_evidence"].get("architectural_intent_ledger") {
+        s["architectural_evidence"] = json!({"summary":ledger["summary"],"current_native_revision":true,"source_native_revision":rev});
+    }
     Ok(s)
 }
 

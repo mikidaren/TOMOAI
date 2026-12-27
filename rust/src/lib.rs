@@ -154,6 +154,7 @@ pub mod agent_cad_binding;
 pub mod agent_loop;
 pub mod agent_loopback;
 pub mod agent_numeric_binding;
+pub mod architectural_intent;
 pub mod associated_wall;
 pub mod wall_ui_session;
 
