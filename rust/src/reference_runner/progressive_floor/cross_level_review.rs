@@ -217,6 +217,13 @@ mod tests {
             count,
             &declared_uses(&candidate),
         );
+        let mut historical = stage.clone();
+        historical["elevation_mm"] = json!(100);
+        historical["next_elevation_mm"] = json!(1000);
+        assert_eq!(
+            retained_cross_level_review(&cp, sha, &historical, &draft),
+            review
+        );
         assert_eq!(review["state"], "observed_current_group");
         assert_eq!(review["actual_rectangular_occurrences_checked"], count);
         assert!(review["above_next_level_count"].as_u64().unwrap() > 0);

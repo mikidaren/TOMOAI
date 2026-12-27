@@ -144,6 +144,54 @@ fn read_cp(path: &Path, pin: &str) -> Result<Value> {
     }
     Ok(v)
 }
+/// Historical first-floor candidates predate the advisory receipt. Recompute
+/// from the pinned actual checkpoint; use declared roles only if the original
+/// draft candidate still matches its native draft result digest.
+pub(crate) fn retained_cross_level_review(
+    cp: &Path,
+    pin: &str,
+    stage: &Value,
+    draft: &Path,
+) -> Value {
+    let fallback = || json!({"state":"current_group_bounds_unavailable","advisory_only":true});
+    let Some(base) = stage["elevation_mm"].as_i64() else {
+        return fallback();
+    };
+    let Ok(native) = read_cp(cp, pin) else {
+        return fallback();
+    };
+    let Ok(g) = graph(&native) else {
+        return fallback();
+    };
+    let candidate = (|| -> Option<Value> {
+        let c: Value = serde_json::from_slice(
+            &read_bounded(&draft.join("agent-candidate.json"), 8 * 1024 * 1024).ok()?,
+        )
+        .ok()?;
+        let r: Value = serde_json::from_slice(
+            &read_bounded(&draft.join("agent-draft-result.json"), 8 * 1024 * 1024).ok()?,
+        )
+        .ok()?;
+        if r["state"] != "isolated_native_document_verified"
+            || r["candidate_sha256"] != digest(&serde_json::to_vec(&c).ok()?)
+        {
+            return None;
+        }
+        Some(c)
+    })();
+    let uses = candidate
+        .as_ref()
+        .map(cross_level_review::declared_uses)
+        .unwrap_or_default();
+    cross_level_review::project(
+        g,
+        &stage["group_id"],
+        base,
+        stage["next_elevation_mm"].as_i64(),
+        stage["floor_occurrences"].as_u64().unwrap_or(0),
+        &uses,
+    )
+}
 fn graph(v: &Value) -> Result<&Value> {
     rows(&v["edits"], "history")?
         .iter()
