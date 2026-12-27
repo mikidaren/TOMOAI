@@ -69,6 +69,54 @@ fn image_observation(index: usize, sha: &str, r: &Value, transport: Value) -> Va
     json!({"image_index":index,"sha256":sha,"kind":if index==1{"source_overview"}else{"source_spatial_zoom"},"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"],"navigation_regions":crate::local_cad_region::navigation_index(r),"transport":transport})
 }
 impl CompatibleHost {
+    /// Bind an explicit host-selected local reference set. No provider or source
+    /// query occurs here; model requests can name only actual sheet IDs.
+    pub fn enable_local_dwg_reference_set(
+        &mut self,
+        root: &Path,
+        manifest_sha: &str,
+        source_sha: &str,
+        native_sha: &str,
+    ) -> Result<()> {
+        if self.run_started
+            || !self.receipts.is_empty()
+            || self.local_reference_images.is_some()
+            || self.pending_dwg_reference_set.is_some()
+            || self.prepare_dwg_reference_set_budget.is_some()
+        {
+            return Err(bad(
+                "bind one reference set before the actual drawing agent run",
+            ));
+        }
+        self.pending_dwg_reference_set =
+            Some(crate::cad_reference_set_reader::BoundReferenceSet::load(
+                root,
+                manifest_sha,
+                source_sha,
+                native_sha,
+            )?);
+        Ok(())
+    }
+
+    /// Operator-selected local reference preparation before the ordinary DWG
+    /// agent. This is the same standalone native reference-set stage, not a
+    /// pre-populated manifest or a provider call. Partial/unknown results stay
+    /// usable and ordinary ROI queries remain available.
+    pub fn enable_prepare_dwg_reference_set(&mut self, max_wall_time_seconds: u64) -> Result<()> {
+        if self.run_started
+            || !self.receipts.is_empty()
+            || self.local_reference_images.is_some()
+            || self.pending_dwg_reference_set.is_some()
+            || self.prepare_dwg_reference_set_budget.is_some()
+            || max_wall_time_seconds == 0
+        {
+            return Err(bad(
+                "positive host reference preparation budget before one drawing run required",
+            ));
+        }
+        self.prepare_dwg_reference_set_budget = Some(max_wall_time_seconds);
+        Ok(())
+    }
     pub(super) fn admit_pending_cad_query_image(&mut self) -> Result<()> {
         if let Some((path, pin, mut meta)) = self.mcp.take_cad_region_image() {
             let native_path = path.clone();
@@ -136,6 +184,44 @@ impl CompatibleHost {
         fs::create_dir(out)
             .map_err(|_| bad("new isolated drawing architecture directory required"))?;
         self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
+        let mut reference_preparation = Value::Null;
+        if let Some(budget) = self.prepare_dwg_reference_set_budget.take() {
+            let set_dir = out.join("reference-set");
+            match crate::dwg_reference_set::build_dwg_reference_set_with_budget(
+                drawing,
+                drawing_sha256,
+                native,
+                native_sha256,
+                &set_dir,
+                explicit_units,
+                budget,
+            ) {
+                Ok(m) => {
+                    let raw = crate::public_source_acquisition::bounded_file(
+                        &set_dir.join("reference-set.json"),
+                        8 * 1024 * 1024,
+                    )?;
+                    let manifest_sha = hash(&raw);
+                    match crate::cad_reference_set_reader::BoundReferenceSet::load(
+                        &set_dir,
+                        &manifest_sha,
+                        drawing_sha256,
+                        native_sha256,
+                    ) {
+                        Ok(set) => {
+                            self.pending_dwg_reference_set = Some(set);
+                            reference_preparation = json!({"state":"actual_local_reference_set_prepared","manifest_sha256":manifest_sha,"candidate_count":m["sheets"].as_array().map_or(0,Vec::len),"unprocessed_navigation_candidate_count":m["unprocessed_navigation_candidates"].as_array().map_or(0,Vec::len),"provider_calls":0,"geometry_written":false,"measurement_verified":false});
+                        }
+                        Err(e) => {
+                            reference_preparation = json!({"state":"reference_set_unavailable","fault":e,"provider_calls":0,"geometry_written":false});
+                        }
+                    }
+                }
+                Err(e) => {
+                    reference_preparation = json!({"state":"reference_set_unavailable","fault":e,"provider_calls":0,"geometry_written":false});
+                }
+            }
+        }
         let mut session = CadRegionSession::new(
             drawing,
             drawing_sha256,
@@ -145,10 +231,22 @@ impl CompatibleHost {
             explicit_units,
         )?;
         session.set_context_page_budget(self.config.max_context_bytes);
-        let (image, pin, overview) = session.project("overview", None)?;
+        if let Some(set) = self.pending_dwg_reference_set.take() {
+            session.bind_reference_set(set)?;
+        }
+        let (image, pin, overview, reused_overview) = match session.reuse_reference_overview()? {
+            Some((p, pin, r, evidence)) => (p, pin, r, Some(evidence)),
+            None => {
+                let (p, pin, r) = session.project("overview", None)?;
+                (p, pin, r, None)
+            }
+        };
         let (image, pin, transport) = transport_image(image, &pin)?;
         let mut images = vec![(image, pin.clone())];
         let mut evidence = vec![image_observation(1, &pin, &overview, transport)];
+        if let Some(proof) = &reused_overview {
+            evidence[0]["reference_set"] = proof.clone();
+        }
         let mut navigation = overview["presentation"]["navigation_regions"]["regions"]
             .as_array()
             .cloned()
@@ -165,7 +263,9 @@ impl CompatibleHost {
             .take(4)
             .filter_map(|r| serde_json::from_value(r["region_xy"].clone()).ok())
             .collect();
-        if focus.is_empty() {
+        if reused_overview.is_some() {
+            focus.clear();
+        } else if focus.is_empty() {
             focus = spatial_tiles(&overview["region_xy"])?;
         }
         for (i, tile) in focus.into_iter().enumerate() {
@@ -187,7 +287,13 @@ impl CompatibleHost {
         layers.sort_by_key(|r| std::cmp::Reverse(r["admitted_rows"].as_u64().unwrap_or(0)));
         let layer_count = layers.len();
         let layers=layers.into_iter().take(32).map(|r|json!({"name":r["name"],"total_rows":r["total_rows"],"admitted_rows":r["admitted_rows"],"bounds_xy":r["bounds_xy"]})).collect::<Vec<_>>();
-        let context = json!({"schema":"tomoai.local-cad-drawing-context/1","source_sha256":drawing_sha256,"source_version":overview["source_version"],"source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,"coordinates":"raw_source_units_world_xy","source_bounds_xy":overview["source_bounds_xy"],"presentation_bounds_xy":overview["region_xy"],"total_rows":overview["total_rows"],"admitted_exact_rows":overview["admitted_rows"],"omitted_exact_rows":overview["omitted_source_rows"],"block_definition_count":overview["block_definition_count"],"block_content_entity_count":overview["block_content_entity_count"],"presentation":overview["presentation"],"navigation_regions":navigation,"layers_overview_count":layer_count,"layers_overview":layers,"images":evidence,"images_are_actual_native_source_presentation":true,"display_mesh_is_source_visual_only":true,"source_drawing_complete":false,"measurement_verified":false,"model_scale_assumption_required":overview["resolved_units"].is_null() || overview["source_units"]=="Unitless"});
+        let mut context = json!({"schema":"tomoai.local-cad-drawing-context/1","source_sha256":drawing_sha256,"source_version":overview["source_version"],"source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,"coordinates":"raw_source_units_world_xy","source_bounds_xy":overview["source_bounds_xy"],"presentation_bounds_xy":overview["region_xy"],"total_rows":overview["total_rows"],"admitted_exact_rows":overview["admitted_rows"],"omitted_exact_rows":overview["omitted_source_rows"],"block_definition_count":overview["block_definition_count"],"block_content_entity_count":overview["block_content_entity_count"],"presentation":overview["presentation"],"navigation_regions":navigation,"layers_overview_count":layer_count,"layers_overview":layers,"images":evidence,"images_are_actual_native_source_presentation":true,"display_mesh_is_source_visual_only":true,"source_drawing_complete":false,"measurement_verified":false,"model_scale_assumption_required":overview["resolved_units"].is_null() || overview["source_units"]=="Unitless"});
+        if let Some(binding) = session.reference_set_summary() {
+            context["reference_set"] = binding;
+        }
+        if !reference_preparation.is_null() {
+            context["reference_set_preparation"] = reference_preparation;
+        }
         retain(&out.join("source-observation.json"), &context)?;
         self.enable_local_reference_images(prompt, &images)?;
         self.local_reference_images
@@ -261,6 +367,12 @@ impl CompatibleHost {
         )?;
         session.set_context_page_budget(self.config.max_context_bytes);
         session.seed_cached_overview(&overview, &context)?;
+        if let Some(set) = self.pending_dwg_reference_set.take() {
+            if context["reference_set"].is_object() && context["reference_set"] != set.summary() {
+                return Err(bad("cached reference set binding differs"));
+            }
+            session.bind_reference_set(set)?;
+        }
         self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
         self.enable_local_reference_images(prompt, images)?;
         self.local_reference_images

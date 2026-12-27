@@ -175,7 +175,14 @@ pub mod parametric_building;
 
 pub mod parametric_building_native;
 
+mod axis_grid_fingerprint;
 mod cad_axis_registration;
+mod cad_ink_roi;
+mod cad_reference_set_reader;
+mod cad_sheet_titles;
+mod cad_untitled_ink;
+mod crop_role_evidence;
+pub mod dwg_reference_set;
 mod local_cad_region;
 pub mod local_pdf_drawing;
 pub mod local_pdf_scan_agent;

@@ -192,6 +192,42 @@ pub(crate) fn verify_image(
     )
 }
 pub(crate) fn verify_native_projection(root: &Path, native: &Path, meta: &Value) -> Result<()> {
+    if meta["reference_set"].is_object() {
+        let reference = &meta["reference_set"];
+        let parent = native
+            .parent()
+            .ok_or_else(|| bad("retained reference crop parent missing"))?;
+        let manifest_raw = bytes(
+            root,
+            &parent.join("reference-set.manifest.json"),
+            NATIVE_REPORT_BYTES,
+        )?;
+        let m = crate::cad_reference_set_reader::cold_manifest(
+            &manifest_raw,
+            string(&reference["manifest_sha256"])?,
+            string(&reference["source_sha256"])?,
+            string(&reference["native_sha256"])?,
+        )?;
+        let receipt_raw = bytes(root, &native.with_extension("json"), NATIVE_REPORT_BYTES)?;
+        let receipt = parse(&receipt_raw, NATIVE_REPORT_BYTES)?;
+        let image = bytes(root, native, IMAGE_BYTES)?;
+        return require(
+            native.file_name().and_then(|n| n.to_str()) == reference["local_image_leaf"].as_str()
+                && receipt["region_xy"] == meta["region_xy"]
+                && receipt["pixel_mapping"] == meta["pixel_mapping"]
+                && receipt["width"] == meta["width"]
+                && receipt["height"] == meta["height"]
+                && crate::cad_reference_set_reader::cold_sheet_matches(
+                    &m,
+                    reference,
+                    &receipt_raw,
+                    &receipt,
+                    &image,
+                )?,
+            "retained reference crop original native evidence differs",
+        );
+    }
+
     let raw = read_json(root, &native.with_extension("json"), NATIVE_REPORT_BYTES)?;
     require(
         raw["schema"] == "tomo.dwg-reference-projection/1"
@@ -256,11 +292,28 @@ fn same_source_observation(v: &Value, source: &str) -> bool {
                     | "tomoai.cad-axis-registration-candidates/1"
                     | "tomoai.cad-recalled-observation/1"
                     | "tomoai.cad-elevation-candidates/1"
+                    | "tomoai.dwg-reference-set-catalog/1"
             )
         )
 }
 fn query_matches_args(args: &Value, result: &Value) -> bool {
     let kind = args["kind"].as_str().unwrap_or("geometry");
+    if kind == "reference_set_catalog" {
+        let q: std::result::Result<crate::cad_reference_set_reader::CatalogQuery, _> =
+            serde_json::from_value(args.clone());
+        return q.is_ok_and(|q| {
+            q.valid()
+                && result["schema"] == "tomoai.dwg-reference-set-catalog/1"
+                && result["offset"] == q.offset
+                && result["limit"] == q.limit
+        });
+    }
+    if kind == "reference_set_sheet" {
+        return result["schema"] == "tomoai.cad-region-evidence/1"
+            && result["kind"] == "visual"
+            && result["reference_set"]["sheet_id"] == args["sheet_id"]
+            && result["image"]["reference_set"] == result["reference_set"];
+    }
     if kind == "elevation_candidates" {
         return result["schema"] == "tomoai.cad-elevation-candidates/1";
     }
@@ -504,6 +557,20 @@ fn journal(
                                 && query_matches_args(&f["params"]["arguments"], observed),
                             "prior source query observation is not same-source",
                         )?;
+                        if observed["schema"] == "tomoai.dwg-reference-set-catalog/1"
+                            || observed["reference_set"].is_object()
+                        {
+                            let pin = if observed["schema"] == "tomoai.dwg-reference-set-catalog/1"
+                            {
+                                &observed["manifest_sha256"]
+                            } else {
+                                &observed["reference_set"]["manifest_sha256"]
+                            };
+                            require(
+                                pin == &source_context["reference_set"]["manifest_sha256"],
+                                "prior reference set observation not bound to source context",
+                            )?;
+                        }
                         let digest =
                             hash(&serde_json::to_vec(observed).expect("source observation JSON"));
                         require(
@@ -651,8 +718,11 @@ fn journal(
 fn native_query_matches(
     root: &Path,
     raw: &Value,
+    raw_bytes: &[u8],
     result: &Value,
     overview: &Value,
+    source_sha: &str,
+    native_sha: &str,
 ) -> Result<bool> {
     if raw["schema"] != "tomo.dwg-reference-projection/1"
         || raw["source_version"] != overview["source_version"]
@@ -663,6 +733,42 @@ fn native_query_matches(
         return Ok(false);
     }
     if result["kind"] == "visual" {
+        if result["reference_set"].is_object() {
+            let reference = &result["reference_set"];
+            if reference["source_sha256"] != source_sha
+                || reference["native_sha256"] != native_sha
+                || result["image"]["reference_set"] != *reference
+            {
+                return Ok(false);
+            }
+            let manifest_raw = bytes(
+                root,
+                &root.join("projections/reference-set.manifest.json"),
+                NATIVE_REPORT_BYTES,
+            )?;
+            let m = crate::cad_reference_set_reader::cold_manifest(
+                &manifest_raw,
+                string(&reference["manifest_sha256"])?,
+                source_sha,
+                native_sha,
+            )?;
+            let name = string(&reference["local_image_leaf"])?;
+            if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name)
+                || name.contains(['/', '\\', ':'])
+            {
+                return Ok(false);
+            }
+            let image = bytes(root, &root.join("projections").join(name), IMAGE_BYTES)?;
+            return Ok(raw["region_xy"] == result["region_xy"]
+                && raw["pixel_mapping"] == result["image"]["pixel_mapping"]
+                && raw["width"] == result["image"]["width"]
+                && raw["height"] == result["image"]["height"]
+                && hash(&image) == result["image"]["native_png_sha256"]
+                && crate::cad_reference_set_reader::cold_sheet_matches(
+                    &m, reference, raw_bytes, raw, &image,
+                )?);
+        }
+
         if raw["region_xy"] != result["region_xy"]
             || raw["pixel_mapping"] != result["image"]["pixel_mapping"]
             || raw["width"] != result["image"]["width"]
@@ -718,6 +824,8 @@ fn verify_native_observations(
     root: &Path,
     overview: &Value,
     observations: &[(u32, Value)],
+    source_sha: &str,
+    native_sha: &str,
 ) -> Result<()> {
     let mut files = fs::read_dir(root.join("projections"))
         .map_err(|_| bad("prior native source projection directory absent"))?
@@ -731,6 +839,28 @@ fn verify_native_observations(
     files.sort();
     let mut position = 0;
     for (_, observed) in observations {
+        if observed["schema"] == "tomoai.dwg-reference-set-catalog/1" {
+            let pin = string(&observed["manifest_sha256"])?;
+            let raw = bytes(
+                root,
+                &root.join("projections/reference-set.manifest.json"),
+                NATIVE_REPORT_BYTES,
+            )?;
+            let m =
+                crate::cad_reference_set_reader::cold_manifest(&raw, pin, source_sha, native_sha)?;
+            let q = crate::cad_reference_set_reader::CatalogQuery {
+                kind: "reference_set_catalog".into(),
+                offset: usize::try_from(number(&observed["offset"])?)
+                    .map_err(|_| bad("catalog offset"))?,
+                limit: usize::try_from(number(&observed["limit"])?)
+                    .map_err(|_| bad("catalog limit"))?,
+            };
+            require(
+                crate::cad_reference_set_reader::catalog_from_manifest(&m, pin, &q)? == *observed,
+                "prior reference catalog differs from retained manifest",
+            )?;
+            continue;
+        }
         if observed["schema"] == "tomoai.cad-axis-registration-candidates/1"
             || observed["schema"] == "tomoai.cad-recalled-observation/1"
             || observed["schema"] == "tomoai.cad-elevation-candidates/1"
@@ -740,8 +870,11 @@ fn verify_native_observations(
         let mut matched = false;
         while let Some(p) = files.get(position) {
             position += 1;
-            let raw = read_json(root, p, NATIVE_REPORT_BYTES)?;
-            if native_query_matches(root, &raw, observed, overview)? {
+            let raw_bytes = bytes(root, p, NATIVE_REPORT_BYTES)?;
+            let raw = parse(&raw_bytes, NATIVE_REPORT_BYTES)?;
+            if native_query_matches(
+                root, &raw, &raw_bytes, observed, overview, source_sha, native_sha,
+            )? {
                 matched = true;
                 break;
             }
@@ -948,7 +1081,13 @@ pub fn load_source_schedule_resume(
             && stages[0]["builder_mode"] == report["mode"],
         "prior source-only budget ledger differs",
     )?;
-    verify_native_observations(&source_root, &overview, &history.observations)?;
+    verify_native_observations(
+        &source_root,
+        &overview,
+        &history.observations,
+        &req.source_sha256,
+        &req.native_sha256,
+    )?;
     let mut query_images = Vec::new();
     for row in arr(&schedule["local_query_images"])? {
         let native = artifact_path(&source_root, &row["native_path"])?;
