@@ -989,6 +989,8 @@ pub(crate) struct DualCadSource {
     pub context: Value,
     pub schedule_only: bool,
     pub floor_scope: Option<Value>,
+    pub overview_cache: Option<(PathBuf, String)>,
+    pub cache_receipt: Option<Value>,
 }
 fn run_controlled(
     args: &[OsString],
@@ -1103,6 +1105,10 @@ fn run_controlled_with_cad(
         host.enable_retained_public_reference(text, prior)?;
     }
     let first_cad = cad.as_ref().is_some_and(|c| c.images.is_empty());
+    let cached_initial = cad
+        .as_ref()
+        .is_some_and(|c| c.overview_cache.is_some() && !c.images.is_empty())
+        && p.refinement_draft.is_none();
     if let Some(c) = cad.as_deref_mut().filter(|_| first_cad) {
         let b = p
             .build
@@ -1140,6 +1146,33 @@ fn run_controlled_with_cad(
         )?;
         c.context = context;
         c.images = images;
+    } else if let Some(c) = cad.as_deref_mut().filter(|_| cached_initial) {
+        let b = p
+            .build
+            .as_ref()
+            .ok_or_else(|| invalid("cached floor native draft required"))?;
+        let root = b
+            .output
+            .parent()
+            .ok_or_else(|| invalid("cached CAD root"))?
+            .join("cad-source");
+        let (path, pin) = c
+            .overview_cache
+            .as_ref()
+            .ok_or_else(|| invalid("cached CAD overview absent"))?;
+        c.cache_receipt = Some(host.bind_cached_dwg_architecture(
+            text,
+            &c.drawing,
+            &c.pin,
+            c.units.as_deref(),
+            &b.native,
+            &b.native_pin,
+            &root,
+            c.context.clone(),
+            &c.images,
+            path,
+            pin,
+        )?);
     } else if let Some(c) = cad.as_deref() {
         host.bind_dual_cad_context(c.context.clone())?;
     }
@@ -1249,10 +1282,13 @@ fn run_controlled_with_cad(
         None => host.run(text),
     };
     if let Some(c) = cad.as_deref() {
-        if first_cad {
+        if first_cad || cached_initial {
             host.recheck_dual_cad_source()?;
         }
         result["cad_source_observation"] = c.context.clone();
+        if cached_initial {
+            result["cad_source_cache"] = c.cache_receipt.clone().unwrap_or(Value::Null);
+        }
     }
     // Keep cancellation watcher active through optional actual preview comparison.
     if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {

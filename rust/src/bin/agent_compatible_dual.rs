@@ -712,6 +712,8 @@ fn run_progressive_dwg(
         context: Value::Null,
         schedule_only: true,
         floor_scope: None,
+        overview_cache: None,
+        cache_receipt: None,
     };
     let args = build_args(&o, &schedule_dir, None, &[], None);
     let scheduled = run_controlled_with_cad(
@@ -742,6 +744,39 @@ fn run_progressive_dwg(
         json!({"stage":"level_schedule","builder_receipt":schedule_path,"builder_receipt_sha256":schedule_pin,"builder_reported_tokens":usage(provider),"builder_boundary_attempts":provider["provider_boundary_attempts"],"builder_actual_remote_model_calls":provider["actual_remote_model_calls"],"builder_mode":provider["mode"],"builder_elapsed_ms":start.elapsed().as_millis(),"native_geometry_generated":false}),
     ];
     let schedule = &scheduled["level_schedule"];
+    let cached_source = (|| -> Result<(Vec<(PathBuf, String)>, (PathBuf, String), Value)> {
+        let source_root =
+            fs::canonicalize(&schedule_dir).map_err(|_| invalid("actual schedule directory"))?;
+        let retained = |row: &Value, cap: u64| -> Result<(PathBuf, String)> {
+            let p = PathBuf::from(
+                row["path"]
+                    .as_str()
+                    .ok_or_else(|| invalid("retained source artifact path"))?,
+            );
+            let pin = row["sha256"]
+                .as_str()
+                .ok_or_else(|| invalid("retained source artifact pin"))?
+                .to_owned();
+            let canonical =
+                fs::canonicalize(&p).map_err(|_| invalid("retained source artifact absent"))?;
+            if !canonical.starts_with(&source_root) || file_pin(&p, cap)? != pin {
+                return Err(invalid("retained source artifact differs"));
+            }
+            Ok((p, pin))
+        };
+        let images = scheduled["local_source_images"]
+            .as_array()
+            .ok_or_else(|| invalid("retained source images absent"))?
+            .iter()
+            .map(|r| retained(r, 4 * 1024 * 1024))
+            .collect::<Result<Vec<_>>>()?;
+        let overview = retained(&scheduled["local_overview_receipt"], 8 * 1024 * 1024)?;
+        let context = scheduled["source_observation"].clone();
+        if context["source_sha256"] != pin || images.is_empty() {
+            return Err(invalid("retained source context differs"));
+        }
+        Ok((images, overview, context))
+    })();
     progress.subject = schedule["subject"].as_str().map(str::to_owned);
     let mut stop = preflight_stop
         .or_else(|| available(&watch, deadline, used, o.total))
@@ -766,14 +801,17 @@ fn run_progressive_dwg(
                 .saturating_duration_since(Instant::now())
                 .as_secs()
                 .max(1);
+            let (images, overview, context) = cached_source.as_ref().map_err(Clone::clone)?;
             let cad = DualCadSource {
                 drawing: drawing.clone(),
                 pin: pin.clone(),
                 units: units.clone(),
-                images: Vec::new(),
-                context: Value::Null,
+                images: images.clone(),
+                context: context.clone(),
                 schedule_only: false,
                 floor_scope: None,
+                overview_cache: Some(overview.clone()),
+                cache_receipt: None,
             };
             let report = run_dual_inner(sub, raw, Some(cad), None)?;
             used = used.saturating_add(report["reported_tokens"].as_u64().unwrap_or(0));
@@ -838,7 +876,7 @@ fn run_progressive_dwg(
                     )
                     .map_err(|_| invalid("registered anchor"))?,
                 };
-                let stage_context = json!({"source_sha256":pin,"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"registration":level["registration"],"plan_reference":level["plan_reference"],"elevation_references":level["elevation_references"],"previous_stage_summary":{"accepted_groups":accepted,"native_occurrences":head.as_ref().map(|h|h.count)},"native_namespace_instruction":"Use floor-specific unique building and prototype keys; repeat identical components as Blocks within this floor. Only the registered floor group; keep openings and shared anchor. Do not model pending floors."});
+                let stage_context = json!({"source_sha256":pin,"coordinate_mode":"floor_local_mm","reuse_catalog":head.as_ref().map(|h|h.reuse_catalog()).unwrap_or_else(||json!([])),"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"registration":level["registration"],"plan_reference":level["plan_reference"],"elevation_references":level["elevation_references"],"previous_stage_summary":{"accepted_groups":accepted,"native_occurrences":head.as_ref().map(|h|h.count)},"native_namespace_instruction":"Return floor-local integer millimetre instance origins, Z=0; host registers to the common anchor/elevation. Always unique floor group and occurrence keys. Reuse earlier exact Block definitions only by offered explicit UUID; otherwise unique building/prototype keys. Do not model pending floors."});
                 let pending=json!(levels.iter().skip(i+1).map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"]})).collect::<Vec<_>>());
                 progress.current = json!({"index":i+1,"total":levels.len(),"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm});
                 progress.emit("floor_building", None, false)?;
@@ -857,14 +895,17 @@ fn run_progressive_dwg(
                     .as_secs()
                     .max(1);
                 sub.rounds = rounds_left;
+                let (images, overview, context) = cached_source.as_ref().map_err(Clone::clone)?;
                 let cad = DualCadSource {
                     drawing: drawing.clone(),
                     pin: pin.clone(),
                     units: units.clone(),
-                    images: Vec::new(),
-                    context: Value::Null,
+                    images: images.clone(),
+                    context: context.clone(),
                     schedule_only: false,
                     floor_scope: Some(stage_context),
+                    overview_cache: Some(overview.clone()),
+                    cache_receipt: None,
                 };
                 let report = run_dual_inner(sub, raw, Some(cad), Some(&mut round))?;
                 progress = round.progress.clone();
@@ -882,7 +923,7 @@ fn run_progressive_dwg(
                     break;
                 }
                 let h = round.stage.take().unwrap();
-                accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count}));
+                accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count,"reused_definition_ids":h.receipt["reused_definition_ids"],"cross_floor_definition_reuse_verified":h.receipt["cross_floor_definition_reuse_verified"]}));
                 latest = report["latest_verified_native"].clone();
                 progress.accepted = accepted.clone();
                 progress.emit("floor_accepted", Some("accepted"), false)?;
@@ -910,7 +951,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":false,"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }
@@ -1251,7 +1292,7 @@ fn run_dual_inner(
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"next_elevation_mm":f.scope.next_elevation_mm,"source_registration":cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|s|json!({"source_sha256":s["source_sha256"],"level_id":s["level_id"],"registration":s["registration"],"plan_reference":s["plan_reference"],"elevation_references":s["elevation_references"],"coordinate_mode":s["coordinate_mode"]})),"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);

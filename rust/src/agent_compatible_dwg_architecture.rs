@@ -180,6 +180,81 @@ impl CompatibleHost {
         self.config.stop_after_unreported_usage = true;
         Ok((context, images))
     }
+    /// Reuse only the original exact source presentation retained by this
+    /// task's isolated schedule. A new actual query session permits fresh
+    /// level-specific regional geometry/text without rerendering five images.
+    pub(crate) fn bind_cached_dwg_architecture(
+        &mut self,
+        prompt: &str,
+        drawing: &Path,
+        drawing_sha: &str,
+        units: Option<&str>,
+        native: &Path,
+        native_sha: &str,
+        out: &Path,
+        context: Value,
+        images: &[(PathBuf, String)],
+        overview_path: &Path,
+        overview_sha: &str,
+    ) -> Result<Value> {
+        let started = std::time::Instant::now();
+        if self.run_started
+            || !self.receipts.is_empty()
+            || self.research_requested
+            || self.local_reference_images.is_some()
+            || self.cancel.is_cancelled()
+            || crate::goal_planner::strict_offline(prompt)
+            || !self.allow_text
+            || !self.config.credential_ready()
+            || !out.is_absolute()
+            || out.exists()
+            || !overview_path.is_absolute()
+            || context["source_sha256"] != drawing_sha
+        {
+            return Err(bad("trusted unchanged local drawing cache scope required"));
+        }
+        let observed = context["images"]
+            .as_array()
+            .ok_or_else(|| bad("cached source image observations absent"))?;
+        if observed.len() != images.len()
+            || images.is_empty()
+            || observed
+                .iter()
+                .zip(images)
+                .any(|(row, (_, pin))| row["sha256"] != *pin)
+        {
+            return Err(bad("cached original image order or pins differ"));
+        }
+        let raw = crate::public_source_acquisition::bounded_file(overview_path, 8 * 1024 * 1024)?;
+        if hash(&raw) != overview_sha {
+            return Err(bad("cached native overview receipt pin differs"));
+        }
+        let overview: Value =
+            serde_json::from_slice(&raw).map_err(|_| bad("cached native overview JSON"))?;
+        fs::create_dir(out)
+            .map_err(|_| bad("new isolated cached drawing query directory required"))?;
+        let mut session = CadRegionSession::new(
+            drawing,
+            drawing_sha,
+            native,
+            native_sha,
+            &out.join("projections"),
+            units,
+        )?;
+        session.seed_cached_overview(&overview, &context)?;
+        self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
+        self.enable_local_reference_images(prompt, images)?;
+        self.local_reference_images
+            .as_mut()
+            .expect("accepted cached original images")
+            .bind_cad_drawing(context.clone())?;
+        self.mcp = crate::mcp::LocalAgentMcp::with_local_cad_region(session);
+        self.config.stop_after_unreported_usage = true;
+        retain(&out.join("source-observation.json"), &context)?;
+        let cache = json!({"schema":"tomoai.local-cad-source-presentation-reuse/1","source_sha256":drawing_sha,"native_cli_sha256":native_sha,"overview_receipt_sha256":overview_sha,"image_sha256":images.iter().map(|(_,s)|s).collect::<Vec<_>>(),"reused_initial_image_count":images.len(),"initial_native_projection_calls":0,"fresh_native_regional_query_session":true,"preparation_elapsed_ms":started.elapsed().as_millis(),"source_unchanged":true,"measurement_verified":false,"project_write_authorized":false});
+        retain(&out.join("source-cache-binding.json"), &cache)?;
+        Ok(cache)
+    }
     /// Actual first phase of the progressive DWG workflow: source-bound level
     /// and anchor planning, with no native geometry write or automatic replay.
     pub fn run_local_dwg_level_schedule(
@@ -218,7 +293,9 @@ impl CompatibleHost {
             } else {
                 Value::Null
             };
-            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+            let overview_path = out.join("projections/overview.json");
+            let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
+            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
             retain(&out.join("level-schedule-result.json"), &result)?;
             Ok(result)
         })();
