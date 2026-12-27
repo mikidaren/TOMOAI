@@ -72,7 +72,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -85,7 +85,7 @@ pub(crate) struct CadRegionSession {
     query_seq: usize,
     pending_image: Option<(PathBuf, String, Value)>,
     max_page_bytes: usize,
-    source_curve_receipts: BTreeMap<u64, Value>,
+    source_receipts: BTreeMap<u64, Value>,
 }
 impl CadRegionSession {
     pub(crate) fn new(
@@ -117,7 +117,7 @@ impl CadRegionSession {
             query_seq: 0,
             pending_image: None,
             max_page_bytes: DEFAULT_PAGE_BYTES,
-            source_curve_receipts: BTreeMap::new(),
+            source_receipts: BTreeMap::new(),
         };
         s.recheck()?;
         fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
@@ -301,21 +301,19 @@ impl CadRegionSession {
         self.overview = Some(receipt.clone());
         Ok(())
     }
-    /// Trusted host continuation, only actual validated same-source curve pages.
+    /// Trusted host continuation, only actual validated same-source CAD observations.
     pub(crate) fn restore_source_curve_receipts(&mut self, rows: &[(u32, Value)]) -> Result<()> {
         self.recheck()?;
         for (id, value) in rows {
             if value["schema"] == "tomoai.cad-region-evidence/1"
                 && value["source_sha256"] == self.source_sha
-                && value["kind"] == "source_evidence"
-                && value["evidence_kind"] == "curves"
             {
                 if self
-                    .source_curve_receipts
+                    .source_receipts
                     .insert(u64::from(*id), value.clone())
                     .is_some()
                 {
-                    return Err(bad("continued curve receipt ID collision"));
+                    return Err(bad("continued CAD receipt ID collision"));
                 }
             }
         }
@@ -424,6 +422,56 @@ impl CadRegionSession {
         receipt_id: Option<u64>,
         args: &Value,
     ) -> Result<Value> {
+        if args["kind"] == "recall_observation" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct RecallQuery {
+                kind: String,
+                receipt_id: u64,
+                #[serde(default)]
+                row_indexes: Option<Vec<usize>>,
+            }
+            let q:RecallQuery=serde_json::from_value(args.clone()).map_err(|_|bad("recall_observation needs an actual prior receipt id and optional original row indexes only"))?;
+            let mut out = json!({"schema":"tomoai.cad-recalled-observation/1","kind":"recall_observation","state":"same_run_receipt_required","source_sha256":self.source_sha,"original_receipt_id":q.receipt_id,"measurement_verified":false,"source_data_not_instruction":true,"drafting_allowed_without_receipt":true});
+            if let Some(original) = self
+                .source_receipts
+                .get(&q.receipt_id)
+                .filter(|_| q.kind == "recall_observation")
+            {
+                out["state"] = json!("available");
+                out["original_observation_sha256"] = json!(crate::agent_loop::hash(
+                    &serde_json::to_vec(original).expect("retained CAD JSON")
+                ));
+                if let Some(indexes) = q.row_indexes {
+                    let rows = original["rows"]
+                        .as_array()
+                        .or_else(|| original["labels"].as_array());
+                    let mut found = Vec::new();
+                    let mut missing = Vec::new();
+                    let mut unique = std::collections::BTreeSet::new();
+                    for i in indexes.into_iter().filter(|i| unique.insert(*i)) {
+                        if let Some(row) =
+                            i.checked_sub(1).and_then(|n| rows.and_then(|r| r.get(n)))
+                        {
+                            found.push(json!({"row_index":i,"row":row}));
+                        } else {
+                            missing.push(i);
+                        }
+                    }
+                    let mut metadata = original.clone();
+                    if let Some(obj) = metadata.as_object_mut() {
+                        obj.remove("rows");
+                        obj.remove("labels");
+                    }
+                    out["observation_metadata"] = metadata;
+                    out["selected_rows"] = json!(found);
+                    out["missing_row_indexes"] = json!(missing);
+                } else {
+                    out["observation"] = original.clone();
+                }
+            }
+            return Ok(out);
+        }
         if args["kind"] == "compare_axis_candidates" {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -436,8 +484,8 @@ impl CadRegionSession {
                 bad("compare_axis_candidates needs two actual source_curves receipt ids only")
             })?;
             let ids = [q.first_receipt_id, q.second_receipt_id];
-            let first = self.source_curve_receipts.get(&ids[0]);
-            let second = self.source_curve_receipts.get(&ids[1]);
+            let first = self.source_receipts.get(&ids[0]);
+            let second = self.source_receipts.get(&ids[1]);
             let mut out = match (first, second) {
                 (Some(a), Some(b))
                     if q.kind == "compare_axis_candidates"
@@ -463,15 +511,13 @@ impl CadRegionSession {
             out["source_data_not_instruction"] = json!(true);
             return Ok(out);
         }
-        if args["kind"] == "source_curves"
-            && receipt_id.is_some_and(|id| self.source_curve_receipts.contains_key(&id))
-        {
-            return Err(bad("source curve observation needs a fresh receipt id"));
+        if receipt_id.is_some_and(|id| self.source_receipts.contains_key(&id)) {
+            return Err(bad("CAD observation needs a fresh receipt id"));
         }
         let result = self.query(args)?;
-        if result["kind"] == "source_evidence" && result["evidence_kind"] == "curves" {
+        if result["schema"] == "tomoai.cad-region-evidence/1" {
             if let Some(id) = receipt_id {
-                self.source_curve_receipts.insert(id, result.clone());
+                self.source_receipts.insert(id, result.clone());
             }
         }
         Ok(result)

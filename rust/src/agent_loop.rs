@@ -27,6 +27,8 @@ pub use reference_observation::{
 
 pub const DEFAULT_PROVIDER_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_PROVIDER_FRAME_BYTES: usize = 1024 * 1024;
+#[path = "cad_context_compaction.rs"]
+mod cad_context_compaction;
 const MCP_REPLY: usize = crate::mcp::MAX_AGENT_MCP_REPLY_BYTES;
 pub(crate) const REPLY: usize = 4 * 1024 * 1024;
 const MAX_TURNS: usize = 12;
@@ -1965,7 +1967,7 @@ pub fn run_loop(
         rpc_id = rpc_id.max(prior.max_rpc_id);
         for (id, result) in prior.observations {
             j.local_results.push((id, result.clone()));
-            observations.push(json!({"status":"cad_region_observed","receipt_id":id,"result":result,"retained_from_completed_source_segment":true}));
+            observations.push(json!({"status":if result["schema"]=="tomoai.cad-recalled-observation/1"{"cad_region_recalled"}else{"cad_region_observed"},"receipt_id":id,"result":result,"retained_from_completed_source_segment":true}));
         }
         for pin in prior.cad_request_sha256 {
             tried.insert((PrepareTool::CadRegion, pin));
@@ -2514,26 +2516,15 @@ pub fn run_loop(
             }
         }
         if local_cad_visual {
-            while bytes(&frame_value).len() > frame_limit {
-                let Some(rows) = frame_value["observations"].as_array_mut() else {
-                    break;
-                };
-                let Some(old) = rows.iter_mut().find(|v| {
-                    v["status"] == "cad_region_observed" && v["result"]["rows"].is_array()
-                }) else {
-                    break;
-                };
-                old["result"].as_object_mut().unwrap().remove("rows");
-                if old
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("registered_floor_local_mm")
-                    .is_some()
-                {
-                    old["result"]["registered_floor_points_compacted"] = json!(true);
-                }
-                old["result"]["source_rows_compacted"] = json!(true);
-                j.events.push(json!({"event":"cad_region_context_compacted","receipt_id":old["receipt_id"],"actual_local_receipt_retained":true}));
+            let target = h
+                .context_compaction_token_target()
+                .map(|t| usize::try_from(t.saturating_sub(1024)).unwrap_or(frame_limit))
+                .unwrap_or(150 * 1024)
+                .min(frame_limit);
+            if let Some(receipt) =
+                cad_context_compaction::compact(&mut frame_value, target, frame_limit)
+            {
+                j.events.push(json!({"event":"cad_region_context_compacted","compaction":receipt,"actual_local_receipt_retained":true}));
             }
         }
         let frame = bytes(&frame_value);
@@ -2806,7 +2797,7 @@ pub fn run_loop(
                         );
                     }
                     let args_sha = hash(&bytes(&a));
-                    if !tried.insert((t, args_sha.clone())) {
+                    if a["kind"] != "recall_observation" && !tried.insert((t, args_sha.clone())) {
                         observations.push(json!({"status":"cad_region_already_observed","message":"Use the existing page or choose a different region, then prepare the building."}));
                         continue;
                     }
@@ -2817,10 +2808,31 @@ pub fn run_loop(
                         Ok(result) => {
                             j.events.push(json!({"event":"cad_region_observed","receipt_id":rpc_id,"result_sha256":hash(&bytes(&result))}));
                             j.local_results.push((rpc_id, result.clone()));
+                            let recalled = result["schema"] == "tomoai.cad-recalled-observation/1";
                             let registered = floor_stage.as_ref().and_then(|scope| {
-                                crate::floor_registration::project_observation(scope, &result)
+                                if recalled {
+                                    let original_id =
+                                        u32::try_from(result["original_receipt_id"].as_u64()?)
+                                            .ok()?;
+                                    let mut p = crate::floor_registration::project_observation(
+                                        scope,
+                                        j.local_result(original_id)?,
+                                    )?;
+                                    if let Some(selected) = result["selected_rows"].as_array() {
+                                        if let Some(rows) = p["rows"].as_array_mut() {
+                                            rows.retain(|r| {
+                                                selected
+                                                    .iter()
+                                                    .any(|s| s["row_index"] == r["row_index"])
+                                            });
+                                        }
+                                    }
+                                    Some(p)
+                                } else {
+                                    crate::floor_registration::project_observation(scope, &result)
+                                }
                             });
-                            let mut observation = json!({"status":"cad_region_observed","receipt_id":rpc_id,"result":result});
+                            let mut observation = json!({"status":if recalled{"cad_region_recalled"}else{"cad_region_observed"},"receipt_id":rpc_id,"result":result});
                             if let Some(projection) = registered {
                                 j.events.push(json!({"event":"registered_floor_source_observation","receipt_id":rpc_id,"projection_sha256":hash(&bytes(&projection)),"measurement_verified":false}));
                                 observation["registered_floor_local_mm"] = projection;

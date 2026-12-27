@@ -92,3 +92,15 @@ configured catalog output ceiling is 384,000. Neither a configured larger logica
 limit nor a real local protocol regression proves remote service acceptance at that
 limit. Explicit extended task budgets allow more planning turns and source queries
 while respecting wall-clock and token limits.
+
+Older CAD row pages are compacted only in the model-facing frame when the
+configured context target is approached. The actual full observations, source
+hashes, original receipt IDs and row indexes remain in the host journal. The
+latest useful page stays available, while older pages retain navigation metadata
+and a bounded index. `cad_region` with `kind: recall_observation`, an original
+`receipt_id`, and optional 1-based `row_indexes` returns the same retained page or
+exact selected rows without another native query. Cite the original receipt and
+row index in architectural evidence, not the recall wrapper. Missing receipts
+are reported as unavailable; this optional feature never certifies measurement
+or determines geometric intent. Compaction statistics are serialized frame bytes,
+not estimated provider tokens; actual provider usage is reported separately.
