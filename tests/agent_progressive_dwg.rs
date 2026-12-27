@@ -87,28 +87,33 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false);
+    run_fixture(false, false, false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false);
+    run_fixture(true, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false);
+    run_fixture(false, true, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true);
+    run_fixture(false, false, true, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
     json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"stair-lower","evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":"upper-deck","local_min_mm":[0,0,0],"extent_mm":[4000,6000,3000],"parts":[part("arrival","floor",[0,4800,2750],json!([[0,0],[4000,0],[4000,1200],[0,1200]]),250),part("wall","wall",[1500,0,0],json!([[0,0],[250,0],[250,1000],[0,1000]]),2750)],"protected_voids":[]}],"instances":[{"key":"arrival-and-wall","prototype":"upper-deck","group":group,"origin_mm":[0,0,0]}],"stair_plate_families":[{"family_id":"continuous_stair_plate/1","key":"stair-plate","total_rise_mm":3000,"riser_counts":[6,6],"intermediate_rise_mm":0,"tread_depths_mm":[300,300],"clear_width_mm":1200,"platform_length_mm":1200,"slab_vertical_thickness_mm":180,"finish_thickness_mm":20,"structure_material":"white","finish_material":"white","direction":"positive_y","source_basis_note":"Synthetic stair to adjacent upper deck at shared datum, not surveyed","occurrences":[{"key":"stair-flight","group":group,"origin_mm":[0,0,0]}]}]})
 }
-fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
+#[test]
+#[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
+fn actual_professional_stair_family_auto_revision() {
+    run_fixture(false, false, false, true);
+}
+fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool, stair_revision: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -124,7 +129,11 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for wire_turn in 0..(7 + usize::from(revise_upper) + usize::from(recover_cross)) {
+        for wire_turn in 0..(7
+            + usize::from(revise_upper)
+            + usize::from(recover_cross)
+            + usize::from(stair_revision))
+        {
             let turn = if wire_turn > 2 {
                 wire_turn - 1
             } else {
@@ -141,6 +150,17 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
                 respond(
                     socket,
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"visual","region_xy":roi}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if turn == 6 && stair_revision {
+                assert_eq!(f["schema"], "tomoai.stair-family-revision-turn/1");
+                assert!(f["original"].as_str().unwrap().contains("width"));
+                assert_eq!(f["current_controls"][0]["prototype"], "stair-plate");
+                respond(
+                    socket,
+                    json!({"type":"regenerate_stair_family","prototype":"stair-plate","changes":{"riser_counts":[5,6],"tread_depths_mm":[360,300],"clear_width_mm":1000}}),
                     "builder-fixture",
                 );
                 continue;
@@ -277,6 +297,19 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
                             continue;
                         }
                         let mut proposal = layout(group, 0);
+                        if stair_revision {
+                            let proto = &mut proposal["prototypes"][0];
+                            let parts = proto["parts"].as_array_mut().unwrap();
+                            let mut deck = parts[0].clone();
+                            deck["key"] = json!("landing-deck");
+                            deck["rect"]["origin_mm"][2] = json!(2750);
+                            deck["rect"]["size_mm"][2] = json!(250);
+                            for r in parts.iter_mut().filter(|r| r["role"] == "wall") {
+                                r["rect"]["size_mm"][2] = json!(2650)
+                            }
+                            parts.push(deck);
+                            proto["protected_voids"][0]["size_mm"][2] = json!(2650);
+                        }
                         if recover_cross {
                             proposal["prototypes"][0]["extent_mm"][2] = json!(3100);
                             for part in proposal["prototypes"][0]["parts"].as_array_mut().unwrap() {
@@ -310,6 +343,18 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
                             observed["registered_floor_local_mm"].is_object(),
                             "registered actual source region projection absent"
                         );
+                        if stair_revision {
+                            let mut proposal = analytic_lower(group);
+                            proposal["instances"][0]["origin_mm"][1] = json!(1200);
+                            proposal["stair_plate_families"][0]["occurrences"][0]["origin_mm"][1] =
+                                json!(1200);
+                            respond(
+                                socket,
+                                json!({"type":"call","tool":"analytic_component_layout","arguments":proposal,"finish_if_prepared":true}),
+                                "builder-fixture",
+                            );
+                            continue;
+                        }
                         if stair_lower {
                             let mut proposal = layout(group, 0);
                             let p = &mut proposal["prototypes"][0];
@@ -353,7 +398,7 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
         }
     });
     let review_thread = thread::spawn(move || {
-        for i in 0..(2 + usize::from(revise_upper)) {
+        for i in 0..(2 + usize::from(revise_upper) + usize::from(stair_revision)) {
             let (socket, _) = supervisor.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
@@ -370,13 +415,15 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
             let summary = &f["current_document_summary"];
             assert_eq!(
                 summary["occurrence_count"],
-                if stair_lower {
+                if stair_revision {
+                    [8, 24, 23][i]
+                } else if stair_lower {
                     16 + i * 4
                 } else {
                     (i.min(1) + 1) * 6
                 }
             );
-            if i == 2 {
+            if i == 2 && !stair_revision {
                 assert_eq!(
                     summary["floor_stage_scope"]["stage"]["current_floor_scoped_reduction"]
                         ["choice"]["new_size_mm"],
@@ -418,6 +465,14 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
                 .iter()
                 .find(|z| z["group"] == if i == 0 { "floor-a" } else { "floor-b" })
                 .unwrap();
+            if stair_revision && i == 1 {
+                respond(
+                    socket,
+                    json!({"decision":"revise","deviations":["Adjust the selected staircase to narrower clear width and five lower risers"],"local_corrections":["Only change the current stair-plate family width to 1000 mm, riser counts 5 and 6, tread depths 360 and 300 mm; preserve total rise, landing, walls and earlier accepted floor."],"user_question":null}),
+                    "supervisor-fixture",
+                );
+                continue;
+            }
             if revise_upper && i == 1 {
                 respond(
                     socket,
@@ -502,11 +557,17 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
     assert_eq!(status["append_eligible"], true);
     assert_eq!(
         status["occurrence_count"],
-        if stair_lower { 20 } else { 12 }
+        if stair_revision {
+            23
+        } else if stair_lower {
+            20
+        } else {
+            12
+        }
     );
     assert_eq!(
         status["reported_tokens"],
-        if revise_upper {
+        if revise_upper || stair_revision {
             1430
         } else if recover_cross {
             1300
@@ -517,7 +578,7 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
     assert_eq!(status["actual_remote_model_calls"], 0);
     assert_eq!(
         status["provider_boundary_attempts"],
-        if revise_upper {
+        if revise_upper || stair_revision {
             11
         } else if recover_cross {
             10
@@ -552,6 +613,38 @@ fn run_fixture(revise_upper: bool, recover_cross: bool, stair_lower: bool) {
     assert_eq!(hash(&drawing), drawing_sha);
     let first =
         read(&run_root.join("professional/floor-01/round-01/floor-accumulation/stage.json"));
+    if stair_revision {
+        let original =
+            read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
+        let revised =
+            read(&run_root.join("professional/floor-02/round-02/floor-accumulation/stage.json"));
+        assert_eq!(original["native_occurrences"], 24);
+        assert_eq!(revised["native_occurrences"], 23);
+        assert_eq!(
+            revised["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(revised["previous_floor_geometry_and_graph_preserved"], true);
+        assert_eq!(
+            revised["stair_family_regeneration"]["after_parameters"]["clear_width_mm"],
+            1000
+        );
+        assert_eq!(
+            revised["stair_family_regeneration"]["native_history_undo_steps"],
+            1
+        );
+        assert!(proof["design_confirmation_notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |r| r["local_change"]["state"] == "isolated_same_history_stair_family_regenerated"
+            ));
+        assert_eq!(hash(&drawing), drawing_sha);
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
     if recover_cross {
         assert_eq!(
             status["design_confirmation_notices"],

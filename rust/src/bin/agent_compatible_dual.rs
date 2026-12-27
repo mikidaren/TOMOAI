@@ -1126,7 +1126,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let mut confirmation_notices=receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":r["cross_floor_repair_result"],"confirmation_required":true})).collect::<Vec<_>>();
+    let mut confirmation_notices=receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()||r["stair_family_regeneration"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":if r["stair_family_regeneration"].is_object(){r["stair_family_regeneration"].clone()}else{r["cross_floor_repair_result"].clone()},"confirmation_required":true})).collect::<Vec<_>>();
     for floor in &accepted {
         if floor["derived_definition_variants"].is_object() {
             confirmation_notices.push(json!({"kind":"prior_floor_block_variant_confirmation","classification":"evidence_insufficient","confirmation_required":true,"level_id":floor["level_id"],"source_context":floor["derived_definition_variants"],"notice":"The model selected an existing accepted Block recipe and produced a new target-floor Block with explicit local edits. Shared source-plan similarity, physical axis registration and dimensions remain unverified; confirm before engineering use."}));
@@ -1423,6 +1423,12 @@ fn run_dual_inner(
             // something this grouped local-edit carrier cannot continue.
             let leaf = &result["native_draft"];
             let eligible = (|| -> Result<()> {
+                if floor.is_some() && leaf["analytic_occurrence_proof"]["schema"].is_string() {
+                    crate::reference_runner::component_split::stair_family_revision::inspect(
+                        &dir.join("native"),
+                    )?;
+                    return Ok(());
+                }
                 if leaf["schema"] != "tomoai.agent-isolated-draft/1"
                     || leaf["binding"]["tool"] != "component_layout"
                 {
@@ -1506,6 +1512,13 @@ fn run_dual_inner(
                         },
                     });
                     stage["floor_stage"] = h.receipt.clone();
+                    if h.receipt["stair_family_regeneration"].is_object() {
+                        stage["stair_family_regeneration"] =
+                            h.receipt["stair_family_regeneration"].clone();
+                        stage["source_conflict_context"]=cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|v|json!({"source_sha256":v["source_sha256"],"plan_reference":v["plan_reference"],"elevation_references":v["elevation_references"],"registration":v["registration"]})).unwrap_or(Value::Null);
+                        // Further changes require an explicit current regenerated family chain.
+                        stage["local_revision_supported"] = json!(false);
+                    }
                     if let Some(previous) = history
                         .last()
                         .filter(|r| r["cross_floor_repair_requested"] == true)
@@ -1735,6 +1748,7 @@ fn run_dual_inner(
         last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"],"reference_evidence_review":review_value["reference_evidence_review"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);
         let local_revision_supported = stage["local_revision_supported"] != false;
+        let regenerated_current_family = stage["stair_family_regeneration"].is_object();
         history.push(stage);
         if review_value["state"] != "reviewed" {
             stop = "supervisor_unavailable";
@@ -1765,7 +1779,11 @@ fn run_dual_inner(
             }
             Some("revise") => {
                 if !local_revision_supported {
-                    stop = "analytic_floor_revision_requires_family_regeneration";
+                    stop = if regenerated_current_family {
+                        "analytic_family_additional_revision_requires_current_recipe"
+                    } else {
+                        "analytic_floor_revision_requires_family_regeneration"
+                    };
                     break;
                 }
                 if let Some(f) = floor.as_deref_mut() {
