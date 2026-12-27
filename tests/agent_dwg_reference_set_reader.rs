@@ -100,7 +100,7 @@ fn run_fixture(automatic: bool) {
     )
     .unwrap();
     if automatic {
-        host.enable_prepare_dwg_reference_set(120).unwrap();
+        host.enable_prepare_dwg_reference_set(300).unwrap();
     } else {
         host.enable_local_dwg_reference_set(
             &reference_root,
@@ -169,6 +169,15 @@ fn run_fixture(automatic: bool) {
                             "actual_local_reference_set_prepared"
                         );
                     }
+                    if automatic {
+                        assert!(manifest["overview"]["native_receipt_sha256"].is_string());
+                        assert_eq!(
+                            frame["cad_drawing"]["images"][0]["reference_set"]
+                                ["native_receipt_pin_declared"],
+                            true
+                        );
+                    }
+
                     assert_eq!(frame["cad_drawing"]["images"].as_array().unwrap().len(), 1);
                     assert_eq!(
                         frame["cad_drawing"]["images"][0]["reference_set"]["native_requery"],
@@ -194,6 +203,7 @@ fn run_fixture(automatic: bool) {
                     assert_eq!(r["manifest_sha256"], manifest_pin);
                     assert_eq!(r["registration_state"], "unknown");
                     assert_eq!(r["measurement_verified"], false);
+                    assert!(r["catalog_order"].is_string());
                     let candidates = r["sheets"].as_array().unwrap();
                     assert!(!candidates.is_empty());
                     assert!(candidates.iter().all(|c| c.get("image_path").is_none()
@@ -318,6 +328,11 @@ fn run_fixture(automatic: bool) {
                     );
                     assert_eq!(r["measurement_verified"], false);
                     assert_eq!(r["automatic_selection"], false);
+                    let grid = &r["axis_grid_fingerprint"];
+                    assert_eq!(grid["schema"], "tomoai.axis-grid-fingerprint-candidates/1");
+                    assert_eq!(grid["physical_registration_verified"], false);
+                    assert_eq!(grid["automatic_selection"], false);
+                    assert_eq!(grid["advisory_only"], true);
                     fs::write(shared.join("reference-set-roi-axis-proof.json"),serde_json::to_vec(&json!({"source_sha256":manifest["source_sha256"],"selected_sheet_id":chosen["sheet_id"],"visual_receipt_id":visual_receipt,"source_curve_receipt_ids":r["source_receipt_ids"],"actual_axis_candidate_state":r["state"],"axis_grid_fingerprint":r["axis_grid_fingerprint"],"measurement_verified":false,"automatic_selection":false,"unknown_allowed":true})).unwrap()).unwrap();
                     let reference = json!({"kind":"cad_region","receipt_id":visual_receipt});
                     json!({"type":"level_schedule","subject":"building","subject_references":[reference],"levels":[{"level_id":"fixture-level","elevation_mm":0,"elevation_basis":"adjustable_assumption","plan_reference":reference}]})

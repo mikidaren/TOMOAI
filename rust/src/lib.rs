@@ -177,9 +177,9 @@ pub mod parametric_building_native;
 
 mod axis_grid_fingerprint;
 mod cad_axis_registration;
+mod cad_ink_roi;
 #[cfg(not(target_arch = "wasm32"))]
 mod cad_reference_set_reader;
-mod cad_ink_roi;
 mod cad_sheet_titles;
 mod cad_untitled_ink;
 mod crop_role_evidence;
