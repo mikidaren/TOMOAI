@@ -28,11 +28,13 @@ pub use reference_observation::{
 pub const DEFAULT_PROVIDER_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_PROVIDER_FRAME_BYTES: usize = 1024 * 1024;
 const MCP_REPLY: usize = crate::mcp::MAX_AGENT_MCP_REPLY_BYTES;
-pub(crate) const REPLY: usize = 512 * 1024;
+pub(crate) const REPLY: usize = 4 * 1024 * 1024;
 const MAX_TURNS: usize = 12;
 const MAX_RESEARCH_TURNS: usize = 16;
 const RESEARCH_BUILD_RESERVE: usize = 11;
 const TOTAL_PROVIDER_BYTES: usize = 8 * 1024 * 1024;
+const EXTENDED_PROVIDER_BYTES: usize = 32 * 1024 * 1024;
+const MAX_EXTENDED_TURNS: usize = 256;
 fn fault(c: ErrorCode, m: impl Into<String>) -> Fault {
     Fault::new(c, m)
 }
@@ -313,8 +315,8 @@ pub enum End {
 }
 #[derive(Default, Serialize)]
 pub struct Journal {
-    pub provider_attempts: u8,
-    pub mcp_tool_attempts: u8,
+    pub provider_attempts: u16,
+    pub mcp_tool_attempts: u16,
     pub events: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_clarification: Option<Value>,
@@ -731,6 +733,11 @@ pub trait LoopHost {
     /// Optional host-enforced remaining token allowance, including conservative
     /// reservations for replies whose provider usage was unavailable.
     fn remaining_provider_token_budget(&self) -> Option<u64> {
+        None
+    }
+    /// Trusted host selects the longer workflow when the operator configures
+    /// a large task. Token allowance and wall deadline still govern each turn.
+    fn extended_planning_turn_limit(&self) -> Option<usize> {
         None
     }
     fn context_compaction_token_target(&self) -> Option<u64> {
@@ -1351,7 +1358,7 @@ pub fn run_loop(
     j.original_prompt_sha256 = Some(hash(input.as_bytes()));
     let task_time_limit_seconds = h
         .deadline_seconds(allowed.contains(&PrepareTool::PublicResearch))
-        .clamp(15, 3600);
+        .clamp(1, 10_800);
     let deadline = Instant::now() + Duration::from_secs(task_time_limit_seconds);
     let d = rpc(
         h,
@@ -1718,7 +1725,7 @@ pub fn run_loop(
         observations.push(json!({"status":"exact_building_evidence_required",
             "message":"Catalogs and local downloads are leads. Supply independent evidence for the exact building and asset permissions, or authorize a separate editable concept."}));
     }
-    let mut corrections_used = 0u8;
+    let mut corrections_used = 0usize;
     let public_required = !assumption_preview
         && !observed_concept
         && !explicitly_offline
@@ -1769,19 +1776,43 @@ pub fn run_loop(
     // Long architect tasks reserve three quarters of their wall-clock time
     // for the reference-informed model and its corrections. Short local
     // workflows retain their previous deadlines.
-    let source_time_limit_seconds = if public_required && task_time_limit_seconds >= 1200 {
+    let extended_turns = h.extended_planning_turn_limit().map(|v| {
+        v.clamp(
+            MAX_RESEARCH_TURNS + RESEARCH_BUILD_RESERVE,
+            MAX_EXTENDED_TURNS,
+        )
+    });
+    let extended = extended_turns.is_some();
+    let turn_budget = extended_turns.unwrap_or(if public_required {
+        MAX_RESEARCH_TURNS + RESEARCH_BUILD_RESERVE
+    } else {
+        MAX_TURNS
+    });
+    let source_turn_limit = if extended {
+        turn_budget - RESEARCH_BUILD_RESERVE
+    } else {
+        MAX_RESEARCH_TURNS
+    };
+    let source_time_limit_seconds = if public_required && extended {
+        (task_time_limit_seconds / 4).max(1)
+    } else if public_required && task_time_limit_seconds >= 1200 {
         (task_time_limit_seconds / 4).min(900)
     } else {
         task_time_limit_seconds
     };
     let source_deadline =
         deadline - Duration::from_secs(task_time_limit_seconds - source_time_limit_seconds);
-    let turn_budget = if public_required {
-        MAX_RESEARCH_TURNS + RESEARCH_BUILD_RESERVE
+    let total_provider_byte_limit = if extended {
+        EXTENDED_PROVIDER_BYTES
     } else {
-        MAX_TURNS
+        TOTAL_PROVIDER_BYTES
     };
     for turn_index in 0..turn_budget {
+        if h.remaining_provider_token_budget() == Some(0) {
+            return Ok(End::BudgetExhausted {
+                reason: "provider_token_budget",
+            });
+        }
         if Instant::now() >= deadline {
             return Ok(End::BudgetExhausted {
                 reason: "task_deadline",
@@ -1816,7 +1847,7 @@ pub fn run_loop(
         let visual_followup_allowed = visual_concept_ready
             && !concept_geometry_started
             && h.remaining_public_visual_views() > 0
-            && turn_index < MAX_RESEARCH_TURNS
+            && turn_index < source_turn_limit
             && Instant::now() < source_deadline;
         if visual_concept_ready && awaiting_correction == Some(PrepareTool::PublicResearch) {
             awaiting_correction = None;
@@ -1851,14 +1882,16 @@ pub fn run_loop(
             corrections_used = 0;
             building_corrections_started = true;
         }
-        let correction_limit = if task_time_limit_seconds >= 1200 && modeling_turn {
-            8u8
+        let correction_limit = if extended {
+            turn_budget
+        } else if task_time_limit_seconds >= 1200 && modeling_turn {
+            8
         } else {
-            3u8
+            3
         };
         let reserved_build_turn = public_required
             && (collection_finished_after_repeat
-                || turn_index >= MAX_RESEARCH_TURNS
+                || turn_index >= source_turn_limit
                 || Instant::now() >= source_deadline);
         if reserved_build_turn && (!source_ready || photo_required) {
             j.events.push(json!({"event":"reference_collection_incomplete","reason":if Instant::now()>=source_deadline {"source_time_limit"} else {"source_decision_turn_limit"},"source_ready":source_ready,"photo_required":photo_required,"modeling_turns_remaining":turn_budget.saturating_sub(turn_index),"native_geometry_generated":false}));
@@ -2161,6 +2194,10 @@ pub fn run_loop(
             frame_value["reply_contract"]["inline_finish_explanation"] = json!("For a complete concept use true. It selects only this call's host-verified prepared draft. Refused plans cannot finish. If a successful receipt satisfies the complete request, select its actual observed ID instead of rebuilding.");
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
+        if extended {
+            frame_value["extended_planning_budget"] = json!({"decision_turn_limit":turn_budget,"reply_byte_limit":REPLY,"total_provider_byte_limit":total_provider_byte_limit,
+                "instruction":"Use the actual remaining tokens/time to make useful progress; do not repeat consumed or unknown requests. Prefer a complete editable draft once enough source evidence exists."});
+        }
         if let Some(tokens) = h.remaining_provider_token_budget() {
             frame_value["remaining_provider_token_budget_including_reservations"] = json!(tokens);
         }
@@ -2172,7 +2209,7 @@ pub fn run_loop(
                 json!(if reserved_build_turn {
                     0
                 } else {
-                    MAX_RESEARCH_TURNS.saturating_sub(turn_index)
+                    source_turn_limit.saturating_sub(turn_index)
                 });
             frame_value["modeling_decision_turns_reserved"] =
                 json!((turn_budget - turn_index).min(RESEARCH_BUILD_RESERVE));
@@ -2244,7 +2281,7 @@ pub fn run_loop(
         }
         let frame = bytes(&frame_value);
         provider_bytes += frame.len();
-        if frame.len() > frame_limit || provider_bytes > TOTAL_PROVIDER_BYTES {
+        if frame.len() > frame_limit || provider_bytes > total_provider_byte_limit {
             let reason = if frame.len() > frame_limit {
                 "provider_frame_bytes"
             } else {
@@ -2281,7 +2318,7 @@ pub fn run_loop(
         let answer = h.infer(&frame, decision_deadline, REPLY)?;
         provider_bytes += answer.len();
         if answer.len() > REPLY
-            || provider_bytes > TOTAL_PROVIDER_BYTES
+            || provider_bytes > total_provider_byte_limit
             || Instant::now() >= deadline
         {
             return Err(fault(ErrorCode::LimitExceeded, "provider response budget"));
