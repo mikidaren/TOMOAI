@@ -116,6 +116,21 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
             let mut body = vec![0; len];
             reader.read_exact(&mut body).unwrap();
             drop(reader);
+            let progress = progress_records(&shared);
+            let pending = progress.last().unwrap();
+            assert_eq!(pending["event"], "provider_started");
+            assert_eq!(pending["data"]["turn"], turn + 1);
+            assert_eq!(pending["data"]["state"], "in_flight_unknown");
+            assert_eq!(pending["data"]["reported_usage"], Value::Null);
+            if turn > 0 {
+                assert!(progress.iter().any(|v| v["event"] == "provider_finished"
+                    && v["data"]["turn"] == turn
+                    && v["data"]["receipt"]["state"] == "valid_reply"));
+                assert!(progress.iter().any(|v| v["event"] == "tool_finished"
+                    && v["data"]["response"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("tomoai.cad-region-evidence/1"))));
+            }
             let req: Value = serde_json::from_slice(&body).unwrap();
             let content = req["messages"][1]["content"].as_array().unwrap();
             let frame: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
@@ -223,9 +238,160 @@ fn actual_dwg_architectural_agent_visual_region_and_native_building() {
     );
     assert!(root.join("draft/document/master.checkpoint.json").is_file());
     assert_eq!(hash(&source), source_sha);
+    let progress = progress_records(&root);
+    assert_eq!(
+        progress
+            .iter()
+            .filter(|r| r["event"] == "provider_finished")
+            .count(),
+        4
+    );
+    assert_eq!(progress.last().unwrap()["event"], "run_finished");
+    assert_eq!(
+        progress.last().unwrap()["data"]["total_reported_tokens"],
+        520
+    );
+    assert_eq!(
+        progress.last().unwrap()["data"]["actual_geometry_generated"],
+        true
+    );
     server.join().unwrap();
     println!(
         "Actual native DWG region visual concept: {}",
         root.display()
     );
+}
+
+fn progress_records(root: &Path) -> Vec<Value> {
+    let mut paths = fs::read_dir(root.join("turn-progress"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|v| v == "json"))
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+        .iter()
+        .map(|p| serde_json::from_slice(&fs::read(p).unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+#[ignore = "child entry for actual interruption witness"]
+fn interruption_child() {
+    let Some(root) = std::env::var_os("TOMOAI_TEST_INTERRUPTION_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    let port = std::env::var("TOMOAI_TEST_INTERRUPTION_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+    let cfg = CompatibleConfig::new(
+        CompatibleProvider::Local { port },
+        "interruption-fixture",
+        None,
+        60,
+    )
+    .unwrap()
+    .with_non_streaming();
+    let prompt = "请做一个可编辑的概念模型。设计一个虚构火车站入口，便于调整。";
+    let mut host =
+        CompatibleHost::new(cfg, curl.clone(), hash(&curl), true, CancelToken::default()).unwrap();
+    host.enable_turn_progress(&root.join("turn-progress"), prompt)
+        .unwrap();
+    let _ = host.run(prompt);
+}
+
+#[test]
+#[ignore = "real child process + localhost provider interruption, no remote model"]
+fn actual_interruption_retains_completed_and_pending_turn() {
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-turn-interrupt-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "interruption_child", "--ignored", "--nocapture"])
+        .env("TOMOAI_TEST_INTERRUPTION_ROOT", &root)
+        .env(
+            "TOMOAI_TEST_INTERRUPTION_PORT",
+            listener.local_addr().unwrap().port().to_string(),
+        )
+        .spawn()
+        .unwrap();
+    let test = (|| {
+        for turn in 1..=2 {
+            let start = std::time::Instant::now();
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && start.elapsed() < Duration::from_secs(30) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("provider not received: {e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            drop(reader);
+            let records = progress_records(&root);
+            assert_eq!(records.last().unwrap()["event"], "provider_started");
+            assert_eq!(records.last().unwrap()["data"]["turn"], turn);
+            assert_eq!(
+                records.last().unwrap()["data"]["reported_usage"],
+                Value::Null
+            );
+            if turn == 1 {
+                // Actual complete response whose intentionally malformed decision
+                // triggers an existing bounded correction, not a replay.
+                let body=json!({"object":"chat.completion","id":"first","model":"interruption-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"invalid\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            } else {
+                assert!(records.iter().any(|r| r["event"] == "provider_finished"
+                    && r["data"]["turn"] == 1
+                    && r["data"]["total_reported_tokens"] == 130));
+                child.kill().unwrap();
+                assert!(!child.wait().unwrap().success());
+                let cold = progress_records(&root);
+                assert_eq!(cold, records);
+                assert_eq!(cold.last().unwrap()["data"]["state"], "in_flight_unknown");
+                assert_eq!(cold.last().unwrap()["automatic_replay_authorized"], false);
+                assert!(!cold.iter().any(|r| r["event"] == "run_finished"));
+            }
+        }
+    });
+    // Ensure the actual local child is reaped even if no terminal reply.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
+    let _ = child.kill();
+    let _ = child.wait();
+    result.unwrap();
+    println!("actual interrupted run progress: {}", root.display());
 }

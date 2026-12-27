@@ -111,6 +111,7 @@ impl CompatibleHost {
             }
             fs::create_dir(out)
                 .map_err(|_| bad("new isolated drawing architecture directory required"))?;
+            self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
             let mut session = CadRegionSession::new(
                 drawing,
                 drawing_sha256,

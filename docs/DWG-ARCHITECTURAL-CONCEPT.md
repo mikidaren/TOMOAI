@@ -33,3 +33,9 @@ operator paths: `TOMOAI_CAD_ARCH_NATIVE`,
 asserted. The four fixture replies demonstrate visual zoom, annotation query,
 geometry query and generic four-component native model. They do not demonstrate
 remote architectural intelligence or reconstruction accuracy.
+
+### Interrupted runs
+
+The drawing architecture route writes a local `turn-progress/` directory inside its new output directory before any provider inference. Each numbered JSON file is published after the entire record is written and flushed. It retains the original goal, text decision frames, actual complete decisions and HTTP receipts, and local MCP requests/results. The source DWG and raw image payloads are not copied into this journal; derived annotation and geometry results can be private, so keep the run directory local and do not publish it. Transport credentials are not written.
+
+A `provider_started` record has `state: in_flight_unknown` and null usage. Only a corresponding `provider_finished` record supplies the observed response and receipt; even that receipt can report unknown usage. The sum of reported completed usage is not the total charge if a request was interrupted. `planning_finished` is a candidate, not an executed draft. `native_started` without a subsequent `run_finished` does not establish that native execution finished or failed. A partial filename is not a published record. This journal preserves local evidence after restart; it neither grants authority nor implements automatic continuation or automatic provider replay. Existing source files and completed outputs are never overwritten by this route.
