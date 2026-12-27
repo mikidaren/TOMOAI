@@ -1216,6 +1216,11 @@ impl CompatibleHost {
             .filter_map(|r| r["unreported_token_reservation"].as_u64())
             .fold(self.total_tokens, u64::saturating_add)
     }
+    /// Whether this one-shot review crossed the provider boundary, including an
+    /// uncertain transport outcome; local preflight refusal leaves it false.
+    pub fn review_boundary_started(&self) -> bool {
+        self.run_started
+    }
     pub fn receipts(&self) -> &[Value] {
         &self.receipts
     }
