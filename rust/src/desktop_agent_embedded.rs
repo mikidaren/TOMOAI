@@ -354,9 +354,13 @@ impl EmbeddedDesktopAgentRun {
                         status["source_sha256"] = source["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
+                        if report["progressive_floor_workflow"].is_object() {
+                            status["progressive_floor_workflow"] =
+                                report["progressive_floor_workflow"].clone();
+                        }
                         status["append_eligible"] = json!(
                             status["state"] == "isolated_native_draft_verified"
-                                && report["state"] != "cad_source_changed"
+                                && report["state"] == "supervisor_accepted"
                         );
                         status["drawing_review"] = json!({"admitted_source_rows":source["admitted_exact_rows"],"unselected_or_unsupported_count":source["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":source["model_scale_assumption_required"]});
                     }
@@ -477,6 +481,10 @@ impl EmbeddedDesktopAgentRun {
                             report["source_observation"]["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
+                        if report["progressive_floor_workflow"].is_object() {
+                            status["progressive_floor_workflow"] =
+                                report["progressive_floor_workflow"].clone();
+                        }
                         status["append_eligible"] =
                             json!(status["state"] == "isolated_native_draft_verified");
                         status["drawing_review"] = json!({"admitted_source_rows":report["source_observation"]["admitted_exact_rows"],"unselected_or_unsupported_count":report["source_observation"]["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":report["source_observation"]["model_scale_assumption_required"]});

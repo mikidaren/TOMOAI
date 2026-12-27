@@ -316,6 +316,19 @@ pub(crate) fn stage_verified_floor(
     native_sha: &str,
     dir: &Path,
 ) -> Result<FloorHead> {
+    stage_current_floor(scope, draft, None, old, native, native_sha, dir)
+}
+/// A grouped-member successor has already passed the owning dual verifier.
+/// Its certified subset cannot enlarge the first-stage nominal protected bounds.
+pub(crate) fn stage_current_floor(
+    scope: &FloorScope,
+    draft: &Path,
+    successor: Option<(&Path, &str, u64, u64)>,
+    old: Option<&FloorHead>,
+    native: &Path,
+    native_sha: &str,
+    dir: &Path,
+) -> Result<FloorHead> {
     if !draft.is_absolute() || !dir.is_absolute() || !native.is_absolute() || dir.exists() {
         return Err(bad("new isolated floor stage destination required"));
     }
@@ -362,6 +375,22 @@ pub(crate) fn stage_verified_floor(
     {
         return Err(bad("native floor proof differs"));
     }
+    let (source, source_sha, source_cp, source_rev, source_count) =
+        if let Some((path, pin, rev, count)) = successor {
+            let cp = read_cp(path, pin)?;
+            if cp["revision"] != rev || rev <= source_rev || count == 0 {
+                return Err(bad("floor grouped successor pin/revision differs"));
+            }
+            let base_edits = rows(&source_cp["edits"], "initial floor history")?;
+            if rows(&cp["edits"], "floor successor history")?.get(..base_edits.len())
+                != Some(base_edits.as_slice())
+            {
+                return Err(bad("floor successor lost original native history"));
+            }
+            (path.to_path_buf(), pin.to_owned(), cp, rev, count)
+        } else {
+            (source, source_sha, source_cp, source_rev, source_count)
+        };
     let g = graph(&source_cp)?;
     let groups = rows(&g["groups"], "native groups")?;
     if groups.len() != 1 || groups[0]["name"] != scope.group {
@@ -408,7 +437,7 @@ pub(crate) fn stage_verified_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
