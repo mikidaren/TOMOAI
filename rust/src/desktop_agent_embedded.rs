@@ -260,7 +260,7 @@ impl EmbeddedDesktopAgentRun {
                     selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
                 }
                 DesktopAttachmentKind::DwgReference(opts)|DesktopAttachmentKind::DxfReference(opts)=>{
-                    if o.attachments.len()!=1||professional.is_some()||(o.allow_image_vision&&matches!(&a.kind,DesktopAttachmentKind::DxfReference(_)))||g.public_research{
+                    if o.attachments.len()!=1||(professional.is_some()&&(!o.allow_image_vision||!opts.allow_derived_text||matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))))||(o.allow_image_vision&&matches!(&a.kind,DesktopAttachmentKind::DxfReference(_)))||g.public_research{
                         return Err(bad("select one DWG/DXF and its separate derived-reference scope"));
                     }
                     selected_cad=Some((a.path.clone(),a.sha256.clone(),opts.clone(),matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))));
@@ -331,8 +331,30 @@ impl EmbeddedDesktopAgentRun {
                     // Same library entry as CLI; the trusted typed desktop
                     // configuration supplies all options. No process spawn.
                     worker_phase.store(2, Ordering::Relaxed);
-                    let report = crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?;
-                    let status = project_professional(&report, &work)?;
+                    let report = if let Some((path, source_pin, opts, false)) = &selected_cad {
+                        crate::agent_compatible_cli::run_dual_with_dwg(
+                            &args,
+                            prompt.as_bytes(),
+                            path.clone(),
+                            source_pin.clone(),
+                            opts.explicit_units.clone(),
+                        )?
+                    } else {
+                        crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?
+                    };
+                    let mut status = project_professional(&report, &work)?;
+                    if let Some(source) = report
+                        .get("cad_source_observation")
+                        .filter(|v| v.is_object())
+                    {
+                        status["geometry_kind"] = json!("dwg_architectural_concept");
+                        status["source_sha256"] = source["source_sha256"].clone();
+                        status["scale_verified"] = json!(false);
+                        status["source_whole_file_imported"] = json!(false);
+                        status["append_eligible"] =
+                            json!(status["state"] == "isolated_native_draft_verified");
+                        status["drawing_review"] = json!({"admitted_source_rows":source["admitted_exact_rows"],"unselected_or_unsupported_count":source["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":source["model_scale_assumption_required"]});
+                    }
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }

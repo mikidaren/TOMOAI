@@ -11,6 +11,7 @@ use crate::{
     },
     types::{ErrorCode, Fault, Result},
 };
+pub(crate) use dual::run_dual_with_dwg;
 pub use dual::{dual_help, run_dual};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -976,11 +977,27 @@ struct DualBudget {
     context: Option<usize>,
     wall_seconds: u64,
 }
+pub(crate) struct DualCadSource {
+    pub drawing: PathBuf,
+    pub pin: String,
+    pub units: Option<String>,
+    pub images: Vec<(PathBuf, String)>,
+    pub context: Value,
+}
 fn run_controlled(
     args: &[OsString],
     raw: &[u8],
     token: CancelToken,
     budget: Option<DualBudget>,
+) -> Result<Value> {
+    run_controlled_with_cad(args, raw, token, budget, None)
+}
+fn run_controlled_with_cad(
+    args: &[OsString],
+    raw: &[u8],
+    token: CancelToken,
+    budget: Option<DualBudget>,
+    mut cad: Option<&mut DualCadSource>,
 ) -> Result<Value> {
     let text = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 prompt required"))?;
     if raw.len() > MAX_INPUT
@@ -1078,6 +1095,34 @@ fn run_controlled(
     }
     if let Some(prior) = p.reuse_public_reference.as_ref() {
         host.enable_retained_public_reference(text, prior)?;
+    }
+    let first_cad = cad.as_ref().is_some_and(|c| c.images.is_empty());
+    if let Some(c) = cad.as_deref_mut().filter(|_| first_cad) {
+        let b = p
+            .build
+            .as_ref()
+            .ok_or_else(|| invalid("CAD professional native draft required"))?;
+        let source_root = b
+            .output
+            .parent()
+            .ok_or_else(|| invalid("CAD source root"))?
+            .join("cad-source");
+        let (context, images) = host.prepare_local_dwg_architecture(
+            text,
+            &c.drawing,
+            &c.pin,
+            c.units.as_deref(),
+            &b.native,
+            &b.native_pin,
+            &source_root,
+            true,
+            true,
+            true,
+        )?;
+        c.context = context;
+        c.images = images;
+    } else if let Some(c) = cad.as_deref() {
+        host.bind_dual_cad_context(c.context.clone())?;
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.
@@ -1179,6 +1224,12 @@ fn run_controlled(
         Some(b) => host.run_isolated(text, &b.native, &b.native_pin, &b.output),
         None => host.run(text),
     };
+    if let Some(c) = cad.as_deref() {
+        if first_cad {
+            host.recheck_dual_cad_source()?;
+        }
+        result["cad_source_observation"] = c.context.clone();
+    }
     // Keep cancellation watcher active through optional actual preview comparison.
     if let (Some(b), Some(out)) = (&p.build, &p.preview_out) {
         let cancelled = token.is_cancelled() || p.cancel_file.as_ref().is_some_and(|path| !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound));

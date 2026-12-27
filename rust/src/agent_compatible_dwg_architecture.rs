@@ -69,6 +69,117 @@ impl CompatibleHost {
         }
         Ok(())
     }
+    pub(crate) fn bind_dual_cad_context(&mut self, context: Value) -> Result<()> {
+        self.local_reference_images
+            .as_mut()
+            .ok_or_else(|| bad("CAD review source grant absent"))?
+            .bind_cad_drawing(context)
+    }
+    pub(crate) fn recheck_dual_cad_source(&self) -> Result<()> {
+        self.mcp.recheck_local_cad_region()
+    }
+    /// Shared actual source intake for Quick and independently supervised DWG.
+    pub(crate) fn prepare_local_dwg_architecture(
+        &mut self,
+        prompt: &str,
+        drawing: &Path,
+        drawing_sha256: &str,
+        explicit_units: Option<&str>,
+        native: &Path,
+        native_sha256: &str,
+        out: &Path,
+        allow_derived_text: bool,
+        allow_derived_image_vision: bool,
+        allow_isolated_draft: bool,
+    ) -> Result<(Value, Vec<(PathBuf, String)>)> {
+        if self.run_started
+            || !self.receipts.is_empty()
+            || self.research_requested
+            || self.local_reference_images.is_some()
+            || self.cancel.is_cancelled()
+            || crate::goal_planner::strict_offline(prompt)
+            || !self.allow_text
+            || !self.config.credential_ready()
+            || !allow_derived_text
+            || !allow_derived_image_vision
+            || !allow_isolated_draft
+            || !out.is_absolute()
+            || out.exists()
+        {
+            return Err(err(ErrorCode::WriteNotAuthorized,"explicit local CAD derived-data and image grants, selected provider and fresh isolated draft required"));
+        }
+        if digest_file(drawing, 8 * 1024 * 1024)? != drawing_sha256
+            || digest_file(native, 256 * 1024 * 1024)? != native_sha256
+        {
+            return Err(err(
+                ErrorCode::Stale,
+                "drawing or native carrier pin differs",
+            ));
+        }
+        fs::create_dir(out)
+            .map_err(|_| bad("new isolated drawing architecture directory required"))?;
+        self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
+        let mut session = CadRegionSession::new(
+            drawing,
+            drawing_sha256,
+            native,
+            native_sha256,
+            &out.join("projections"),
+            explicit_units,
+        )?;
+        let (image, pin, overview) = session.project("overview", None)?;
+        let (image, pin, transport) = transport_image(image, &pin)?;
+        let mut images = vec![(image, pin.clone())];
+        let mut evidence = vec![image_observation(1, &pin, &overview, transport)];
+        let mut navigation = overview["presentation"]["navigation_regions"]["regions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if navigation.is_empty() {
+            navigation = overview["navigation_regions"]["regions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+        navigation.sort_by_key(|r| std::cmp::Reverse(r["ink_pixels"].as_u64().unwrap_or(0)));
+        let mut focus: Vec<[f64; 4]> = navigation
+            .iter()
+            .take(4)
+            .filter_map(|r| serde_json::from_value(r["region_xy"].clone()).ok())
+            .collect();
+        if focus.is_empty() {
+            focus = spatial_tiles(&overview["region_xy"])?;
+        }
+        for (i, tile) in focus.into_iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                return Err(err(
+                    ErrorCode::WriteNotAuthorized,
+                    "cancelled during local source projection",
+                ));
+            }
+            let (image, pin, r) = session.project(&format!("zoom-{i}"), Some(tile))?;
+            let (image, pin, transport) = transport_image(image, &pin)?;
+            if images.iter().any(|(_, old)| old == &pin) {
+                continue;
+            }
+            evidence.push(image_observation(images.len() + 1, &pin, &r, transport));
+            images.push((image, pin));
+        }
+        let mut layers = overview["layers"].as_array().cloned().unwrap_or_default();
+        layers.sort_by_key(|r| std::cmp::Reverse(r["admitted_rows"].as_u64().unwrap_or(0)));
+        let layer_count = layers.len();
+        let layers=layers.into_iter().take(32).map(|r|json!({"name":r["name"],"total_rows":r["total_rows"],"admitted_rows":r["admitted_rows"],"bounds_xy":r["bounds_xy"]})).collect::<Vec<_>>();
+        let context = json!({"schema":"tomoai.local-cad-drawing-context/1","source_sha256":drawing_sha256,"source_version":overview["source_version"],"source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,"coordinates":"raw_source_units_world_xy","source_bounds_xy":overview["source_bounds_xy"],"presentation_bounds_xy":overview["region_xy"],"total_rows":overview["total_rows"],"admitted_exact_rows":overview["admitted_rows"],"omitted_exact_rows":overview["omitted_source_rows"],"block_definition_count":overview["block_definition_count"],"block_content_entity_count":overview["block_content_entity_count"],"presentation":overview["presentation"],"navigation_regions":navigation,"layers_overview_count":layer_count,"layers_overview":layers,"images":evidence,"images_are_actual_native_source_presentation":true,"display_mesh_is_source_visual_only":true,"source_drawing_complete":false,"measurement_verified":false,"model_scale_assumption_required":overview["resolved_units"].is_null() || overview["source_units"]=="Unitless"});
+        retain(&out.join("source-observation.json"), &context)?;
+        self.enable_local_reference_images(prompt, &images)?;
+        self.local_reference_images
+            .as_mut()
+            .expect("accepted drawing images")
+            .bind_cad_drawing(context.clone())?;
+        self.mcp = crate::mcp::LocalAgentMcp::with_local_cad_region(session);
+        self.config.stop_after_unreported_usage = true;
+        Ok((context, images))
+    }
     /// Explicit local drawing derived-data and image grants, plus a fresh isolated
     /// draft. The original drawing and executable stay in the owning host.
     pub fn run_local_dwg_architecture_agent(
@@ -85,92 +196,18 @@ impl CompatibleHost {
         allow_isolated_draft: bool,
     ) -> Value {
         let run = (|| -> Result<Value> {
-            if self.run_started
-                || !self.receipts.is_empty()
-                || self.research_requested
-                || self.local_reference_images.is_some()
-                || self.cancel.is_cancelled()
-                || crate::goal_planner::strict_offline(prompt)
-                || !self.allow_text
-                || !self.config.credential_ready()
-                || !allow_derived_text
-                || !allow_derived_image_vision
-                || !allow_isolated_draft
-                || !out.is_absolute()
-                || out.exists()
-            {
-                return Err(err(ErrorCode::WriteNotAuthorized,"explicit local CAD derived-data and image grants, selected provider and fresh isolated draft required"));
-            }
-            if digest_file(drawing, 8 * 1024 * 1024)? != drawing_sha256
-                || digest_file(native, 256 * 1024 * 1024)? != native_sha256
-            {
-                return Err(err(
-                    ErrorCode::Stale,
-                    "drawing or native carrier pin differs",
-                ));
-            }
-            fs::create_dir(out)
-                .map_err(|_| bad("new isolated drawing architecture directory required"))?;
-            self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
-            let mut session = CadRegionSession::new(
+            let (context, _) = self.prepare_local_dwg_architecture(
+                prompt,
                 drawing,
                 drawing_sha256,
+                explicit_units,
                 native,
                 native_sha256,
-                &out.join("projections"),
-                explicit_units,
+                out,
+                allow_derived_text,
+                allow_derived_image_vision,
+                allow_isolated_draft,
             )?;
-            let (image, pin, overview) = session.project("overview", None)?;
-            let (image, pin, transport) = transport_image(image, &pin)?;
-            let mut images = vec![(image, pin.clone())];
-            let mut evidence = vec![image_observation(1, &pin, &overview, transport)];
-            let mut navigation = overview["presentation"]["navigation_regions"]["regions"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if navigation.is_empty() {
-                navigation = overview["navigation_regions"]["regions"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-            }
-            navigation.sort_by_key(|r| std::cmp::Reverse(r["ink_pixels"].as_u64().unwrap_or(0)));
-            let mut focus: Vec<[f64; 4]> = navigation
-                .iter()
-                .take(4)
-                .filter_map(|r| serde_json::from_value(r["region_xy"].clone()).ok())
-                .collect();
-            if focus.is_empty() {
-                focus = spatial_tiles(&overview["region_xy"])?;
-            }
-            for (i, tile) in focus.into_iter().enumerate() {
-                if self.cancel.is_cancelled() {
-                    return Err(err(
-                        ErrorCode::WriteNotAuthorized,
-                        "cancelled during local source projection",
-                    ));
-                }
-                let (image, pin, r) = session.project(&format!("zoom-{i}"), Some(tile))?;
-                let (image, pin, transport) = transport_image(image, &pin)?;
-                if images.iter().any(|(_, old)| old == &pin) {
-                    continue;
-                }
-                evidence.push(image_observation(images.len() + 1, &pin, &r, transport));
-                images.push((image, pin));
-            }
-            let mut layers = overview["layers"].as_array().cloned().unwrap_or_default();
-            layers.sort_by_key(|r| std::cmp::Reverse(r["admitted_rows"].as_u64().unwrap_or(0)));
-            let layer_count = layers.len();
-            let layers=layers.into_iter().take(32).map(|r|json!({"name":r["name"],"total_rows":r["total_rows"],"admitted_rows":r["admitted_rows"],"bounds_xy":r["bounds_xy"]})).collect::<Vec<_>>();
-            let context = json!({"schema":"tomoai.local-cad-drawing-context/1","source_sha256":drawing_sha256,"source_version":overview["source_version"],"source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,"coordinates":"raw_source_units_world_xy","source_bounds_xy":overview["source_bounds_xy"],"presentation_bounds_xy":overview["region_xy"],"total_rows":overview["total_rows"],"admitted_exact_rows":overview["admitted_rows"],"omitted_exact_rows":overview["omitted_source_rows"],"block_definition_count":overview["block_definition_count"],"block_content_entity_count":overview["block_content_entity_count"],"presentation":overview["presentation"],"navigation_regions":navigation,"layers_overview_count":layer_count,"layers_overview":layers,"images":evidence,"images_are_actual_native_source_presentation":true,"display_mesh_is_source_visual_only":true,"source_drawing_complete":false,"measurement_verified":false,"model_scale_assumption_required":overview["resolved_units"].is_null() || overview["source_units"]=="Unitless"});
-            retain(&out.join("source-observation.json"), &context)?;
-            self.enable_local_reference_images(prompt, &images)?;
-            self.local_reference_images
-                .as_mut()
-                .expect("accepted drawing images")
-                .bind_cad_drawing(context.clone())?;
-            self.mcp = crate::mcp::LocalAgentMcp::with_local_cad_region(session);
-            self.config.stop_after_unreported_usage = true;
             let report = self.run_isolated(prompt, native, native_sha256, &out.join("draft"));
             // Source identity includes exact local native projection and region receipts,
             // not a claim that incomplete design drawings are an as-built model.
