@@ -723,7 +723,11 @@ impl EmbeddedDesktopAgentRun {
         }
         let mut v = match self.rx.try_recv() {
             Err(TryRecvError::Empty) => {
-                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false})
+                let mut status = json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false});
+                if let Some(progress) = progressive_floor_progress(&self.root) {
+                    status["progressive_floor_progress"] = progress;
+                }
+                return status;
             }
             Ok(Ok(v)) => v,
             Ok(Err(e)) => json!({"state":"unknown_no_replay","fault":e}),
@@ -735,6 +739,9 @@ impl EmbeddedDesktopAgentRun {
         v["project_write_authorized"] = json!(false);
         v["automatic_replay_authorized"] = json!(false);
         v["phase"] = json!("terminal");
+        if let Some(progress) = progressive_floor_progress(&self.root) {
+            v["progressive_floor_progress"] = progress;
+        }
         v["deadline_reached"] = json!(
             self.deadline_reached.load(Ordering::Acquire)
                 || v["cli_reported_state"] == "time_budget"
@@ -742,6 +749,35 @@ impl EmbeddedDesktopAgentRun {
         self.terminal = Some(v.clone());
         v
     }
+}
+/// Latest complete immutable host progress record; partially written records
+/// are ignored in favour of the previous actual event.
+fn progressive_floor_progress(root: &Path) -> Option<Value> {
+    let mut paths = fs::read_dir(root.join("professional/progress"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("floor-status-") && n.ends_with(".json"))
+        })
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    paths.sort();
+    for p in paths.into_iter().rev() {
+        let m = fs::symlink_metadata(&p).ok()?;
+        if !m.is_file() || m.len() > 256 * 1024 {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(&fs::read(&p).ok()?) {
+            if v["schema"] == "tomoai.progressive-floor-progress/1"
+                && v["project_write_authorized"] == false
+            {
+                return Some(v);
+            }
+        }
+    }
+    None
 }
 fn professional_args(
     c: &DesktopEmbeddedConfig,

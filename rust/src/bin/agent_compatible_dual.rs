@@ -627,17 +627,49 @@ pub(crate) fn run_dual_with_dwg(
     run_progressive_dwg(options(args)?, raw, drawing, pin, units)
 }
 use crate::reference_runner::progressive_floor::{stage_current_floor, FloorHead, FloorScope};
+#[derive(Clone)]
+struct FloorProgress {
+    root: PathBuf,
+    sequence: usize,
+    planned: Value,
+    current: Value,
+    accepted: Vec<Value>,
+    subject: Option<String>,
+    preview: Option<(PathBuf, String, String, u64)>,
+}
+impl FloorProgress {
+    fn emit(&mut self, phase: &str, review: Option<&str>, completed: bool) -> Result<()> {
+        self.sequence += 1;
+        let preview = self.preview.as_ref().and_then(|(p, pin, level, revision)| {
+            let leaf = p
+                .strip_prefix(self.root.parent()?)
+                .ok()?
+                .to_str()?
+                .replace('\\', "/");
+            Some((leaf, pin, level, revision))
+        });
+        persist(
+            &self
+                .root
+                .join("progress")
+                .join(format!("floor-status-{:06}.json", self.sequence)),
+            &json!({"schema":"tomoai.progressive-floor-progress/1","phase":phase,"sequence":self.sequence,"subject":self.subject,"planned_levels":self.planned,"current_level":self.current,"accepted_floors":self.accepted,"current_review":review,"preview_leaf":preview.as_ref().map(|p|&p.0),"preview_sha256":preview.as_ref().map(|p|p.1),"preview_level_id":preview.as_ref().map(|p|p.2),"preview_revision":preview.as_ref().map(|p|p.3),"completed":completed,"project_write_authorized":false}),
+        )?;
+        Ok(())
+    }
+}
 struct FloorRound {
     scope: FloorScope,
     previous: Option<FloorHead>,
     pending_levels: Value,
     stage: Option<FloorHead>,
+    progress: FloorProgress,
 }
 /// Professional DWG always determines the subject/schedule from actual source
 /// evidence first, even for a terse request such as "model this". No keyword
 /// guess or whole-building fallback for unresolved architecture.
 fn run_progressive_dwg(
-    o: Options,
+    mut o: Options,
     raw: &[u8],
     drawing: PathBuf,
     pin: String,
@@ -646,7 +678,23 @@ fn run_progressive_dwg(
     if !o.refs.is_empty() {
         return Err(invalid("professional DWG source-only scope"));
     }
+    // Preserve an explicit caller cap. Rich local CAD/tool schemas actually
+    // exceeded the former 64KiB default before any model request.
+    if o.context.is_none() {
+        o.context = Some(crate::agent_loop::MAX_PROVIDER_FRAME_BYTES);
+    }
     fs::create_dir(&o.root).map_err(|_| invalid("fresh progressive output required"))?;
+    fs::create_dir(o.root.join("progress")).map_err(|_| invalid("progress directory"))?;
+    let mut progress = FloorProgress {
+        root: o.root.clone(),
+        sequence: 0,
+        planned: json!([]),
+        current: Value::Null,
+        accepted: vec![],
+        subject: None,
+        preview: None,
+    };
+    progress.emit("level_schedule", None, false)?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(o.seconds);
     let watch = Watch::new(deadline, o.cancel.clone());
@@ -694,6 +742,7 @@ fn run_progressive_dwg(
         json!({"stage":"level_schedule","builder_receipt":schedule_path,"builder_receipt_sha256":schedule_pin,"builder_reported_tokens":usage(provider),"builder_boundary_attempts":provider["provider_boundary_attempts"],"builder_actual_remote_model_calls":provider["actual_remote_model_calls"],"builder_mode":provider["mode"],"builder_elapsed_ms":start.elapsed().as_millis(),"native_geometry_generated":false}),
     ];
     let schedule = &scheduled["level_schedule"];
+    progress.subject = schedule["subject"].as_str().map(str::to_owned);
     let mut stop = preflight_stop
         .or_else(|| available(&watch, deadline, used, o.total))
         .unwrap_or("schedule_not_ready");
@@ -707,6 +756,7 @@ fn run_progressive_dwg(
         && schedule["source_sha256"] == pin
     {
         if schedule["non_building_fallback_eligible"] == true {
+            progress.emit("component_review", None, false)?;
             // An actual source-bound non-building component keeps the old,
             // proven local-edit review path; never infer this from prompt text.
             let mut sub = o.clone();
@@ -754,6 +804,8 @@ fn run_progressive_dwg(
             if !all_unique {
                 return Err(invalid("registered level elevations must be distinct"));
             }
+            progress.planned=json!(levels.iter().map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"],"anchor_id":l["registration"]["anchor_id"],"world_anchor_xy_mm":l["registration"]["world_anchor_xy_mm"]})).collect::<Vec<_>>());
+            progress.emit("anchor_registration", None, false)?;
             let mut rounds_left = o.rounds;
             for (i, level) in levels.iter().enumerate() {
                 if let Some(s) = available(&watch, deadline, used, o.total) {
@@ -788,11 +840,14 @@ fn run_progressive_dwg(
                 };
                 let stage_context = json!({"source_sha256":pin,"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"registration":level["registration"],"plan_reference":level["plan_reference"],"elevation_references":level["elevation_references"],"previous_stage_summary":{"accepted_groups":accepted,"native_occurrences":head.as_ref().map(|h|h.count)},"native_namespace_instruction":"Use floor-specific unique building and prototype keys; repeat identical components as Blocks within this floor. Only the registered floor group; keep openings and shared anchor. Do not model pending floors."});
                 let pending=json!(levels.iter().skip(i+1).map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"]})).collect::<Vec<_>>());
+                progress.current = json!({"index":i+1,"total":levels.len(),"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm});
+                progress.emit("floor_building", None, false)?;
                 let mut round = FloorRound {
                     scope,
                     previous: head.clone(),
                     pending_levels: pending,
                     stage: None,
+                    progress: progress.clone(),
                 };
                 let mut sub = o.clone();
                 sub.root = o.root.join(format!("floor-{:02}", i + 1));
@@ -812,6 +867,7 @@ fn run_progressive_dwg(
                     floor_scope: Some(stage_context),
                 };
                 let report = run_dual_inner(sub, raw, Some(cad), Some(&mut round))?;
+                progress = round.progress.clone();
                 let stage_rows = report["stage_receipts"]
                     .as_array()
                     .cloned()
@@ -828,6 +884,8 @@ fn run_progressive_dwg(
                 let h = round.stage.take().unwrap();
                 accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count}));
                 latest = report["latest_verified_native"].clone();
+                progress.accepted = accepted.clone();
+                progress.emit("floor_accepted", Some("accepted"), false)?;
                 head = Some(h);
                 stop = if i + 1 == levels.len() {
                     "supervisor_accepted"
@@ -847,6 +905,11 @@ fn run_progressive_dwg(
         stop = "cad_source_changed";
     }
     let completed = stop == "supervisor_accepted";
+    progress.emit(
+        if completed { "complete" } else { "incomplete" },
+        Some(if completed { "accepted" } else { "incomplete" }),
+        completed,
+    )?;
     let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":false,"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
@@ -1074,8 +1137,8 @@ fn run_dual_inner(
                         rev: h.revision,
                         count: h.count,
                         preview: Some((
-                            c.preview,
-                            c.preview_sha256,
+                            c.preview.clone(),
+                            c.preview_sha256.clone(),
                             c.preview_receipt,
                             c.preview_receipt_sha256,
                         )),
@@ -1083,6 +1146,13 @@ fn run_dual_inner(
                         intent_revision: h.revision,
                     });
                     stage["floor_stage"] = h.receipt.clone();
+                    f.progress.preview = Some((
+                        c.preview.clone(),
+                        c.preview_sha256.clone(),
+                        f.scope.level_id.clone(),
+                        h.revision,
+                    ));
+                    f.progress.emit("floor_review", Some("pending"), false)?;
                     f.stage = Some(h);
                 }
                 Err(e) => {
@@ -1256,6 +1326,9 @@ fn run_dual_inner(
                 break;
             }
             Some("revise") => {
+                if let Some(f) = floor.as_deref_mut() {
+                    f.progress.emit("floor_building", Some("revise"), false)?;
+                }
                 if let Some(s) = review_stop.or_else(|| available(&watch, deadline, used, o.total))
                 {
                     stop = s;
