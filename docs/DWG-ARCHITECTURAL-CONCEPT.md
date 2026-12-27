@@ -39,3 +39,41 @@ remote architectural intelligence or reconstruction accuracy.
 The drawing architecture route writes a local `turn-progress/` directory inside its new output directory before any provider inference. Each numbered JSON file is published after the entire record is written and flushed. It retains the original goal, text decision frames, actual complete decisions and HTTP receipts, and local MCP requests/results. The source DWG and raw image payloads are not copied into this journal; derived annotation and geometry results can be private, so keep the run directory local and do not publish it. Transport credentials are not written.
 
 A `provider_started` record has `state: in_flight_unknown` and null usage. Only a corresponding `provider_finished` record supplies the observed response and receipt; even that receipt can report unknown usage. The sum of reported completed usage is not the total charge if a request was interrupted. `planning_finished` is a candidate, not an executed draft. `native_started` without a subsequent `run_finished` does not establish that native execution finished or failed. A partial filename is not a published record. This journal preserves local evidence after restart; it neither grants authority nor implements automatic continuation or automatic provider replay. Existing source files and completed outputs are never overwritten by this route.
+
+### Large analytic drafts and explicit local re-admission
+
+Analytic drafts admit up to 2048 definition bodies and 2048 placed occurrences,
+matching the current native display capacity. The host stages complete seed
+command groups into native batches of at most 1024 commands, verifies each cold
+checkpoint and unchanged prior seed archives, then verifies the actual authored
+Block document and declared protected voids. Native checkpoint size and protected
+void limits remain independent. This is not a request for the model to reduce
+a building to 1024 commands; repeated Block instances should be reused when
+identical. The actual opt-in generic 1104-body test passed in 112.83 s with two
+batches (1024 and 80), all placed bounds verified, and zero material overlap.
+
+An operator can explicitly re-admit an unchanged, completed model decision from
+an original pre-native-refused DWG run, using the separate local example:
+
+```
+cargo run --example retained_dwg_architecture -- RUN START_SEQUENCE START_SHA FINISH_SHA SOURCE SOURCE_SHA NATIVE NATIVE_SHA NEW_OUT --allow-isolated-execution
+```
+
+All paths are absolute; `NEW_OUT` must not exist. The adjacent completed original
+provider boundary records, original source, pinned native carrier, prompt binding,
+and locally retained projection image bytes are checked. An unknown/interrupted or
+already-started native run is refused. The original archived decision is passed
+unchanged through the current local MCP compiler and selected native verifier;
+new receipts distinguish this explicit local re-admission from the original run.
+No new provider call is possible here. Keep both original and new local receipts
+private. An authorized real retained run produced 1101 editable occurrences and
+checked 24 declared voids without positive material overlap or intrusion, but
+actual conceptual geometry is not architectural fidelity or surveyed accuracy.
+
+The compatible provider's logical single-call output ceiling is configurable up
+to 500,000 tokens; the actual request remains clamped to model/provider and remaining
+budget, including context limits. For the current OpenCode Go DeepSeek mapping the
+configured catalog output ceiling is 384,000. Neither a configured larger logical
+limit nor a real local protocol regression proves remote service acceptance at that
+limit. Explicit extended task budgets allow more planning turns and source queries
+while respecting wall-clock and token limits.
