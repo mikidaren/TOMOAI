@@ -99,7 +99,7 @@ fn actual_literal_dwg_two_floor_professional() {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..4 {
+        for turn in 0..5 {
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
@@ -132,9 +132,15 @@ fn actual_literal_dwg_two_floor_professional() {
                         .enumerate()
                         .find(|(_, r)| r["row"]["curve"]["kind"] == "line")
                         .unwrap();
-                    let point = &line["row"]["curve"]["start"];
+                    let start = &line["row"]["curve"]["start"];
+                    let end = &line["row"]["curve"]["end"];
+                    let direction = [
+                        end[0].as_f64().unwrap() - start[0].as_f64().unwrap(),
+                        end[1].as_f64().unwrap() - start[1].as_f64().unwrap(),
+                    ];
+                    assert_ne!(direction, [0., 0.]);
                     let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
-                    let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().map(|(id,z,group)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"same-observed-line-point","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}})).collect::<Vec<_>>();
+                    let levels=[("ground",0,"floor-a",start,end,0),("upper",3000,"floor-b",end,start,180)].iter().map(|(id,z,group,point,landmark,rotation)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"nominal-common-axis","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[3125,-250],"rotation_degrees":rotation,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference],"direction_landmark":{"source_point_xy":[landmark[0],landmark[1]],"expected_world_direction_xy":direction,"references":[reference]}}})).collect::<Vec<_>>();
                     json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
                 }
                 _ => {
@@ -143,6 +149,10 @@ fn actual_literal_dwg_two_floor_professional() {
                     } else {
                         ("floor-b", 3000)
                     };
+                    assert_eq!(
+                        f["floor_stage_context"]["coordinate_mode"],
+                        "floor_local_mm"
+                    );
                     assert_eq!(f["floor_stage_context"]["group"], group);
                     assert_eq!(f["floor_stage_context"]["elevation_mm"], z);
                     assert_eq!(
@@ -150,14 +160,43 @@ fn actual_literal_dwg_two_floor_professional() {
                             .as_array()
                             .unwrap()
                             .len(),
-                        turn - 2
+                        usize::from(turn > 2)
                     );
                     assert!(f["offers"]
                         .as_array()
                         .unwrap()
                         .iter()
                         .any(|o| o["tool"] == "component_layout"));
-                    json!({"type":"call","tool":"component_layout","arguments":layout(group,z),"finish_if_prepared":true})
+                    if turn == 2 {
+                        json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
+                    } else if turn == 3 {
+                        assert_eq!(
+                            f["floor_stage_context"]["registration"]["world_anchor_xy_mm"],
+                            json!([3125, -250])
+                        );
+                        json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry","region_xy":f["floor_stage_context"]["plan_reference"]["region_xy"],"limit":8}})
+                    } else {
+                        let observed = f["observations"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|o| {
+                                o["status"] == "cad_region_observed"
+                                    && o["result"]["kind"] == "geometry"
+                            })
+                            .unwrap();
+                        assert!(
+                            observed["registered_floor_local_mm"].is_object(),
+                            "registered actual source region projection absent"
+                        );
+                        let catalog = f["floor_stage_context"]["reuse_catalog"]
+                            .as_array()
+                            .unwrap();
+                        assert_eq!(catalog.len(), 1);
+                        let old = &catalog[0];
+                        let args = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":old["building_key"],"evidence":{"kind":"explicit_concept"},"prototypes":[],"materials":[],"instances":[{"key":"floor-b-west","prototype":old["prototype_key"],"group":group,"origin_mm":[0,0,0]},{"key":"floor-b-east","prototype":old["prototype_key"],"group":group,"origin_mm":[2000,0,0]}]});
+                        json!({"type":"call","tool":"component_layout","arguments":args,"reuse_definition_ids":[old["definition_id"]],"finish_if_prepared":true})
+                    }
                 }
             };
             respond(socket, decision, "builder-fixture");
@@ -258,9 +297,9 @@ fn actual_literal_dwg_two_floor_professional() {
     assert_eq!(status["supervisor_accepted"], true);
     assert_eq!(status["append_eligible"], true);
     assert_eq!(status["occurrence_count"], 12);
-    assert_eq!(status["reported_tokens"], 780);
+    assert_eq!(status["reported_tokens"], 910);
     assert_eq!(status["actual_remote_model_calls"], 0);
-    assert_eq!(status["provider_boundary_attempts"], 6);
+    assert_eq!(status["provider_boundary_attempts"], 7);
     let proof = read(&run_root.join("professional/complete.json"));
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
@@ -290,6 +329,84 @@ fn actual_literal_dwg_two_floor_professional() {
     assert_eq!(second["previous_floor_geometry_and_graph_preserved"], true);
     assert_eq!(first["anchor_id"], second["anchor_id"]);
     assert_eq!(first["world_anchor_xy_mm"], second["world_anchor_xy_mm"]);
+    assert_eq!(second["cross_floor_definition_reuse_verified"], true);
+    assert_eq!(
+        proof["progressive_floor_workflow"]["cross_floor_definition_reuse_verified"],
+        true
+    );
+    let final_cp = read(Path::new(
+        proof["latest_verified_native"]["checkpoint"]
+            .as_str()
+            .unwrap(),
+    ));
+    let graph = &final_cp["edits"].as_array().unwrap().last().unwrap()["document"];
+    assert_eq!(graph["definitions"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["objects"].as_array().unwrap().len(), 3);
+    assert_eq!(graph["instances"].as_array().unwrap().len(), 4);
+    assert_eq!(graph["groups"].as_array().unwrap().len(), 2);
+    let definition = &graph["definitions"][0]["id"];
+    for instance in graph["instances"].as_array().unwrap() {
+        assert_eq!(&instance["definition"], definition);
+        let name = instance["name"].as_str().unwrap();
+        let world = [
+            instance["metre_transform"][0][3].as_f64().unwrap(),
+            instance["metre_transform"][1][3].as_f64().unwrap(),
+            instance["metre_transform"][2][3].as_f64().unwrap(),
+        ];
+        assert_eq!(
+            world,
+            [
+                if name.ends_with("east") { 5.125 } else { 3.125 },
+                -0.25,
+                if name.starts_with("floor-b") {
+                    3.0
+                } else {
+                    0.0
+                }
+            ]
+        );
+    }
+    for n in 1..=2 {
+        let base = run_root.join(format!("professional/floor-{n:02}/round-01"));
+        let cache = read(&base.join("cad-source/source-cache-binding.json"));
+        assert_eq!(cache["initial_native_projection_calls"], 0);
+        assert_eq!(cache["reused_initial_image_count"], 5);
+        assert_eq!(cache["fresh_native_regional_query_session"], true);
+        let scheduled = read(&run_root.join("professional/schedule.json"));
+        let pins = scheduled["local_source_images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["sha256"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(cache["image_sha256"], json!(pins));
+        assert!(!base.join("cad-source/projections/overview.png").exists());
+        if n == 2 {
+            assert!(base.join("cad-source/projections/query-001.json").is_file());
+        }
+        let binding = read(&base.join("native/agent-binding.json"));
+        let registration = &binding["source_evidence"]["floor_stage_registration"];
+        assert_eq!(registration["world_anchor_xy_mm"], json!([3125, -250]));
+        assert_ne!(
+            registration["local_arguments_sha256"],
+            registration["world_arguments_sha256"]
+        );
+        assert_eq!(registration["prototype_geometry_changed"], false);
+    }
+    let levels = proof["progressive_floor_workflow"]["planned_levels"]
+        .as_array()
+        .unwrap();
+    assert_ne!(
+        levels[0]["registration"]["source_anchor_xy"],
+        levels[1]["registration"]["source_anchor_xy"]
+    );
+    for l in levels {
+        assert_eq!(
+            l["registration"]["direction_advisory"]["state"],
+            "nominal_direction_aligned"
+        );
+        assert_eq!(l["registration"]["orientation_verified"], false);
+    }
     build_thread.join().unwrap();
     review_thread.join().unwrap();
 }

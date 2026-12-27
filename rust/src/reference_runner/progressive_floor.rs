@@ -1,6 +1,7 @@
 //! One registered floor at a time. Each accepted stage is authored by the native
 //! kernel; accumulation is an isolated native append transaction, not JSON merge.
 use super::*;
+pub(crate) mod reuse;
 use crate::agent_provider::compatible::{
     SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState,
 };
@@ -24,6 +25,7 @@ pub(crate) struct FloorHead {
     boxes: Vec<[[i64; 3]; 2]>,
     voids: Vec<[[i64; 3]; 2]>,
     accepted: bool,
+    reuse_catalog: Vec<Value>,
 }
 fn level_key(s: &str) -> bool {
     !s.is_empty()
@@ -194,7 +196,12 @@ fn row_map(v: &Value, k: &str) -> Result<BTreeMap<String, Value>> {
     }
     Ok(out)
 }
-fn verify_append(old: &Value, source: &Value, after: &Value) -> Result<()> {
+fn verify_append(
+    old: &Value,
+    source: &Value,
+    after: &Value,
+    reuse_ids: &BTreeSet<String>,
+) -> Result<()> {
     let old_edits = rows(&old["edits"], "prior edits")?;
     let edits = rows(&after["edits"], "appended edits")?;
     if after["revision"].as_u64() != old["revision"].as_u64().and_then(|n| n.checked_add(1))
@@ -231,7 +238,10 @@ fn verify_append(old: &Value, source: &Value, after: &Value) -> Result<()> {
         let mut union = row_map(a, key)?;
         for (id, row) in row_map(b, key)? {
             if let Some(existing) = union.get(&id) {
-                if !matches!(key, "layers" | "materials") || existing != &row {
+                if (!matches!(key, "layers" | "materials")
+                    && !reuse::reused_row(key, &row, reuse_ids))
+                    || existing != &row
+                {
                     return Err(bad("floor graph identity collision"));
                 }
             } else {
@@ -252,6 +262,7 @@ fn append_native(
     source_sha: &str,
     output: &Path,
     dir: &Path,
+    reuse_ids: &BTreeSet<String>,
 ) -> Result<Value> {
     if digest_file(native, 256 * 1024 * 1024)? != native_sha {
         return Err(bad("native carrier pin differs"));
@@ -265,7 +276,8 @@ fn append_native(
             .open(p)
             .map_err(|_| bad("floor append output receipt"))
     };
-    let mut child = Command::new(native)
+    let mut command = Command::new(native);
+    command
         .args(["kernel", "append-document"])
         .arg(&old.checkpoint)
         .arg("--source")
@@ -277,7 +289,13 @@ fn append_native(
         .arg("--expect-source-sha256")
         .arg(source_sha)
         .arg("--checkpoint-out")
-        .arg(output)
+        .arg(output);
+    if !reuse_ids.is_empty() {
+        command
+            .arg("--reuse-definitions")
+            .arg(reuse_ids.iter().cloned().collect::<Vec<_>>().join(","));
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::from(file(&stdout)?))
         .stderr(Stdio::from(file(&stderr)?))
@@ -396,14 +414,35 @@ pub(crate) fn stage_current_floor(
     if groups.len() != 1 || groups[0]["name"] != scope.group {
         return Err(bad("actual native registered floor group differs"));
     }
+    let reuse_ids = reuse::selected(&result, old)?;
+    let mut reuse_catalog = old.map(|h| h.reuse_catalog.clone()).unwrap_or_default();
+    if successor.is_none() {
+        for row in reuse::catalog_rows(draft, &candidate, &result, g)? {
+            if !reuse_catalog
+                .iter()
+                .any(|r| r["definition_id"] == row["definition_id"])
+            {
+                reuse_catalog.push(row);
+            }
+        }
+    }
     fs::create_dir(dir).map_err(|_| bad("new floor stage directory"))?;
     let (checkpoint, sha, revision, count, append_receipt) = if let Some(old) = old {
         let prev = read_cp(&old.checkpoint, &old.sha)?;
         let output = dir.join("accumulated.checkpoint.json");
-        let receipt = append_native(native, native_sha, old, &source, &source_sha, &output, dir)?;
+        let receipt = append_native(
+            native,
+            native_sha,
+            old,
+            &source,
+            &source_sha,
+            &output,
+            dir,
+            &reuse_ids,
+        )?;
         let pin = digest_file(&output, MAX_CP as u64)?;
         let after = read_cp(&output, &pin)?;
-        verify_append(&prev, &source_cp, &after)?;
+        verify_append(&prev, &source_cp, &after, &reuse_ids)?;
         if receipt["schema"] != "tomo.cli.document-append-receipt/1"
             || receipt["ok"] != true
             || receipt["base_revision"] != old.revision
@@ -412,6 +451,7 @@ pub(crate) fn stage_current_floor(
             || receipt["source_sha256"] != source_sha
             || receipt["source_revision"] != source_rev
             || receipt["checkpoint_sha256"] != pin
+            || (!reuse_ids.is_empty() && receipt["reused_definitions"] != json!(reuse_ids))
         {
             return Err(bad("native append receipt differs from cold checkpoints"));
         }
@@ -448,7 +488,7 @@ pub(crate) fn stage_current_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
@@ -459,9 +499,17 @@ pub(crate) fn stage_current_floor(
         boxes,
         voids,
         accepted: false,
+        reuse_catalog,
     })
 }
 impl FloorHead {
+    pub(crate) fn reuse_catalog(&self) -> Value {
+        if self.accepted {
+            json!(self.reuse_catalog)
+        } else {
+            json!([])
+        }
+    }
     /// Only bounded architectural summary may enter independent model review;
     /// the full native append receipt (including local paths) remains on host.
     pub(crate) fn review_summary(&self) -> Value {
@@ -522,10 +570,16 @@ mod tests {
     };
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    fn candidate(level: &str, z: i64) -> Value {
+    fn recipe(level: &str, z: i64) -> Value {
         let part = |key: &str, role: &str, o: [i64; 3], s: [i64; 3]| json!({"key":key,"role":role,"material":"white","rect":{"origin_mm":o,"size_mm":s},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Synthetic editable floor, nominal only"});
         let proto = format!("{level}-bay");
         let recipe = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("public-{level}"),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":proto,"extent_mm":[2000,1200,2000],"parts":[part("slab","floor",[0,0,0],[2000,1200,100]),part("left","wall",[0,0,100],[100,1200,1900]),part("right","wall",[1900,0,100],[100,1200,1900])],"protected_voids":[{"origin_mm":[100,0,100],"size_mm":[1800,1200,1900]}]}],"instances":[{"key":format!("{level}-west"),"prototype":proto,"group":level,"origin_mm":[0,0,z]},{"key":format!("{level}-east"),"prototype":proto,"group":level,"origin_mm":[2000,0,z]}]});
+        recipe
+    }
+    fn candidate(level: &str, z: i64) -> Value {
+        mcp_candidate(&recipe(level, z))
+    }
+    fn mcp_candidate(recipe: &Value) -> Value {
         let mut mcp = crate::mcp::LocalAgentMcp::default();
         let deadline = Instant::now() + Duration::from_secs(10);
         for frame in [
@@ -665,6 +719,82 @@ mod tests {
                 .unwrap()
                 .len(),
             2
+        );
+    }
+    #[test]
+    #[ignore = "requires explicitly pinned native carrier with cross-floor reuse and curl"]
+    fn actual_two_floor_reused_block_through_mcp() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_ROOT").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_FLOOR_TEST_NATIVE_SHA").unwrap();
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+        let curl_sha = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+        fs::create_dir(&root).unwrap();
+        let mut old: Option<FloorHead> = None;
+        for (i, (level, z)) in [("level-one", 0), ("level-two", 2000)]
+            .into_iter()
+            .enumerate()
+        {
+            let scope = FloorScope {
+                level_id: level.into(),
+                group: level.into(),
+                elevation_mm: z,
+                next_elevation_mm: Some(z + 2000),
+                anchor_id: "common-anchor".into(),
+                world_anchor_xy_mm: [0, 0],
+            };
+            let mut r = recipe(level, z);
+            let reuse_ids = if let Some(h) = old.as_ref() {
+                let catalog = h.reuse_catalog();
+                assert_eq!(catalog.as_array().unwrap().len(), 1);
+                let id = catalog[0]["definition_id"].as_str().unwrap().to_owned();
+                let proto = catalog[0]["prototype_key"].clone();
+                r["prototypes"] = json!([]);
+                r["materials"] = json!([]);
+                for instance in r["instances"].as_array_mut().unwrap() {
+                    instance["prototype"] = proto.clone();
+                }
+                let proof = reuse::expand_selected_reuse(
+                    &json!({"reuse_catalog":catalog}),
+                    &[id.clone()],
+                    &mut r,
+                )
+                .unwrap();
+                assert_eq!(proof["definition_ids"], json!([id]));
+                proof["definition_ids"].clone()
+            } else {
+                Value::Null
+            };
+            let raw = serde_json::to_vec(&r).unwrap();
+            let candidate = mcp_candidate(&r);
+            let draft = root.join(format!("draft-{i}"));
+            let binding = json!({"arguments_sha256":digest(&raw),"source_evidence":{"state":"explicit_concept","floor_reuse_definition_ids":reuse_ids},"test_fixture":true});
+            let result = crate::reference_runner::component_refinement::run_accepted_layout(
+                &raw, &candidate, &binding, &native, &pin, &draft,
+            )
+            .unwrap();
+            assert_eq!(result["actual_occurrence_bounds_checked"], 6);
+            let stage = root.join(format!("floor-{i}"));
+            let mut h =
+                stage_verified_floor(&scope, &draft, old.as_ref(), &native, &pin, &stage).unwrap();
+            assert_eq!(h.receipt["cross_floor_definition_reuse_verified"], i != 0);
+            review(&mut h, &stage, &curl, &curl_sha);
+            old = Some(h);
+        }
+        let h = old.unwrap();
+        let cp = read_cp(&h.checkpoint, &h.sha).unwrap();
+        let graph = graph(&cp).unwrap();
+        assert_eq!(rows(&graph["definitions"], "definitions").unwrap().len(), 1);
+        assert_eq!(rows(&graph["groups"], "groups").unwrap().len(), 2);
+        assert_eq!(rows(&graph["instances"], "instances").unwrap().len(), 4);
+        assert_eq!(h.count, 12);
+        assert_eq!(h.receipt["same_history_append_verified"], true);
+        assert_eq!(
+            h.receipt["native_append_receipt"]["reused_definitions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

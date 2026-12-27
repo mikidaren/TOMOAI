@@ -247,6 +247,40 @@ impl CadRegionSession {
         }
         Ok((image, pin, receipt))
     }
+    /// Seed the new on-demand query session from the exact first native
+    /// overview receipt, with the unchanged source/binary already rechecked.
+    pub(crate) fn seed_cached_overview(&mut self, receipt: &Value, context: &Value) -> Result<()> {
+        self.recheck()?;
+        if self.overview.is_some()
+            || context["source_sha256"] != self.source_sha
+            || receipt["schema"] != "tomo.dwg-reference-projection/1"
+            || receipt["presentation"]["schema"] != "tomo.dwg-cad-presentation/1"
+            || receipt["coordinates"] != "raw_source_units_world_xy"
+            || receipt["width"] != 1200
+            || receipt["height"] != 1000
+            || !receipt["layers"].is_array()
+        {
+            return Err(bad("cached native source overview binding differs"));
+        }
+        for (a, b) in [
+            ("source_version", "source_version"),
+            ("source_units", "source_units"),
+            ("resolved_units", "resolved_units"),
+            ("source_bounds_xy", "source_bounds_xy"),
+            ("region_xy", "presentation_bounds_xy"),
+            ("total_rows", "total_rows"),
+            ("admitted_rows", "admitted_exact_rows"),
+            ("omitted_source_rows", "omitted_exact_rows"),
+        ] {
+            if receipt[a] != context[b] {
+                return Err(stale("cached native source overview metadata differs"));
+            }
+        }
+        bounds(&receipt["source_bounds_xy"])?;
+        bounds(&receipt["region_xy"])?;
+        self.overview = Some(receipt.clone());
+        Ok(())
+    }
     pub(crate) fn overview(&self) -> Result<&Value> {
         self.overview
             .as_ref()
