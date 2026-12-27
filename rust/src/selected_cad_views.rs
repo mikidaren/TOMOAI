@@ -39,6 +39,7 @@ pub(crate) fn select_stage_views(
     initial: &[(PathBuf, String)],
     context: &Value,
     schedule_root: &Path,
+    reference_set: Option<&crate::cad_reference_set_reader::BoundReferenceSet>,
 ) -> Result<SelectedStageViews> {
     let root =
         fs::canonicalize(schedule_root).map_err(|_| bad("source schedule root unavailable"))?;
@@ -95,6 +96,40 @@ pub(crate) fn select_stage_views(
                     }
                 }
             }
+            continue;
+        }
+        if r["kind"] == "reference_set_candidate" {
+            let actual = reference_set.and_then(|set| {
+                r["sheet_id"]
+                    .as_str()
+                    .and_then(|id| set.verified_sheet_image(id).ok())
+            });
+            if let Some((path, pin, mut meta)) = actual {
+                if r["source_sha256"] == source_sha
+                    && meta["source_sha256"] == source_sha
+                    && meta["manifest_sha256"] == r["manifest_sha256"]
+                    && meta["region_xy"] == r["region_xy"]
+                    && pin == r["native_png_sha256"].as_str().unwrap_or("")
+                {
+                    if choices.len() >= 6 {
+                        omitted += 1;
+                        continue;
+                    }
+                    if chosen.insert(pin.clone()) {
+                        meta["sha256"] = json!(pin);
+                        meta["kind"] = json!("catalog_selected_native_crop");
+                        meta["source_reference_receipt_id"] = r["receipt_id"].clone();
+                        meta["source_catalog_row_index"] = r["row_index"].clone();
+                        meta["source_observation_sha256"] = r["observation_sha256"].clone();
+                        meta["selected_schedule_role"] = json!(role);
+                        meta["visual_delivery_verified"] = false.into();
+                        choices.push(((path, pin), meta));
+                        selected_crops += 1;
+                    }
+                    continue;
+                }
+            }
+            unavailable.push(json!({"sheet_id":r["sheet_id"],"reason":"selected_catalog_native_crop_unavailable"}));
             continue;
         }
         if r["kind"] != "cad_region" || r["observation_kind"] != "visual" {
@@ -225,5 +260,122 @@ pub(crate) fn append_builder_review_visuals(
         meta["source_view_role_verified"] = false.into();
         references.push((path, pin));
         images.push(meta);
+    }
+}
+
+#[cfg(test)]
+mod actual_catalog_plan_binding {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained owner source schedule/catalog, no provider or writes"]
+    fn actual_retained_catalog_schedule_plan_selection() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_CATALOG_REPLAY_PROFESSIONAL").unwrap());
+        let read = |p: &Path| serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap();
+        let schedule = read(&root.join("schedule.json"));
+        let ctx = &schedule["source_observation"];
+        let source = ctx["source_sha256"].as_str().unwrap();
+        let contract = read(&root.join("resume-contract.json"));
+        let source_root = root.join("schedule/cad-source");
+        let set = crate::cad_reference_set_reader::BoundReferenceSet::load(
+            &source_root.join("reference-set"),
+            ctx["reference_set"]["manifest_sha256"].as_str().unwrap(),
+            source,
+            contract["native_sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let initial: Vec<_> = schedule["local_source_images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    PathBuf::from(v["path"].as_str().unwrap()),
+                    v["sha256"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let binding = json!({"cad_drawing":ctx,"images":ctx["images"].as_array().unwrap().iter().map(|x|json!({"image_index":x["image_index"],"encoded_sha256":x["sha256"]})).collect::<Vec<_>>()});
+        let mut paths = fs::read_dir(source_root.join("turn-progress"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|s| s == "json"))
+            .collect::<Vec<_>>();
+        paths.sort();
+        let mut obs = Vec::<(u32, Value)>::new();
+        let mut results = Vec::new();
+        for p in paths {
+            let v = read(&p);
+            if v["event"] == "tool_finished" {
+                if let Some(raw) = v["data"]["response"].as_str() {
+                    if let Ok(reply) = serde_json::from_str::<Value>(raw) {
+                        if let Some(id) = reply["id"].as_u64() {
+                            let row = &reply["result"]["structuredContent"];
+                            if row["source_sha256"] == source {
+                                obs.push((id as u32, row.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            if v["event"] == "provider_finished" {
+                if let Some(raw) = v["data"]["reply"].as_str() {
+                    if let Ok(reply) = serde_json::from_str::<Value>(raw) {
+                        if reply["type"] == "level_schedule" {
+                            let reviewed = crate::architectural_intent::build_level_schedule(
+                                &reply["levels"],
+                                &binding,
+                                &obs,
+                                None,
+                            );
+                            let mut selected = Vec::new();
+                            for l in reviewed["levels"].as_array().unwrap() {
+                                let p = &l["plan_reference"];
+                                if p["kind"] != "reference_set_candidate" {
+                                    continue;
+                                }
+                                assert_eq!(p["visual_delivery_verified"], false);
+                                assert!(l["registration"]["source_anchor_xy"].is_null());
+                                assert_eq!(l["source_confirmation_required"], true);
+                                let views = select_stage_views(
+                                    l,
+                                    &schedule,
+                                    &initial,
+                                    ctx,
+                                    &root.join("schedule"),
+                                    Some(&set),
+                                )
+                                .unwrap();
+                                let crop = views.context["images"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .find(|x| x["sheet_id"] == p["sheet_id"])
+                                    .unwrap();
+                                assert_eq!(crop["sha256"], p["native_png_sha256"]);
+                                assert_eq!(crop["visual_delivery_verified"], false);
+                                assert!(views.images.iter().any(|(path, sha)| *sha
+                                    == p["native_png_sha256"].as_str().unwrap()
+                                    && digest_file(path, 4 * 1024 * 1024).ok().as_ref()
+                                        == Some(sha)));
+                                selected.push(json!({"level_id":l["level_id"],"sheet_id":p["sheet_id"],"native_png_sha256":p["native_png_sha256"],"source_anchor_xy":l["registration"]["source_anchor_xy"],"builder_delivery_verified":false}));
+                            }
+                            assert_eq!(reviewed["ready_for_progressive_floor_stages"], false);
+                            results.push(json!({"schedule_event_sequence":v["sequence"],"level_count":reviewed["levels"].as_array().unwrap().len(),"selected":selected}));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!results.is_empty());
+        let expected = std::env::var("TOMOAI_CATALOG_REPLAY_EXPECTED_LEVELS")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(results
+            .iter()
+            .all(|r| r["selected"].as_array().unwrap().len() == expected));
+        let out = PathBuf::from(std::env::var_os("TOMOAI_CATALOG_REPLAY_PROOF").unwrap());
+        fs::write(out,serde_json::to_vec(&json!({"source_sha256":source,"actual_schedule_replay":results,"provider_calls":0,"geometry_written":false})).unwrap()).unwrap();
     }
 }

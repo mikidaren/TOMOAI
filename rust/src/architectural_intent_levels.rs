@@ -131,6 +131,48 @@ fn resolve_one(raw: &Value, binding: &Value, obs: &[(u32, Value)]) -> Option<Val
     let r: Reference = serde_json::from_value(raw.clone()).ok()?;
     reference(&r, binding, obs)
 }
+// The catalog is an actual returned page of native candidate identities, not
+// an observed visual image or a measured drawing. Resolve it only for a level
+// plan selection, never as numeric/anchor/subject evidence.
+fn resolve_plan_reference(raw: &Value, binding: &Value, obs: &[(u32, Value)]) -> Option<Value> {
+    if let Some(v) = resolve_one(raw, binding, obs) {
+        return Some(v);
+    }
+    let Reference::CadRegion {
+        receipt_id,
+        row_index: Some(row_index),
+    } = serde_json::from_value::<Reference>(raw.clone()).ok()?
+    else {
+        return None;
+    };
+    let cad = &binding["cad_drawing"];
+    let source = cad["source_sha256"].as_str()?;
+    let actual = &obs.iter().find(|(id, _)| *id == receipt_id)?.1;
+    if actual["schema"] != "tomoai.dwg-reference-set-catalog/1"
+        || actual["source_sha256"] != source
+        || actual["manifest_sha256"] != cad["reference_set"]["manifest_sha256"]
+    {
+        return None;
+    }
+    let row = actual["sheets"]
+        .as_array()?
+        .get(row_index.checked_sub(1)?)?;
+    let id = row["sheet_id"].as_str()?;
+    let pin = row["native_png_sha256"].as_str()?;
+    let b: [f64; 4] = serde_json::from_value(row["region_xy"].clone()).ok()?;
+    if id.is_empty()
+        || pin.len() != 64
+        || !pin.bytes().all(|b| b.is_ascii_hexdigit())
+        || !b.iter().all(|x| x.is_finite())
+        || b[0] >= b[2]
+        || b[1] >= b[3]
+    {
+        return None;
+    }
+    Some(
+        json!({"kind":"reference_set_candidate","observation_kind":"catalog_candidate_not_visual","receipt_id":receipt_id,"row_index":row_index,"source_sha256":source,"manifest_sha256":actual["manifest_sha256"],"sheet_id":id,"native_png_sha256":pin,"region_xy":row["region_xy"],"observation_sha256":crate::agent_loop::hash(&serde_json::to_vec(actual).ok()?),"title_coherence_state":row["title_coherence_state"],"role_candidates":row["role_candidates"],"level_candidates":row["level_candidates"],"identity_bound":true,"visual_delivery_verified":false,"role_verified":false,"measurement_verified":false}),
+    )
+}
 fn resolve_refs(raw: &[Value], binding: &Value, obs: &[(u32, Value)]) -> Vec<Value> {
     raw.iter()
         .take(MAX_LEVEL_REFS)
@@ -258,7 +300,7 @@ pub(super) fn build(
         let plan = l
             .plan_reference
             .as_ref()
-            .and_then(|r| resolve_one(r, binding, obs));
+            .and_then(|r| resolve_plan_reference(r, binding, obs));
         let level_key = if planning_only {
             canonical_key("level", &l.level_id, 64)
         } else {
@@ -311,8 +353,10 @@ pub(super) fn build(
             && registration
                 .as_ref()
                 .is_some_and(|r| r["execution_basis"] == "source_referenced")
-            && plan.is_some();
-        rows.push(json!({"level_id":level_key,"declared_level_id":l.level_id,"elevation_mm":l.elevation_mm,"elevation_basis":elevation_basis,"execution_basis":if source_execution{"source_referenced"}else{"adjustable_assumption"},"elevation_references":elev_refs,"elevation_reference_coverage":reference_coverage(l.elevation_references.len(),elev_refs.len()),"elevation_reference_integrity_verified":elev_refs_valid,"plan_reference":plan,"registration_declared":l.registration.is_some(),"registration":registration,"group_binding":group,"stage_state":"planned_not_native_verified","survey_verified":false}));
+            && plan
+                .as_ref()
+                .is_some_and(|p| p["kind"] != "reference_set_candidate");
+        rows.push(json!({"level_id":level_key,"declared_level_id":l.level_id,"elevation_mm":l.elevation_mm,"elevation_basis":elevation_basis,"execution_basis":if source_execution{"source_referenced"}else{"adjustable_assumption"},"elevation_references":elev_refs,"elevation_reference_coverage":reference_coverage(l.elevation_references.len(),elev_refs.len()),"elevation_reference_integrity_verified":elev_refs_valid,"plan_reference":plan,"registration_declared":l.registration.is_some(),"registration":registration,"group_binding":group,"source_confirmation_required":!source_execution,"stage_state":"planned_not_native_verified","survey_verified":false}));
     }
     let mut anchors = BTreeMap::<String, ([i64; 2], usize, bool)>::new();
     let mut groups = BTreeMap::<String, usize>::new();
@@ -337,6 +381,7 @@ pub(super) fn build(
     let total_levels = rows.len();
     let one_common_anchor = anchors.len() == 1;
     for l in &mut rows {
+        let plan_visual = l["plan_reference"]["kind"] != "reference_set_candidate";
         let registration = &mut l["registration"];
         if let Some(key) = registration["anchor_id"].as_str() {
             let a = &anchors[key];
@@ -346,6 +391,7 @@ pub(super) fn build(
                 && registration["anchor_in_plan_region"] == true
                 && registration["reference_integrity_verified"] == true
                 && registration["effective_basis"] == "source_referenced"
+                && plan_visual
             {
                 registered += 1;
             }
@@ -359,8 +405,9 @@ pub(super) fn build(
         {
             schedule += 1;
         }
-        let source_level_bound =
-            l["elevation_basis"] == "source_referenced" && l["plan_reference"].is_object();
+        let source_level_bound = l["elevation_basis"] == "source_referenced"
+            && l["plan_reference"].is_object()
+            && l["plan_reference"]["kind"] != "reference_set_candidate";
         let g = &mut l["group_binding"];
         if let Some(key) = g["group"].as_str() {
             let unique = groups[key] == 1;
