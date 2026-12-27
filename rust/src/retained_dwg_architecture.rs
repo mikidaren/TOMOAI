@@ -265,6 +265,7 @@ pub fn run_retained_dwg_architecture(req: RetainedDwgArchitectureRequest<'_>) ->
         finish_if_prepared: Some(true),
         architectural_intent,
         reuse_definition_ids: None,
+        derive_definition_variants: None,
     } = decision
     else {
         return Err(invalid(

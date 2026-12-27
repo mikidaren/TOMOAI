@@ -191,6 +191,8 @@ enum Decision {
         architectural_intent: Option<Value>,
         #[serde(default)]
         reuse_definition_ids: Option<Vec<String>>,
+        #[serde(default)]
+        derive_definition_variants: Option<Vec<Value>>,
     },
     ReferenceReview {
         views: Vec<Value>,
@@ -239,6 +241,7 @@ fn parse_decision(mut value: Value) -> Result<Decision> {
                         | "finish_if_prepared"
                         | "architectural_intent"
                         | "reuse_definition_ids"
+                        | "derive_definition_variants"
                 )
             }) {
             Some("call")
@@ -2495,9 +2498,10 @@ pub fn run_loop(
             if let Some(scope) = &floor_stage {
                 let mut model_scope = scope.clone();
                 if let Some(catalog) = scope["reuse_catalog"].as_array().filter(|a| !a.is_empty()) {
-                    model_scope["reuse_catalog"]=json!(catalog.iter().map(|r|json!({"definition_id":r["definition_id"],"building_key":r["building_key"],"prototype_key":r["prototype_key"],"extent_mm":r["prototype"]["extent_mm"],"part_count":r["prototype"]["parts"].as_array().map(Vec::len)})).collect::<Vec<_>>());
+                    model_scope["reuse_catalog"]=json!(catalog.iter().map(|r|json!({"definition_id":r["definition_id"],"building_key":r["building_key"],"prototype_key":r["prototype_key"],"source_level_id":r["source_level_id"],"source_elevation_mm":r["source_elevation_mm"],"source_world_instances":r["source_world_instances"],"extent_mm":r["prototype"]["extent_mm"],"local_min_mm":r["prototype"]["local_min_mm"],"parts":if r["source_level_id"]==scope["previous_stage_summary"]["last_level_id"] {r["prototype"]["parts"].as_array().into_iter().flatten().map(|p|json!({"key":p["key"],"role":p["role"],"rect":p["rect"],"material":p["material"],"repeats":p["repeats"]})).collect::<Vec<_>>()}else{vec![]},"part_count":r["prototype"]["parts"].as_array().map(Vec::len)})).collect::<Vec<_>>());
+                    frame_value["reply_contract"]["exactly_one_json_object"][0]["derive_definition_variants"]=json!("optional [{definition_id:actual offered prior UUID, variant:{key:new independent prototype key,extent_mm:[x,y,z],part_overrides:[{key:actual prior part key, origin_mm?:[x,y,z],size_mm?:[x,y,z],repeats?,material?,photo_region_note?}],local_min_mm?,protected_voids?},remove_part_keys?:[actual part keys],additional_parts?:[ordinary part recipes],source_similarity_note?:short actual source evidence or adjustable assumption}]; use new variant.key in current floor instances; do not repeat unchanged geometry");
                     frame_value["reply_contract"]["exactly_one_json_object"][0]["reuse_definition_ids"]=json!("optional array of exact offered prior definition IDs, component_layout floor-stage only");
-                    frame_value["floor_reuse_rule"]=json!("Reuse only an actually offered previous native definition when geometry and design match; choose definition IDs in top-level reuse_definition_ids and refer to their listed prototype_key in new floor instances. Host injects the canonical recipe/materials and namespace; do not author duplicate prototypes or redefine prior material. Use new floor group and instance keys. If different geometry is needed, create a new unique prototype instead.");
+                    frame_value["floor_reuse_rule"]=json!("Reuse only an actually offered previous native definition when geometry and design match; choose definition IDs in top-level reuse_definition_ids and refer to their listed prototype_key in new floor instances. Host injects the canonical recipe/materials and namespace; do not author duplicate prototypes or redefine prior material. Use new floor group and instance keys. When adjacent plans appear similar, compare their actual selected source crops and axis evidence first; never assume matching footprints establish registration. If height or local wall/opening differs, use derive_definition_variants from the offered previous recipe, set actual intended new extent and only changed member fields, optionally remove/insert exact wall segments and declare new protected void. Target uses its own Group/Block; earlier definition/geometry is unchanged. Otherwise author a new independent prototype. Uncertain similarity remains an adjustable proposal, not measured registration.");
                 }
                 frame_value["floor_stage_context"] = model_scope;
                 frame_value["floor_reference_binding_rule"] = json!("Use the actual selected native plan crop for this floor. A catalog candidate binds a sheet ID, not its semantic role. If source_anchor_xy is null or source_transform_complete=false, the shared world insertion XY (including [0,0]) is merely an adjustable project datum, NOT registered source coordinates. Compare actual raw axis/point evidence with prior relevant floor source if available; do not equate different footprints or drawing origins. If still uncertain, preserve useful concept geometry and explicitly request confirmation of alignment/scale rather than claiming source fidelity.");
@@ -2876,6 +2880,7 @@ pub fn run_loop(
                 finish_if_prepared,
                 architectural_intent,
                 reuse_definition_ids,
+                derive_definition_variants,
             } => {
                 if schedule_only && t != PrepareTool::CadRegion {
                     observations.push(json!({"status":"schedule_only","message":if source_review_only {"Return reference_review; no geometry is offered in this stage."} else {"Return level_schedule; no geometry is offered in this stage."}}));
@@ -3153,6 +3158,7 @@ pub fn run_loop(
                 });
                 let mut floor_local_input: Option<Value> = None;
                 let mut floor_reuse_receipt: Option<Value> = None;
+                let mut floor_derivation_receipt: Option<Value> = None;
                 let mut floor_registration_receipt: Option<Value> = None;
                 let layout_metadata=layout_metadata.and_then(|()|{
                     if let Some(ids)=reuse_definition_ids.as_ref().filter(|ids|!ids.is_empty()) {
@@ -3164,6 +3170,15 @@ pub fn run_loop(
                         proof["expanded_local_arguments_sha256"]=json!(hash(&bytes(&a)));
                         j.events.push(json!({"event":"floor_prior_definition_recipe_bound","proof":proof,"native_geometry_generated":false}));
                         floor_reuse_receipt=Some(proof);
+                    }
+                    if let Some(variants)=derive_definition_variants.as_ref().filter(|v|!v.is_empty()) {
+                        let scope=floor_stage.as_ref().filter(|_|t==PrepareTool::ComponentLayout).ok_or_else(||invalid("prior definition derivation is only offered for the current registered component_layout floor stage"))?;
+                        if floor_local_input.is_none(){floor_local_input=Some(a.clone());}
+                        let original_namespace=a["building_key"].clone();
+                        let proof=crate::reference_runner::progressive_floor::reuse::derive_selected_variants(scope,variants,&mut a)?;
+                        if floor_reuse_receipt.is_some() && a["building_key"]!=original_namespace{return Err(invalid("derived and exact reused Blocks need the same prior namespace"));}
+                        j.events.push(json!({"event":"floor_prior_definition_variants_bound","proof":proof,"native_geometry_generated":false}));
+                        floor_derivation_receipt=Some(proof);
                     }
                     Ok(())
                 });
@@ -3378,7 +3393,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"prior_reuse_definition_ids":reuse_definition_ids,"previous_arguments":correction_arguments(floor_local_input.as_ref().unwrap_or(&a),&floor_local_input.as_ref().map(|v|hash(&bytes(v))).unwrap_or_else(||args_sha.clone()))}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"prior_reuse_definition_ids":reuse_definition_ids,"prior_derive_definition_variants":derive_definition_variants,"previous_arguments":correction_arguments(floor_local_input.as_ref().unwrap_or(&a),&floor_local_input.as_ref().map(|v|hash(&bytes(v))).unwrap_or_else(||args_sha.clone()))}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -3632,6 +3647,11 @@ pub fn run_loop(
                     if let (Some(b), Some(proof)) = (source_binding.as_mut(), floor_reuse_receipt) {
                         b["floor_reuse_definition_ids"] = proof["definition_ids"].clone();
                         b["floor_reuse"] = proof;
+                    }
+                    if let (Some(b), Some(proof)) =
+                        (source_binding.as_mut(), floor_derivation_receipt)
+                    {
+                        b["floor_derived_variants"] = proof;
                     }
                     if let (Some(b), Some(registration)) =
                         (source_binding.as_mut(), floor_registration_receipt)

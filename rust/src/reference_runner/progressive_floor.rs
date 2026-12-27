@@ -556,11 +556,17 @@ pub(crate) fn stage_current_floor(
     let reuse_ids = reuse::selected(&result, old)?;
     let mut reuse_catalog = old.map(|h| h.reuse_catalog.clone()).unwrap_or_default();
     if successor.is_none() {
-        for row in reuse::catalog_rows(draft, &candidate, &result, g)? {
-            if !reuse_catalog
-                .iter()
-                .any(|r| r["definition_id"] == row["definition_id"])
+        for mut row in reuse::catalog_rows(draft, &candidate, &result, g)? {
+            row["source_level_id"] = json!(scope.level_id);
+            row["source_elevation_mm"] = json!(scope.elevation_mm);
+            if let Some(prior) = reuse_catalog
+                .iter_mut()
+                .find(|r| r["definition_id"] == row["definition_id"])
             {
+                // Exact native sharing has already been validated; retain the
+                // most recent accepted placement metadata for the next floor.
+                *prior = row;
+            } else {
                 reuse_catalog.push(row);
             }
         }
@@ -646,6 +652,22 @@ pub(crate) fn stage_current_floor(
             Value::Null,
         )
     };
+    let mut derived_variants =
+        result["binding"]["source_evidence"]["floor_derived_variants"].clone();
+    if let Some(derived) = derived_variants
+        .get_mut("derived")
+        .and_then(Value::as_array_mut)
+    {
+        let current_defs = row_map(g, "definitions")?;
+        for d in derived {
+            let id = d["derived_definition_id"]
+                .as_str()
+                .ok_or_else(|| bad("derived definition id unavailable"))?;
+            // The real current source graph, not the model's requested name.
+            d["native_target_definition_present"] = json!(current_defs.contains_key(id));
+            d["previous_floor_geometry_and_graph_preserved"] = json!(old.is_some());
+        }
+    }
     let preview = crate::native_preview_capture::capture_local_preview(
         &checkpoint,
         &sha,
@@ -656,7 +678,7 @@ pub(crate) fn stage_current_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"grouped_successor_verified":successor.is_some(),"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"derived_definition_variants":derived_variants,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
