@@ -23,6 +23,9 @@ use std::{
 #[path = "agent_compatible_storey.rs"]
 mod storey;
 
+#[path = "agent_compatible_registration_revision.rs"]
+mod registration_revision;
+
 const MAX_FRAME: usize = crate::agent_loop::DEFAULT_PROVIDER_FRAME_BYTES;
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
