@@ -8,8 +8,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "component_layout_identifiers.rs"]
+mod identifiers;
 #[path = "component_layout_variants.rs"]
 mod variants;
+pub(crate) use identifiers::normalize_identifiers;
 pub(crate) fn expand_prototype_variants(v: &mut Value) -> Result<()> {
     variants::expand(v)
 }
@@ -765,6 +768,7 @@ fn layout_parse_fault(value: &Value, prefix: &str) -> Fault {
 pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut v = strict_json_bounded(bytes, MAX_INPUT)
         .map_err(|_| bad("strict component layout JSON required"))?;
+    normalize_identifiers(&mut v)?;
     expand_prototype_variants(&mut v)?;
     let window_families = crate::window_family::expand(&mut v)?;
     if !v.is_object()
@@ -1499,7 +1503,7 @@ pub fn layout_schema() -> Value {
     fn int(min: i64, max: i64) -> Value {
         json!({"type":"integer","minimum":min,"maximum":max})
     }
-    let key = json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$"});
+    let key = json!({"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"});
     let axis = arr(int(-LIMIT, LIMIT), 3, 3);
     let size = arr(int(1, LIMIT), 3, 3);
     let rect = obj(json!({"origin_mm":axis,"size_mm":size}));

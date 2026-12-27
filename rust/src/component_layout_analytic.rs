@@ -928,8 +928,9 @@ fn named(v: &Value) -> bool {
 }
 
 pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
-    let v = strict_json_bounded(input, MAX_INPUT)
+    let mut v = strict_json_bounded(input, MAX_INPUT)
         .map_err(|_| bad("strict analytic component layout JSON required"))?;
+    crate::component_layout::normalize_identifiers(&mut v)?;
     if !named(&v) {
         return Err(bad("named analytic layout records required"));
     }
@@ -1203,7 +1204,7 @@ pub fn analytic_layout_schema() -> Value {
     fn int(min: i64, max: i64) -> Value {
         json!({"type":"integer","minimum":min,"maximum":max})
     }
-    let k = json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$"});
+    let k = json!({"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"});
     let c = int(-LIMIT, LIMIT);
     let s = int(1, LIMIT);
     let xyz = arr(c.clone(), 3, 3);

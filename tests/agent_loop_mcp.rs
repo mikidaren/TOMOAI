@@ -360,6 +360,24 @@ impl LoopHost for Harness {
             });
             return Ok(json!({"type":"call","tool":"component_layout","arguments":args,"finish_if_prepared":true}).to_string().into_bytes());
         }
+        if self.mode == 252 {
+            assert_eq!(self.calls, 1);
+            let mut a = generated_args(3000);
+            a["building_key"] = json!("concept_station_with_a_long_identifier");
+            a["materials"][0]["key"] = json!("stone_gray");
+            a["prototypes"][0]["key"] = json!("entry_arch_long_prototype");
+            a["prototypes"][0]["parts"][0]["key"] = json!("wall_left");
+            a["prototypes"][0]["parts"][1]["key"] = json!("wall-left");
+            a["prototypes"][0]["parts"][2]["key"] = json!("upper_long_opening_lintel_support");
+            for p in a["prototypes"][0]["parts"].as_array_mut().unwrap() {
+                p["material"] = json!("stone_gray");
+            }
+            for i in a["instances"].as_array_mut().unwrap() {
+                i["prototype"] = json!("entry_arch_long_prototype");
+                i["group"] = json!("entry_floor_group_long");
+            }
+            return Ok(json!({"type":"call","tool":"component_layout","arguments":a,"finish_if_prepared":true}).to_string().into_bytes());
+        }
         if self.mode == 251 {
             assert_eq!(self.calls, 1);
             return Ok(json!({"type":"call","tool":"component_layout","arguments":pre_revision_storey_fixture(),"finish_if_prepared":true}).to_string().into_bytes());
@@ -2993,4 +3011,74 @@ fn extended_task_uses_metered_token_and_wall_budget_not_old_turn_cap() {
         }
     ));
     assert_eq!(h.calls, 5);
+}
+
+#[test]
+#[ignore = "requires actual pinned native TOMO3D"]
+fn model_friendly_component_identifiers_native_group_and_undo() {
+    use sha2::{Digest, Sha256};
+    let native = std::path::PathBuf::from(std::env::var("TOMOAI_TEST_NATIVE_CLI").unwrap())
+        .canonicalize()
+        .unwrap();
+    let pin = Sha256::digest(std::fs::read(&native).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-identifiers-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut h = Harness::new(true, 252);
+    let mut j = Journal::default();
+    let End::PreparedDraft { receipt_id } =
+        run_loop(&mut h, PROMPT, &[PrepareTool::ComponentLayout], &mut j).unwrap()
+    else {
+        panic!("valid identifiers failed")
+    };
+    assert_eq!(h.calls, 1);
+    let out = j
+        .execute_prepared_isolated(receipt_id, &native, &pin, &root)
+        .unwrap();
+    assert_eq!(out["state"], "isolated_native_document_verified");
+    assert_eq!(out["actual_occurrence_bounds_checked"], 6);
+    assert_eq!(out["protected_voids_checked"], 2);
+    assert_eq!(out["native_document"]["native_definition_count"], 1);
+    assert_eq!(out["native_document"]["native_instance_count"], 2);
+    assert_eq!(out["native_document"]["native_group_count"], 1);
+    assert_eq!(
+        out["native_document"]["source_body_archives_byte_identical"],
+        3
+    );
+    let cp = root.join("document/master.checkpoint.json");
+    let raw = std::fs::read(&cp).unwrap();
+    let before: Value = serde_json::from_slice(&raw).unwrap();
+    let revision = before["revision"].as_u64().unwrap();
+    let undo_batch = root.join("undo.batch.json");
+    let undo = root.join("undo.checkpoint.json");
+    std::fs::write(&undo_batch,json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":[{"type":"undo"}]}).to_string()).unwrap();
+    let result = Command::new(&native)
+        .args(["kernel", "apply", "--commands"])
+        .arg(&undo_batch)
+        .arg("--checkpoint-in")
+        .arg(&cp)
+        .arg("--checkpoint-out")
+        .arg(&undo)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let after: Value = serde_json::from_slice(&std::fs::read(&undo).unwrap()).unwrap();
+    assert_eq!(
+        after["cursor"].as_u64().unwrap() + 1,
+        before["cursor"].as_u64().unwrap()
+    );
+    assert_eq!(std::fs::read(&cp).unwrap(), raw);
+    println!("native identifier proof: {}", root.display());
 }

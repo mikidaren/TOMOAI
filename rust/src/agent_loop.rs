@@ -3016,6 +3016,16 @@ pub fn run_loop(
                 } else {
                     Ok(())
                 };
+                let layout_metadata = layout_metadata.and_then(|()| {
+                    if matches!(t, PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout) {
+                        let original_sha = hash(&bytes(&a));
+                        let aliases = crate::component_layout::normalize_identifiers(&mut a)?;
+                        if !aliases.is_empty() {
+                            j.events.push(json!({"event":"layout_identifiers_normalized","aliases":aliases,"original_arguments_sha256":original_sha,"effective_arguments_sha256":hash(&bytes(&a)),"geometry_dimensions_changed":false}));
+                        }
+                    }
+                    Ok(())
+                });
                 let mut floor_local_input: Option<Value> = None;
                 let mut floor_reuse_receipt: Option<Value> = None;
                 let mut floor_registration_receipt: Option<Value> = None;
