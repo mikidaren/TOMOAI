@@ -20,8 +20,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "agent_compatible_scoped_box.rs"]
+mod scoped_box;
 #[path = "agent_compatible_storey.rs"]
 mod storey;
+pub use scoped_box::ScopedBoxDraft;
 
 #[path = "agent_compatible_registration_revision.rs"]
 mod registration_revision;

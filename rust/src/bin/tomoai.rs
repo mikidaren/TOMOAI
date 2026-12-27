@@ -287,6 +287,60 @@ fn main() {
         };
         std::process::exit(c);
     }
+    if args.first().and_then(|s| s.to_str()) == Some("revise-scoped-box-local") {
+        use tomoai_core::reference_runner::component_split::scoped_box::{
+            inspect, run_local, Choice, EditScope,
+        };
+        let code = raw_mode(32768, |raw| {
+            let fault = || {
+                Fault::new(ErrorCode::InvalidIntent,"revise-scoped-box-local --checkpoint ABS --checkpoint-sha256 SHA --selected-root UUID --selected-group UUID|- --scope this_instance|this_floor_instances|all_shared_definition [--native-cli ABS --native-sha256 SHA --out NEW --allow-isolated-draft]; stdin empty for inspect or typed Choice JSON to edit")
+            };
+            if !(args.len() == 11 || args.len() == 18)
+                || args[1] != "--checkpoint"
+                || args[3] != "--checkpoint-sha256"
+                || args[5] != "--selected-root"
+                || args[7] != "--selected-group"
+                || args[9] != "--scope"
+            {
+                return Err(fault());
+            }
+            let scope: EditScope =
+                serde_json::from_value(json!(args[10].to_str().ok_or_else(fault)?))
+                    .map_err(|_| fault())?;
+            let cp = std::path::Path::new(&args[2]);
+            let pin = args[4].to_str().ok_or_else(fault)?;
+            let root = args[6].to_str().ok_or_else(fault)?;
+            let group = args[8].to_str().ok_or_else(fault)?;
+            let group = (group != "-").then_some(group);
+            if args.len() == 11 && raw.iter().all(|b| b.is_ascii_whitespace()) {
+                return inspect(cp, pin, root, group, scope);
+            }
+            if args.len() != 18
+                || args[11] != "--native-cli"
+                || args[13] != "--native-sha256"
+                || args[15] != "--out"
+                || args[17] != "--allow-isolated-draft"
+            {
+                return Err(fault());
+            }
+            let value =
+                tomoai_core::request::strict_json_bounded(raw, 32768).map_err(|_| fault())?;
+            let choice: Choice = serde_json::from_value(value).map_err(|_| fault())?;
+            run_local(
+                cp,
+                pin,
+                root,
+                group,
+                scope,
+                choice,
+                std::path::Path::new(&args[12]),
+                args[14].to_str().ok_or_else(fault)?,
+                std::path::Path::new(&args[16]),
+                true,
+            )
+        });
+        std::process::exit(code);
+    }
     if args.first().and_then(|s| s.to_str()) == Some("revise-storey-core-local") {
         let code = if args.len() == 10
             && args[1] == "--draft"

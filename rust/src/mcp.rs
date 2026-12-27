@@ -124,6 +124,7 @@ struct Server {
     research: Option<crate::public_research_mcp::Session>,
     pdf: Option<crate::local_pdf_drawing::PdfPageReview>,
     cad_region: Option<crate::local_cad_region::CadRegionSession>,
+    scoped_box: Option<Value>,
 }
 impl Server {
     fn dispatch(&mut self, raw: Value) -> Option<Value> {
@@ -224,6 +225,9 @@ impl Server {
                             || v["name"] == FACADE_TOOL
                             || v["name"] == REFERENCE_SESSION_TOOL
                             || (v["name"] == crate::local_pdf_drawing::TOOL && self.pdf.is_some())
+                            || (v["name"]
+                                == crate::reference_runner::component_split::scoped_box::TOOL
+                                && self.scoped_box.is_some())
                             || (v["name"] == crate::local_cad_region::TOOL
                                 && self.cad_region.is_some())
                             || (v["name"] == crate::public_research_mcp::TOOL
@@ -238,6 +242,13 @@ impl Server {
                             || v["name"] == DESKTOP_PLAN_TOOL)
                         && v["arguments"].is_object()
                 }) {
+                    if v["name"] == crate::reference_runner::component_split::scoped_box::TOOL {
+                        let body = match crate::reference_runner::component_split::scoped_box::prepare_choice(self.scoped_box.as_ref().expect("host-selected scope"), &v["arguments"]) {
+                            Ok(r)=>json!({"content":[{"type":"text","text":"Selected same-topology box reduction proposal; host retains isolated write authority."}],"structuredContent":r,"isError":false}),
+                            Err(e)=>json!({"content":[{"type":"text","text":e.message}],"isError":true}),
+                        };
+                        return Some(response(id, body));
+                    }
                     if v["name"] == crate::local_cad_region::TOOL {
                         let body = match self
                             .cad_region
@@ -471,6 +482,16 @@ impl Server {
                 tools.push(json!({"name":crate::public_research_mcp::TOOL,"description":"Host-authorized public research for original named building. Search, select returned page ID and acquire one host-catalog lead; no arbitrary URL or source claims.","inputSchema":crate::public_research_mcp::schema_for_browser(self.research.as_ref().is_some_and(|s|s.browser_research_enabled())),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}}));
             }
         }
+        if method == "tools/list" {
+            if let (Some(controls), Some(tools)) = (
+                self.scoped_box.as_ref(),
+                result["result"]["tools"].as_array_mut(),
+            ) {
+                tools.push(crate::reference_runner::component_split::scoped_box::tool(
+                    controls,
+                ));
+            }
+        }
         if method == "tools/list" && self.cad_region.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
                 tools.push(json!({"name":crate::local_cad_region::TOOL,"description":"Read an actual host-selected DWG region in raw source XY, exact supported curve rows, decoded annotation text, or a genuine native regional visual zoom appended to the next request. Page numeric/text rows with next_offset. No writes, paths, measured scale or claim of full coverage.","inputSchema":crate::local_cad_region::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -583,6 +604,12 @@ fn serve_frames(
 #[derive(Default)]
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
+    pub(crate) fn with_scoped_box(controls: Value) -> Self {
+        Self(Server {
+            scoped_box: Some(controls),
+            ..Default::default()
+        })
+    }
     pub(crate) fn with_local_cad_region(
         session: crate::local_cad_region::CadRegionSession,
     ) -> Self {
@@ -619,6 +646,7 @@ impl LocalAgentMcp {
             research: Some(session),
             pdf: None,
             cad_region: None,
+            scoped_box: None,
         })
     }
     pub(crate) fn recheck_researched_assumption_sources(

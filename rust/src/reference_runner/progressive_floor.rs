@@ -503,6 +503,177 @@ pub(crate) fn stage_current_floor(
     })
 }
 impl FloorHead {
+    /// A reused definition in a provisional floor must not be edited through
+    /// its original isolated source: that would contradict native shared IDs.
+    pub(crate) fn needs_scoped_shared_revision(&self) -> bool {
+        self.receipt["reused_definition_ids"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+            || self.receipt["cross_floor_reuse_before_scoped_revision_verified"] == true
+    }
+    /// Only a current, unaccepted floor Group whose every member is a direct
+    /// root sharing the same explicitly reused definition can be selected
+    /// automatically. Logical/supervisor text never grants a global edit.
+    pub(crate) fn scoped_shared_group(&self) -> Result<(String, String)> {
+        if self.accepted {
+            return Err(bad(
+                "accepted floor is not current provisional correction scope",
+            ));
+        }
+        let cp = read_cp(&self.checkpoint, &self.sha)?;
+        let g = graph(&cp)?;
+        let group_id = self.receipt["group_id"]
+            .as_str()
+            .ok_or_else(|| bad("current registered Group ID absent"))?;
+        let group = rows(&g["groups"], "groups")?
+            .iter()
+            .find(|v| v["id"] == group_id)
+            .ok_or_else(|| bad("current registered Group absent"))?;
+        let members = rows(&group["members"], "floor Group roots")?;
+        let roots = members
+            .iter()
+            .map(|id| {
+                rows(&g["instances"], "instances")?
+                    .iter()
+                    .find(|r| {
+                        r["id"] == *id && r["owner"]["kind"] == "model" && r["mode"] == "normal"
+                    })
+                    .ok_or_else(|| bad("current Group contains a non-direct instance"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let first = roots
+            .first()
+            .ok_or_else(|| bad("current floor Group has no direct root"))?;
+        if roots.iter().any(|r| r["definition"] != first["definition"])
+            || !rows(&self.receipt["reused_definition_ids"], "reused definitions")?
+                .contains(&first["definition"])
+        {
+            return Err(bad("choose a specific current-floor component before revising multiple or already-forked definitions"));
+        }
+        let outside = rows(&g["instances"], "instances")?
+            .iter()
+            .any(|r| r["definition"] == first["definition"] && !members.contains(&r["id"]));
+        if !outside {
+            return Err(bad("no earlier sharing root retained"));
+        }
+        Ok((
+            first["id"]
+                .as_str()
+                .ok_or_else(|| bad("current root ID"))?
+                .to_owned(),
+            group_id.to_owned(),
+        ))
+    }
+    /// Adopt a real one-history current-floor fork only after verifying the
+    /// exact cumulative predecessor and unchanged earlier graph. The caller
+    /// still needs a separate actual supervisor Accept on the new PNG.
+    pub(crate) fn adopt_scoped_successor(
+        &self,
+        draft: &crate::agent_provider::compatible::ScopedBoxDraft,
+        dir: &Path,
+    ) -> Result<Self> {
+        let (_, group_id) = self.scoped_shared_group()?;
+        let c = draft
+            .supervisor_candidate
+            .as_ref()
+            .ok_or_else(|| bad("scoped successor has no current native preview"))?;
+        let proof = &draft.receipt["native_successor"];
+        if draft.receipt["state"] != "isolated_native_draft_ready_for_review"
+            || proof["state"] != "isolated_native_scope_verified"
+            || proof["scope"] != "this_floor_instances"
+            || proof["native_operation"] != "fork_selected_instances"
+            || proof["source_checkpoint_sha256"] != self.sha
+            || proof["base_revision"] != self.revision
+            || proof["revision"] != self.revision + 1
+            || proof["checkpoint_sha256"] != c.checkpoint_sha256
+            || proof["project_write_authorized"] != false
+            || proof["one_native_history_step"] != true
+            || proof["material_subset_only"] != true
+            || draft.receipt["preview"]["occurrence_count"] != self.count
+        {
+            return Err(bad(
+                "scoped native successor does not bind current provisional floor",
+            ));
+        }
+        let before = read_cp(&self.checkpoint, &self.sha)?;
+        let after = read_cp(&c.checkpoint, &c.checkpoint_sha256)?;
+        let g = graph(&before)?;
+        let h = graph(&after)?;
+        let prefix = rows(&before["edits"], "prior history")?;
+        let edits = rows(&after["edits"], "new history")?;
+        if after["revision"] != self.revision + 1
+            || edits.len() != prefix.len() + 1
+            || &edits[..prefix.len()] != prefix.as_slice()
+            || h["groups"] != g["groups"]
+        {
+            return Err(bad(
+                "scoped edit must retain exact prior history and Groups",
+            ));
+        }
+        let group = rows(&g["groups"], "groups")?
+            .iter()
+            .find(|r| r["id"] == group_id)
+            .ok_or_else(|| bad("scoped registered Group absent"))?;
+        let ids = rows(&group["members"], "Group members")?
+            .iter()
+            .map(|r| r.as_str().ok_or_else(|| bad("scoped Group ID")))
+            .collect::<Result<BTreeSet<_>>>()?;
+        let affected = rows(&proof["affected_instance_ids"], "affected roots")?
+            .iter()
+            .map(|r| r.as_str().ok_or_else(|| bad("affected root ID")))
+            .collect::<Result<BTreeSet<_>>>()?;
+        if affected != ids {
+            return Err(bad(
+                "scoped edit affected roots differ from current floor Group",
+            ));
+        }
+        for key in ["layers", "materials", "objects", "definitions"] {
+            let a = rows(&g[key], key)?;
+            let b = rows(&h[key], key)?;
+            if b.len() < a.len() || &b[..a.len()] != a.as_slice() {
+                return Err(bad(
+                    "scoped edit changed existing definition/material/geometry rows",
+                ));
+            }
+        }
+        let old_roots = rows(&g["instances"], "old roots")?;
+        let new_roots = rows(&h["instances"], "new roots")?;
+        if old_roots.len() != new_roots.len() {
+            return Err(bad("scoped edit changed root inventory"));
+        }
+        for (a, b) in old_roots.iter().zip(new_roots) {
+            let mut comparable = b.clone();
+            if ids.contains(a["id"].as_str().ok_or_else(|| bad("root ID"))?) {
+                if a["definition"] == b["definition"] {
+                    return Err(bad("selected root not forked"));
+                }
+                comparable["definition"] = a["definition"].clone();
+            }
+            if &comparable != a {
+                return Err(bad("scoped edit altered earlier root or root placement"));
+            }
+        }
+        let mut new = self.clone();
+        new.checkpoint = c.checkpoint.clone();
+        new.sha = c.checkpoint_sha256.clone();
+        new.revision = self.revision + 1;
+        let r = &mut new.receipt;
+        r["scoped_revision_source_checkpoint_sha256"] = json!(self.sha);
+        r["scoped_revision"] = proof.clone();
+        r["cross_floor_reuse_before_scoped_revision_verified"] =
+            r["cross_floor_definition_reuse_verified"].clone();
+        r["reused_definition_ids_before_scoped_revision"] = r["reused_definition_ids"].clone();
+        r["cross_floor_definition_reuse_verified"] = json!(false);
+        r["reused_definition_ids"] = json!([]);
+        r["native_checkpoint_sha256"] = json!(new.sha);
+        r["native_revision"] = json!(new.revision);
+        r["preview"] = draft.receipt["preview"].clone();
+        r["nominal_material_bounds_conservative_after_reduction"] = json!(true);
+        // Existing definitions are unchanged and remain valid prior reuse
+        // catalog entries. New fork variants are not yet offered for reuse.
+        json_new(&dir.join("stage.json"), r)?;
+        Ok(new)
+    }
     pub(crate) fn reuse_catalog(&self) -> Value {
         if self.accepted {
             json!(self.reuse_catalog)
@@ -513,7 +684,7 @@ impl FloorHead {
     /// Only bounded architectural summary may enter independent model review;
     /// the full native append receipt (including local paths) remains on host.
     pub(crate) fn review_summary(&self) -> Value {
-        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"survey_verified":false})
+        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
     }
     pub(crate) fn supervisor_candidate(
         &self,

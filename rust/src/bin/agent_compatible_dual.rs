@@ -1019,7 +1019,7 @@ fn run_progressive_dwg(
                     break;
                 }
                 let h = round.stage.take().unwrap();
-                accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count,"registration_rotation_degrees":effective_registration["rotation_degrees"],"registration_direction_state":effective_registration["direction_advisory"]["state"],"reused_definition_ids":h.receipt["reused_definition_ids"],"cross_floor_definition_reuse_verified":h.receipt["cross_floor_definition_reuse_verified"]}));
+                accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count,"registration_rotation_degrees":effective_registration["rotation_degrees"],"registration_direction_state":effective_registration["direction_advisory"]["state"],"reused_definition_ids":h.receipt["reused_definition_ids"],"cross_floor_definition_reuse_verified":h.receipt["cross_floor_definition_reuse_verified"],"cross_floor_reuse_before_scoped_revision_verified":h.receipt["cross_floor_reuse_before_scoped_revision_verified"],"scoped_revision":h.receipt["scoped_revision"]}));
                 latest = report["latest_verified_native"].clone();
                 progress.accepted = accepted.clone();
                 progress.emit("floor_accepted", Some("accepted"), false)?;
@@ -1047,7 +1047,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }
@@ -1143,19 +1143,118 @@ fn run_dual_inner(
         };
         let stage_start = Instant::now();
         eprintln!("dual-agent round {}: building", i + 1);
-        let result = match run_controlled_with_cad(
-            &a,
-            prompt.as_bytes(),
-            watch.token.clone(),
-            Some(budget),
-            cad.as_mut(),
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                history.push(json!({"round":i+1,"builder_fault":e}));
-                unknown_usage = true;
-                stop = "builder_unavailable";
-                break;
+        let mut scoped_successor = None;
+        let scoped_requested = i > 0
+            && floor
+                .as_ref()
+                .and_then(|f| f.stage.as_ref())
+                .is_some_and(FloorHead::needs_scoped_shared_revision);
+        let result = if scoped_requested {
+            // Reuse makes a second append of the isolated floor source wrong:
+            // the earlier floor owns the same native definition. Stay on the
+            // current provisional cumulative checkpoint, with host Group scope.
+            let f = floor.as_ref().expect("current scoped floor");
+            let h = f.stage.as_ref().expect("current provisional floor");
+            let (root, group) = match h.scoped_shared_group() {
+                Ok(v) => v,
+                Err(e) => {
+                    history.push(json!({"round":i+1,"scoped_revision_fault":e}));
+                    stop = "feedback_needs_user";
+                    break;
+                }
+            };
+            let b = p.build.as_ref().ok_or_else(|| {
+                invalid("current native scoped edit requires isolated build grant")
+            })?;
+            let run = (|| -> Result<_> {
+                let mut config =
+                    CompatibleConfig::from_selected_env(p.provider, &p.model, timeout)?
+                        .with_max_task_tokens(rem)?
+                        .with_task_time_budget_seconds(budget.wall_seconds)?
+                        .with_stop_after_unreported_usage();
+                if let Some(m) = p.expected_model.as_deref() {
+                    config = config.with_expected_model(m)?;
+                }
+                if let Some(n) = o.output_tokens {
+                    config = config.with_max_output_tokens(n.min(rem))?;
+                }
+                if let Some(n) = o.context {
+                    config = config.with_max_context_bytes(n)?;
+                }
+                if p.non_streaming {
+                    config = config.with_non_streaming();
+                }
+                let mut model = CompatibleHost::new(
+                    config,
+                    p.curl.clone(),
+                    p.curl_pin.clone(),
+                    p.allow_text,
+                    watch.token.clone(),
+                )?;
+                model.run_scoped_box_action(&prompt,&h.checkpoint,&h.sha,&root,Some(&group),crate::reference_runner::component_split::scoped_box::EditScope::ThisFloorInstances,h.count,&b.native,&b.native_pin,&dir.join("floor-accumulation"),p.allow_text,true)
+            })();
+            match run {
+                Ok(draft) => {
+                    let mut receipt = draft.receipt.clone();
+                    let provider_rows = receipt["provider_http_receipts"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    let reported = provider_rows
+                        .iter()
+                        .map(|r| r["reported_usage"]["total_tokens"].as_u64())
+                        .collect::<Option<Vec<_>>>()
+                        .map(|rows| rows.iter().sum::<u64>());
+                    receipt["total_reported_tokens"] = json!(reported);
+                    receipt["token_usage_complete"] = json!(
+                        !provider_rows.is_empty()
+                            && provider_rows.iter().all(|r| r["usage_complete"] == true)
+                    );
+                    receipt["provider_boundary_attempts"] = json!(provider_rows.len());
+                    receipt["mode"] =
+                        json!(if matches!(p.provider, CompatibleProvider::Local { .. }) {
+                            "loopback_response"
+                        } else {
+                            "live_llm"
+                        });
+                    receipt["actual_remote_model_calls"] =
+                        if matches!(p.provider, CompatibleProvider::Local { .. }) {
+                            json!(0)
+                        } else {
+                            Value::Null
+                        };
+                    if draft.supervisor_candidate.is_some() {
+                        match h.adopt_scoped_successor(&draft, &dir.join("floor-accumulation")) {
+                            Ok(next) => scoped_successor = Some(next),
+                            Err(e) => {
+                                receipt["scoped_adoption_fault"] = json!(e);
+                            }
+                        }
+                    }
+                    receipt
+                }
+                Err(e) => {
+                    history.push(json!({"round":i+1,"scoped_revision_fault":e}));
+                    unknown_usage = true;
+                    stop = "builder_unavailable";
+                    break;
+                }
+            }
+        } else {
+            match run_controlled_with_cad(
+                &a,
+                prompt.as_bytes(),
+                watch.token.clone(),
+                Some(budget),
+                cad.as_mut(),
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    history.push(json!({"round":i+1,"builder_fault":e}));
+                    unknown_usage = true;
+                    stop = "builder_unavailable";
+                    break;
+                }
             }
         };
         if i == 0 {
@@ -1183,24 +1282,33 @@ fn run_dual_inner(
         let builder_stop = charge(&mut used, o.total, usage(&result), builder_complete);
         unknown_usage |= builder_stop == Some("usage_unknown");
         let mut stage = json!({"round":i+1,"builder_receipt":dir.join("receipt.json"),"builder_receipt_sha256":receipt_pin,"builder_reported_tokens":usage(&result),"builder_elapsed_ms":stage_start.elapsed().as_millis(),"builder_boundary_attempts":result["provider_boundary_attempts"],"builder_actual_remote_model_calls":result["actual_remote_model_calls"],"builder_mode":result["mode"]});
-        match native(&result, &dir, latest.as_ref()) {
-            Ok(Some(n)) => {
-                latest = Some(n);
-                if i > 0 {
-                    previous.push(dir.join("native"));
+        if scoped_requested {
+            if scoped_successor.is_none() {
+                history.push(stage);
+                stop = builder_stop.unwrap_or("feedback_needs_user");
+                break;
+            }
+            stage["scoped_floor_revision"] = result["native_successor"].clone();
+        } else {
+            match native(&result, &dir, latest.as_ref()) {
+                Ok(Some(n)) => {
+                    latest = Some(n);
+                    if i > 0 {
+                        previous.push(dir.join("native"));
+                    }
+                    stage["native"] = overview(latest.as_ref().unwrap());
                 }
-                stage["native"] = overview(latest.as_ref().unwrap());
-            }
-            Ok(None) => {
-                history.push(stage);
-                stop = builder_stop.unwrap_or("builder_no_verified_progress");
-                break;
-            }
-            Err(e) => {
-                stage["fault"] = json!(e);
-                history.push(stage);
-                stop = "native_lineage_unverified";
-                break;
+                Ok(None) => {
+                    history.push(stage);
+                    stop = builder_stop.unwrap_or("builder_no_verified_progress");
+                    break;
+                }
+                Err(e) => {
+                    stage["fault"] = json!(e);
+                    history.push(stage);
+                    stop = "native_lineage_unverified";
+                    break;
+                }
             }
         }
         if let Some(s) = builder_stop.or_else(|| available(&watch, deadline, used, o.total)) {
@@ -1257,15 +1365,20 @@ fn run_dual_inner(
                 local.rev,
                 local.count,
             ));
-            match stage_current_floor(
-                &f.scope,
-                &initial_dir.join("native"),
-                successor,
-                f.previous.as_ref(),
-                &b.native,
-                &b.native_pin,
-                &stage_dir,
-            ) {
+            let staged = if let Some(h) = scoped_successor.take() {
+                Ok(h)
+            } else {
+                stage_current_floor(
+                    &f.scope,
+                    &initial_dir.join("native"),
+                    successor,
+                    f.previous.as_ref(),
+                    &b.native,
+                    &b.native_pin,
+                    &stage_dir,
+                )
+            };
+            match staged {
                 Ok(h) => {
                     let c = h.supervisor_candidate(&stage_dir, Value::Null)?;
                     cumulative = Some(Native {
@@ -1280,9 +1393,17 @@ fn run_dual_inner(
                             c.preview_receipt_sha256,
                         )),
                         intent_ledger: local.intent_ledger.clone(),
-                        intent_revision: h.revision,
+                        intent_revision: if scoped_requested {
+                            local.intent_revision
+                        } else {
+                            h.revision
+                        },
                     });
                     stage["floor_stage"] = h.receipt.clone();
+                    if scoped_requested {
+                        stage["native"] =
+                            overview(cumulative.as_ref().expect("verified scoped cumulative"));
+                    }
                     f.progress.preview = Some((
                         c.preview.clone(),
                         c.preview_sha256.clone(),

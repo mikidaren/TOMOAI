@@ -116,6 +116,8 @@ pub fn recover_world_profile(
 mod resize;
 #[path = "component_split/resize_world.rs"]
 mod resize_world;
+#[path = "component_split/scoped_box.rs"]
+pub mod scoped_box;
 #[path = "component_split/taper.rs"]
 mod taper;
 type Mm = [i64; 3];
