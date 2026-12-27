@@ -116,7 +116,11 @@ fn run_fixture(automatic: bool) {
         let mut chosen = Value::Null;
         let mut manifest = Value::Null;
         let mut manifest_pin = String::new();
-        for turn in 0..3 {
+        let mut second_region = Value::Null;
+        let mut visual_receipt = Value::Null;
+        let mut first_curve_receipt = Value::Null;
+        let mut second_curve_receipt = Value::Null;
+        for turn in 0..6 {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(120)))
@@ -197,8 +201,26 @@ fn run_fixture(automatic: bool) {
                         && c["semantic_role_verified"] == false));
                     let candidate = candidates
                         .iter()
-                        .find(|c| c["title_occurrence_count"].as_u64().unwrap_or(0) > 0)
+                        .find(|c| c["title_association_state"] == "single_title_candidate")
+                        .or_else(|| {
+                            candidates
+                                .iter()
+                                .find(|c| c["title_occurrence_count"].as_u64().unwrap_or(0) > 0)
+                        })
                         .unwrap_or(&candidates[0]);
+                    second_region = candidates
+                        .iter()
+                        .find(|c| {
+                            c["region_xy"] != candidate["region_xy"]
+                                && c["title_association_state"] == "single_title_candidate"
+                        })
+                        .or_else(|| {
+                            candidates
+                                .iter()
+                                .find(|c| c["region_xy"] != candidate["region_xy"])
+                        })
+                        .expect("actual distinct candidate source region")["region_xy"]
+                        .clone();
                     chosen = manifest["sheets"]
                         .as_array()
                         .unwrap()
@@ -208,7 +230,7 @@ fn run_fixture(automatic: bool) {
                         .clone();
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"reference_set_sheet","sheet_id":candidate["sheet_id"]}})
                 }
-                _ => {
+                2 => {
                     let o = observations
                         .iter()
                         .find(|o| o["result"]["reference_set"].is_object())
@@ -232,6 +254,14 @@ fn run_fixture(automatic: bool) {
                         fs::read(&copied_receipt).unwrap(),
                         fs::read(&original_receipt).unwrap()
                     );
+                    assert_eq!(
+                        r["reference_set"]["native_receipt_pin_declared"],
+                        chosen["native_receipt_sha256"].is_string()
+                    );
+                    if let Some(pin) = chosen["native_receipt_sha256"].as_str() {
+                        assert_eq!(digest(&copied_receipt), pin);
+                        assert_eq!(r["reference_set"]["manifest_native_receipt_sha256"], pin);
+                    }
                     let transport = shared.join("projections/query-001.transport.png");
                     let transport = if transport.is_file() {
                         transport
@@ -248,7 +278,48 @@ fn run_fixture(automatic: bool) {
                         .iter()
                         .any(|i| i["image_url"]["url"].as_str() == Some(expected.as_str())));
                     fs::write(shared.join("reference-set-id-crop-proof.json"),serde_json::to_vec(&json!({"sheet_id":chosen["sheet_id"],"manifest_sha256":manifest_pin,"native_png_sha256":digest(&copied_png),"native_receipt_sha256":digest(&copied_receipt),"actual_transmitted_png_sha256":digest(&transport),"original_bytes_exact":true,"native_requery":false,"provider_fixture_only":true})).unwrap()).unwrap();
-                    let reference = json!({"kind":"cad_region","receipt_id":o["receipt_id"]});
+                    visual_receipt = o["receipt_id"].clone();
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":chosen["region_xy"],"limit":32}})
+                }
+                3 => {
+                    let o = observations
+                        .iter()
+                        .find(|o| o["result"]["evidence_kind"] == "curves")
+                        .expect("actual ROI source curves after retained crop");
+                    assert_eq!(o["result"]["region_xy"], chosen["region_xy"]);
+                    assert_eq!(o["result"]["source_sha256"], manifest["source_sha256"]);
+                    first_curve_receipt = o["receipt_id"].clone();
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":second_region,"limit":32}})
+                }
+                4 => {
+                    let o = observations
+                        .iter()
+                        .find(|o| {
+                            o["receipt_id"] != first_curve_receipt
+                                && o["result"]["evidence_kind"] == "curves"
+                        })
+                        .expect("actual second distinct source ROI");
+                    assert_eq!(o["result"]["region_xy"], second_region);
+                    assert_eq!(o["result"]["source_sha256"], manifest["source_sha256"]);
+                    second_curve_receipt = o["receipt_id"].clone();
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"compare_axis_candidates","first_receipt_id":first_curve_receipt,"second_receipt_id":second_curve_receipt}})
+                }
+                _ => {
+                    let o = observations
+                        .iter()
+                        .find(|o| {
+                            o["result"]["schema"] == "tomoai.cad-axis-registration-candidates/1"
+                        })
+                        .expect("actual optional source-axis comparison");
+                    let r = &o["result"];
+                    assert_eq!(
+                        r["source_receipt_ids"],
+                        json!([first_curve_receipt, second_curve_receipt])
+                    );
+                    assert_eq!(r["measurement_verified"], false);
+                    assert_eq!(r["automatic_selection"], false);
+                    fs::write(shared.join("reference-set-roi-axis-proof.json"),serde_json::to_vec(&json!({"source_sha256":manifest["source_sha256"],"selected_sheet_id":chosen["sheet_id"],"visual_receipt_id":visual_receipt,"source_curve_receipt_ids":r["source_receipt_ids"],"actual_axis_candidate_state":r["state"],"axis_grid_fingerprint":r["axis_grid_fingerprint"],"measurement_verified":false,"automatic_selection":false,"unknown_allowed":true})).unwrap()).unwrap();
+                    let reference = json!({"kind":"cad_region","receipt_id":visual_receipt});
                     json!({"type":"level_schedule","subject":"building","subject_references":[reference],"levels":[{"level_id":"fixture-level","elevation_mm":0,"elevation_basis":"adjustable_assumption","plan_reference":reference}]})
                 }
             };
@@ -268,7 +339,7 @@ fn run_fixture(automatic: bool) {
         true,
     );
     server.join().unwrap();
-    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 3);
+    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 6);
     assert_eq!(
         result["provider_report"]["all_provider_responses_admitted"],
         true
@@ -291,9 +362,9 @@ fn run_fixture(automatic: bool) {
             n.starts_with("query-") && n.ends_with(".json")
         })
         .count();
-    // Exactly one raw copied receipt exists. A catalogue is local metadata,
-    // and the selected image reuses original native bytes, not a new query.
-    assert_eq!(real_queries, 1);
+    // One copied visual receipt plus two explicitly requested native ROI pages.
+    // Neither metadata catalogue nor optional axis comparison reparses source.
+    assert_eq!(real_queries, 3);
     assert!(!fs::read_dir(root.join("projections"))
         .unwrap()
         .filter_map(|e| e.ok())
@@ -305,7 +376,7 @@ fn run_fixture(automatic: bool) {
         digest(&manifest_path)
     );
     println!(
-        "actual reference set ID and exact copied source PNG, proof {}",
+        "actual reference set ID, exact source PNG, optional ROI and axes, proof {}",
         root.display()
     );
 }
