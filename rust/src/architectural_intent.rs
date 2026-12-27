@@ -331,7 +331,8 @@ pub(crate) fn build_level_schedule(
         observations,
         layout_args.unwrap_or(&null),
     );
-    let ready = !rows.is_empty()
+    let ready = summary["rejected_level_count"] == 0
+        && !rows.is_empty()
         && rows.iter().all(|l| {
             l["elevation_mm"].is_i64()
                 && l["elevation_basis"] != "unknown"
@@ -375,6 +376,7 @@ pub(crate) fn classify_schedule_subject(
     receipt["subject_interpretation_verified"] = json!(false);
     receipt["non_building_fallback_eligible"] = json!(
         effective == "non_building_component"
+            && receipt["summary"]["rejected_level_count"] == 0
             && receipt["levels"].as_array().is_some_and(Vec::is_empty)
     );
     receipt["ready_for_progressive_floor_stages"] =

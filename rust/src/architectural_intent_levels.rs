@@ -190,11 +190,13 @@ pub(super) fn build(
     let mut registered = 0;
     let mut floor_groups = 0;
     let mut native_point_matches = 0;
+    let total_levels = rows.len();
+    let one_common_anchor = anchors.len() == 1;
     for l in &mut rows {
         let registration = &mut l["registration"];
         if let Some(key) = registration["anchor_id"].as_str() {
             let a = &anchors[key];
-            let shared = a.1 >= 2 && a.2;
+            let shared = one_common_anchor && a.1 >= 2 && a.1 == total_levels && a.2;
             registration["common_nominal_world_anchor_consistent"] = json!(shared);
             if shared
                 && registration["anchor_in_plan_region"] == true
