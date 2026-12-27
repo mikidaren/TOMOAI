@@ -483,6 +483,19 @@ fn run_fixture(continued: bool) {
                     );
                     assert_eq!(f["floor_stage_context"]["group"], group);
                     assert_eq!(f["floor_stage_context"]["elevation_mm"], z);
+                    let workflow = f["workflow_rule"].as_str().unwrap();
+                    assert!(
+                        workflow.contains("component_layout with finish_if_prepared=true now")
+                            && workflow.contains("Do not wait for perfect evidence")
+                    );
+                    assert!(f["scope"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Current floor only."));
+                    assert!(f["reply_contract"]["inline_finish_explanation"]
+                        .as_str()
+                        .unwrap()
+                        .contains("not the finished building"));
                     assert_eq!(
                         f["floor_stage_context"]["previous_stage_summary"]["accepted_groups"]
                             .as_array()

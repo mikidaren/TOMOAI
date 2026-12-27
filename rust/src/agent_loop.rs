@@ -56,6 +56,22 @@ fn bytes(x: &Value) -> Vec<u8> {
 const RESEARCH_CONCEPT_RULES: &str = "Find public context, not a survey. Search and acquire returned source IDs. When the selected ordinary public article is an eligible secondary_concept_source, acquire it early as useful unverified context, then seek relevant public photos; do not spend the entire budget on inaccessible external leads. follow returned PDF/image attachments, then derive PDF text or inspect images. Keep sources separate: reported numbers are not measurements and pixels are not dimensions. Never invent evidence or permissions. Use missing dimensions as adjustable assumptions only within the explicit concept scope. No project writes or original file disclosure.";
 const CONCEPT_RULES: &str = "Design one complete editable native CAD concept, not survey or structural certification. Use the actual offered schema. For component_layout: schema/destination/units are their exact constants; evidence={kind:explicit_concept}; materials use key/rgb; prototypes use key/extent_mm/parts/protected_voids; instances use key/prototype/group/origin_mm (places local zero). Each part requires key, role, rect={origin_mm,size_mm}, repeats (empty array if none), material (material key), basis=explicit_concept_assumption and a short nonempty photo_region_note explaining the assumption. No invented fields. Use short lowercase ASCII keys; integer mm, positive sizes, no overlapping solids. Use 200/240 mm nominal wall thickness when unspecified; preserve a common centerline. For fixed rectangular windows use hosted_window_families and family_id=fixed_rectangular_window/1 with explicit dimensions, material keys and host positions; the compiler creates reusable frame/glass and wall opening members. Otherwise split wall pieces around actual door/window gaps; protected_voids contains the intentional air rectangles, not solids. Include relevant floors, roof, supports and spaces. Use part.repeats=[{axis,count,pitch_mm}] for identical translated members instead of writing each member. For stepped/tapered tiers sharing a member vocabulary, use prototype_variants [{key,base,extent_mm,part_overrides:[{key,origin_mm?,size_mm?,repeats?}]}] rather than repeating roles/materials/notes. Supply exact changed values; unchanged fields inherit literally, no implicit scale; separate Block variants remain editable independently. Repetitive buildings: model real local bay/unit prototypes with separated openings, recesses, glazing and frame/rail members, not facade-length color strips. For each horizontal station use an axis=2 instance_pattern with distinct key_prefix and common indexed floor group_key, shared actual level count/pitch. Use ordinary instances for base/core/roof. Up to 32 patterns, 128 expanded instances, 1024 placed parts and 1024 voids; preserve real bay and floor identities, and if a detailed whole building cannot fit, explicitly label representative partial coverage rather than flatten into one Block or silently simplify. Omit optional support/spatial/module fields unless needed; never send null or additional keys; no inferred load certification. For the complete proposal set finish_if_prepared=true so the host validates and executes the isolated draft. End only with one exact call/finish/stop object, not extra prose. If analytic_component_layout is offered, it supports rectangular, disk/ring vertical prisms and straight convex profile_prism extrusions along X/Y/Z (e.g. a sloped support). Use its shape grammar and exact native 125 mm grid; do not change user-fixed dimensions. Use rectangular_loft for a single continuously tapered/offset rectangular solid between two parallel horizontal rectangles; top_offset_mm locates the top minimum XY corner from the bottom minimum. Use rounded_corner_band_loft for an exact thin quarter-annular two-station member: bottom center_mm, base_mm, height_mm, inner_radius_mm, outer_radius_mm, top_inner_radius_mm, top_outer_radius_mm, quadrant 0=+X to +Y then CCW. Optional scale_datum_mm defines a common footprint datum; without it center stays fixed, with it top center = datum+(center_mm-datum)*top_outer_radius_mm/outer_radius_mm. Both radii use one exact positive binary scale. Use one prototype per distinct tier and align successive station endpoints; repeated identical floor/slab definitions may be separate translated instances. Adjacent planar facade lofts can share fixed or affine-in-Z separating planes with rounded bands (no arbitrary curved overlap). Keep protected interior air and separate floor/roof Z. The analytic carrier allows 16 prototypes, 128 instances, 2048 definition bodies, 2048 placed members and 1024 protected voids. A part expands to the product of its repeat counts; every instance repeats its prototype members into placed occurrences. Native seed commands (including loft transforms/moves) stage automatically at up to 1024 commands per batch, keeping each whole body together; native checkpoint and exact proof limits still apply. Use shared Block prototypes for identical units; budget applies to all expanded members, not just explicit part rows. Prioritize whole exterior silhouette, meaningful continuous tier stations, rounded corners, visible vertical and horizontal facade organization and crown; reuse repeated floor or band Blocks, do not enumerate every window. Not arbitrary multi-section or freeform curved lofts. No fake evidence or mesh/STEP fallback.";
 const FAMILY_CONCEPT_RULES: &str = "Choose only the offered versioned family; preserve user-specified dimensions and occurrence count. wall_size_mm=[wall X length,Y thickness,Z height], not window dimensions. Positive left and bottom margins; wall length > opening_x_mm+width_mm and wall height > sill_mm+height_mm. Frame rim twice < both opening dimensions; glass depth <= frame depth <= wall thickness, with even differences for centering. Use declared material keys and nonoverlapping wall-local-zero placements. Return one exact family_layout call object, finish_if_prepared=true, no geometry or extra fields.";
+
+// The read-only whole-building schedule is already complete enough to start
+// this stage. Scope the existing architecture skill before inference, without
+// changing source/geometry admission, query availability or write authority.
+fn apply_current_floor_prompt(frame: &mut Value) {
+    const CURRENT_FLOOR_PRIORITY: &str = "Current floor only: this stage's editable floor target overrides whole-building completeness directions in this skill. Use the existing geometry/schema and construction methods; the remaining building is modeled and reviewed later.";
+    if let Some(instructions) = frame["builtinSkill"]["instructions"].as_str() {
+        frame["builtinSkill"]["instructions"] =
+            json!(format!("{CURRENT_FLOOR_PRIORITY} {instructions}"));
+    }
+    frame["scope"] = json!("Current floor only. Use the same selected DWG, actual regional evidence and original user goal. The host's nominal level schedule, group and registration are existing context, not new research tasks. Unknown physical scale, orientation and source correspondence remain adjustable assumptions or unknown; do not claim measured accuracy or inferred details as observed. No public research or current project writes.");
+    frame["architectural_intent_rule"] = json!("Optional top-level architectural_intent records useful CURRENT-floor observations and assumptions only. Reuse the host schedule; do not resubmit all levels, solve registration for other floors or re-evaluate the entire facade and roof. Cite actual source observation/returned row IDs when used, and mark unsupported values adjustable or unknown. An incomplete evidence ledger does not prevent an honest editable concept.");
+    frame["reply_contract"]["inline_finish_explanation"] = json!("finish_if_prepared=true selects the editable proposal for THIS floor, not the finished building. Host geometry checks and isolated native construction still apply; read-only queries cannot finish. The independent supervisor then compares the actual native preview with the available floor plan and relevant elevations/sections and gives focused local corrections.");
+    let coordinate_rule = frame["workflow_rule"].as_str().unwrap_or_default();
+    frame["workflow_rule"] = json!(format!("{coordinate_rule} The current floor already has an executable nominal elevation. If its plan or available source observations support a useful floor concept, return component_layout with finish_if_prepared=true now. Model the current floor's meaningful perimeter, slab, enclosure, actual visible door/window gaps and relevant repeated Blocks; use reasonable adjustable dimensions for unresolved details and preserve intentional clearances. Ask a source query only for a concrete missing fact needed to make a useful current floor. Do not wait for perfect evidence or solve other floors first. Independent native review and focused local corrections follow this draft."));
+}
 fn correction_arguments(args: &Value, digest: &str) -> Value {
     if bytes(args).len() <= 2048 {
         return args.clone();
@@ -2423,6 +2439,7 @@ pub fn run_loop(
                 } else {
                     json!("Create only the host-selected registered floor at the declared nominal elevation and group. Preserve shared world anchor, registration and prior stage boundaries; do not create the rest of the building in this floor-stage call.")
                 };
+                apply_current_floor_prompt(&mut frame_value);
             }
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
@@ -3867,6 +3884,60 @@ pub(crate) fn concept_output_check(input: &str, require_affirmative: bool) -> bo
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+
+    #[test]
+    fn current_floor_prompt_prioritizes_an_editable_stage_before_independent_review() {
+        // Test the exact production projection, not a simulated live model.
+        for coordinate_rule in [
+            "Return instance origins in floor-local integer mm, Z=0.",
+            "Use the declared nominal elevation and group.",
+        ] {
+            let mut frame = json!({"builtinSkill":{"instructions":format!("{} {}",CONCEPT_RULES,crate::preliminary_design_review::GUIDANCE)},
+                "scope":"Whole building source interpretation",
+                "architectural_intent_rule":"Record all levels and roof use before finish",
+                "workflow_rule":coordinate_rule,"reply_contract":{"inline_finish_explanation":"Complete the building"},
+                "offers":[{"tool":"component_layout"},{"tool":"cad_region"}]});
+            let old = frame["builtinSkill"]["instructions"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let offers = frame["offers"].clone();
+            apply_current_floor_prompt(&mut frame);
+            let instructions = frame["builtinSkill"]["instructions"].as_str().unwrap();
+            assert!(
+                instructions.starts_with("Current floor only:") && instructions.ends_with(&old)
+            );
+            assert!(frame["workflow_rule"]
+                .as_str()
+                .unwrap()
+                .starts_with(coordinate_rule));
+            assert!(frame["workflow_rule"]
+                .as_str()
+                .unwrap()
+                .contains("component_layout with finish_if_prepared=true now"));
+            assert!(frame["workflow_rule"]
+                .as_str()
+                .unwrap()
+                .contains("Do not wait for perfect evidence"));
+            assert!(frame["architectural_intent_rule"]
+                .as_str()
+                .unwrap()
+                .contains("CURRENT-floor observations"));
+            assert!(frame["architectural_intent_rule"]
+                .as_str()
+                .unwrap()
+                .contains("does not prevent an honest editable concept"));
+            assert!(frame["reply_contract"]["inline_finish_explanation"]
+                .as_str()
+                .unwrap()
+                .contains("not the finished building"));
+            assert!(frame["scope"]
+                .as_str()
+                .unwrap()
+                .contains("Unknown physical scale"));
+            assert_eq!(frame["offers"], offers);
+        }
+    }
     #[test]
     fn larger_component_layout_is_admitted_by_agent_transport() {
         let parts = (0..150)
