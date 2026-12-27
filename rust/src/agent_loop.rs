@@ -2385,6 +2385,7 @@ pub fn run_loop(
                 frame_value["reference_set_workflow"]=json!("Start with reference_set_catalog (paged actual source candidate IDs), select likely plan/elevation/section IDs using title/level/parent relations and reference_set_sheet to inspect their actual native PNGs. Then establish nominal levels and shared axis/anchor, associate corresponding plan views per floor, stack floor Groups and cross-check other views. Missing frames, white gaps or labels are not gates; ordinary actual CAD ROI visual/source_curves/source_annotations and compare_axis_candidates remain available. Find common source points/axes when supported; do not guess measured levels or scale. Unknown role or registration is not proof; request local observations or keep an adjustable concept.");
             }
             frame_value["elevation_candidate_rule"]=json!("Optional cad_region elevation_candidates summarizes actual retained source_elevations by exact raw label and suffix, with distinct source occurrences versus repeated queries, nearby title candidates where available, and original receipt/index references. Identical labels, stair landings, parapets and roof labels are not automatically separate floors. Unknown remains nominal; no automatic floor count or metric scale.");
+            frame_value["cad_source_virtual_expansion"]=json!("For read-only virtual expansion of nested INSERTs, use source_curves/source_annotations in the selected ROI: decoded leaf geometry/text retains original and effective layers, handle path and transform factors; original blocks are unchanged. Unsupported proprietary objects without decoded drawable content remain unknown.");
             frame_value["sheet_lookup_rule"]=json!("Optional cad_region find_sheet_candidates: search actual decoded source title text via text_contains (local language), rank_keywords optional floor/view terms, region_xy optional. Candidate crops are actual nearby native navigation regions, never verified view roles. Request visual on suggested_crop_region_xy and compare the real crop; unknown or no match allows a nominal concept.");
             frame_value["workflow_rule"]=json!("Before proposing geometry, establish which visible regions are plan, elevation and section when available. Relate matching axes, floor/roof levels, openings and setbacks across views; don't extrude unrelated sheets. If dimensions or view relationships are unclear, use cad_region on a few informative regions: annotations for decoded measurements/scale labels, geometry for actual spans, visual for a tighter source zoom (returned next turn). Region_xy is raw source XY via pixel_mapping. Each visual crop may contain its own navigation_regions with crop-local indices and raw region_xy: copy a candidate region_xy for a tighter zoom, not a semantic label. Use exact observed layers and next_offset. Optional compare_axis_candidates takes first_receipt_id and second_receipt_id from two actual source_curves observations of distinct regions; returned equivalent-looking raw point/direction pairs are hypotheses; cite the original source_curves receipt IDs and row_index when using them, not a measurement or mandatory registration. If source is Unitless, compare an explicit dimension with its matching geometric span when possible; a printed scale alone does not determine CAD units. State the adjustable mm-per-source-unit assumption and uncertainty in photo_region_note. Preserve differing facade window rhythms, ground entrances, roof/setback levels, floor depths and separate editable components; do not copy one facade pattern over all sides. Compare the proposed proportions with each relevant available view before selecting the draft. If initial views already suffice, prepare directly; don't query every sheet. After native build, visual fidelity needs a separate comparison of its real screenshot against the original views; selecting a draft is not that review.");
         }
@@ -2533,11 +2534,29 @@ pub fn run_loop(
             }
         }
         if local_cad_visual {
+            if let Some(receipt) =
+                cad_context_compaction::project_reference_context(&mut frame_value)
+            {
+                j.events
+                    .push(json!({"event":"cad_reference_context_projected","projection":receipt}));
+            }
             let target = h
                 .context_compaction_token_target()
                 .map(|t| usize::try_from(t.saturating_sub(1024)).unwrap_or(frame_limit))
                 .unwrap_or(150 * 1024)
                 .min(frame_limit);
+            // This is a soft projection target, not a provider token count or
+            // a new task limit. When the task has a smaller remaining allowance,
+            // compact recoverable old pages before the existing transport's
+            // conservative text reservation (+1024) leaves no output room.
+            // Reserve modest space for the projection metadata and a decision.
+            // The transport and actual reported usage still govern dispatch.
+            let target = h
+                .remaining_provider_token_budget()
+                .map_or(target, |remaining| {
+                    target
+                        .min(usize::try_from(remaining.saturating_sub(3 * 1024)).unwrap_or(target))
+                });
             if let Some(receipt) =
                 cad_context_compaction::compact(&mut frame_value, target, frame_limit)
             {

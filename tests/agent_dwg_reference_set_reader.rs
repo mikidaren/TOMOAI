@@ -86,7 +86,7 @@ fn run_fixture(automatic: bool) {
     )
     .unwrap()
     .with_non_streaming()
-    .with_max_task_tokens(1_000_000)
+    .with_max_task_tokens(100_000)
     .unwrap()
     .with_max_output_tokens(4096)
     .unwrap()
@@ -123,7 +123,10 @@ fn run_fixture(automatic: bool) {
         let mut visual_receipt = Value::Null;
         let mut first_curve_receipt = Value::Null;
         let mut second_curve_receipt = Value::Null;
-        for turn in 0..6 {
+        let mut catalog_receipt = Value::Null;
+        let mut chosen_row_index = 0usize;
+        let mut frame_sizes = Vec::new();
+        for turn in 0..7 {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(pair) => break pair,
@@ -137,6 +140,7 @@ fn run_fixture(automatic: bool) {
                     Err(e) => panic!("actual localhost fixture listener: {e}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(120)))
                 .unwrap();
@@ -161,7 +165,21 @@ fn run_fixture(automatic: bool) {
             let text = request["messages"][1]["content"][0]["text"]
                 .as_str()
                 .unwrap();
+            frame_sizes.push(text.len());
+            assert!(
+                text.len() < 98_000,
+                "actual source text frame bytes {}",
+                text.len()
+            );
             let frame: Value = serde_json::from_str(text).unwrap();
+            let expansion = frame["cad_source_virtual_expansion"]
+                .as_str()
+                .expect("actual model-facing virtual INSERT guidance");
+            assert!(
+                expansion.contains("nested INSERTs")
+                    && expansion.contains("original blocks are unchanged")
+                    && expansion.contains("remain unknown")
+            );
             let observations = frame["observations"].as_array().unwrap();
             let decision = match turn {
                 0 => {
@@ -219,6 +237,9 @@ fn run_fixture(automatic: bool) {
                     assert_eq!(r["registration_state"], "unknown");
                     assert_eq!(r["measurement_verified"], false);
                     assert!(r["catalog_order"].is_string());
+                    assert_eq!(r["catalog_projection"], "compact_navigation_page");
+                    assert!(r["original_observation_sha256"].is_string());
+                    catalog_receipt = o["receipt_id"].clone();
                     let candidates = r["sheets"].as_array().unwrap();
                     assert!(!candidates.is_empty());
                     assert!(candidates.iter().all(|c| c.get("image_path").is_none()
@@ -233,6 +254,11 @@ fn run_fixture(automatic: bool) {
                                 .find(|c| c["title_occurrence_count"].as_u64().unwrap_or(0) > 0)
                         })
                         .unwrap_or(&candidates[0]);
+                    chosen_row_index = candidates
+                        .iter()
+                        .position(|c| c["sheet_id"] == candidate["sheet_id"])
+                        .unwrap()
+                        + 1;
                     second_region = candidates
                         .iter()
                         .find(|c| {
@@ -329,7 +355,7 @@ fn run_fixture(automatic: bool) {
                     second_curve_receipt = o["receipt_id"].clone();
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"compare_axis_candidates","first_receipt_id":first_curve_receipt,"second_receipt_id":second_curve_receipt}})
                 }
-                _ => {
+                5 => {
                     let o = observations
                         .iter()
                         .find(|o| {
@@ -349,6 +375,40 @@ fn run_fixture(automatic: bool) {
                     assert_eq!(grid["automatic_selection"], false);
                     assert_eq!(grid["advisory_only"], true);
                     fs::write(shared.join("reference-set-roi-axis-proof.json"),serde_json::to_vec(&json!({"source_sha256":manifest["source_sha256"],"selected_sheet_id":chosen["sheet_id"],"visual_receipt_id":visual_receipt,"source_curve_receipt_ids":r["source_receipt_ids"],"actual_axis_candidate_state":r["state"],"axis_grid_fingerprint":r["axis_grid_fingerprint"],"measurement_verified":false,"automatic_selection":false,"unknown_allowed":true})).unwrap()).unwrap();
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"recall_observation","receipt_id":catalog_receipt,"row_indexes":[chosen_row_index]}})
+                }
+                _ => {
+                    let o = observations
+                        .iter()
+                        .find(|o| o["result"]["schema"] == "tomoai.cad-recalled-observation/1")
+                        .expect("actual old catalog row recall");
+                    let r = &o["result"];
+                    assert_eq!(r["state"], "available");
+                    assert_eq!(r["original_receipt_id"], catalog_receipt);
+                    assert_eq!(r["selected_rows"][0]["row_index"], chosen_row_index);
+                    assert_eq!(r["selected_rows"][0]["row"]["sheet_id"], chosen["sheet_id"]);
+                    assert_eq!(
+                        r["selected_rows"][0]["row"]["region_xy"],
+                        chosen["region_xy"]
+                    );
+                    assert_eq!(
+                        r["selected_rows"][0]["row"]["native_png_sha256"],
+                        chosen["sha256"]
+                    );
+                    assert_eq!(
+                        r["selected_rows"][0]["row"]["manifest_native_receipt_sha256"],
+                        chosen["native_receipt_sha256"]
+                    );
+                    assert_eq!(r["missing_row_indexes"], json!([]));
+                    let catalog = observations
+                        .iter()
+                        .find(|o| o["receipt_id"] == catalog_receipt)
+                        .expect("retained compact catalog");
+                    assert_eq!(
+                        r["original_observation_sha256"],
+                        catalog["result"]["original_observation_sha256"]
+                    );
+                    fs::write(shared.join("reference-set-frame-profile.json"),serde_json::to_vec(&json!({"actual_text_frame_bytes":frame_sizes,"budget_fixture":100000,"exact_old_catalog_row_recalled":true,"original_catalog_sha256":r["original_observation_sha256"],"selected_sheet_id":chosen["sheet_id"],"actual_source_sha256":manifest["source_sha256"],"billed_tokens_estimated":false})).unwrap()).unwrap();
                     let reference = json!({"kind":"cad_region","receipt_id":visual_receipt});
                     json!({"type":"level_schedule","subject":"building","subject_references":[reference],"levels":[{"level_id":"fixture-level","elevation_mm":0,"elevation_basis":"adjustable_assumption","plan_reference":reference}]})
                 }
@@ -370,7 +430,7 @@ fn run_fixture(automatic: bool) {
     );
     fixture_finished.store(true, std::sync::atomic::Ordering::Release);
     server.join().unwrap();
-    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 6);
+    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 7);
     assert_eq!(
         result["provider_report"]["all_provider_responses_admitted"],
         true
