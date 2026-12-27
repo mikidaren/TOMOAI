@@ -1147,6 +1147,7 @@ pub(crate) struct DualCadSource {
     pub images: Vec<(PathBuf, String)>,
     pub context: Value,
     pub schedule_only: bool,
+    pub reference_set: Option<(PathBuf, String)>,
     pub schedule_resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
     pub registration_only: bool,
     pub floor_scope: Option<Value>,
@@ -1292,6 +1293,9 @@ fn run_controlled_with_cad(
             .parent()
             .ok_or_else(|| invalid("CAD source root"))?
             .join("cad-source");
+        if let Some((root, pin)) = &c.reference_set {
+            host.enable_local_dwg_reference_set(root, pin, &c.pin, &b.native_pin)?;
+        }
         if c.schedule_only {
             if let Some(resume) = c.schedule_resume.take() {
                 return Ok(host.run_local_dwg_level_schedule_continued(
@@ -1305,6 +1309,7 @@ fn run_controlled_with_cad(
                     resume,
                 ));
             }
+            host.enable_prepare_dwg_reference_set(300)?;
             return Ok(host.run_local_dwg_level_schedule(
                 text,
                 &c.drawing,
@@ -1345,6 +1350,9 @@ fn run_controlled_with_cad(
             .overview_cache
             .as_ref()
             .ok_or_else(|| invalid("cached CAD overview absent"))?;
+        if let Some((root, pin)) = &c.reference_set {
+            host.enable_local_dwg_reference_set(root, pin, &c.pin, &b.native_pin)?;
+        }
         c.cache_receipt = Some(host.bind_cached_dwg_architecture(
             text,
             &c.drawing,

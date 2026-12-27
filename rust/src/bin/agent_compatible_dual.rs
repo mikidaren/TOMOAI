@@ -733,6 +733,7 @@ fn run_progressive_dwg(
         images: Vec::new(),
         context: Value::Null,
         schedule_only: true,
+        reference_set: None,
         schedule_resume: resume,
         registration_only: false,
         floor_scope: None,
@@ -771,6 +772,19 @@ fn run_progressive_dwg(
         receipts.insert(0, prior);
     }
     let schedule = &scheduled["level_schedule"];
+    let reference_set = scheduled["source_observation"]["reference_set"]["manifest_sha256"]
+        .as_str()
+        .filter(|_| {
+            schedule_dir
+                .join("cad-source/reference-set/reference-set.json")
+                .is_file()
+        })
+        .map(|pin| {
+            (
+                schedule_dir.join("cad-source/reference-set"),
+                pin.to_owned(),
+            )
+        });
     let cached_source = (|| -> Result<(Vec<(PathBuf, String)>, (PathBuf, String), Value)> {
         let source_root =
             fs::canonicalize(&schedule_dir).map_err(|_| invalid("actual schedule directory"))?;
@@ -837,6 +851,7 @@ fn run_progressive_dwg(
                 images: images.clone(),
                 context: context.clone(),
                 schedule_only: false,
+                reference_set: reference_set.clone(),
                 schedule_resume: None,
                 registration_only: false,
                 floor_scope: None,
@@ -933,6 +948,7 @@ fn run_progressive_dwg(
                         images: Vec::new(),
                         context: Value::Null,
                         schedule_only: false,
+                        reference_set: reference_set.clone(),
                         schedule_resume: None,
                         registration_only: true,
                         floor_scope: Some(stage_context.clone()),
@@ -1050,6 +1066,7 @@ fn run_progressive_dwg(
                     images: selected.images,
                     context: selected.context,
                     schedule_only: false,
+                    reference_set: reference_set.clone(),
                     schedule_resume: None,
                     registration_only: false,
                     floor_scope: Some(stage_context),
