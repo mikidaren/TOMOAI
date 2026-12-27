@@ -254,7 +254,7 @@ impl Server {
                             .cad_region
                             .as_mut()
                             .expect("host-bound CAD region")
-                            .query(&v["arguments"])
+                            .query_for_receipt(id.as_u64(), &v["arguments"])
                         {
                             Ok(r) => {
                                 json!({"content":[{"type":"text","text":"Actual local native CAD region evidence; source units, not verified building scale."}],"structuredContent":r,"isError":false})
@@ -494,7 +494,7 @@ impl Server {
         }
         if method == "tools/list" && self.cad_region.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
-                tools.push(json!({"name":crate::local_cad_region::TOOL,"description":"Read an actual host-selected DWG region in raw source XY, exact supported curve rows, decoded annotation text, or a genuine native regional visual zoom appended to the next request. Page numeric/text rows with next_offset. No writes, paths, measured scale or claim of full coverage.","inputSchema":crate::local_cad_region::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+                tools.push(json!({"name":crate::local_cad_region::TOOL,"description":"Read an actual host-selected DWG region in raw source XY, exact supported curve rows, decoded annotation text, or a genuine native regional visual zoom appended to the next request. Page numeric/text rows with next_offset; optionally compare_axis_candidates between two actual source_curves receipt IDs from distinct regions. No writes, paths, measured scale or claim of full coverage.","inputSchema":crate::local_cad_region::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
             }
         }
         if method == "tools/list" && self.pdf.is_some() {
