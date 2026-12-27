@@ -153,3 +153,20 @@ are not silently promoted to elevation occurrences. Repeated labels, landings an
 roof/parapet annotations do not establish floor count or metric scale. Use the
 original pages/recall for exact evidence and keep an explicit nominal concept
 buildable even when the summary is empty.
+
+For a host-selected DWG reference workflow, call
+`CompatibleHost::enable_prepare_dwg_reference_set(max_wall_time_seconds)` before
+an ordinary local DWG architecture or level-schedule run. This requests the
+same actual local source reference-set preparation used by the source-only
+inspection action, under an explicit local work budget. Its original overview
+is reused as the initial image; the model can page `cad_region` with
+`reference_set_catalog` and select `reference_set_sheet` by a real sheet ID to
+receive the exact retained native crop through the normal visual input path.
+No model-provided local path, source rewrite, geometry or provider call is
+needed for reference preparation. Previously prepared sets can be explicitly
+bound by the trusted host using `enable_local_dwg_reference_set` and the exact
+manifest/source/carrier pins. New independent stages must bind the same set if
+they want additional by-ID views. Missing frames, title labels or registration
+do not prevent ordinary CAD region/curve/annotation queries or nominal concepts.
+The catalogue is an association aid, not a measured floor schedule or a verified
+semantic sheet partition.

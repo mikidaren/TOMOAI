@@ -402,6 +402,26 @@ impl CadRegionSession {
         self.reference_set = Some(set);
         Ok(())
     }
+    /// Use the actual preprocessed overview once, retaining original native
+    /// PNG/receipt bytes instead of re-running overview and spatial zooms.
+    pub(crate) fn reuse_reference_overview(
+        &mut self,
+    ) -> Result<Option<(PathBuf, String, Value, Value)>> {
+        let Some(set) = self.reference_set.as_ref() else {
+            return Ok(None);
+        };
+        let id = set.summary()["overview_sheet_id"]
+            .as_str()
+            .ok_or_else(|| bad("reference set overview ID absent"))?
+            .to_owned();
+        let image = self.root.join("overview.png");
+        let receipt_path = self.root.join("overview.json");
+        let (pin, r, evidence) = set.copy_sheet(&id, &image, &receipt_path)?;
+        self.overview = Some(r.clone());
+        self.projection_navigation.push(json!({"region_xy":r["region_xy"],"image_sha256":pin,"navigation_regions":navigation_index(&r)}));
+        self.recheck()?;
+        Ok(Some((image, pin, r, evidence)))
+    }
     pub(crate) fn reference_set_summary(&self) -> Option<Value> {
         self.reference_set.as_ref().map(|s| s.summary())
     }

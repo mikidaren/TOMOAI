@@ -42,15 +42,19 @@ fn base64(b: &[u8]) -> String {
 #[test]
 #[ignore = "actual public reference set ID and pending image; no paid provider"]
 fn actual_reference_set_catalog_and_id_crop() {
+    run_fixture(false);
+}
+#[test]
+#[ignore = "actual native source prep then same TOMOAI Agent reference set MCP, no paid provider"]
+fn actual_attachment_source_to_reference_set_and_id_crop() {
+    run_fixture(true);
+}
+fn run_fixture(automatic: bool) {
     let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
     let native = path("TOMOAI_CAD_ARCH_NATIVE");
     let source = path("TOMOAI_PUBLIC_DWG");
     let curl = path("TOMOAI_COMPAT_CURL");
     let source_sha = digest(&source);
-    let reference_root = path("TOMOAI_REFERENCE_SET_ROOT");
-    let manifest_path = reference_root.join("reference-set.json");
-    let manifest_sha = digest(&manifest_path);
-    let manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
     let native_sha = digest(&native);
     let root = std::env::temp_dir().join(format!(
         "tomoai-reference-set-reader-{}-{}",
@@ -60,6 +64,15 @@ fn actual_reference_set_catalog_and_id_crop() {
             .unwrap()
             .as_nanos()
     ));
+    let reference_root = if automatic {
+        root.join("reference-set")
+    } else {
+        path("TOMOAI_REFERENCE_SET_ROOT")
+    };
+    let manifest_path = reference_root.join("reference-set.json");
+    if automatic {
+        assert!(!reference_root.exists());
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let cfg = CompatibleConfig::new(
@@ -86,13 +99,23 @@ fn actual_reference_set_catalog_and_id_crop() {
         CancelToken::default(),
     )
     .unwrap();
-    host.enable_local_dwg_reference_set(&reference_root, &manifest_sha, &source_sha, &native_sha)
+    if automatic {
+        host.enable_prepare_dwg_reference_set(120).unwrap();
+    } else {
+        host.enable_local_dwg_reference_set(
+            &reference_root,
+            &digest(&manifest_path),
+            &source_sha,
+            &native_sha,
+        )
         .unwrap();
+    }
     let shared = root.clone();
-    let manifest_pin = manifest_sha.clone();
     let original_root = reference_root.clone();
     let server = std::thread::spawn(move || {
         let mut chosen = Value::Null;
+        let mut manifest = Value::Null;
+        let mut manifest_pin = String::new();
         for turn in 0..3 {
             let (mut stream, _) = listener.accept().unwrap();
             stream
@@ -123,12 +146,40 @@ fn actual_reference_set_catalog_and_id_crop() {
             let observations = frame["observations"].as_array().unwrap();
             let decision = match turn {
                 0 => {
+                    // The automatic path must have created the source set from
+                    // the actual selected input *before* any provider request.
+                    manifest = serde_json::from_slice(
+                        &fs::read(original_root.join("reference-set.json")).unwrap(),
+                    )
+                    .unwrap();
+                    manifest_pin = digest(&original_root.join("reference-set.json"));
+                    assert_eq!(manifest["provider_calls"], 0);
+                    assert_eq!(manifest["geometry_written"], false);
                     assert_eq!(
                         frame["cad_drawing"]["reference_set"]["manifest_sha256"],
                         manifest_pin
                     );
+                    if automatic {
+                        assert_eq!(
+                            frame["cad_drawing"]["reference_set_preparation"]["state"],
+                            "actual_local_reference_set_prepared"
+                        );
+                    }
+                    assert_eq!(frame["cad_drawing"]["images"].as_array().unwrap().len(), 1);
+                    assert_eq!(
+                        frame["cad_drawing"]["images"][0]["reference_set"]["native_requery"],
+                        false
+                    );
+                    assert_eq!(
+                        fs::read(shared.join("projections/overview.png")).unwrap(),
+                        fs::read(
+                            original_root
+                                .join(manifest["overview"]["image_path"].as_str().unwrap())
+                        )
+                        .unwrap()
+                    );
                     assert!(frame["reference_set_workflow"].is_string());
-                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"reference_set_catalog","offset":0,"limit":16}})
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"reference_set_catalog","offset":0,"limit":32}})
                 }
                 1 => {
                     let o = observations
@@ -243,11 +294,15 @@ fn actual_reference_set_catalog_and_id_crop() {
     // Exactly one raw copied receipt exists. A catalogue is local metadata,
     // and the selected image reuses original native bytes, not a new query.
     assert_eq!(real_queries, 1);
+    assert!(!fs::read_dir(root.join("projections"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_string_lossy().starts_with("zoom-")));
     assert_eq!(digest(&source), source_sha);
     assert!(root.join("projections/query-001.png").is_file());
     assert_eq!(
         digest(&root.join("projections/reference-set.manifest.json")),
-        manifest_sha
+        digest(&manifest_path)
     );
     println!(
         "actual reference set ID and exact copied source PNG, proof {}",
