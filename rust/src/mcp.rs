@@ -622,7 +622,8 @@ impl LocalAgentMcp {
         &mut self,
         rows: &[(u32, Value)],
     ) -> crate::types::Result<()> {
-        self.cad_region
+        self.0
+            .cad_region
             .as_mut()
             .ok_or_else(|| {
                 crate::types::Fault::new(
