@@ -383,3 +383,41 @@ pub fn run_local(
     json_new(&out.join("result.json"), &result)?;
     Ok(result)
 }
+
+/// Offered only for a fresh in-process MCP session bound by its owning host.
+pub(crate) const TOOL: &str = "tomoai_prepare_scoped_box_reduction";
+pub(crate) fn tool(controls: &Value) -> Value {
+    let ordinals = controls["members"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|m| m["member_index"].clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    json!({"name":TOOL,"description":"Reduce one dimension of a current rectangular member within its original material, keeping the local minimum. Scope is fixed by the owning host; no new hole topology, additions or native write permission.","inputSchema":{"type":"object","properties":{"member_index":{"type":"integer","enum":ordinals},"axis":{"type":"integer","enum":[0,1,2]},"new_size_mm":{"type":"integer","minimum":1}},"required":["member_index","axis","new_size_mm"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}})
+}
+pub(crate) fn prepare_choice(controls: &Value, args: &Value) -> Result<Value> {
+    let c: Choice = serde_json::from_value(args.clone())
+        .map_err(|_| bad("strict member_index, axis, new_size_mm required"))?;
+    let m = controls["members"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|v| v["member_index"].as_u64() == Some(c.member_index as u64))
+        })
+        .ok_or_else(|| bad("choose an actual offered member"))?;
+    if c.axis >= 3
+        || c.new_size_mm <= 0
+        || m["size_mm"][c.axis]
+            .as_i64()
+            .is_none_or(|v| c.new_size_mm >= v)
+    {
+        return Err(bad(
+            "only positive reduction of one selected member dimension supported",
+        ));
+    }
+    Ok(
+        json!({"schema":"tomoai.scoped-box-proposal/1","choice":c,"scope":controls["scope"],"affected_instance_count":controls["affected_instance_count"],"execution_authorized":false}),
+    )
+}
