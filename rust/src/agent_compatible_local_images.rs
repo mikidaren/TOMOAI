@@ -163,7 +163,10 @@ impl LocalImages {
         if crate::request::strict_json_bounded(&d, 4 * 1024 * 1024).map_err(|_| bad())? != *draft {
             return Err(bad());
         }
-        let image = read("preview/preview.png", MAX_IMAGE_BYTES)?;
+        let image = read(
+            "preview/preview.png",
+            crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize,
+        )?;
         if preview["png_sha256"] != hash(&image)
             || preview["png_bytes"] != image.len()
             || self.receipt["images"]
@@ -290,7 +293,10 @@ impl LocalImages {
         {
             return Err(bad());
         }
-        let image = read("preview.png", MAX_IMAGE_BYTES)?;
+        let image = read(
+            "preview.png",
+            crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize,
+        )?;
         let (w, h, _, _) = decode_png(&image)?;
         if c["png_sha256"] != hash(&image)
             || c["png_bytes"] != image.len()
@@ -607,5 +613,82 @@ mod tests {
                 super::super::vision::base64(&png)
             )
         );
+    }
+    #[test]
+    #[ignore = "actual generic native high-resolution comparison capture; no provider"]
+    fn actual_high_resolution_current_capture_retains_native_png() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_HIGHRES_COMPARE_TEST_OUT").unwrap());
+        let cp = PathBuf::from(std::env::var_os("TOMOAI_SUCCESSOR_IMAGE_TEST_CP").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let native_pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let revision = std::env::var("TOMOAI_SUCCESSOR_IMAGE_TEST_REV")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let count = std::env::var("TOMOAI_SUCCESSOR_IMAGE_TEST_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let cp_pin = hash(&std::fs::read(&cp).unwrap());
+        let capture = root.join("capture");
+        if !root.exists() {
+            std::fs::create_dir(&root).unwrap();
+        }
+        if !capture.exists() {
+            crate::native_preview_capture::capture_local_preview_with_spec(
+                &cp,
+                &cp_pin,
+                &native,
+                &native_pin,
+                &capture,
+                revision,
+                count,
+                crate::native_preview_capture::NativePreviewSpec::new("4view", 2400, 1200).unwrap(),
+                true,
+            )
+            .unwrap();
+        }
+        let complete = std::fs::read(capture.join("complete.json")).unwrap();
+        let capture_pin = hash(&complete);
+        let receipt: Value = serde_json::from_slice(&complete).unwrap();
+        let png = std::fs::read(capture.join("preview.png")).unwrap();
+        assert_eq!(receipt["checkpoint_sha256"], cp_pin);
+        assert_eq!(receipt["png_sha256"], hash(&png));
+        assert!(png.len() > 4 * 1024 * 1024);
+        assert!(png.len() <= crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize);
+        assert_eq!(
+            (receipt["width"].as_u64(), receipt["height"].as_u64()),
+            (Some(2400), Some(1200))
+        );
+        let path = root.join("synthetic-source.png");
+        if !path.exists() {
+            let mut raw = Vec::new();
+            {
+                let mut e = png::Encoder::new(&mut raw, 2, 2);
+                e.set_color(png::ColorType::Rgb);
+                e.set_depth(png::BitDepth::Eight);
+                e.write_header()
+                    .unwrap()
+                    .write_image_data(&[13; 12])
+                    .unwrap();
+            }
+            std::fs::write(&path, &raw).unwrap();
+        }
+        let raw = std::fs::read(&path).unwrap();
+        let mut local = LocalImages::load("generic concept", &[(path, hash(&raw))]).unwrap();
+        local.comparison = Some(vec![1, 2, 3]);
+        local.receipt["comparison"] = json!({"state":"verified_prior_isolated_draft_for_revision_only","prior_receipt_sha256":"1".repeat(64),"checkpoint_sha256":"2".repeat(64)});
+        local.bind_current_capture(&capture, &capture_pin).unwrap();
+        let body=local.append(serde_json::to_vec(&json!({"messages":[{"role":"system","content":"rules"},{"role":"user","content":"frame"}]})).unwrap()).unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            payload["messages"][1]["content"][3]["image_url"]["url"],
+            format!(
+                "data:image/png;base64,{}",
+                super::super::vision::base64(&png)
+            )
+        );
+        assert_eq!(hash(&std::fs::read(&cp).unwrap()), cp_pin);
+        eprintln!("actual high-res native PNG {} bytes; bound preview exact; request {} bytes; model calls=0",png.len(),body.len());
     }
 }

@@ -1204,8 +1204,13 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         .into_iter()
         .map(|(k, members)| json!({"key":k,"members":members}))
         .collect::<Vec<_>>();
-    if 2 + material_rows.len() + prototype_rows.len() + r.instances.len() + group_rows.len() > 256 {
-        return Err(bad("existing native document batch budget exceeded"));
+    let document_commands =
+        2 + material_rows.len() + prototype_rows.len() + r.instances.len() + group_rows.len();
+    let document_limit = crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS;
+    if document_commands > document_limit {
+        return Err(bad(format!(
+            "native document command budget: requested {document_commands}, limit {document_limit}"
+        )));
     }
     let declared_support = r
         .support_graph
@@ -1672,5 +1677,55 @@ mod parse_diagnostics_tests {
             msg.contains("$.prototypes[0].parts[0].rect: expected object"),
             "{msg}"
         );
+    }
+    #[test]
+    #[ignore = "actual generic same-request orthogonal MCP to native document; no external model"]
+    fn actual_orthogonal_document_over_256_commands() {
+        use std::{
+            path::PathBuf,
+            time::{Duration, Instant},
+        };
+        let request_path =
+            PathBuf::from(std::env::var_os("TOMOAI_ORTHO_CAPACITY_REQUEST").unwrap());
+        let raw = std::fs::read(&request_path).unwrap();
+        let request: Value = serde_json::from_slice(&raw).unwrap();
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ORTHO_CAPACITY_OUT").unwrap());
+        let mut mcp = crate::mcp::LocalAgentMcp::default();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"capacity-fixture","version":"1"}}});
+        assert!(mcp
+            .exchange(&serde_json::to_vec(&init).unwrap(), deadline)
+            .unwrap()
+            .is_some());
+        mcp.exchange(
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            deadline,
+        )
+        .unwrap();
+        let msg = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_component_layout","arguments":request}});
+        let reply = mcp
+            .exchange(&serde_json::to_vec(&msg).unwrap(), deadline)
+            .unwrap()
+            .unwrap();
+        let envelope: Value = serde_json::from_slice(&reply).unwrap();
+        assert_ne!(envelope["result"]["isError"], true, "{envelope}");
+        let candidate = envelope["result"]["structuredContent"].clone();
+        assert_eq!(candidate["schema"], "tomoai.component-layout-plan/1");
+        assert_eq!(candidate["world_components"].as_array().unwrap().len(), 128);
+        let manifest = &candidate["document_manifest_template"];
+        assert_eq!(manifest["groups"].as_array().unwrap().len(), 128);
+        let binding = json!({"tool":"component_layout","plan_sha256":crate::agent_loop::hash(&serde_json::to_vec(&candidate).unwrap()),"source_evidence":{"state":"explicit_concept"}});
+        let result =
+            crate::reference_runner::run_agent_draft(&candidate, &binding, &native, &pin, &out)
+                .unwrap();
+        assert_eq!(result["state"], "isolated_native_document_verified");
+        assert_eq!(result["actual_occurrence_bounds_checked"], 128);
+        assert_eq!(result["native_document"]["native_instance_count"], 128);
+        assert_eq!(result["native_document"]["native_group_count"], 128);
+        assert_eq!(result["native_document"]["native_graph_verified"], true);
+        assert_eq!(result["project_write_authorized"], false);
+        assert_eq!(std::fs::read(request_path).unwrap(), raw);
     }
 }
