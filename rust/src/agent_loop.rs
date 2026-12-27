@@ -2509,7 +2509,7 @@ pub fn run_loop(
                 frame_value["floor_stage_context"] = model_scope;
                 frame_value["floor_reference_binding_rule"] = json!("Use the actual selected native plan crop for this floor. A catalog candidate binds a sheet ID, not its semantic role. If source_anchor_xy is null or source_transform_complete=false, the shared world insertion XY (including [0,0]) is merely an adjustable project datum, NOT registered source coordinates. Compare actual raw axis/point evidence with prior relevant floor source if available; do not equate different footprints or drawing origins. If still uncertain, preserve useful concept geometry and explicitly request confirmation of alignment/scale rather than claiming source fidelity.");
                 frame_value["workflow_rule"] = if crate::floor_registration::local_mode(scope) {
-                    json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence. If no plan is bound for this level, identify its plan from the supplied actual overview and use cad_region geometry/visual crop-local navigation when useful; if still unavailable, continue an editable adjustable concept and disclose the unknown. Never use navigation indices as semantic labels. Preserve prototype dimensions and prior accepted floors. Current-floor semantic subgroup labels are retained in the registration receipt, assigned to the host-selected native floor Group; naming alone is not a reason to redraw. Do not target another scheduled floor Group. When stairs are present, use analytic_component_layout with continuous_stair_plate/1 (same group and local Z=0 family occurrences); both flights and midlanding belong to this lower floor and may connect to the next datum. Ordinary non-grid wall/slab rectangles can use four-point simple_profile_prism. Keep actual shaft and clear spaces distinct, never model other floors.")
+                    json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence. If no plan is bound for this level, identify its plan from the supplied actual overview and use cad_region geometry/visual crop-local navigation when useful; if still unavailable, continue an editable adjustable concept and disclose the unknown. Never use navigation indices as semantic labels. Preserve prototype dimensions and prior accepted floors. Current-floor semantic subgroup labels are retained in the registration receipt, assigned to the host-selected native floor Group; naming alone is not a reason to redraw. Do not target another scheduled floor Group. When stairs are present, use analytic_component_layout with continuous_stair_plate/1 (same group and local Z=0 family occurrences); both flights and midlanding belong to this lower floor and may connect to the next datum. Ordinary non-grid wall/slab rectangles can use four-point simple_profile_prism. For same-material equal-thickness cardinal wall endpoints the host may remove exactly redundant corner volume without changing their union; other overlaps still require correction. Keep actual shaft and clear spaces distinct, never model other floors.")
                 } else {
                     json!("Create only the host-selected registered floor at the declared nominal elevation and group. Preserve shared world anchor, registration and prior stage boundaries; do not create the rest of the building in this floor-stage call.")
                 };
@@ -3163,6 +3163,7 @@ pub fn run_loop(
                 let mut floor_reuse_receipt: Option<Value> = None;
                 let mut floor_derivation_receipt: Option<Value> = None;
                 let mut floor_registration_receipt: Option<Value> = None;
+                let mut wall_junction_receipt: Option<Value> = None;
                 let layout_metadata=layout_metadata.and_then(|()|{
                     if let Some(ids)=reuse_definition_ids.as_ref().filter(|ids|!ids.is_empty()) {
                         let scope=floor_stage.as_ref().filter(|_|t==PrepareTool::ComponentLayout).ok_or_else(||invalid("prior definition reuse is only offered for the current registered component_layout floor stage"))?;
@@ -3182,6 +3183,19 @@ pub fn run_loop(
                         if floor_reuse_receipt.is_some() && a["building_key"]!=original_namespace{return Err(invalid("derived and exact reused Blocks need the same prior namespace"));}
                         j.events.push(json!({"event":"floor_prior_definition_variants_bound","proof":proof,"native_geometry_generated":false}));
                         floor_derivation_receipt=Some(proof);
+                    }
+                    Ok(())
+                });
+                let layout_metadata = layout_metadata.and_then(|()| {
+                    if t == PrepareTool::ComponentLayout {
+                        let original_sha = hash(&bytes(&a));
+                        let changes = crate::component_layout::normalize_wall_endpoint_junctions(&mut a);
+                        if !changes.is_empty() {
+                            if floor_local_input.is_none() && floor_stage.is_some() { floor_local_input=Some(a.clone()); }
+                            let proof=json!({"schema":"tomoai.wall-endpoint-junctions/1","changes":changes,"original_arguments_sha256":original_sha,"effective_arguments_sha256":hash(&bytes(&a)),"material_union_changed":false,"native_geometry_generated":false});
+                            j.events.push(json!({"event":"wall_endpoint_junctions_normalized","proof":proof}));
+                            wall_junction_receipt=Some(proof);
+                        }
                     }
                     Ok(())
                 });
@@ -3647,6 +3661,10 @@ pub fn run_loop(
                     }
                 }
                 if candidate {
+                    if let (Some(b), Some(proof)) = (source_binding.as_mut(), wall_junction_receipt)
+                    {
+                        b["wall_endpoint_junctions"] = proof;
+                    }
                     if let (Some(b), Some(proof)) = (source_binding.as_mut(), floor_reuse_receipt) {
                         b["floor_reuse_definition_ids"] = proof["definition_ids"].clone();
                         b["floor_reuse"] = proof;

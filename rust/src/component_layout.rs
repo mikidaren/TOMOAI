@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 mod identifiers;
 #[path = "component_layout_variants.rs"]
 mod variants;
+#[path = "component_layout_wall_junctions.rs"]
+mod wall_junctions;
 pub(crate) use identifiers::normalize_identifiers;
+pub(crate) use wall_junctions::normalize as normalize_wall_endpoint_junctions;
 pub(crate) fn expand_prototype_variants(v: &mut Value) -> Result<()> {
     variants::expand(v)
 }
