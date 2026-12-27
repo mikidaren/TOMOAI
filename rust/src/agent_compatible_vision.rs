@@ -1137,7 +1137,7 @@ fn draft_review_body_with_view(
 ) -> Result<Vec<u8>> {
     if references.is_empty()
         || references.len() > 3
-        || preview.len() > 4 * 1024 * 1024
+        || preview.len() > crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize
         || references.iter().any(|(m, b)| {
             !matches!(m.as_str(), "image/png" | "image/jpeg")
                 || b.is_empty()
@@ -1241,10 +1241,13 @@ impl CompatibleHost {
         if ready {
             let bytes = std::fs::symlink_metadata(preview)
                 .ok()
-                .filter(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
+                .filter(|m| {
+                    m.is_file()
+                        && m.len() <= crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES
+                })
                 .and_then(|_| std::fs::read(preview).ok())
                 .filter(|b| {
-                    b.len() <= 4 * 1024 * 1024
+                    b.len() <= crate::native_preview_capture::MAX_NATIVE_PREVIEW_PNG_BYTES as usize
                         && hash(b) == expected
                         && b.starts_with(b"\x89PNG\r\n\x1a\n")
                 });
