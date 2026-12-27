@@ -87,22 +87,22 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false, false, false);
+    run_fixture(false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false, false, false);
+    run_fixture(true, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false, false, false);
+    run_fixture(false, true, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true, false, false);
+    run_fixture(false, false, true, false, false, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
@@ -111,12 +111,17 @@ fn analytic_lower(group: &str) -> Value {
 #[test]
 #[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
 fn actual_professional_stair_family_auto_revision() {
-    run_fixture(false, false, false, true, false);
+    run_fixture(false, false, false, true, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native supervisor rejection and correction, loopback only"]
 fn actual_grouped_supervisor_rejection_recovery() {
-    run_fixture(false, false, false, false, true);
+    run_fixture(false, false, false, false, true, false);
+}
+#[test]
+#[ignore = "actual two-floor native closed wall corner normalization and repeated Block"]
+fn actual_wall_endpoint_junction_native_floor_reuse() {
+    run_fixture(false, false, false, false, false, true);
 }
 fn run_fixture(
     revise_upper: bool,
@@ -124,6 +129,7 @@ fn run_fixture(
     stair_lower: bool,
     stair_revision: bool,
     recover_grouped: bool,
+    wall_corner: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -323,6 +329,13 @@ fn run_fixture(
                             continue;
                         }
                         let mut proposal = layout(group, 0);
+                        if wall_corner {
+                            let proto = &mut proposal["prototypes"][0];
+                            proto["parts"][2]["rect"]["origin_mm"] = json!([0, 0, 100]);
+                            proto["parts"][2]["rect"]["size_mm"] = json!([2000, 100, 2900]);
+                            proto["protected_voids"][0]["origin_mm"] = json!([100, 100, 100]);
+                            proto["protected_voids"][0]["size_mm"] = json!([1800, 1100, 2900]);
+                        }
                         if stair_revision {
                             let proto = &mut proposal["prototypes"][0];
                             let parts = proto["parts"].as_array_mut().unwrap();
@@ -678,6 +691,23 @@ fn run_fixture(
         build_thread.join().unwrap();
         review_thread.join().unwrap();
         return;
+    }
+    if wall_corner {
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["union_preserved_exactly"],
+            true
+        );
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["after"]["origin_mm"],
+            json!([0, 100, 100])
+        );
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["removed_duplicate_volume_mm3"],
+            "29000000"
+        );
+        assert!(proof["progressive_floor_workflow"]["accepted_floors"][0]
+            ["wall_endpoint_junctions"]
+            .is_object());
     }
     if recover_grouped {
         let original =

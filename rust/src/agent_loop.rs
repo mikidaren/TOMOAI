@@ -3187,7 +3187,7 @@ pub fn run_loop(
                     Ok(())
                 });
                 let layout_metadata = layout_metadata.and_then(|()| {
-                    if t == PrepareTool::ComponentLayout {
+                    if t == PrepareTool::ComponentLayout && floor_reuse_receipt.is_none() && floor_derivation_receipt.is_none() {
                         let original_sha = hash(&bytes(&a));
                         let changes = crate::component_layout::normalize_wall_endpoint_junctions(&mut a);
                         if !changes.is_empty() {
