@@ -1251,6 +1251,7 @@ impl CompatibleHost {
             || !scope["elevation_mm"].is_i64()
             || !scope["registration"].is_object()
             || scope["registration"]["anchor_in_plan_region"] != true
+            || !crate::floor_registration::valid_scope(&scope)
             || serde_json::to_vec(&scope).map_or(true, |b| b.len() > 64 * 1024)
         {
             return Err(err(

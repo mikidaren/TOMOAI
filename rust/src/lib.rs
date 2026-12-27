@@ -156,6 +156,7 @@ pub mod agent_loopback;
 pub mod agent_numeric_binding;
 pub mod architectural_intent;
 pub mod associated_wall;
+mod floor_registration;
 pub mod wall_ui_session;
 
 pub mod agent_provider;

@@ -2257,7 +2257,11 @@ pub fn run_loop(
             }
             if let Some(scope) = &floor_stage {
                 frame_value["floor_stage_context"] = scope.clone();
-                frame_value["workflow_rule"]=json!("Create only the host-selected registered floor at the declared nominal elevation and group. Preserve shared world anchor, registration and prior stage boundaries; do not create the rest of the building in this floor-stage call.");
+                frame_value["workflow_rule"] = if crate::floor_registration::local_mode(scope) {
+                    json!("Create only the selected registered floor. Return instance origins in floor-local integer mm, Z=0; the owning host translates XY by the common world anchor and Z by the selected elevation. Use source queries inside the selected plan for nominal registered local mm evidence; preserve prototype dimensions, group, and prior accepted floors. Do not create other floors.")
+                } else {
+                    json!("Create only the host-selected registered floor at the declared nominal elevation and group. Preserve shared world anchor, registration and prior stage boundaries; do not create the rest of the building in this floor-stage call.")
+                };
             }
         }
         frame_value["remaining_decision_turns"] = json!(turn_budget - turn_index);
@@ -2342,6 +2346,14 @@ pub fn run_loop(
                     break;
                 };
                 old["result"].as_object_mut().unwrap().remove("rows");
+                if old
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("registered_floor_local_mm")
+                    .is_some()
+                {
+                    old["result"]["registered_floor_points_compacted"] = json!(true);
+                }
                 old["result"]["source_rows_compacted"] = json!(true);
                 j.events.push(json!({"event":"cad_region_context_compacted","receipt_id":old["receipt_id"],"actual_local_receipt_retained":true}));
             }
@@ -2606,7 +2618,15 @@ pub fn run_loop(
                         Ok(result) => {
                             j.events.push(json!({"event":"cad_region_observed","receipt_id":rpc_id,"result_sha256":hash(&bytes(&result))}));
                             j.local_results.push((rpc_id, result.clone()));
-                            observations.push(json!({"status":"cad_region_observed","receipt_id":rpc_id,"result":result}));
+                            let registered = floor_stage.as_ref().and_then(|scope| {
+                                crate::floor_registration::project_observation(scope, &result)
+                            });
+                            let mut observation = json!({"status":"cad_region_observed","receipt_id":rpc_id,"result":result});
+                            if let Some(projection) = registered {
+                                j.events.push(json!({"event":"registered_floor_source_observation","receipt_id":rpc_id,"projection_sha256":hash(&bytes(&projection)),"measurement_verified":false}));
+                                observation["registered_floor_local_mm"] = projection;
+                            }
+                            observations.push(observation);
                         }
                         Err(e) => {
                             observations.push(json!({"status":"cad_region_unavailable","message":e.message,"next":"Choose a distinct actual source region or make an explicitly partial editable concept."}));
@@ -2767,6 +2787,7 @@ pub fn run_loop(
                 {
                     return Err(invalid("unoffered tool or wrong correction target"));
                 }
+                let model_arguments_sha256 = hash(&bytes(&a));
                 let layout_metadata = if matches!(
                     t,
                     PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
@@ -2784,6 +2805,29 @@ pub fn run_loop(
                 } else {
                     Ok(())
                 };
+                let mut floor_local_input: Option<Value> = None;
+                let mut floor_registration_receipt: Option<Value> = None;
+                let layout_metadata = layout_metadata.and_then(|()| {
+                    if let Some(scope) = floor_stage
+                        .as_ref()
+                        .filter(|s| crate::floor_registration::local_mode(s))
+                    {
+                        if matches!(
+                            t,
+                            PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
+                        ) {
+                            floor_local_input = Some(a.clone());
+                            let mut proof = crate::floor_registration::translate(scope, &mut a)?;
+                            proof["model_supplied_arguments_sha256"] =
+                                json!(model_arguments_sha256);
+                            j.events.push(
+                                json!({"event":"floor_local_arguments_registered","proof":proof}),
+                            );
+                            floor_registration_receipt = Some(proof);
+                        }
+                    }
+                    Ok(())
+                });
                 let mut args_sha = hash(&bytes(&a));
                 let mut request_sha = hash(&bytes(
                     &json!({"args":a,"reported_envelope":reported_envelope}),
@@ -2972,7 +3016,7 @@ pub fn run_loop(
                             .filter(|c| !c.is_control())
                             .take(180)
                             .collect();
-                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":correction_arguments(&a,&args_sha)}));
+                        observations.push(json!({"status":"rejected","tool":t,"message":msg,"retry_policy":"bounded_changed_request","remaining_corrections":correction_limit-corrections_used,"previous_arguments":correction_arguments(floor_local_input.as_ref().unwrap_or(&a),&floor_local_input.as_ref().map(|v|hash(&bytes(v))).unwrap_or_else(||args_sha.clone()))}));
                         j.events.push(json!({"event":"correction_requested","tool":t,"args_sha256":args_sha,"code":e.code}));
                         continue;
                     }
@@ -3223,6 +3267,11 @@ pub fn run_loop(
                     }
                 }
                 if candidate {
+                    if let (Some(b), Some(registration)) =
+                        (source_binding.as_mut(), floor_registration_receipt)
+                    {
+                        b["floor_stage_registration"] = registration;
+                    }
                     if let (Some(b), Some(ledger)) = (source_binding.as_mut(), intent_ledger) {
                         b["architectural_intent_ledger"] = ledger;
                     }
