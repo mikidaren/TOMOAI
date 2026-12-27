@@ -176,6 +176,27 @@ fn write_new(p: &Path, v: &Value) -> Result<()> {
         .and_then(|_| f.sync_all())
         .map_err(|_| unknown("desktop run receipt publication"))
 }
+fn provider_port(provider: CompatibleProvider) -> Option<u16> {
+    if let CompatibleProvider::Local { port } = provider {
+        Some(port)
+    } else {
+        None
+    }
+}
+fn source_resume_contract(
+    c: &DesktopEmbeddedConfig,
+    p: &DesktopProfessionalOptions,
+    source_pin: &str,
+    prompt: &str,
+    units: Option<&str>,
+) -> Value {
+    json!({"schema":"tomoai.source-schedule-resume-contract/1","source_sha256":source_pin,"prompt_sha256":crate::agent_loop::hash(prompt.as_bytes()),
+        "native_sha256":c.native_sha,"curl_sha256":c.curl_sha,"provider":c.provider.name(),"provider_local_port":provider_port(c.provider),"model":c.model,
+        "supervisor_provider":p.supervisor_provider.name(),"supervisor_local_port":provider_port(p.supervisor_provider),"supervisor_model":p.supervisor_model,
+        "supervisor_vision_documentation":p.supervisor_vision_documentation,"logical_output_token_ceiling":c.max_output_tokens,
+        "derived_text":true,"derived_image_vision":true,"supervisor_review":true,"public_text":true,"isolated_draft":true,"preview":true,"public_research":false,"project_write_authorized":false,
+        "total_token_budget":p.max_task_tokens,"time_budget_seconds":p.time_budget_seconds,"max_rounds":p.rounds,"operator_unit_assumption":units})
+}
 impl EmbeddedDesktopAgentRun {
     pub fn start(
         c: &DesktopEmbeddedConfig,
@@ -183,6 +204,87 @@ impl EmbeddedDesktopAgentRun {
         o: &DesktopAgentOptions,
         root: &Path,
         prompt: &str,
+    ) -> Result<Self> {
+        Self::start_internal(c, g, o, root, prompt, None)
+    }
+    /// A new explicitly authorized segment of one completed source-only task.
+    /// The host must identify its own immutable prior run and current grants.
+    pub fn start_continued(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::source_schedule_resume::SourceScheduleResumeRequest,
+        allow_continue: bool,
+    ) -> Result<Self> {
+        let DesktopAgentMode::Professional(p) = &o.mode else {
+            return Err(bad("source continuation requires Professional mode"));
+        };
+        let [attachment] = o.attachments.as_slice() else {
+            return Err(bad("same single local source required"));
+        };
+        let DesktopAttachmentKind::DwgReference(opts) = &attachment.kind else {
+            return Err(bad("source continuation requires DWG"));
+        };
+        if !allow_continue
+            || !g.public_text
+            || !g.isolated_draft
+            || !g.preview
+            || g.public_research
+            || g.researched_concept
+            || !o.allow_image_vision
+            || !opts.allow_derived_text
+            || !p.allow_supervisor_review
+        {
+            return Err(bad(
+                "new explicit source continuation and same disclosure grants required",
+            ));
+        }
+        if prior.source != attachment.path
+            || prior.native != c.native
+            || prior.curl != c.curl
+            || prior.source_sha256 != attachment.sha256
+            || prior.prompt_sha256 != crate::agent_loop::hash(prompt.as_bytes())
+            || prior.native_sha256 != c.native_sha
+            || prior.curl_sha256 != c.curl_sha
+            || prior.provider != c.provider.name()
+            || prior.model != c.model
+            || prior.provider_local_port != provider_port(c.provider)
+            || prior.supervisor_provider != p.supervisor_provider.name()
+            || prior.supervisor_model != p.supervisor_model
+            || prior.supervisor_local_port != provider_port(p.supervisor_provider)
+            || prior.supervisor_vision_documentation != p.supervisor_vision_documentation
+            || prior.logical_output_token_ceiling != c.max_output_tokens
+            || prior.operator_unit_assumption != opts.explicit_units
+            || prior.total_token_budget != p.max_task_tokens
+            || prior.time_budget_seconds != p.time_budget_seconds
+            || prior.max_rounds != p.rounds
+        {
+            return Err(bad(
+                "continued source, roles, prompt, pins or original task budget changed",
+            ));
+        }
+        let owner = fs::canonicalize(
+            root.parent()
+                .ok_or_else(|| bad("continued run owner absent"))?,
+        )
+        .map_err(|_| bad("continued run owner unavailable"))?;
+        let prior_root =
+            fs::canonicalize(&prior.prior_root).map_err(|_| bad("prior source run unavailable"))?;
+        if prior_root.parent() != Some(owner.as_path()) {
+            return Err(bad("prior source run must belong to the same host owner"));
+        }
+        let resume = crate::source_schedule_resume::load_source_schedule_resume(prior)?;
+        Self::start_internal(c, g, o, root, prompt, Some(resume))
+    }
+    fn start_internal(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
     ) -> Result<Self> {
         let professional = match &o.mode {
             DesktopAgentMode::Quick => None,
@@ -292,6 +394,18 @@ impl EmbeddedDesktopAgentRun {
         dir.create(root)
             .map_err(|_| bad("new host-owned run directory required"))?;
         let root = fs::canonicalize(root).map_err(|_| bad("run directory unavailable"))?;
+        if let Some(r) = resume.as_ref() {
+            // A sibling owner-ledger claim is atomic across worker restarts and
+            // leaves the original run directory byte-for-byte untouched.
+            let claim = root
+                .parent()
+                .ok_or_else(|| bad("continued run owner unavailable"))?
+                .join(format!(
+                    ".source-continuation-{}.json",
+                    r.prior_complete_sha256
+                ));
+            write_new(&claim,&json!({"schema":"tomoai.source-continuation-claim/1","prior_complete_sha256":r.prior_complete_sha256,"new_run_leaf":root.file_name().and_then(|n|n.to_str()),"automatic_replay_authorized":false})).map_err(|_|bad("prior source continuation already claimed or owner ledger unavailable"))?;
+        }
         write_new(
             &root.join("started.json"),
             &json!({"state":"started_unknown_no_replay","project_write_authorized":false,"orchestration":"embedded_tomoai_core"}),
@@ -321,6 +435,20 @@ impl EmbeddedDesktopAgentRun {
         let professional_args = professional
             .as_ref()
             .map(|p| professional_args(c, p, &root, &images));
+        let professional_resume_contract = professional.as_ref().and_then(|p| {
+            selected_cad
+                .as_ref()
+                .filter(|(_, _, _, dxf)| !*dxf)
+                .map(|(_, source_pin, opts, _)| {
+                    source_resume_contract(
+                        c,
+                        p,
+                        source_pin,
+                        &prompt,
+                        opts.explicit_units.as_deref(),
+                    )
+                })
+        });
         let phase = Arc::new(AtomicU8::new(0));
         let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
@@ -341,11 +469,31 @@ impl EmbeddedDesktopAgentRun {
                             path.clone(),
                             source_pin.clone(),
                             opts.explicit_units.clone(),
+                            professional_resume_contract
+                                .ok_or_else(|| bad("source resume contract absent"))?,
+                            resume,
                         )?
                     } else {
                         crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?
                     };
                     let mut status = project_professional(&report, &work)?;
+                    if report["source_continuation"].is_object() {
+                        status["source_continuation"] = report["source_continuation"].clone();
+                        status["new_segment_reported_tokens"] =
+                            report["new_segment_reported_tokens"].clone();
+                        status["new_segment_elapsed_ms"] = report["new_segment_elapsed_ms"].clone();
+                        status["prior_provider_boundary_attempts"] =
+                            report["source_continuation"]["prior_provider_attempts"].clone();
+                        status["new_segment_provider_boundary_attempts"] = json!(status
+                            ["provider_boundary_attempts"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            .saturating_sub(
+                                report["source_continuation"]["prior_provider_attempts"]
+                                    .as_u64()
+                                    .unwrap_or(0)
+                            ));
+                    }
                     if let Some(source) = report
                         .get("cad_source_observation")
                         .filter(|v| v.is_object())

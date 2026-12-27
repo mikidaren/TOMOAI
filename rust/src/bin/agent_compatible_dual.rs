@@ -623,8 +623,18 @@ pub(crate) fn run_dual_with_dwg(
     drawing: PathBuf,
     pin: String,
     units: Option<String>,
+    resume_contract: Value,
+    resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
 ) -> Result<Value> {
-    run_progressive_dwg(options(args)?, raw, drawing, pin, units)
+    run_progressive_dwg(
+        options(args)?,
+        raw,
+        drawing,
+        pin,
+        units,
+        resume_contract,
+        resume,
+    )
 }
 use crate::reference_runner::progressive_floor::{stage_current_floor, FloorHead, FloorScope};
 #[derive(Clone)]
@@ -674,6 +684,8 @@ fn run_progressive_dwg(
     drawing: PathBuf,
     pin: String,
     units: Option<String>,
+    resume_contract: Value,
+    resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
 ) -> Result<Value> {
     if !o.refs.is_empty() {
         return Err(invalid("professional DWG source-only scope"));
@@ -683,6 +695,15 @@ fn run_progressive_dwg(
     if o.context.is_none() {
         o.context = Some(crate::agent_loop::MAX_PROVIDER_FRAME_BYTES);
     }
+    let prior_tokens = resume.as_ref().map_or(0, |r| r.consumed_tokens);
+    let prior_elapsed_ms = resume.as_ref().map_or(0, |r| r.elapsed_ms);
+    let prior_seconds = prior_elapsed_ms.saturating_add(999) / 1000;
+    let segment_seconds = o.seconds.saturating_sub(prior_seconds);
+    if prior_tokens >= o.total || segment_seconds == 0 {
+        return Err(invalid("continued task budget exhausted"));
+    }
+    let prior_stage=resume.as_ref().map(|r|json!({"stage":"prior_completed_level_schedule","carried_prior_source_segment":true,"builder_receipt_sha256":r.prior_schedule_sha256,"builder_reported_tokens":r.consumed_tokens,"builder_boundary_attempts":r.prior_provider_attempts,"builder_actual_remote_model_calls":r.prior_remote_calls,"builder_mode":r.prior_mode,"builder_elapsed_ms":r.elapsed_ms,"native_geometry_generated":false}));
+    let continuation=resume.as_ref().map(|r|json!({"schema":"tomoai.source-schedule-continued-segment/1","prior_complete_sha256":r.prior_complete_sha256,"prior_schedule_sha256":r.prior_schedule_sha256,"prior_contract_sha256":r.prior_contract_sha256,"prior_reported_tokens":prior_tokens,"prior_elapsed_ms":prior_elapsed_ms,"prior_provider_attempts":r.prior_provider_attempts,"remaining_tokens_at_start":o.total-prior_tokens,"remaining_time_seconds_at_start":segment_seconds,"automatic_replay_authorized":false}));
     fs::create_dir(&o.root).map_err(|_| invalid("fresh progressive output required"))?;
     fs::create_dir(o.root.join("progress")).map_err(|_| invalid("progress directory"))?;
     let mut progress = FloorProgress {
@@ -696,11 +717,12 @@ fn run_progressive_dwg(
     };
     progress.emit("level_schedule", None, false)?;
     let start = Instant::now();
-    let deadline = start + Duration::from_secs(o.seconds);
+    let deadline = start + Duration::from_secs(segment_seconds);
     let watch = Watch::new(deadline, o.cancel.clone());
+    let contract_pin = persist(&o.root.join("resume-contract.json"), &resume_contract)?;
     persist(
         &o.root.join("started.json"),
-        &json!({"schema":"tomoai.progressive-dwg-started/1","original_prompt_sha256":hash(raw),"source_sha256":pin,"max_rounds":o.rounds,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"project_write_authorized":false}),
+        &json!({"schema":"tomoai.progressive-dwg-started/1","original_prompt_sha256":hash(raw),"source_sha256":pin,"max_rounds":o.rounds,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"resume_contract_sha256":contract_pin,"source_continuation":continuation,"project_write_authorized":false}),
     )?;
     let schedule_dir = o.root.join("schedule");
     fs::create_dir(&schedule_dir).map_err(|_| invalid("fresh schedule directory"))?;
@@ -711,6 +733,7 @@ fn run_progressive_dwg(
         images: Vec::new(),
         context: Value::Null,
         schedule_only: true,
+        schedule_resume: resume,
         registration_only: false,
         floor_scope: None,
         overview_cache: None,
@@ -722,17 +745,17 @@ fn run_progressive_dwg(
         raw,
         watch.token.clone(),
         Some(DualBudget {
-            total: o.total,
+            total: o.total - prior_tokens,
             output: o.output_tokens,
             context: o.context,
-            wall_seconds: o.seconds,
+            wall_seconds: segment_seconds,
         }),
         Some(&mut source),
     )?;
     let schedule_path = o.root.join("schedule.json");
     let schedule_pin = persist(&schedule_path, &scheduled)?;
     let provider = &scheduled["provider_report"];
-    let mut used = 0;
+    let mut used = prior_tokens;
     let preflight_stop = charge(
         &mut used,
         o.total,
@@ -744,6 +767,9 @@ fn run_progressive_dwg(
     let mut receipts = vec![
         json!({"stage":"level_schedule","builder_receipt":schedule_path,"builder_receipt_sha256":schedule_pin,"builder_reported_tokens":usage(provider),"builder_boundary_attempts":provider["provider_boundary_attempts"],"builder_actual_remote_model_calls":provider["actual_remote_model_calls"],"builder_mode":provider["mode"],"builder_elapsed_ms":start.elapsed().as_millis(),"native_geometry_generated":false}),
     ];
+    if let Some(prior) = prior_stage {
+        receipts.insert(0, prior);
+    }
     let schedule = &scheduled["level_schedule"];
     let cached_source = (|| -> Result<(Vec<(PathBuf, String)>, (PathBuf, String), Value)> {
         let source_root =
@@ -811,6 +837,7 @@ fn run_progressive_dwg(
                 images: images.clone(),
                 context: context.clone(),
                 schedule_only: false,
+                schedule_resume: None,
                 registration_only: false,
                 floor_scope: None,
                 overview_cache: Some(overview.clone()),
@@ -906,6 +933,7 @@ fn run_progressive_dwg(
                         images: Vec::new(),
                         context: Value::Null,
                         schedule_only: false,
+                        schedule_resume: None,
                         registration_only: true,
                         floor_scope: Some(stage_context.clone()),
                         overview_cache: None,
@@ -1022,6 +1050,7 @@ fn run_progressive_dwg(
                     images: selected.images,
                     context: selected.context,
                     schedule_only: false,
+                    schedule_resume: None,
                     registration_only: false,
                     floor_scope: Some(stage_context),
                     overview_cache: Some(overview.clone()),
@@ -1071,7 +1100,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }

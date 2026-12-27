@@ -132,6 +132,43 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
+    run_fixture(false);
+}
+#[test]
+#[ignore = "actual pinned DWG source continuation, native append and supervisor"]
+fn actual_completed_source_segment_continues_without_replay() {
+    run_fixture(true);
+}
+fn fingerprint(root: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+    fn visit(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, String>) {
+        for row in fs::read_dir(dir).unwrap() {
+            let p = row.unwrap().path();
+            if p.is_dir() {
+                visit(root, &p, out)
+            } else {
+                out.insert(p.strip_prefix(root).unwrap().to_owned(), hash(&p));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    visit(root, root, &mut out);
+    out
+}
+fn poll_terminal(run: &mut EmbeddedDesktopAgentRun) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(900);
+    loop {
+        let s = run.poll();
+        if s["phase"] == "terminal" {
+            return s;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "progressive fixture timeout: {s}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+fn run_fixture(continued: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_SELECTED_CAD_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -147,12 +184,16 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let builder_run_root = root.join("run/professional");
+    let retained_crop_path =
+        root.join("prior/professional/schedule/cad-source/projections/query-002.transport.png");
     let chosen_crop = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let builder_crop = chosen_crop.clone();
     let review_crop = chosen_crop.clone();
     let build_thread = thread::spawn(move || {
         for actual_turn in 0..9 {
-            let turn = if actual_turn >= 2 {
+            let turn = if continued && actual_turn == 1 {
+                1
+            } else if actual_turn >= 2 {
                 actual_turn - 1
             } else {
                 actual_turn
@@ -162,7 +203,7 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
             let f = frame(&req);
             // Native source-only observation may consume a real response but
             // cannot authorize a floor build before the plan and registration.
-            if actual_turn == 1 {
+            if actual_turn == 1 && !continued {
                 assert_eq!(f["original"], user);
                 assert!(images(&req) > 0);
                 assert!(f["observations"]
@@ -185,6 +226,24 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
                 respond(
                     socket,
                     json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if continued && actual_turn == 2 {
+                assert!(f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(
+                        |o| o["status"] == "cad_region_observed" && o["result"]["kind"] == "visual"
+                    ));
+                let exact_crop = source_data_uri(&fs::read(&retained_crop_path).unwrap());
+                assert!(source_uris(&req).contains(&exact_crop.as_str()));
+                *builder_crop.lock().unwrap() = Some(exact_crop);
+                respond(
+                    socket,
+                    json!({"type":"stop","reason":"need_evidence"}),
                     "builder-fixture",
                 );
                 continue;
@@ -243,6 +302,26 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
                 }
             }
             if actual_turn == 3 {
+                if continued {
+                    let obs = f["observations"].as_array().unwrap();
+                    let prior = obs
+                        .iter()
+                        .find(|o| o["status"] == "continued_source_task")
+                        .expect("new segment must retain prior accounting");
+                    assert_eq!(prior["prior_reported_tokens"], 390);
+                    assert_eq!(prior["prior_provider_attempts"], 3);
+                    assert_eq!(prior["automatic_replay_authorized"], false);
+                    for kind in ["geometry", "visual"] {
+                        assert!(obs.iter().any(|o| o["status"] == "cad_region_observed"
+                            && o["result"]["kind"] == kind
+                            && o["retained_from_completed_source_segment"] == true));
+                    }
+                    let old = builder_crop.lock().unwrap().clone().unwrap();
+                    assert!(
+                        source_uris(&req).contains(&old.as_str()),
+                        "actual retained crop bytes absent"
+                    );
+                }
                 assert!(
                     !builder_run_root.join("floor-01").exists(),
                     "extra actual source crop must still precede native floor generation"
@@ -347,7 +426,11 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
                             o["status"] == "cad_region_observed" && o["result"]["kind"] == "visual"
                         })
                         .unwrap();
-                    let uri = source_uris(&req).last().unwrap().to_string();
+                    let uri = if continued {
+                        builder_crop.lock().unwrap().clone().unwrap()
+                    } else {
+                        source_uris(&req).last().unwrap().to_string()
+                    };
                     *builder_crop.lock().unwrap() = Some(uri);
                     let plan_ref = json!({"kind":"cad_region","receipt_id":visual["receipt_id"]});
                     let observed = f["observations"]
@@ -587,18 +670,93 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
         allow_image_vision: true,
     };
     let run_root = root.join("run");
-    let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(900);
-    let status = loop {
-        let s = run.poll();
-        if s["phase"] == "terminal" {
-            break s;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "progressive fixture timeout: {s}"
+    let prior_root = root.join("prior");
+    let (status, old_facts) = if continued {
+        let mut prior_run =
+            EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &prior_root, user).unwrap();
+        let old_status = poll_terminal(&mut prior_run);
+        fs::write(
+            root.join("prior-status.json"),
+            serde_json::to_vec_pretty(&old_status).unwrap(),
+        )
+        .unwrap();
+        let complete = read(&prior_root.join("professional/complete.json"));
+        let schedule = read(&prior_root.join("professional/schedule.json"));
+        assert_eq!(complete["state"], "schedule_not_ready", "{complete}");
+        assert_eq!(complete["reported_tokens"], 390);
+        assert_eq!(complete["token_usage_complete"], true);
+        assert_eq!(complete["actual_geometry_generated"], false);
+        assert_eq!(
+            complete["progressive_floor_workflow"]["accepted_floors"],
+            json!([])
         );
-        thread::sleep(Duration::from_millis(100));
+        assert!(complete["latest_verified_native"].is_null());
+        assert!(!native_checkpoint_exists(&prior_root));
+        assert_eq!(hash(&drawing), drawing_sha);
+        let receipts = schedule["provider_report"]["provider_http_receipts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(receipts.len(), 3);
+        for (i, r) in receipts.iter().enumerate() {
+            assert_eq!(r["state"], "valid_reply");
+            assert_eq!(r["reported_usage"]["total_tokens"], 130);
+            assert_eq!(r["remaining_token_budget_before"], 100000 - 130 * i);
+        }
+        let saved = fingerprint(&prior_root);
+        let request = tomoai_core::source_schedule_resume::SourceScheduleResumeRequest {
+            prior_root: prior_root.clone(),
+            prior_complete_sha256: hash(&prior_root.join("professional/complete.json")),
+            prior_schedule_sha256: hash(&prior_root.join("professional/schedule.json")),
+            prior_contract_sha256: hash(&prior_root.join("professional/resume-contract.json")),
+            source: drawing.clone(),
+            source_sha256: drawing_sha.clone(),
+            prompt_sha256: Sha256::digest(user.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            native: config.native.clone(),
+            native_sha256: config.native_sha.clone(),
+            curl: config.curl.clone(),
+            curl_sha256: config.curl_sha.clone(),
+            provider: config.provider.name().into(),
+            provider_local_port: Some(builder_port),
+            model: config.model.clone(),
+            supervisor_provider: CompatibleProvider::Local {
+                port: supervisor_port,
+            }
+            .name()
+            .into(),
+            supervisor_local_port: Some(supervisor_port),
+            supervisor_model: "supervisor-fixture".into(),
+            supervisor_vision_documentation: None,
+            logical_output_token_ceiling: Some(4000),
+            operator_unit_assumption: Some("mm".into()),
+            total_token_budget: 100000,
+            time_budget_seconds: 10800,
+            max_rounds: 16,
+        };
+        assert!(EmbeddedDesktopAgentRun::start_continued(
+            &config,
+            &grant,
+            &opts,
+            &root.join("not-authorized"),
+            user,
+            &request,
+            false
+        )
+        .is_err());
+        let mut resumed = EmbeddedDesktopAgentRun::start_continued(
+            &config, &grant, &opts, &run_root, user, &request, true,
+        )
+        .unwrap();
+        let status = poll_terminal(&mut resumed);
+        assert_eq!(fingerprint(&prior_root), saved, "prior run bytes changed");
+        assert_eq!(hash(&drawing), drawing_sha);
+        (status, Some((complete, schedule)))
+    } else {
+        let mut run =
+            EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
+        (poll_terminal(&mut run), None)
     };
     fs::write(
         root.join("status.json"),
@@ -631,14 +789,50 @@ fn actual_selected_source_crop_seen_by_builder_and_supervisor() {
     assert!(report["native_draft"].is_null());
     assert!(report["prepared_draft"].is_null());
     assert_eq!(report["token_usage_complete"], true);
-    assert_eq!(report["total_reported_tokens"], 520);
+    assert_eq!(
+        report["total_reported_tokens"],
+        if continued { 130 } else { 520 }
+    );
     let receipts = report["provider_http_receipts"].as_array().unwrap();
-    assert_eq!(receipts.len(), 4);
+    assert_eq!(receipts.len(), if continued { 1 } else { 4 });
     let mut unique = std::collections::BTreeSet::new();
+    if let Some((prior, old_schedule)) = &old_facts {
+        let c = &proof["source_continuation"];
+        assert_eq!(c["prior_reported_tokens"], 390);
+        assert_eq!(c["prior_provider_attempts"], 3);
+        assert_eq!(c["remaining_tokens_at_start"], 99610);
+        let elapsed = prior["elapsed_ms"].as_u64().unwrap();
+        assert_eq!(c["prior_elapsed_ms"], elapsed);
+        assert_eq!(
+            c["remaining_time_seconds_at_start"],
+            10800 - (elapsed + 999) / 1000
+        );
+        assert_eq!(
+            proof["elapsed_ms"].as_u64().unwrap() + 1
+                >= elapsed + proof["new_segment_elapsed_ms"].as_u64().unwrap(),
+            true
+        );
+        assert_eq!(status["new_segment_reported_tokens"], 1170);
+        assert_eq!(status["prior_provider_boundary_attempts"], 3);
+        assert_eq!(status["new_segment_provider_boundary_attempts"], 9);
+        assert_eq!(
+            schedule["source_continuation"]["original_source_projection_replayed"],
+            false
+        );
+        for r in old_schedule["provider_report"]["provider_http_receipts"]
+            .as_array()
+            .unwrap()
+        {
+            assert!(unique.insert(r["request_sha256"].as_str().unwrap()));
+        }
+    }
     for (i, r) in receipts.iter().enumerate() {
         assert_eq!(r["state"], "valid_reply");
         assert_eq!(r["reported_usage"]["total_tokens"], 130);
-        assert_eq!(r["remaining_token_budget_before"], 100000 - 130 * i);
+        assert_eq!(
+            r["remaining_token_budget_before"],
+            100000 - 130 * i - if continued { 390 } else { 0 }
+        );
         assert!(unique.insert(r["request_sha256"].as_str().unwrap()));
     }
     assert_eq!(report["automatic_replay_authorized"], false);

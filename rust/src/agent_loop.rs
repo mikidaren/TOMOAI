@@ -779,6 +779,18 @@ fn schedule_evidence_review(
         "remaining_task_seconds":remaining_seconds,"native_geometry_generated":false,"measurement_verified":false})
 }
 
+/// Host-only state reconstructed from an immutable, completed source-only
+/// journal. The planner cannot supply this or reuse a provider request.
+pub struct SourceScheduleResumeSeed {
+    pub(crate) observations: Vec<(u32, Value)>,
+    pub(crate) cad_request_sha256: Vec<String>,
+    pub(crate) last_partial_schedule: Option<Value>,
+    pub(crate) max_rpc_id: u32,
+    pub(crate) consumed_tokens: u64,
+    pub(crate) provider_attempts: u64,
+    pub(crate) prior_complete_sha256: String,
+}
+
 pub trait LoopHost {
     /// Optional owning-host composition. Return a moved, not replayable admission.
     fn take_reference_observation(&mut self) -> Option<ReferenceObservationAdmission> {
@@ -819,6 +831,9 @@ pub trait LoopHost {
     /// Local host progress only; does not grant model or project access.
     fn record_schedule_evidence_review(&mut self, _review: &Value) -> Result<()> {
         Ok(())
+    }
+    fn take_source_schedule_resume(&mut self) -> Option<SourceScheduleResumeSeed> {
+        None
     }
     fn floor_stage_context(&self) -> Option<Value> {
         None
@@ -1927,6 +1942,65 @@ pub fn run_loop(
         TOTAL_PROVIDER_BYTES
     };
     let mut schedule_review_attempt = 0u64;
+    if let Some(prior) = h.take_source_schedule_resume() {
+        if !schedule_only {
+            return Err(invalid("source-only continuation cannot mutate geometry"));
+        }
+        rpc_id = rpc_id.max(prior.max_rpc_id);
+        for (id, result) in prior.observations {
+            j.local_results.push((id, result.clone()));
+            observations.push(json!({"status":"cad_region_observed","receipt_id":id,"result":result,"retained_from_completed_source_segment":true}));
+        }
+        for pin in prior.cad_request_sha256 {
+            tried.insert((PrepareTool::CadRegion, pin));
+        }
+        let continuation = json!({"status":"continued_source_task","prior_complete_sha256":prior.prior_complete_sha256,
+            "prior_reported_tokens":prior.consumed_tokens,"prior_provider_attempts":prior.provider_attempts,
+            "automatic_replay_authorized":false,"message":"The earlier source-only segment ended with complete valid provider receipts. Reuse the actual retained CAD results and supplied image pixels. Do not repeat consumed questions or source queries. Return a usable nominal floor schedule or make a new targeted evidence query only if it adds information. The host has already deducted earlier usage and elapsed time."});
+        observations.push(continuation.clone());
+        j.events.push(json!({"event":"source_schedule_continuation_loaded","context":continuation,"native_geometry_generated":false}));
+        if let Some(raw) = prior.last_partial_schedule {
+            if let Ok(Decision::LevelSchedule {
+                levels,
+                subject,
+                subject_references,
+            }) = parse_decision(raw)
+            {
+                let binding = local_image_binding
+                    .as_ref()
+                    .ok_or_else(|| invalid("continued local source binding absent"))?;
+                let mut receipt = crate::architectural_intent::build_level_schedule(
+                    &levels,
+                    binding,
+                    &j.local_results,
+                    None,
+                );
+                crate::architectural_intent::classify_schedule_subject(
+                    &mut receipt,
+                    subject.as_deref(),
+                    &subject_references,
+                    binding,
+                    &j.local_results,
+                );
+                j.architectural_level_schedule = Some(receipt.clone());
+                j.architectural_level_schedule_input = Some(levels);
+                schedule_review_attempt += 1;
+                let review = schedule_evidence_review(
+                    &receipt,
+                    schedule_review_attempt,
+                    turn_budget,
+                    h.remaining_provider_token_budget(),
+                    deadline.saturating_duration_since(Instant::now()).as_secs(),
+                );
+                h.record_schedule_evidence_review(&review)?;
+                if review["ready"] == true {
+                    j.events.push(json!({"event":"retained_schedule_ready_without_new_provider_request","receipt_sha256":hash(&bytes(&receipt)),"native_geometry_generated":false}));
+                    return Ok(End::ArchitecturalLevelSchedule { receipt });
+                }
+                observations.push(json!({"status":"architectural_level_schedule_needs_evidence","result":receipt,"review":review,"missing":review["missing"],"global_missing":review["global_missing"],"message":"This is the actual retained partial schedule re-evaluated against the current source receipts. Fill missing executable nominal fields, seek source evidence only where useful, or disclose unknown mapping. No old provider request was replayed."}));
+            }
+        }
+    }
     for turn_index in 0..turn_budget {
         if h.remaining_provider_token_budget() == Some(0) {
             return Ok(End::BudgetExhausted {

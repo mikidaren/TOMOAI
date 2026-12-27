@@ -988,6 +988,7 @@ pub(crate) struct DualCadSource {
     pub images: Vec<(PathBuf, String)>,
     pub context: Value,
     pub schedule_only: bool,
+    pub schedule_resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
     pub registration_only: bool,
     pub floor_scope: Option<Value>,
     pub overview_cache: Option<(PathBuf, String)>,
@@ -1133,6 +1134,18 @@ fn run_controlled_with_cad(
             .ok_or_else(|| invalid("CAD source root"))?
             .join("cad-source");
         if c.schedule_only {
+            if let Some(resume) = c.schedule_resume.take() {
+                return Ok(host.run_local_dwg_level_schedule_continued(
+                    text,
+                    &c.drawing,
+                    &c.pin,
+                    c.units.as_deref(),
+                    &b.native,
+                    &b.native_pin,
+                    &source_root,
+                    resume,
+                ));
+            }
             return Ok(host.run_local_dwg_level_schedule(
                 text,
                 &c.drawing,
