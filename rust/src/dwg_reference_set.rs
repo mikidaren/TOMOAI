@@ -651,7 +651,7 @@ pub fn build_dwg_reference_set_with_budget(
     }
     let assembly = assemble(&mut sheets, &titles);
     session.recheck()?;
-    let result = json!({"schema":"tomoai.dwg-reference-set/1",
+    let mut result = json!({"schema":"tomoai.dwg-reference-set/1",
         "source_sha256":source_sha,"native_sha256":native_sha,"source_unchanged":true,
         "source_units":overview["source_units"],"resolved_units":overview["resolved_units"],"operator_unit_assumption":explicit_units,
         "source_bounds_xy":overview["source_bounds_xy"],"overview":projection("overview",&overview_pin,&overview,None,&Value::Null),
@@ -661,6 +661,25 @@ pub fn build_dwg_reference_set_with_budget(
         "assembly":assembly,"title_occurrences":titles,"native_frame_candidates":frames,
         "registration_state":"unknown","scale_state":"unknown","measurement_verified":false,
         "work_budget":{"wall_time_seconds":max_wall_time_seconds,"elapsed_ms":started.elapsed().as_millis(),"time_limit_reached":cursor<queue.len()},"provider_calls":0,"geometry_written":false});
+    // The existing native observations already carry the file-level class
+    // census. Forward actual unresolved TCH advice to the initial model frame
+    // without a new source parse, retaining the exact evidence receipt.
+    if let Some((id, page)) = annotations
+        .iter()
+        .chain(elevations.iter())
+        .find(|(_, page)| page["source_conversion_advice"].is_object())
+    {
+        if let Some(pin) = evidence
+            .iter()
+            .find(|r| r["receipt_id"] == *id)
+            .and_then(|r| r["sha256"].as_str())
+        {
+            let mut advice = page["source_conversion_advice"].clone();
+            advice["source_evidence_receipt_id"] = json!(id);
+            advice["source_evidence_sha256"] = json!(pin);
+            result["source_conversion_advice"] = advice;
+        }
+    }
     save(&out.join("reference-set.json"), &result)?;
     Ok(result)
 }

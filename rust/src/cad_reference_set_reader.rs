@@ -276,7 +276,45 @@ impl BoundReferenceSet {
         write_new(&out.join("reference-set.manifest.json"), &self.manifest_raw)
     }
     pub(crate) fn summary(&self) -> Value {
-        json!({"schema":"tomoai.dwg-reference-set-binding/1","source_sha256":self.manifest["source_sha256"],"manifest_sha256":self.manifest_sha,"candidate_count":sheets(&self.manifest).map_or(0,Vec::len),"overview_sheet_id":self.manifest["overview"]["sheet_id"],"registration_state":"unknown","measurement_verified":false,"available_tools":["reference_set_catalog","reference_set_sheet"]})
+        let mut summary = json!({"schema":"tomoai.dwg-reference-set-binding/1","source_sha256":self.manifest["source_sha256"],"manifest_sha256":self.manifest_sha,"candidate_count":sheets(&self.manifest).map_or(0,Vec::len),"overview_sheet_id":self.manifest["overview"]["sheet_id"],"registration_state":"unknown","measurement_verified":false,"available_tools":["reference_set_catalog","reference_set_sheet"]});
+        // Optional advice is evidence-based, not an import gate. An older or
+        // incomplete bundle may lack this original observation; report unknown
+        // rather than falsely asserting TCH or refusing otherwise readable CAD.
+        if let Some(advice) = self.manifest["source_conversion_advice"].as_object() {
+            let verified = (|| -> Option<()> {
+                let row = self.manifest["evidence"].as_array()?.iter().find(|r| {
+                    r["receipt_id"]
+                        == advice
+                            .get("source_evidence_receipt_id")
+                            .cloned()
+                            .unwrap_or_default()
+                        && r["sha256"]
+                            == advice
+                                .get("source_evidence_sha256")
+                                .cloned()
+                                .unwrap_or_default()
+                })?;
+                let raw =
+                    bytes(&owned(&self.root, &row["path"]).ok()?, NATIVE_RECEIPT_BYTES).ok()?;
+                let page: Value = strict_json_bounded(&raw, NATIVE_RECEIPT_BYTES).ok()?;
+                let mut expected = advice.clone();
+                expected.remove("source_evidence_receipt_id");
+                expected.remove("source_evidence_sha256");
+                (hash(&raw) == row["sha256"].as_str()?
+                    && page["source_sha256"] == self.manifest["source_sha256"]
+                    && page["source_conversion_advice"] == Value::Object(expected))
+                .then_some(())
+            })()
+            .is_some();
+            if verified {
+                summary["source_conversion_advice"] =
+                    self.manifest["source_conversion_advice"].clone();
+            } else {
+                summary["source_conversion_advice"] =
+                    json!({"state":"unknown_original_class_observation_unavailable"});
+            }
+        }
+        summary
     }
     pub(crate) fn catalog(&self, q: &CatalogQuery) -> Result<Value> {
         catalog_from_manifest(&self.manifest, &self.manifest_sha, q)
