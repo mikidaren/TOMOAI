@@ -46,6 +46,9 @@ fn request(socket: &TcpStream) -> Value {
     serde_json::from_slice(&raw).unwrap()
 }
 fn frame(req: &Value) -> Value {
+    if let Some(text) = req["messages"][1]["content"].as_str() {
+        return serde_json::from_str(text).unwrap();
+    }
     let content = req["messages"][1]["content"].as_array().unwrap();
     serde_json::from_str(
         content
@@ -58,8 +61,8 @@ fn frame(req: &Value) -> Value {
 fn images(req: &Value) -> usize {
     req["messages"][1]["content"]
         .as_array()
-        .unwrap()
-        .iter()
+        .into_iter()
+        .flatten()
         .filter(|x| {
             x["image_url"]["url"]
                 .as_str()
@@ -99,11 +102,26 @@ fn actual_literal_dwg_two_floor_professional() {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..5 {
+        for turn in 0..6 {
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
             assert_eq!(f["original"], user);
+            if turn == 3 {
+                assert_eq!(f["schema"], "tomoai.floor-registration-revision-turn/1");
+                assert_eq!(f["level_id"], "upper");
+                assert_eq!(f["source_sha256"], source_pin);
+                assert_eq!(f["original_rotation_degrees"], 0.0);
+                assert_eq!(f["nominal_direction_conflict"], 180.0);
+                assert_eq!(f["world_anchor_xy_mm"], json!([3125, -250]));
+                assert_eq!(images(&req), 0);
+                respond(
+                    socket,
+                    json!({"type":"floor_registration_revision","level_id":"upper","rotation_degrees":180}),
+                    "builder-fixture",
+                );
+                continue;
+            }
             assert!(images(&req) > 0);
             assert_eq!(f["cad_drawing"]["source_sha256"], source_pin);
             let decision = match turn {
@@ -140,7 +158,7 @@ fn actual_literal_dwg_two_floor_professional() {
                     ];
                     assert_ne!(direction, [0., 0.]);
                     let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
-                    let levels=[("ground",0,"floor-a",start,end,0),("upper",3000,"floor-b",end,start,180)].iter().map(|(id,z,group,point,landmark,rotation)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"nominal-common-axis","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[3125,-250],"rotation_degrees":rotation,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference],"direction_landmark":{"source_point_xy":[landmark[0],landmark[1]],"expected_world_direction_xy":direction,"references":[reference]}}})).collect::<Vec<_>>();
+                    let levels=[("ground",0,"floor-a",start,end,0),("upper",3000,"floor-b",end,start,0)].iter().map(|(id,z,group,point,landmark,rotation)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"nominal-common-axis","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[3125,-250],"rotation_degrees":rotation,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference],"direction_landmark":{"source_point_xy":[landmark[0],landmark[1]],"expected_world_direction_xy":direction,"references":[reference]}}})).collect::<Vec<_>>();
                     json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
                 }
                 _ => {
@@ -169,10 +187,14 @@ fn actual_literal_dwg_two_floor_professional() {
                         .any(|o| o["tool"] == "component_layout"));
                     if turn == 2 {
                         json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
-                    } else if turn == 3 {
+                    } else if turn == 4 {
                         assert_eq!(
                             f["floor_stage_context"]["registration"]["world_anchor_xy_mm"],
                             json!([3125, -250])
+                        );
+                        assert_eq!(
+                            f["floor_stage_context"]["registration"]["rotation_degrees"],
+                            180.0
                         );
                         json!({"type":"call","tool":"cad_region","arguments":{"kind":"geometry","region_xy":f["floor_stage_context"]["plan_reference"]["region_xy"],"limit":8}})
                     } else {
@@ -222,9 +244,28 @@ fn actual_literal_dwg_two_floor_professional() {
                     .len(),
                 1 - i
             );
+            let comparison = &f["comparison_context"];
+            let projection = &comparison["floor_projection_context"];
+            assert_eq!(
+                projection["nominal_elevation_pixel_rows"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(projection["native_section_available"], false);
+            assert_eq!(projection["measurement_verified"], false);
+            let plan = &projection["nominal_plan_anchor"];
+            assert_eq!(plan["physical_alignment_verified"], false);
+            let zone = comparison["native_zones"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|z| z["group"] == if i == 0 { "floor-a" } else { "floor-b" })
+                .unwrap();
             respond(
                 socket,
-                json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
+                json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null,"evidence_comparisons":[{"source_observation_id":plan["source_observation_id"],"source_view":"plan","native_view":"top","native_zone_id":zone["id"],"feature":"anchor_registration","basis":"adjustable_assumption","finding":"unknown","detail":"Actual source and native panels are registered nominally only; synthetic line/circle cannot verify physical building alignment.","source_claim_index":null,"source_level_index":null}]}),
                 "supervisor-fixture",
             );
         }
@@ -297,9 +338,9 @@ fn actual_literal_dwg_two_floor_professional() {
     assert_eq!(status["supervisor_accepted"], true);
     assert_eq!(status["append_eligible"], true);
     assert_eq!(status["occurrence_count"], 12);
-    assert_eq!(status["reported_tokens"], 910);
+    assert_eq!(status["reported_tokens"], 1040);
     assert_eq!(status["actual_remote_model_calls"], 0);
-    assert_eq!(status["provider_boundary_attempts"], 7);
+    assert_eq!(status["provider_boundary_attempts"], 8);
     let proof = read(&run_root.join("professional/complete.json"));
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
@@ -400,13 +441,49 @@ fn actual_literal_dwg_two_floor_professional() {
         levels[0]["registration"]["source_anchor_xy"],
         levels[1]["registration"]["source_anchor_xy"]
     );
-    for l in levels {
-        assert_eq!(
-            l["registration"]["direction_advisory"]["state"],
-            "nominal_direction_aligned"
-        );
-        assert_eq!(l["registration"]["orientation_verified"], false);
-    }
+    assert_eq!(
+        levels[0]["registration"]["direction_advisory"]["state"],
+        "nominal_direction_aligned"
+    );
+    assert_eq!(
+        levels[1]["registration"]["direction_advisory"]["state"],
+        "nominal_direction_conflict"
+    );
+    let revisions = proof["progressive_floor_workflow"]["registration_revisions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert_eq!(revisions[0]["level_id"], "upper");
+    assert_eq!(revisions[0]["state"], "revised_nominal");
+    assert_eq!(
+        revisions[0]["prior_checkpoint_sha256"],
+        first["native_checkpoint_sha256"]
+    );
+    assert_eq!(revisions[0]["native_geometry_generated"], false);
+    assert_eq!(
+        revisions[0]["original_registration"]["rotation_degrees"],
+        0.0
+    );
+    assert_eq!(revisions[0]["registration"]["rotation_degrees"], 180.0);
+    assert_eq!(
+        revisions[0]["registration"]["direction_advisory"]["state"],
+        "nominal_direction_aligned"
+    );
+    assert_eq!(revisions[0]["registration"]["orientation_verified"], false);
+    let actual_review = &status["last_supervisor_review"]["reference_evidence_review"];
+    assert_eq!(
+        actual_review["comparisons"][0]["source_and_native_view_ids_bound"],
+        true
+    );
+    assert_eq!(
+        actual_review["comparisons"][0]["effective_finding"],
+        "unknown"
+    );
+    assert_eq!(
+        actual_review["floor_projection_context"]["native_section_available"],
+        false
+    );
+    assert_eq!(actual_review["engineering_verified"], false);
     build_thread.join().unwrap();
     review_thread.join().unwrap();
 }

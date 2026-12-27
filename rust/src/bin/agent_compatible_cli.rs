@@ -988,6 +988,7 @@ pub(crate) struct DualCadSource {
     pub images: Vec<(PathBuf, String)>,
     pub context: Value,
     pub schedule_only: bool,
+    pub registration_only: bool,
     pub floor_scope: Option<Value>,
     pub overview_cache: Option<(PathBuf, String)>,
     pub cache_receipt: Option<Value>,
@@ -1103,6 +1104,18 @@ fn run_controlled_with_cad(
     }
     if let Some(prior) = p.reuse_public_reference.as_ref() {
         host.enable_retained_public_reference(text, prior)?;
+    }
+    if let Some(c) = cad.as_ref().filter(|c| c.registration_only) {
+        if crate::reference_runner::digest_file(&c.drawing, 8 * 1024 * 1024)? != c.pin {
+            return Err(invalid(
+                "local drawing changed before registration revision",
+            ));
+        }
+        let scope = c
+            .floor_scope
+            .as_ref()
+            .ok_or_else(|| invalid("retained registration scope absent"))?;
+        return host.revise_floor_registration_once(text, scope, true);
     }
     let first_cad = cad.as_ref().is_some_and(|c| c.images.is_empty());
     let cached_initial = cad
