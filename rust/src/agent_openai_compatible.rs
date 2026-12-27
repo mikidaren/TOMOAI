@@ -2212,10 +2212,11 @@ impl LoopHost for CompatibleHost {
         let remaining = self.config.total_limit().saturating_sub(self.budget_used());
         let body = body(&self.config, exact, remaining)?;
         self.admit_pending_cad_query_image()?;
-        let body = if let Some(images) = &self.local_reference_images {
-            images.append(body)?
+        let (body, image_attachment_receipt) = if let Some(images) = &self.local_reference_images {
+            let (body, receipt) = images.append_with_receipt(body)?;
+            (body, Some(receipt))
         } else {
-            body
+            (body, None)
         };
         let before = self.receipts.len();
         if self.turn_progress.is_some() {
@@ -2227,11 +2228,16 @@ impl LoopHost for CompatibleHost {
             (&self.local_reference_images, self.receipts.get_mut(before))
         {
             receipt["request_kind"] = json!("local_reference_image_planning");
+            // Keep the initial admitted source binding for continuation/cold
+            // verification. The actual wire attachments are listed separately.
             receipt["local_reference_image_count"] = images.receipt()["image_count"].clone();
+            if let Some(attachment) = image_attachment_receipt {
+                for (key, value) in attachment.as_object().expect("image attachment receipt") {
+                    receipt[key] = value.clone();
+                }
+            }
             if let Some(zoom) = images.cad_query_image_receipt() {
                 receipt["cad_query_image"] = zoom.clone();
-                receipt["request_image_count"] =
-                    json!(images.receipt()["image_count"].as_u64().unwrap_or(0) + 1);
             }
             receipt["local_reference_image_sha256"] = json!(images.receipt()["images"]
                 .as_array()

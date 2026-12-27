@@ -379,14 +379,47 @@ impl LocalImages {
     pub(super) fn receipt(&self) -> &Value {
         &self.receipt
     }
+    // Explicit full-image transport remains the supervisor/comparison route.
     pub(super) fn append(&self, raw: Vec<u8>) -> Result<Vec<u8>> {
+        self.append_for_request(raw, false).map(|(body, _)| body)
+    }
+    pub(super) fn append_with_receipt(&self, raw: Vec<u8>) -> Result<(Vec<u8>, Value)> {
+        self.append_for_request(raw, true)
+    }
+    fn append_for_request(
+        &self,
+        raw: Vec<u8>,
+        allow_source_projection: bool,
+    ) -> Result<(Vec<u8>, Value)> {
         let mut body: Value = serde_json::from_slice(&raw)
             .map_err(|_| err(ErrorCode::InvalidIntent, "local image text frame invalid"))?;
         let text = body["messages"][1]["content"]
             .as_str()
             .ok_or_else(|| err(ErrorCode::InvalidIntent, "local image planning text absent"))?;
         let mut content = vec![json!({"type":"text","text":text})];
-        for image in &self.images {
+        // Only the source-only planning lane may substitute an actual selected
+        // crop for its initial overview. A bound reference-set can recall that
+        // overview by its real sheet ID. Current-floor builders, comparisons,
+        // and ordinary image tasks retain their supplied source images.
+        let frame = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+        let drawing = &self.receipt["cad_drawing"];
+        let overview_sheet = drawing["reference_set"]["overview_sheet_id"].as_str();
+        let source_only = matches!(frame["scope"].as_str(),
+            Some("Local selected DWG level and shared-anchor registration planning only, no geometry or native project write."
+                | "Source-reference recognition and advisory association only. No building geometry, floor schedule requirement, draft execution or project write."));
+        let replace_overview = allow_source_projection
+            && source_only
+            && self.comparison.is_none()
+            && self.images.len() == 1
+            && drawing["images"][0]["kind"] == "source_overview"
+            && self.cad_query_image.is_some()
+            && overview_sheet.is_some();
+        let mut attached_pins = Vec::new();
+        if replace_overview {
+            content.push(json!({"type":"text","text":format!("The initial overview is retained but is not attached again in this request. Only the current source crop below is attached. To see the overview again use cad_region reference_set_sheet with actual sheet_id {}. Original initial_image references remain valid as retained source references, not new visual observations.",overview_sheet.unwrap())}));
+        }
+        for image in self.images.iter().filter(|_| !replace_overview) {
+            attached_pins.push(hash(&image.raw));
             let uri = format!(
                 "data:{};base64,{}",
                 image.media,
@@ -395,10 +428,12 @@ impl LocalImages {
             content.push(json!({"type":"image_url","image_url":{"url":uri}}));
         }
         if let Some((image, metadata)) = &self.cad_query_image {
+            attached_pins.push(hash(&image.raw));
             content.push(json!({"type":"text","text":format!("Latest actual source-space CAD regional zoom requested by the model; same local DWG, not a new building source: {}",metadata)}));
             content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",super::vision::base64(&image.raw))}}));
         }
         if let Some(image) = &self.comparison {
+            attached_pins.push(hash(image));
             let label = if self.receipt["comparison"]["view"] == "ground" {
                 "The following image is the current generated native ground-perspective preview: a comparison target to improve, NOT an architectural source photograph. Compare with the earlier original source images; this is a model camera, not a calibrated photo."
             } else {
@@ -408,8 +443,10 @@ impl LocalImages {
             content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",super::vision::base64(image))}}));
         }
         body["messages"][1]["content"] = json!(content);
-        serde_json::to_vec(&body)
-            .map_err(|_| err(ErrorCode::Unknown, "local multimodal body encoding"))
+        let attachment_receipt = json!({"request_image_count":attached_pins.len(),"request_image_sha256":attached_pins,"initial_overview_omitted_current_crop_retained":replace_overview});
+        let bytes = serde_json::to_vec(&body)
+            .map_err(|_| err(ErrorCode::Unknown, "local multimodal body encoding"))?;
+        Ok((bytes, attachment_receipt))
     }
 }
 impl CompatibleHost {
@@ -477,6 +514,111 @@ impl CompatibleHost {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "read-only actual local completed source image transport; no provider"]
+    fn historical_cad_image_attachment_projection() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_CAD_CONTEXT_AUDIT_ROOT").unwrap());
+        let result: Value = serde_json::from_slice(
+            &std::fs::read(root.join("level-schedule-result.json")).unwrap(),
+        )
+        .unwrap();
+        let files = result["local_source_images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    PathBuf::from(r["path"].as_str().unwrap()),
+                    r["sha256"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut images = LocalImages::load("local historical attachment audit", &files).unwrap();
+        images
+            .bind_cad_drawing(result["source_observation"].clone())
+            .unwrap();
+        let mut paths = std::fs::read_dir(root.join("turn-progress"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        paths.sort();
+        let mut old_count = 0;
+        let mut new_count = 0;
+        let mut old_wire = 0;
+        let mut new_wire = 0;
+        let receipts = result["provider_report"]["provider_http_receipts"]
+            .as_array()
+            .unwrap();
+        for p in paths {
+            let event: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            if event["event"] != "provider_started" {
+                continue;
+            }
+            let turn = event["data"]["turn"].as_u64().unwrap() as usize;
+            let receipt = &receipts[turn - 1];
+            let crop = &receipt["cad_query_image"];
+            if crop.is_object() {
+                let v = result["local_query_images"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["metadata"] == *crop)
+                    .unwrap();
+                images
+                    .bind_cad_query_image(
+                        Path::new(v["transport_path"].as_str().unwrap()),
+                        v["transport_sha256"].as_str().unwrap(),
+                        crop.clone(),
+                    )
+                    .unwrap();
+            }
+            let text = event["data"]["frame"].as_str().unwrap();
+            let body=serde_json::to_vec(&json!({"messages":[{"role":"system","content":"local audit"},{"role":"user","content":text}]})).unwrap();
+            let (after, proof) = images.append_with_receipt(body.clone()).unwrap();
+            // The old policy attaches all base images + current crop. Recreate
+            // exactly this attachment set locally with non-schedule scope for
+            // the same content to compare encoded image wire weight, not tokens.
+            let mut old_frame: Value = serde_json::from_str(text).unwrap();
+            let old_scope = old_frame["scope"].clone();
+            old_frame["scope"] = json!("local audit original attachment policy");
+            let old_body=serde_json::to_vec(&json!({"messages":[{"role":"system","content":"local audit"},{"role":"user","content":serde_json::to_string(&old_frame).unwrap()}]})).unwrap();
+            let (before, old_proof) = images.append_with_receipt(old_body).unwrap();
+            let attachment_bytes = |raw: Vec<u8>| {
+                let v: Value = serde_json::from_slice(&raw).unwrap();
+                v["messages"][1]["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|p| p["image_url"]["url"].as_str())
+                    .map(str::len)
+                    .sum::<usize>()
+            };
+            let n = receipt["request_image_count"]
+                .as_u64()
+                .unwrap_or_else(|| receipt["local_reference_image_count"].as_u64().unwrap());
+            assert_eq!(old_proof["request_image_count"], n);
+            old_count += n;
+            new_count += proof["request_image_count"].as_u64().unwrap();
+            old_wire += attachment_bytes(before);
+            new_wire += attachment_bytes(after);
+            if crop.is_object() {
+                assert_eq!(
+                    proof["request_image_sha256"]
+                        [proof["request_image_count"].as_u64().unwrap() as usize - 1],
+                    crop["transport_sha256"]
+                );
+            }
+            old_frame["scope"] = old_scope;
+            // A current floor or normal image task still gets its original source set.
+            assert_eq!(images.receipt()["image_count"], files.len());
+        }
+        assert!(new_count < old_count);
+        assert!(new_wire < old_wire);
+        println!(
+            "{}",
+            json!({"actual_prior_image_attachments":old_count,"new_local_image_attachments":new_count,"old_image_uri_bytes":old_wire,"new_image_uri_bytes":new_wire,"image_tokens_measured":false,"model_calls":0})
+        );
+    }
     #[test]
     fn six_ordered_local_images_keep_exact_encoded_identity_and_no_paths() {
         let root = std::env::temp_dir().join(format!(
