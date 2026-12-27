@@ -785,6 +785,14 @@ fn run_progressive_dwg(
                 pin.to_owned(),
             )
         });
+    let bound_reference_set = reference_set.as_ref().and_then(|(root, sha)| {
+        resume_contract["native_sha256"]
+            .as_str()
+            .and_then(|native| {
+                crate::cad_reference_set_reader::BoundReferenceSet::load(root, sha, &pin, native)
+                    .ok()
+            })
+    });
     let cached_source = (|| -> Result<(Vec<(PathBuf, String)>, (PathBuf, String), Value)> {
         let source_root =
             fs::canonicalize(&schedule_dir).map_err(|_| invalid("actual schedule directory"))?;
@@ -889,7 +897,7 @@ fn run_progressive_dwg(
             if !all_unique {
                 return Err(invalid("registered level elevations must be distinct"));
             }
-            progress.planned=json!(levels.iter().map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"],"anchor_id":l["registration"]["anchor_id"],"world_anchor_xy_mm":l["registration"]["world_anchor_xy_mm"]})).collect::<Vec<_>>());
+            progress.planned=json!(levels.iter().map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"],"anchor_id":l["registration"]["anchor_id"],"world_anchor_xy_mm":l["registration"]["world_anchor_xy_mm"],"plan_sheet_id":l["plan_reference"]["sheet_id"],"plan_identity_bound":l["plan_reference"]["identity_bound"],"source_anchor_xy":l["registration"]["source_anchor_xy"],"source_anchor_matched":l["registration"]["native_source_point_matched"],"source_confirmation_required":l["source_confirmation_required"]})).collect::<Vec<_>>());
             progress.emit("anchor_registration", None, false)?;
             let mut rounds_left = o.rounds;
             for (i, level) in levels.iter().enumerate() {
@@ -1056,6 +1064,7 @@ fn run_progressive_dwg(
                     images,
                     context,
                     &schedule_dir,
+                    bound_reference_set.as_ref(),
                 )?;
                 stage_context["selected_visual_scope"] =
                     selected.context["selected_visual_scope"].clone();
@@ -1117,7 +1126,12 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":r["cross_floor_repair_result"],"confirmation_required":true})).collect::<Vec<_>>(),"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let mut confirmation_notices=receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":r["cross_floor_repair_result"],"confirmation_required":true})).collect::<Vec<_>>();
+    let pending_source=schedule["levels"].as_array().into_iter().flatten().filter(|l|l["source_confirmation_required"]==true).map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"plan_sheet_id":l["plan_reference"]["sheet_id"],"plan_identity_bound":l["plan_reference"]["identity_bound"],"source_anchor_xy":l["registration"]["source_anchor_xy"],"source_anchor_matched":l["registration"]["native_source_point_matched"],"nominal_insertion_xy_mm":l["registration"]["world_anchor_xy_mm"],"source_scale_verified":l["registration"]["scale_verified"]})).collect::<Vec<_>>();
+    if !pending_source.is_empty() {
+        confirmation_notices.push(json!({"kind":"source_alignment_confirmation","classification":"evidence_insufficient","confirmation_required":true,"source_sha256":pin,"levels":pending_source,"notice":"Selected plan identities and nominal model insertion coordinates are not verified physical registration. Confirm unresolved source anchors, relative location, scale and elevations before engineering use."}));
+    }
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":confirmation_notices,"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }

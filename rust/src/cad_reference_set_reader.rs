@@ -281,6 +281,38 @@ impl BoundReferenceSet {
     pub(crate) fn catalog(&self, q: &CatalogQuery) -> Result<Value> {
         catalog_from_manifest(&self.manifest, &self.manifest_sha, q)
     }
+    /// Host-selected actual candidate from a pinned catalog page. Return the
+    /// unchanged native image only after verifying both original artifacts.
+    /// Reading this file is not itself provider delivery or role verification.
+    pub(crate) fn verified_sheet_image(&self, id: &str) -> Result<(PathBuf, String, Value)> {
+        let s = selected(&self.manifest, id)?;
+        let image_path = owned(&self.root, &s["image_path"])?;
+        let image = bytes(&image_path, IMAGE_BYTES)?;
+        let image_pin = hash(&image);
+        if Some(image_pin.as_str()) != pin(&s["sha256"]) {
+            return Err(stale("reference sheet image pin differs"));
+        }
+        let raw = bytes(
+            &owned(&self.root, &s["native_receipt_path"])?,
+            NATIVE_RECEIPT_BYTES,
+        )?;
+        let raw_pin = hash(&raw);
+        if pin(&s["native_receipt_sha256"]).is_some_and(|p| p != raw_pin) {
+            return Err(stale("reference sheet receipt pin differs"));
+        }
+        let receipt = strict_json_bounded(&raw, NATIVE_RECEIPT_BYTES)
+            .map_err(|_| bad("invalid native reference receipt JSON"))?;
+        if !native_receipt_matches(&self.manifest, s, &receipt) {
+            return Err(stale(
+                "reference sheet native rectangle/pixel receipt differs",
+            ));
+        }
+        Ok((
+            image_path,
+            image_pin,
+            json!({"source_sha256":self.manifest["source_sha256"],"manifest_sha256":self.manifest_sha,"sheet_id":id,"native_receipt_sha256":raw_pin,"region_xy":receipt["region_xy"],"pixel_mapping":receipt["pixel_mapping"],"width":receipt["width"],"height":receipt["height"],"role_candidates":s["role_candidates"],"level_candidates":s["level_candidates"],"native_png_sha256":s["sha256"],"source_view_role_verified":false,"measurement_verified":false}),
+        ))
+    }
     pub(crate) fn copy_sheet(
         &self,
         id: &str,

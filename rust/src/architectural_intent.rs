@@ -384,6 +384,7 @@ pub(crate) fn build_level_schedule(
                 && l["elevation_basis"] == "source_referenced"
                 && l["elevation_reference_integrity_verified"] == true
                 && l["plan_reference"].is_object()
+                && l["plan_reference"]["kind"] != "reference_set_candidate"
                 && l["registration"]["anchor_in_plan_region"] == true
                 && l["registration"]["native_source_point_matched"] == true
                 && l["registration"]["source_transform_complete"] == true

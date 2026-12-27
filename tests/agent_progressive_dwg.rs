@@ -754,3 +754,184 @@ fn run_fixture(revise_upper: bool, recover_cross: bool) {
     build_thread.join().unwrap();
     review_thread.join().unwrap();
 }
+
+#[test]
+#[ignore = "actual catalog candidate floor delivery and two native floors, local roles only"]
+fn actual_catalog_candidate_floor_delivery() {
+    let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
+    fs::create_dir(&root).unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
+    let native_sha = std::env::var("TOMOAI_FLOOR_TEST_NATIVE_SHA").unwrap();
+    let drawing = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap());
+    let drawing_sha = hash(&drawing);
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+    let curl_sha = hash(&curl);
+    let builder = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let builder_port = builder.local_addr().unwrap().port();
+    let supervisor = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let supervisor_port = supervisor.local_addr().unwrap().port();
+    let b = thread::spawn(move || {
+        let mut ids = Vec::<Value>::new();
+        for turn in 0..4 {
+            let (socket, _) = builder.accept().unwrap();
+            let req = request(&socket);
+            let f = frame(&req);
+            let decision = match turn {
+                0 => {
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"reference_set_catalog","offset":0,"limit":16}})
+                }
+                1 => {
+                    let o = f["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|o| o["result"]["schema"] == "tomoai.dwg-reference-set-catalog/1")
+                        .unwrap();
+                    let rows = o["result"]["sheets"].as_array().unwrap();
+                    assert!(rows.len() >= 2);
+                    ids = rows.iter().take(2).map(|r| r["sheet_id"].clone()).collect();
+                    assert_ne!(ids[0], ids[1]);
+                    let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().enumerate().map(|(i,(id,z,g))|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","group":g,"plan_reference":{"kind":"cad_region","receipt_id":o["receipt_id"],"row_index":i+1},"registration":{"anchor_id":"shared","world_anchor_xy_mm":[0,0],"basis":"adjustable_assumption"}})).collect::<Vec<_>>();
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
+                }
+                i => {
+                    let plan = &f["floor_stage_context"]["plan_reference"];
+                    assert_eq!(plan["kind"], "reference_set_candidate");
+                    assert_eq!(plan["sheet_id"], ids[i - 2]);
+                    assert!(f["floor_stage_context"]["registration"]["source_anchor_xy"].is_null());
+                    let selected = f["cad_drawing"]["images"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|x| x["sheet_id"] == ids[i - 2])
+                        .unwrap();
+                    assert_eq!(selected["sha256"], plan["native_png_sha256"]);
+                    assert_eq!(images(&req), 2);
+                    let g = if i == 2 { "floor-a" } else { "floor-b" };
+                    json!({"type":"call","tool":"component_layout","arguments":layout(g,0),"finish_if_prepared":true})
+                }
+            };
+            respond(socket, decision, "builder-fixture");
+        }
+    });
+    let s = thread::spawn(move || {
+        for _ in 0..2 {
+            let (socket, _) = supervisor.accept().unwrap();
+            let req = request(&socket);
+            assert_eq!(images(&req), 3);
+            respond(
+                socket,
+                json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
+                "supervisor-fixture",
+            );
+        }
+    });
+    let config = DesktopEmbeddedConfig {
+        native,
+        native_sha,
+        curl,
+        curl_sha,
+        provider: CompatibleProvider::Local { port: builder_port },
+        model: "builder-fixture".into(),
+        pdf: None,
+        timeout_seconds: 10800,
+        max_task_tokens: None,
+        max_output_tokens: Some(4000),
+    };
+    let grant = DesktopAgentGrant {
+        public_text: true,
+        public_research: false,
+        researched_concept: false,
+        isolated_draft: true,
+        preview: true,
+    };
+    let opts = DesktopAgentOptions {
+        mode: DesktopAgentMode::Professional(DesktopProfessionalOptions {
+            supervisor_provider: CompatibleProvider::Local {
+                port: supervisor_port,
+            },
+            supervisor_model: "supervisor-fixture".into(),
+            supervisor_vision_documentation: None,
+            rounds: 16,
+            max_task_tokens: 100_000,
+            time_budget_seconds: 10800,
+            allow_supervisor_review: true,
+        }),
+        source_context: None,
+        attachments: vec![DesktopAttachment {
+            path: drawing.clone(),
+            sha256: drawing_sha.clone(),
+            kind: DesktopAttachmentKind::DwgReference(DesktopDwgReferenceOptions {
+                explicit_units: Some("mm".into()),
+                allow_derived_text: true,
+            }),
+        }],
+        allow_image_vision: true,
+    };
+    let run_root = root.join("run");
+    let mut run = EmbeddedDesktopAgentRun::start(
+        &config,
+        &grant,
+        &opts,
+        &run_root,
+        "Build an adjustable concept from these drawings",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(900);
+    let status = loop {
+        let v = run.poll();
+        if v["phase"] == "terminal" {
+            break v;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(
+        status["state"], "isolated_native_draft_verified",
+        "{status}"
+    );
+    assert_eq!(status["reported_tokens"], 780);
+    let notices = status["design_confirmation_notices"].as_array().unwrap();
+    let pending = notices
+        .iter()
+        .find(|n| n["kind"] == "source_alignment_confirmation")
+        .unwrap();
+    assert_eq!(pending["levels"].as_array().unwrap().len(), 2);
+    assert!(pending["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|l| l["source_anchor_xy"].is_null() && l["source_scale_verified"] == false));
+    assert_eq!(status["actual_remote_model_calls"], 0);
+    assert_eq!(hash(&drawing), drawing_sha);
+    let done = read(&run_root.join("professional/complete.json"));
+    assert_eq!(
+        done["progressive_floor_workflow"]["accepted_floors"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    for (i, l) in done["progressive_floor_workflow"]["planned_levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let p = l["plan_reference"]["native_png_sha256"].as_str().unwrap();
+        let receipt = read(&run_root.join(format!(
+            "professional/floor-{:02}/round-01/receipt.json",
+            i + 1
+        )));
+        assert!(
+            receipt["provider_http_receipts"][0]["local_reference_image_sha256"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == p)
+        );
+        assert_eq!(l["source_confirmation_required"], true);
+    }
+    b.join().unwrap();
+    s.join().unwrap();
+}
