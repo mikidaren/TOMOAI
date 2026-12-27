@@ -28,6 +28,7 @@ const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
 pub const MAX_LOGICAL_OUTPUT_TOKENS: u64 = 500_000;
+pub const MAX_PROFESSIONAL_ROUNDS: u64 = 64;
 const MAX_TOKENS: u64 = MAX_LOGICAL_OUTPUT_TOKENS;
 const GO_DEEPSEEK_CATALOG_OUTPUT: u64 = 384_000;
 const GO_DEEPSEEK_CATALOG: &str = "https://models.opencode.ai/providers/opencode-go/";

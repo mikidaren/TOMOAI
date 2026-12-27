@@ -301,7 +301,7 @@ fn options(args: &[OsString]) -> Result<Options> {
             &values,
             "--max-rounds",
             1,
-            crate::desktop_agent_embedded::MAX_PROFESSIONAL_ROUNDS,
+            crate::agent_provider::compatible::MAX_PROFESSIONAL_ROUNDS,
         )?
         .ok_or_else(|| invalid(USAGE))? as usize,
         total: opt_num(&values, "--max-task-tokens", 1, 2_000_000)?

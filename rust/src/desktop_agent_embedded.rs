@@ -125,7 +125,7 @@ pub struct EmbeddedDesktopAgentRun {
     source: Option<DesktopSourceContext>,
 }
 pub const MAX_DESKTOP_TASK_SECONDS: u64 = 10800;
-pub const MAX_PROFESSIONAL_ROUNDS: u64 = 64;
+pub use crate::agent_provider::compatible::MAX_PROFESSIONAL_ROUNDS;
 fn provider_call_timeout(c: &DesktopEmbeddedConfig) -> Result<u64> {
     if !(1..=MAX_DESKTOP_TASK_SECONDS).contains(&c.timeout_seconds) {
         return Err(bad("desktop task wall budget must be 1..10800 seconds"));
