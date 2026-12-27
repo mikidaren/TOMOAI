@@ -384,6 +384,9 @@ impl CadRegionSession {
                 "header_insunits_code",
                 "indexed_builtin_dimension_records",
                 "decoded_builtin_dimension_graph_links",
+                "indexed_object_records",
+                "unreadable_object_headers",
+                "decoded_class_table_entries",
             ] {
                 if let Some(v) = p.get(field) {
                     out[field] = v.clone();
