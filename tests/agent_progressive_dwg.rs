@@ -772,7 +772,9 @@ fn actual_catalog_candidate_floor_delivery() {
     let supervisor_port = supervisor.local_addr().unwrap().port();
     let b = thread::spawn(move || {
         let mut ids = Vec::<Value>::new();
-        for turn in 0..4 {
+        let mut regions = Vec::<Value>::new();
+        let mut catalog_id = Value::Null;
+        for turn in 0..7 {
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
@@ -791,23 +793,57 @@ fn actual_catalog_candidate_floor_delivery() {
                     assert!(rows.len() >= 2);
                     ids = rows.iter().take(2).map(|r| r["sheet_id"].clone()).collect();
                     assert_ne!(ids[0], ids[1]);
-                    let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().enumerate().map(|(i,(id,z,g))|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","group":g,"plan_reference":{"kind":"cad_region","receipt_id":o["receipt_id"],"row_index":i+1},"registration":{"anchor_id":"shared","world_anchor_xy_mm":[0,0],"basis":"adjustable_assumption"}})).collect::<Vec<_>>();
+                    regions = rows
+                        .iter()
+                        .take(2)
+                        .map(|r| r["region_xy"].clone())
+                        .collect();
+                    catalog_id = o["receipt_id"].clone();
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":regions[0],"limit":32}})
+                }
+                2 => {
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":regions[1],"limit":32}})
+                }
+                3 => {
+                    let pages = f["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|o| o["result"]["evidence_kind"] == "curves")
+                        .collect::<Vec<_>>();
+                    assert_eq!(pages.len(), 2);
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"compare_axis_candidates","first_receipt_id":pages[0]["receipt_id"],"second_receipt_id":pages[1]["receipt_id"]}})
+                }
+                4 => {
+                    let axis = f["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|o| {
+                            o["result"]["schema"] == "tomoai.cad-axis-registration-candidates/1"
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        axis["result"]["axis_grid_fingerprint"]["physical_registration_verified"],
+                        false
+                    );
+                    let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().enumerate().map(|(i,(id,z,g))|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","group":g,"plan_reference":{"kind":"cad_region","receipt_id":catalog_id,"row_index":i+1},"registration":{"anchor_id":"shared","world_anchor_xy_mm":[0,0],"basis":"adjustable_assumption"}})).collect::<Vec<_>>();
                     json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
                 }
                 i => {
                     let plan = &f["floor_stage_context"]["plan_reference"];
                     assert_eq!(plan["kind"], "reference_set_candidate");
-                    assert_eq!(plan["sheet_id"], ids[i - 2]);
+                    assert_eq!(plan["sheet_id"], ids[i - 5]);
                     assert!(f["floor_stage_context"]["registration"]["source_anchor_xy"].is_null());
                     let selected = f["cad_drawing"]["images"]
                         .as_array()
                         .unwrap()
                         .iter()
-                        .find(|x| x["sheet_id"] == ids[i - 2])
+                        .find(|x| x["sheet_id"] == ids[i - 5])
                         .unwrap();
                     assert_eq!(selected["sha256"], plan["native_png_sha256"]);
                     assert_eq!(images(&req), 2);
-                    let g = if i == 2 { "floor-a" } else { "floor-b" };
+                    let g = if i == 5 { "floor-a" } else { "floor-b" };
                     json!({"type":"call","tool":"component_layout","arguments":layout(g,0),"finish_if_prepared":true})
                 }
             };
@@ -853,7 +889,7 @@ fn actual_catalog_candidate_floor_delivery() {
             supervisor_model: "supervisor-fixture".into(),
             supervisor_vision_documentation: None,
             rounds: 16,
-            max_task_tokens: 100_000,
+            max_task_tokens: 250_000,
             time_budget_seconds: 10800,
             allow_supervisor_review: true,
         }),
@@ -890,13 +926,35 @@ fn actual_catalog_candidate_floor_delivery() {
         status["state"], "isolated_native_draft_verified",
         "{status}"
     );
-    assert_eq!(status["reported_tokens"], 780);
+    assert_eq!(status["reported_tokens"], 1170);
     let notices = status["design_confirmation_notices"].as_array().unwrap();
     let pending = notices
         .iter()
         .find(|n| n["kind"] == "source_alignment_confirmation")
         .unwrap();
     assert_eq!(pending["levels"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        pending["source_axis_evidence"]["physical_registration_verified"],
+        false
+    );
+    assert_eq!(
+        pending["source_axis_evidence"]["comparisons"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let compared = &pending["source_axis_evidence"]["comparisons"][0];
+    assert_eq!(compared["source_observations"].as_array().unwrap().len(), 2);
+    assert!(compared["source_observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["exact_plan_region_level_candidates"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1));
     assert!(pending["levels"]
         .as_array()
         .unwrap()

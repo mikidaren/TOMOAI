@@ -318,6 +318,52 @@ pub(crate) fn build(
     json!({"schema":"tomoai.architectural-intent-ledger/1","state":state,"source_sha256":binding["cad_drawing"]["source_sha256"],"source_units":binding["cad_drawing"]["source_units"],"resolved_units":binding["cad_drawing"]["resolved_units"],"claims":rows,"levels":level_rows,"level_summary":level_summary,"rejected_claim_count":rejected,"summary":{"state":state,"accepted_claim_count":rows.len(),"level_summary":level_summary,"source_referenced_categories":referenced,"missing_critical_evidence":missing,"absent_categories":absent,"measurement_verified":false,"visual_likeness_verified":false,"architectural_fidelity_verified":false},"interpretation_verified":false,"measurement_verified":false,"visual_likeness_verified":false,"project_write_authorized":false})
 }
 /// Host-only advisory schedule validation before floor-stage geometry or against a complete layout.
+/// A comparison is a source-coordinate hypothesis, never a physical datum.
+fn schedule_axis_evidence(rows: &[Value], binding: &Value, observations: &[(u32, Value)]) -> Value {
+    let source = &binding["cad_drawing"]["source_sha256"];
+    let mut considered = Vec::new();
+    for (id, observation) in observations {
+        if observation["schema"] != "tomoai.cad-axis-registration-candidates/1"
+            || observation["source_sha256"] != *source
+        {
+            continue;
+        }
+        let Some(ids) = observation["source_receipt_ids"]
+            .as_array()
+            .filter(|a| a.len() == 2)
+        else {
+            continue;
+        };
+        let mut matched = Vec::new();
+        for source_id in ids {
+            let Some((_, page)) = observations.iter().find(|(rid, p)| {
+                Some(u64::from(*rid)) == source_id.as_u64()
+                    && p["schema"] == "tomoai.cad-region-evidence/1"
+                    && p["evidence_kind"] == "curves"
+                    && p["source_sha256"] == *source
+            }) else {
+                continue;
+            };
+            let Some(region) = page["region_xy"].as_array() else {
+                continue;
+            };
+            if region.len() != 4 {
+                continue;
+            }
+            let matches = rows
+                .iter()
+                .filter(|l| l["plan_reference"]["region_xy"] == page["region_xy"])
+                .map(|l| l["level_id"].clone())
+                .collect::<Vec<_>>();
+            matched.push(json!({"source_receipt_id":source_id,"region_xy":region,"exact_plan_region_level_candidates":matches}));
+        }
+        let fingerprint = &observation["axis_grid_fingerprint"];
+        considered.push(json!({"comparison_receipt_id":id,"point_candidate_state":observation["state"],"grid_candidate_state":fingerprint["state"],"family_match_count":fingerprint["family_match_count"],"source_pages_complete":fingerprint["source_pages_complete"],"two_family_candidate_count":fingerprint["two_family_candidates"].as_array().map_or(0,Vec::len),"source_observations":matched,"physical_registration_verified":false}));
+    }
+    json!({"state":if considered.is_empty() {"not_compared"} else {"source_coordinate_candidates_only"},"comparisons":considered,"physical_registration_verified":false,"automatic_registration":false})
+}
+
+/// Host-only advisory schedule validation before floor-stage geometry or against a complete layout.
 pub(crate) fn build_level_schedule(
     raw: &Value,
     binding: &Value,
@@ -418,7 +464,8 @@ pub(crate) fn build_level_schedule(
     } else {
         "adjustable_assumption"
     };
-    json!({"schema":"tomoai.architectural-level-schedule/1","source_sha256":binding["cad_drawing"]["source_sha256"],"levels":rows,"summary":summary,"ready_for_progressive_floor_stages":ready,"concept_execution_ready":concept_ready,"execution_basis":execution_basis,"native_geometry_generated":false,"project_write_authorized":false,"survey_verified":false,"measurement_verified":false})
+    let axis_evidence = schedule_axis_evidence(&rows, binding, observations);
+    json!({"schema":"tomoai.architectural-level-schedule/1","source_sha256":binding["cad_drawing"]["source_sha256"],"source_axis_evidence":axis_evidence,"levels":rows,"summary":summary,"ready_for_progressive_floor_stages":ready,"concept_execution_ready":concept_ready,"execution_basis":execution_basis,"native_geometry_generated":false,"project_write_authorized":false,"survey_verified":false,"measurement_verified":false})
 }
 /// Source-subject classification is the model's interpretation of admitted
 /// same-source evidence, not a host-verified identity or building type.
