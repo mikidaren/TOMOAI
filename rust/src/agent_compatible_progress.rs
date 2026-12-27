@@ -21,6 +21,38 @@ impl TurnProgress {
             seq: 0,
         })
     }
+    /// The compact native-state sidecar is only for the host's running view;
+    /// the original append-only journal remains the durable record.
+    pub(super) fn schedule_review(&mut self, review: &Value) -> Result<()> {
+        self.append("schedule_evidence_review", review.clone())?;
+        let root = self
+            .root
+            .parent()
+            .ok_or_else(Self::fault)?
+            .join("schedule-reviews");
+        match fs::create_dir(&root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && root.is_dir() => {}
+            Err(_) => return Err(Self::fault()),
+        }
+        let leaf = root.join(format!("{:06}.json", self.seq));
+        let temp = root.join(format!("{:06}.partial", self.seq));
+        let bytes = serde_json::to_vec(review).map_err(|_| Self::fault())?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|_| Self::fault())?;
+        f.write_all(&bytes)
+            .and_then(|_| f.sync_all())
+            .map_err(|_| Self::fault())?;
+        drop(f);
+        if leaf.exists() {
+            return Err(Self::fault());
+        }
+        fs::rename(temp, leaf).map_err(|_| Self::fault())?;
+        Ok(())
+    }
     fn fault() -> crate::types::Fault {
         err(
             ErrorCode::Unknown,

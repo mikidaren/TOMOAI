@@ -18,7 +18,8 @@ use std::{
 pub const TOOL: &str = "tomoai_inspect_cad_region";
 const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
-const PAGE_BYTES: usize = 12 * 1024;
+const DEFAULT_PAGE_BYTES: usize = 12 * 1024;
+const MAX_PAGE_BYTES: usize = 128 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -63,12 +64,14 @@ struct Query {
     offset: usize,
     #[serde(default = "page_limit")]
     limit: usize,
+    #[serde(default)]
+    page_budget_kib: Option<usize>,
 }
 fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required except source_unlocated_elevations, which must omit region/layer/root"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required except source_unlocated_elevations, which must omit region/layer/root"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -80,6 +83,7 @@ pub(crate) struct CadRegionSession {
     overview: Option<Value>,
     query_seq: usize,
     pending_image: Option<(PathBuf, String, Value)>,
+    max_page_bytes: usize,
 }
 impl CadRegionSession {
     pub(crate) fn new(
@@ -110,10 +114,23 @@ impl CadRegionSession {
             overview: None,
             query_seq: 0,
             pending_image: None,
+            max_page_bytes: DEFAULT_PAGE_BYTES,
         };
         s.recheck()?;
         fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
         Ok(s)
+    }
+    /// Allocate a fraction of the actual current provider frame for one numeric
+    /// source page; leave room for the initial images' metadata and other turns.
+    pub(crate) fn set_context_page_budget(&mut self, context_bytes: usize) {
+        self.max_page_bytes = (context_bytes / 4).clamp(DEFAULT_PAGE_BYTES, MAX_PAGE_BYTES);
+    }
+    fn page_budget(&self, q: &Query) -> Result<usize> {
+        match q.page_budget_kib {
+            Some(kib) if (4..=128).contains(&kib) => Ok((kib * 1024).min(self.max_page_bytes)),
+            Some(_) => Err(bad("source page_budget_kib must be 4 through 128")),
+            None => Ok(self.max_page_bytes),
+        }
     }
     pub(crate) fn recheck(&self) -> Result<()> {
         if digest_file(&self.drawing, SOURCE_LIMIT)? != self.source_sha
@@ -292,6 +309,7 @@ impl CadRegionSession {
     /// Unlocated labels are genuine source text, never spatial evidence.
     fn query_unlocated(&mut self, q: Query) -> Result<Value> {
         self.overview()?;
+        let page_budget = self.page_budget(&q)?;
         if q.region_xy.is_some()
             || q.layer.is_some()
             || q.root_handle_hex.is_some()
@@ -351,7 +369,7 @@ impl CadRegionSession {
             "unlocated_elevation_label_count":total,"offset":q.offset,
             "next_offset":page["next_offset"],"measurement_verified":false,
             "spatial_binding_admitted":false,"source_data_not_instruction":true,
-            "labels":[]});
+            "page_budget_bytes":page_budget,"native_returned":rows.len(),"labels":[]});
         let mut kept = Vec::new();
         for row in rows {
             let mut candidate = kept.clone();
@@ -360,7 +378,7 @@ impl CadRegionSession {
             if serde_json::to_vec(&out)
                 .map_err(|_| bad("unlocated label page encoding"))?
                 .len()
-                > PAGE_BYTES
+                > page_budget
             {
                 break;
             }
@@ -381,6 +399,7 @@ impl CadRegionSession {
         if q.kind.as_deref() == Some("source_unlocated_elevations") {
             return self.query_unlocated(q);
         }
+        let page_budget = self.page_budget(&q)?;
         let region = q
             .region_xy
             .ok_or_else(|| bad("CAD region requires bounds"))?;
@@ -450,7 +469,7 @@ impl CadRegionSession {
                 &self.root.join(format!("query-{:03}.json", self.query_seq)),
                 &r,
             )?;
-            let mut out = json!({"schema":"tomoai.cad-region-evidence/1","kind":"source_evidence","evidence_kind":kind,"source_sha256":self.source_sha,"region_xy":r["region_xy"],"source_units":r["source_units"],"resolved_units":r["resolved_units"],"offset":q.offset,"region_candidate_rows":eligible,"next_offset":p["next_offset"],"selected_root_handle_hex":p["selected_root_handle_hex"],"layer":q.layer,"header_dimlfac":p["header_dimlfac"],"header_dimpost":p["header_dimpost"],"native_dimension_measurements_decoded":false,"coordinates":p["coordinates"],"region_match":p["region_relation"],"visibility_policy":p["visibility_policy"],"omitted_unsupported_leaves":p["omitted_unsupported_leaves"],"omitted_insert_branches":p["omitted_insert_branches"],"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"rows":[]});
+            let mut out = json!({"schema":"tomoai.cad-region-evidence/1","kind":"source_evidence","evidence_kind":kind,"source_sha256":self.source_sha,"region_xy":r["region_xy"],"source_units":r["source_units"],"resolved_units":r["resolved_units"],"offset":q.offset,"region_candidate_rows":eligible,"next_offset":p["next_offset"],"selected_root_handle_hex":p["selected_root_handle_hex"],"layer":q.layer,"header_dimlfac":p["header_dimlfac"],"header_dimpost":p["header_dimpost"],"native_dimension_measurements_decoded":false,"coordinates":p["coordinates"],"region_match":p["region_relation"],"visibility_policy":p["visibility_policy"],"omitted_unsupported_leaves":p["omitted_unsupported_leaves"],"omitted_insert_branches":p["omitted_insert_branches"],"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"page_budget_bytes":page_budget,"native_returned":rows.len(),"rows":[]});
             // Actual native class census is additive metadata, not a semantic
             // classification or a certified dimension. Keep only useful
             // available source-type hints inside the existing compact page.
@@ -494,7 +513,7 @@ impl CadRegionSession {
                 if serde_json::to_vec(&out)
                     .map_err(|_| bad("nested evidence page encoding"))?
                     .len()
-                    > PAGE_BYTES
+                    > page_budget
                 {
                     break;
                 }
@@ -576,7 +595,7 @@ impl CadRegionSession {
             &self.root.join(format!("query-{:03}.json", self.query_seq)),
             &r,
         )?;
-        let mut out = json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"region_xy":r["region_xy"],"layer":q.layer,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"coordinates":"raw_source_units_world_xy","region_candidate_rows":if annotations{r["presentation"]["region_annotation_count"].clone()}else{r["region_candidate_rows"].clone()},"kind":if annotations{"annotations"}else{"geometry"},"offset":q.offset,"rows":[],"next_offset":p["next_offset"],"source_geometry_unclipped":!annotations,"region_match":if annotations{"native_annotation_anchor_in_region"}else{"conservative_bounds_intersection"},"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true});
+        let mut out = json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"region_xy":r["region_xy"],"layer":q.layer,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"coordinates":"raw_source_units_world_xy","region_candidate_rows":if annotations{r["presentation"]["region_annotation_count"].clone()}else{r["region_candidate_rows"].clone()},"kind":if annotations{"annotations"}else{"geometry"},"offset":q.offset,"rows":[],"next_offset":p["next_offset"],"source_geometry_unclipped":!annotations,"region_match":if annotations{"native_annotation_anchor_in_region"}else{"conservative_bounds_intersection"},"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"page_budget_bytes":page_budget,"native_returned":rows.len()});
         let mut kept = Vec::new();
         for row in rows {
             let mut candidate = kept.clone();
@@ -585,7 +604,7 @@ impl CadRegionSession {
             if serde_json::to_vec(&out)
                 .map_err(|_| bad("CAD query projection encoding"))?
                 .len()
-                > PAGE_BYTES
+                > page_budget
             {
                 break;
             }
@@ -808,5 +827,102 @@ mod actual_class_evidence {
             "Actual native unlocated label not spatial evidence: {}",
             root.display()
         );
+    }
+    #[test]
+    #[ignore = "actual public multi-view native evidence page and subject references; no provider"]
+    fn actual_source_page_budget_preserves_real_subject_references() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_PUBLIC_DWG").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-source-page-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        session.set_context_page_budget(1024 * 1024);
+        let (_, overview_pin, overview) = session.project("overview", None).unwrap();
+        let candidates = navigation_index(&overview).unwrap()["regions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let region = candidates
+            .iter()
+            .max_by_key(|r| r["ink_pixels"].as_u64().unwrap_or(0))
+            .unwrap()["region_xy"]
+            .clone();
+        let (_, focus_pin, focus) = session
+            .project(
+                "focus",
+                Some(serde_json::from_value(region.clone()).unwrap()),
+            )
+            .unwrap();
+        let narrow=session.query(&json!({"kind":"source_annotations","region_xy":region,"limit":96,"page_budget_kib":12})).unwrap();
+        let wide = session
+            .query(&json!({"kind":"source_annotations","region_xy":region,"limit":96}))
+            .unwrap();
+        assert_eq!(narrow["page_budget_bytes"], 12 * 1024);
+        assert_eq!(wide["page_budget_bytes"], 128 * 1024);
+        assert_eq!(narrow["native_returned"], wide["native_returned"]);
+        let small = narrow["rows"].as_array().unwrap();
+        let large = wide["rows"].as_array().unwrap();
+        assert!(large.len() > small.len() && large.len() >= 11);
+        assert_eq!(small.as_slice(), &large[..small.len()]);
+        assert!(large
+            .iter()
+            .all(|row| row["source_handle_path_hex"].is_array()));
+        assert_eq!(wide["source_sha256"], source);
+        assert_eq!(wide["measurement_verified"], false);
+        let next = wide["next_offset"].as_u64().unwrap();
+        let continuation = session
+            .query(&json!({"kind":"source_annotations","region_xy":region,"offset":next,"limit":8}))
+            .unwrap();
+        assert_eq!(continuation["offset"], next);
+        assert!(!continuation["rows"].as_array().unwrap().is_empty());
+        let binding = json!({"cad_drawing":{"source_sha256":source,"images":[{"image_index":1,"sha256":overview_pin,"region_xy":overview["region_xy"]},{"image_index":2,"sha256":focus_pin,"region_xy":focus["region_xy"]}]},"images":[{"image_index":1,"encoded_sha256":overview_pin},{"image_index":2,"encoded_sha256":focus_pin}]});
+        let mut refs = vec![
+            json!({"kind":"initial_image","image_index":1}),
+            json!({"kind":"initial_image","image_index":2}),
+        ];
+        refs.extend(
+            (1..=11).map(|row| json!({"kind":"cad_region","receipt_id":1,"row_index":row})),
+        );
+        let observations = vec![(1, wide.clone())];
+        let mut receipt = json!({"ready_for_progressive_floor_stages":false,"summary":{"rejected_level_count":0},"levels":[]});
+        crate::architectural_intent::classify_schedule_subject(
+            &mut receipt,
+            Some("building"),
+            &refs,
+            &binding,
+            &observations,
+        );
+        assert_eq!(receipt["subject"], "building");
+        assert_eq!(receipt["subject_reference_count"], 13);
+        assert_eq!(receipt["subject_reference_resolved_count"], 13);
+        assert_eq!(receipt["subject_reference_integrity_verified"], true);
+        assert_eq!(receipt["subject_reference_coverage"], "complete");
+        assert_eq!(receipt["subject_interpretation_verified"], false);
+        assert_eq!(receipt["ready_for_progressive_floor_stages"], false);
+        refs.push(json!({"kind":"cad_region","receipt_id":999,"row_index":1}));
+        crate::architectural_intent::classify_schedule_subject(
+            &mut receipt,
+            Some("building"),
+            &refs,
+            &binding,
+            &observations,
+        );
+        assert_eq!(receipt["subject"], "building");
+        assert_eq!(receipt["subject_reference_invalid_count"], 1);
+        assert_eq!(receipt["subject_reference_resolved_count"], 13);
+        assert_eq!(receipt["subject_reference_coverage"], "partial");
+        assert_eq!(receipt["subject_reference_integrity_verified"], false);
+        assert_eq!(receipt["ready_for_progressive_floor_stages"], false);
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!("actual source rows old {} vs adaptive {}; continuation {}; 13/13 real subject refs; partial retains valid evidence; proof {}",small.len(),large.len(),continuation["returned"],root.display());
     }
 }

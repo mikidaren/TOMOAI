@@ -5,17 +5,21 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_LEVELS: usize = 256;
+const MAX_LEVEL_REFS: usize = MAX_LEVELS;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
     anchor_id: String,
-    source_anchor_xy: [f64; 2],
+    #[serde(default)]
+    source_anchor_xy: Option<[f64; 2]>,
     world_anchor_xy_mm: [i64; 2],
-    rotation_degrees: f64,
-    mm_per_source_unit: f64,
+    #[serde(default)]
+    rotation_degrees: Option<f64>,
+    #[serde(default)]
+    mm_per_source_unit: Option<f64>,
     basis: Basis,
     #[serde(default)]
-    references: Vec<Reference>,
+    references: Vec<Value>,
     #[serde(default)]
     direction_landmark: Option<DirectionLandmark>,
 }
@@ -25,7 +29,7 @@ struct DirectionLandmark {
     source_point_xy: [f64; 2],
     expected_world_direction_xy: [f64; 2],
     #[serde(default)]
-    references: Vec<Reference>,
+    references: Vec<Value>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,16 +39,16 @@ struct Level {
     elevation_mm: Option<i64>,
     elevation_basis: Basis,
     #[serde(default)]
-    elevation_references: Vec<Reference>,
+    elevation_references: Vec<Value>,
     #[serde(default)]
-    plan_reference: Option<Reference>,
+    plan_reference: Option<Value>,
     #[serde(default)]
     registration: Option<Registration>,
     #[serde(default)]
     group: Option<String>,
 }
 pub(super) fn schema(reference: Value) -> Value {
-    json!({"type":"array","maxItems":MAX_LEVELS,"items":{"type":"object","additionalProperties":false,"required":["level_id","elevation_basis"],"properties":{"level_id":{"type":"string","maxLength":64},"elevation_mm":{"type":"integer","description":"Nominal design elevation, not survey"},"elevation_basis":{"enum":["source_referenced","inferred","adjustable_assumption","unknown"]},"elevation_references":{"type":"array","maxItems":4,"items":reference},"plan_reference":reference,"group":{"type":"string","description":"Actual layout instance group for this level"},"registration":{"type":"object","additionalProperties":false,"required":["anchor_id","source_anchor_xy","world_anchor_xy_mm","rotation_degrees","mm_per_source_unit","basis"],"properties":{"anchor_id":{"type":"string","description":"Same declared physical building point across levels; do not invent if not identified"},"source_anchor_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"world_anchor_xy_mm":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}},"rotation_degrees":{"type":"number"},"mm_per_source_unit":{"type":"number","exclusiveMinimum":0},"basis":{"enum":["source_referenced","inferred","adjustable_assumption","unknown"]},"references":{"type":"array","maxItems":4,"items":reference},"direction_landmark":{"type":"object","additionalProperties":false,"required":["source_point_xy","expected_world_direction_xy"],"properties":{"source_point_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"expected_world_direction_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"references":{"type":"array","maxItems":4,"items":reference}}}}}}}})
+    json!({"type":"array","maxItems":MAX_LEVELS,"items":{"type":"object","additionalProperties":false,"required":["level_id","elevation_basis"],"properties":{"level_id":{"type":"string","maxLength":64},"elevation_mm":{"type":"integer","description":"Nominal design elevation, not survey"},"elevation_basis":{"enum":["source_referenced","inferred","adjustable_assumption","unknown"]},"elevation_references":{"type":"array","maxItems":MAX_LEVEL_REFS,"items":reference},"plan_reference":reference,"group":{"type":"string","description":"Actual layout instance group for this level"},"registration":{"type":"object","additionalProperties":false,"required":["anchor_id","world_anchor_xy_mm","basis"],"properties":{"anchor_id":{"type":"string","description":"Common model insertion datum across levels; use adjustable_assumption if the same physical source point cannot be established"},"source_anchor_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"},"description":"Actual raw drawing point if identified; omit if unknown, do not invent coordinates"},"world_anchor_xy_mm":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}},"rotation_degrees":{"type":"number"},"mm_per_source_unit":{"type":"number","exclusiveMinimum":0},"basis":{"enum":["source_referenced","inferred","adjustable_assumption","unknown"]},"references":{"type":"array","maxItems":MAX_LEVEL_REFS,"items":reference},"direction_landmark":{"type":"object","additionalProperties":false,"required":["source_point_xy","expected_world_direction_xy"],"properties":{"source_point_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"expected_world_direction_xy":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}},"references":{"type":"array","maxItems":MAX_LEVEL_REFS,"items":reference}}}}}}}})
 }
 fn finite_point(v: &Value, xy: [f64; 2]) -> bool {
     v.as_array().is_some_and(|p| {
@@ -123,6 +127,21 @@ fn region_contains(v: &Value, p: [f64; 2]) -> bool {
         && p[1] >= b[1]
         && p[1] <= b[3]
 }
+fn resolve_one(raw: &Value, binding: &Value, obs: &[(u32, Value)]) -> Option<Value> {
+    let r: Reference = serde_json::from_value(raw.clone()).ok()?;
+    reference(&r, binding, obs)
+}
+fn resolve_refs(raw: &[Value], binding: &Value, obs: &[(u32, Value)]) -> Vec<Value> {
+    raw.iter()
+        .take(MAX_LEVEL_REFS)
+        .filter_map(|v| resolve_one(v, binding, obs))
+        .collect()
+}
+fn reference_coverage(raw: usize, resolved: usize) -> Value {
+    json!({"declared":raw,"resolved":resolved,"not_checked":raw.saturating_sub(MAX_LEVEL_REFS),
+        "invalid":raw.min(MAX_LEVEL_REFS).saturating_sub(resolved),
+        "state":if resolved==0{"none"}else if resolved==raw{"complete"}else{"partial"}})
+}
 fn direction_advisory(
     r: &Registration,
     anchor_matched: bool,
@@ -134,35 +153,32 @@ fn direction_advisory(
     let Some(landmark) = &r.direction_landmark else {
         return out;
     };
-    if landmark.references.len() > 4 {
-        return out;
-    }
-    let refs = landmark
-        .references
-        .iter()
-        .filter_map(|r| reference(r, binding, obs))
-        .collect::<Vec<_>>();
+    let refs = resolve_refs(&landmark.references, binding, obs);
     let within = plan.is_some_and(|p| region_contains(&p["region_xy"], landmark.source_point_xy));
-    let matched = within
-        && !refs.is_empty()
-        && refs.len() == landmark.references.len()
-        && actual_point_match(&refs, obs, landmark.source_point_xy);
+    let matched =
+        within && !refs.is_empty() && actual_point_match(&refs, obs, landmark.source_point_xy);
     out["source_point_xy"] = json!(landmark.source_point_xy);
     out["expected_world_direction_xy"] = json!(landmark.expected_world_direction_xy);
+    out["reference_coverage"] = reference_coverage(landmark.references.len(), refs.len());
+    out["reference_integrity_verified"] =
+        json!(!refs.is_empty() && refs.len() == landmark.references.len());
     out["references"] = json!(refs);
     out["native_second_point_matched"] = json!(matched);
     if !anchor_matched || !matched {
         return out;
     }
-    let dx = landmark.source_point_xy[0] - r.source_anchor_xy[0];
-    let dy = landmark.source_point_xy[1] - r.source_anchor_xy[1];
+    let (Some(source_anchor), Some(rotation)) = (r.source_anchor_xy, r.rotation_degrees) else {
+        return out;
+    };
+    let dx = landmark.source_point_xy[0] - source_anchor[0];
+    let dy = landmark.source_point_xy[1] - source_anchor[1];
     let norm = dx.hypot(dy);
     let expected = landmark.expected_world_direction_xy;
     let en = expected[0].hypot(expected[1]);
     if !norm.is_finite() || norm <= 0. || !en.is_finite() || en <= 0. {
         return out;
     }
-    let (sin, cos) = match r.rotation_degrees.rem_euclid(360.) {
+    let (sin, cos) = match rotation.rem_euclid(360.) {
         0. => (0., 1.),
         90. => (1., 0.),
         180. => (0., -1.),
@@ -200,6 +216,22 @@ fn effective(b: Basis, refs_valid: bool, has_value: bool) -> Basis {
         x => x,
     }
 }
+fn native_key(s: &str, max: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn canonical_key(prefix: &str, label: &str, max: usize) -> String {
+    if native_key(label, max) {
+        label.to_owned()
+    } else {
+        format!(
+            "{prefix}-{}",
+            &crate::agent_loop::hash(label.as_bytes())[..8]
+        )
+    }
+}
 pub(super) fn build(
     raw: Vec<Value>,
     binding: &Value,
@@ -209,43 +241,78 @@ pub(super) fn build(
     let mut rows = Vec::new();
     let mut rejected = raw.len().saturating_sub(MAX_LEVELS);
     let mut ids = BTreeSet::new();
-    for v in raw.into_iter().take(MAX_LEVELS) {
+    let mut authored_groups = BTreeSet::new();
+    let planning_only = args.is_null();
+    for (ordinal, v) in raw.into_iter().take(MAX_LEVELS).enumerate() {
         let Ok(l) = serde_json::from_value::<Level>(v) else {
             rejected += 1;
             continue;
         };
-        if !clean(&l.level_id, 64)
-            || !ids.insert(l.level_id.clone())
-            || l.elevation_references.len() > 4
-        {
+        if !clean(&l.level_id, 64) || !ids.insert(l.level_id.clone()) {
             rejected += 1;
             continue;
         }
-        let elev_refs = l
-            .elevation_references
-            .iter()
-            .filter_map(|r| reference(r, binding, obs))
-            .collect::<Vec<_>>();
+        let elev_refs = resolve_refs(&l.elevation_references, binding, obs);
         let elev_refs_valid =
             !elev_refs.is_empty() && elev_refs.len() == l.elevation_references.len();
         let plan = l
             .plan_reference
             .as_ref()
-            .and_then(|r| reference(r, binding, obs));
+            .and_then(|r| resolve_one(r, binding, obs));
+        let level_key = if planning_only {
+            canonical_key("level", &l.level_id, 64)
+        } else {
+            l.level_id.clone()
+        };
         let registration=l.registration.as_ref().and_then(|r|{
-            if !clean(&r.anchor_id,64)||!r.source_anchor_xy.iter().all(|x|x.is_finite())||!r.rotation_degrees.is_finite()||!r.mm_per_source_unit.is_finite()||r.mm_per_source_unit<=0.||r.references.len()>4{return None;}
-            let refs=r.references.iter().filter_map(|r|reference(r,binding,obs)).collect::<Vec<_>>();
-            let inside=plan.as_ref().is_some_and(|p|region_contains(&p["region_xy"],r.source_anchor_xy));
-            let point=inside&&actual_point_match(&refs,obs,r.source_anchor_xy);
+            if !clean(&r.anchor_id,64)
+                || r.source_anchor_xy.is_some_and(|p|p.iter().any(|v|!v.is_finite()))
+                || r.rotation_degrees.is_some_and(|v|!v.is_finite())
+                || r.mm_per_source_unit.is_some_and(|v|!v.is_finite()||v<=0.)
+                || r.world_anchor_xy_mm.iter().any(|v|!(-1_000_000_000..=1_000_000_000).contains(v))
+            {return None;}
+            let refs=resolve_refs(&r.references,binding,obs);
+            let inside=r.source_anchor_xy.is_some_and(|xy|plan.as_ref().is_some_and(|p|region_contains(&p["region_xy"],xy)));
+            let point=inside&&r.source_anchor_xy.is_some_and(|xy|actual_point_match(&refs,obs,xy));
             let refs_valid=!refs.is_empty()&&refs.len()==r.references.len();
-            Some(json!({"anchor_id":r.anchor_id,"source_anchor_xy":r.source_anchor_xy,"world_anchor_xy_mm":r.world_anchor_xy_mm,"rotation_degrees":r.rotation_degrees,"mm_per_source_unit":r.mm_per_source_unit,"declared_basis":r.basis,"effective_basis":effective(r.basis,refs_valid&&inside,inside),"references":refs,"reference_integrity_verified":refs_valid,"anchor_in_plan_region":inside,"native_source_point_matched":point,"direction_advisory":direction_advisory(r,point,plan.as_ref(),binding,obs),"orientation_verified":false,"shared_physical_point_verified":false,"scale_verified":false}))
+            let source_transform_complete=r.source_anchor_xy.is_some()&&r.rotation_degrees.is_some()&&r.mm_per_source_unit.is_some();
+            let complete_source=refs_valid&&inside&&source_transform_complete;
+            let anchor_key=if planning_only {canonical_key("anchor",&r.anchor_id,64)}else{r.anchor_id.clone()};
+            Some(json!({"anchor_id":anchor_key,"declared_anchor_id":r.anchor_id,"source_anchor_xy":r.source_anchor_xy,"world_anchor_xy_mm":r.world_anchor_xy_mm,"rotation_degrees":r.rotation_degrees,"mm_per_source_unit":r.mm_per_source_unit,"declared_basis":r.basis,"effective_basis":effective(r.basis,complete_source,complete_source),"execution_basis":if complete_source&&point&&matches!(r.basis,Basis::SourceReferenced){"source_referenced"}else{"adjustable_assumption"},"nominal_registration_ready":true,"source_transform_complete":source_transform_complete,"references":refs,"reference_coverage":reference_coverage(r.references.len(),refs.len()),"reference_integrity_verified":refs_valid,"anchor_in_plan_region":inside,"native_source_point_matched":point,"direction_advisory":direction_advisory(r,point,plan.as_ref(),binding,obs),"orientation_verified":false,"shared_physical_point_verified":false,"scale_verified":false}))
         });
-        let group=l.group.as_ref().map(|key|{
+        let group_key = if planning_only {
+            let candidate = l
+                .group
+                .as_ref()
+                .filter(|key| native_key(key, 16) && !authored_groups.contains(*key))
+                .cloned();
+            let generated = format!(
+                "floor-{:03}-{}",
+                ordinal + 1,
+                &crate::agent_loop::hash(l.level_id.as_bytes())[..5]
+            );
+            let key = candidate.unwrap_or(generated);
+            if !authored_groups.insert(key.clone()) {
+                rejected += 1;
+                continue;
+            }
+            Some(key)
+        } else {
+            l.group.clone()
+        };
+        let group=group_key.as_ref().map(|key|{
             let instances=args["instances"].as_array().into_iter().flatten().filter(|i|i["group"]==*key).collect::<Vec<_>>();
             let matches=instances.iter().filter(|i|l.elevation_mm.is_some_and(|z|i["origin_mm"][2].as_i64()==Some(z))).count();
-            json!({"group":key,"actual_layout_instance_count":instances.len(),"actual_layout_instance_keys":instances.iter().map(|i|i["key"].clone()).collect::<Vec<_>>(),"origin_elevation_match_count":matches,"group_exists_in_plan":!instances.is_empty(),"all_origins_match_nominal_elevation":!instances.is_empty()&&matches==instances.len(),"native_floor_stage_verified":false})
+            json!({"group":key,"declared_group":l.group,"derived_group_key":l.group.as_ref()!=Some(key),"actual_layout_instance_count":instances.len(),"actual_layout_instance_keys":instances.iter().map(|i|i["key"].clone()).collect::<Vec<_>>(),"origin_elevation_match_count":matches,"group_exists_in_plan":!instances.is_empty(),"all_origins_match_nominal_elevation":!instances.is_empty()&&matches==instances.len(),"native_floor_stage_verified":false})
         });
-        rows.push(json!({"level_id":l.level_id,"elevation_mm":l.elevation_mm,"elevation_basis":effective(l.elevation_basis,elev_refs_valid,l.elevation_mm.is_some()),"elevation_references":elev_refs,"elevation_reference_integrity_verified":elev_refs_valid,"plan_reference":plan,"registration":registration,"group_binding":group,"stage_state":"planned_not_native_verified","survey_verified":false}));
+        let elevation_basis =
+            effective(l.elevation_basis, elev_refs_valid, l.elevation_mm.is_some());
+        let source_execution = matches!(elevation_basis, Basis::SourceReferenced)
+            && registration
+                .as_ref()
+                .is_some_and(|r| r["execution_basis"] == "source_referenced")
+            && plan.is_some();
+        rows.push(json!({"level_id":level_key,"declared_level_id":l.level_id,"elevation_mm":l.elevation_mm,"elevation_basis":elevation_basis,"execution_basis":if source_execution{"source_referenced"}else{"adjustable_assumption"},"elevation_references":elev_refs,"elevation_reference_coverage":reference_coverage(l.elevation_references.len(),elev_refs.len()),"elevation_reference_integrity_verified":elev_refs_valid,"plan_reference":plan,"registration_declared":l.registration.is_some(),"registration":registration,"group_binding":group,"stage_state":"planned_not_native_verified","survey_verified":false}));
     }
     let mut anchors = BTreeMap::<String, ([i64; 2], usize, bool)>::new();
     let mut groups = BTreeMap::<String, usize>::new();

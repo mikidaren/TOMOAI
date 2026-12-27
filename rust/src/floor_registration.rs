@@ -12,18 +12,21 @@ fn hash(v: &Value) -> String {
 pub(crate) fn local_mode(scope: &Value) -> bool {
     scope["coordinate_mode"] == "floor_local_mm"
 }
+fn source_frame_valid(r: &Value) -> bool {
+    serde_json::from_value::<[f64; 2]>(r["source_anchor_xy"].clone())
+        .is_ok_and(|p| p.iter().all(|x| x.is_finite()))
+        && r["rotation_degrees"].as_f64().is_some_and(f64::is_finite)
+        && r["mm_per_source_unit"]
+            .as_f64()
+            .is_some_and(|x| x.is_finite() && x > 0.)
+}
 pub(crate) fn valid_scope(scope: &Value) -> bool {
     if !local_mode(scope) {
         return scope["coordinate_mode"].is_null() || scope["coordinate_mode"] == "world_mm";
     }
     let r = &scope["registration"];
     serde_json::from_value::<[i64; 2]>(r["world_anchor_xy_mm"].clone()).is_ok()
-        && serde_json::from_value::<[f64; 2]>(r["source_anchor_xy"].clone())
-            .is_ok_and(|p| p.iter().all(|x| x.is_finite()))
-        && r["rotation_degrees"].as_f64().is_some_and(f64::is_finite)
-        && r["mm_per_source_unit"]
-            .as_f64()
-            .is_some_and(|x| x.is_finite() && x > 0.)
+        && (source_frame_valid(r) || scope["execution_basis"] == "adjustable_assumption")
         && scope["elevation_mm"].is_i64()
         && scope["group"].is_string()
 }
@@ -73,7 +76,7 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
     let transformed_sha = hash(&proposed);
     *args = proposed;
     Ok(
-        json!({"schema":"tomoai.registered-floor-arguments/1","source_sha256":scope["source_sha256"],"level_id":scope["level_id"],"group":scope["group"],"nominal_elevation_mm":elevation,"world_anchor_xy_mm":anchor,"registration_sha256":hash(&scope["registration"]),"local_arguments_sha256":raw_sha,"world_arguments_sha256":transformed_sha,"instance_origins":mappings,"prototype_geometry_changed":false,"geometry_rounding_performed":false,"measurement_verified":false,"shared_physical_point_verified":false}),
+        json!({"schema":"tomoai.registered-floor-arguments/1","source_sha256":scope["source_sha256"],"level_id":scope["level_id"],"group":scope["group"],"nominal_elevation_mm":elevation,"world_anchor_xy_mm":anchor,"registration_sha256":hash(&scope["registration"]),"execution_basis":scope["execution_basis"],"source_mapping_available":source_frame_valid(&scope["registration"]),"local_arguments_sha256":raw_sha,"world_arguments_sha256":transformed_sha,"instance_origins":mappings,"prototype_geometry_changed":false,"geometry_rounding_performed":false,"measurement_verified":false,"shared_physical_point_verified":false}),
     )
 }
 fn contains(region: &Value, query: &Value) -> bool {
@@ -124,6 +127,7 @@ fn world_point(raw: &Value, factors: Option<&Value>) -> Option<[f64; 2]> {
 pub(crate) fn project_observation(scope: &Value, result: &Value) -> Option<Value> {
     if !local_mode(scope)
         || !valid_scope(scope)
+        || !source_frame_valid(&scope["registration"])
         || result["source_sha256"] != scope["source_sha256"]
         || !contains(&scope["plan_reference"]["region_xy"], &result["region_xy"])
     {

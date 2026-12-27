@@ -132,6 +132,7 @@ impl CompatibleHost {
             &out.join("projections"),
             explicit_units,
         )?;
+        session.set_context_page_budget(self.config.max_context_bytes);
         let (image, pin, overview) = session.project("overview", None)?;
         let (image, pin, transport) = transport_image(image, &pin)?;
         let mut images = vec![(image, pin.clone())];
@@ -246,6 +247,7 @@ impl CompatibleHost {
             &out.join("projections"),
             units,
         )?;
+        session.set_context_page_budget(self.config.max_context_bytes);
         session.seed_cached_overview(&overview, &context)?;
         self.enable_turn_progress(&out.join("turn-progress"), prompt)?;
         self.enable_local_reference_images(prompt, images)?;
@@ -296,7 +298,9 @@ impl CompatibleHost {
             {
                 receipt.clone()
             } else {
-                Value::Null
+                // The provider/deadline may stop after a reviewed partial schedule.
+                // Retain that actual local receipt, but never upgrade it to ready.
+                report["mcp_journal"]["architectural_level_schedule"].clone()
             };
             let query_images = self
                 .cad_retained_visuals
@@ -320,7 +324,7 @@ impl CompatibleHost {
                 .collect::<Vec<_>>();
             let overview_path = out.join("projections/overview.json");
             let overview_sha = digest_file(&overview_path, 8 * 1024 * 1024)?;
-            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){if schedule["ready_for_progressive_floor_stages"]==true||schedule["concept_execution_ready"]==true||schedule["non_building_fallback_eligible"]==true{"architectural_level_schedule_reviewed"}else{"architectural_level_schedule_incomplete"}}else{"schedule_not_available"},"schedule_stop":{"state":report["outcome"]["state"],"reason":report["outcome"]["reason"],"fault":report["outcome"]["fault"]},"source_observation":context,"local_overview_receipt":{"path":overview_path,"sha256":overview_sha},"local_query_images":query_images,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
             retain(&out.join("level-schedule-result.json"), &result)?;
             Ok(result)
         })();
