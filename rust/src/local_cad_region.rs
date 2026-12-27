@@ -596,4 +596,53 @@ mod actual_class_evidence {
             root.display()
         );
     }
+    #[test]
+    #[ignore = "actual native synthetic TCH_ELEVATION class row; no provider"]
+    fn actual_native_tch_elevation_retains_raw_label_and_unmeasured_anchor() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_TCH_ELEVATION_SYNTHETIC").unwrap());
+        let source = digest_file(&drawing, SOURCE_LIMIT).unwrap();
+        assert_eq!(
+            source,
+            "3eaa1f83efd115c288ff8c7850ad2ba301d80d6493c5c37835ffbeb6756e8b07"
+        );
+        let pin = digest_file(&native, 256 * 1024 * 1024).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-tch-elevation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut session =
+            CadRegionSession::new(&drawing, &source, &native, &pin, &root, None).unwrap();
+        let (_, _, overview) = session.project("overview", None).unwrap();
+        let result = session
+            .query(&json!({"kind":"source_elevations","region_xy":overview["region_xy"],"limit":8}))
+            .unwrap();
+        assert_eq!(result["source_sha256"], source);
+        assert_eq!(result["source_units"], "Unitless");
+        assert_eq!(result["returned"], 1);
+        assert_eq!(result["measurement_verified"], false);
+        assert_eq!(result["native_dimension_measurements_decoded"], false);
+        let row = &result["rows"][0];
+        assert_eq!(row["source_entity_type_code"], 502);
+        assert_eq!(row["source_dxf_class_name"], "TCH_ELEVATION");
+        assert_eq!(row["source_handle_path_hex"], json!(["66"]));
+        assert_eq!(
+            row["decoded_annotation"]["elevation_source"]["label"],
+            "22.21"
+        );
+        assert_eq!(row["decoded_annotation"]["elevation_source"]["suffix"], "m");
+        assert_eq!(
+            row["decoded_annotation"]["source_world_anchor"],
+            json!([500.0, 600.0, 0.0])
+        );
+        assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
+        println!(
+            "Actual TCH label/source anchor (not interpreted measurement): {}",
+            root.display()
+        );
+    }
 }
