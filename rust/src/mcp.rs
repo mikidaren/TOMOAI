@@ -225,7 +225,9 @@ impl Server {
                             || v["name"] == FACADE_TOOL
                             || v["name"] == REFERENCE_SESSION_TOOL
                             || (v["name"] == crate::local_pdf_drawing::TOOL && self.pdf.is_some())
-                            || (v["name"] == crate::reference_runner::component_split::scoped_box::TOOL && self.scoped_box.is_some())
+                            || (v["name"]
+                                == crate::reference_runner::component_split::scoped_box::TOOL
+                                && self.scoped_box.is_some())
                             || (v["name"] == crate::local_cad_region::TOOL
                                 && self.cad_region.is_some())
                             || (v["name"] == crate::public_research_mcp::TOOL
@@ -245,7 +247,7 @@ impl Server {
                             Ok(r)=>json!({"content":[{"type":"text","text":"Selected same-topology box reduction proposal; host retains isolated write authority."}],"structuredContent":r,"isError":false}),
                             Err(e)=>json!({"content":[{"type":"text","text":e.message}],"isError":true}),
                         };
-                        return Some(response(id,body));
+                        return Some(response(id, body));
                     }
                     if v["name"] == crate::local_cad_region::TOOL {
                         let body = match self
@@ -481,8 +483,13 @@ impl Server {
             }
         }
         if method == "tools/list" {
-            if let (Some(controls),Some(tools))=(self.scoped_box.as_ref(),result["result"]["tools"].as_array_mut()) {
-                tools.push(crate::reference_runner::component_split::scoped_box::tool(controls));
+            if let (Some(controls), Some(tools)) = (
+                self.scoped_box.as_ref(),
+                result["result"]["tools"].as_array_mut(),
+            ) {
+                tools.push(crate::reference_runner::component_split::scoped_box::tool(
+                    controls,
+                ));
             }
         }
         if method == "tools/list" && self.cad_region.is_some() {
@@ -597,8 +604,11 @@ fn serve_frames(
 #[derive(Default)]
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
-    pub(crate) fn with_scoped_box(controls:Value)->Self {
-        Self(Server{scoped_box:Some(controls),..Default::default()})
+    pub(crate) fn with_scoped_box(controls: Value) -> Self {
+        Self(Server {
+            scoped_box: Some(controls),
+            ..Default::default()
+        })
     }
     pub(crate) fn with_local_cad_region(
         session: crate::local_cad_region::CadRegionSession,
