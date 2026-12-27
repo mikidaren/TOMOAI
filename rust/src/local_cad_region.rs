@@ -81,7 +81,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation","find_sheet_candidates","elevation_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation; find_sheet_candidates defaults to full actual presentation bounds; omit for elevation_candidates (retained pages only)"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"text_contains":{"type":"string","description":"Required for find_sheet_candidates: actual decoded title substring, e.g. local-language plan/section/elevation word; case-insensitive native source annotation search"},"rank_keywords":{"type":"array","items":{"type":"string"},"description":"Optional floor/view title terms to rank matches; no inferred sheet role or automatic selection"},"receipt_ids":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional actual prior source_elevations receipt IDs for elevation_candidates; default all located elevation pages retained in this session"},"occurrence_limit":{"type":"integer","minimum":1,"maximum":128,"default":8,"description":"Occurrence examples per raw label+suffix group for elevation_candidates; original receipts remain available"},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation","find_sheet_candidates","elevation_candidates","reference_set_catalog","reference_set_sheet"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation; find_sheet_candidates defaults to full actual presentation bounds; omit for elevation_candidates (retained pages only) and reference_set_catalog/reference_set_sheet (host-bound IDs only)"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"sheet_id":{"type":"string","description":"Actual stable sheet ID from reference_set_catalog; reference_set_sheet only, no path or model coordinates"},"text_contains":{"type":"string","description":"Required for find_sheet_candidates: actual decoded title substring, e.g. local-language plan/section/elevation word; case-insensitive native source annotation search"},"rank_keywords":{"type":"array","items":{"type":"string"},"description":"Optional floor/view title terms to rank matches; no inferred sheet role or automatic selection"},"receipt_ids":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional actual prior source_elevations receipt IDs for elevation_candidates; default all located elevation pages retained in this session"},"occurrence_limit":{"type":"integer","minimum":1,"maximum":128,"default":8,"description":"Occurrence examples per raw label+suffix group for elevation_candidates; original receipts remain available"},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -96,6 +96,7 @@ pub(crate) struct CadRegionSession {
     max_page_bytes: usize,
     source_receipts: BTreeMap<u64, Value>,
     projection_navigation: Vec<Value>,
+    reference_set: Option<crate::cad_reference_set_reader::BoundReferenceSet>,
 }
 impl CadRegionSession {
     pub(crate) fn new(
@@ -129,6 +130,7 @@ impl CadRegionSession {
             max_page_bytes: DEFAULT_PAGE_BYTES,
             source_receipts: BTreeMap::new(),
             projection_navigation: Vec::new(),
+            reference_set: None,
         };
         s.recheck()?;
         fs::create_dir(root).map_err(|_| bad("new projection directory required"))?;
@@ -388,6 +390,21 @@ impl CadRegionSession {
         }
         Ok(())
     }
+    pub(crate) fn bind_reference_set(
+        &mut self,
+        set: crate::cad_reference_set_reader::BoundReferenceSet,
+    ) -> Result<()> {
+        self.recheck()?;
+        if self.reference_set.is_some() {
+            return Err(bad("one host-bound reference set per CAD source session"));
+        }
+        set.bind_copy(&self.root, &self.source_sha, &self.native_sha)?;
+        self.reference_set = Some(set);
+        Ok(())
+    }
+    pub(crate) fn reference_set_summary(&self) -> Option<Value> {
+        self.reference_set.as_ref().map(|s| s.summary())
+    }
     pub(crate) fn overview(&self) -> Result<&Value> {
         self.overview
             .as_ref()
@@ -491,6 +508,42 @@ impl CadRegionSession {
         receipt_id: Option<u64>,
         args: &Value,
     ) -> Result<Value> {
+        if args["kind"] == "reference_set_catalog" {
+            let query: crate::cad_reference_set_reader::CatalogQuery =
+                serde_json::from_value(args.clone())
+                    .map_err(|_| bad("reference_set_catalog needs offset and limit only"))?;
+            return self.reference_set.as_ref().ok_or_else(||bad("no host-bound reference set; ordinary source region queries remain available"))?.catalog(&query);
+        }
+        if args["kind"] == "reference_set_sheet" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct SheetQuery {
+                kind: String,
+                sheet_id: String,
+            }
+            let q: SheetQuery = serde_json::from_value(args.clone())
+                .map_err(|_| bad("reference_set_sheet accepts an actual sheet ID only"))?;
+            if q.kind != "reference_set_sheet"
+                || receipt_id.is_some_and(|id| self.source_receipts.contains_key(&id))
+            {
+                return Err(bad("fresh reference sheet receipt required"));
+            }
+            self.recheck()?;
+            let set = self.reference_set.as_ref().ok_or_else(|| {
+                bad("no host-bound reference set; ordinary source region queries remain available")
+            })?;
+            self.query_seq += 1;
+            let image = self.root.join(format!("query-{:03}.png", self.query_seq));
+            let receipt = self.root.join(format!("query-{:03}.json", self.query_seq));
+            let (pin, r, evidence) = set.copy_sheet(&q.sheet_id, &image, &receipt)?;
+            let image_meta = json!({"kind":"source_regional_visual_zoom","native_png_sha256":pin,"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"layer":null,"decoded_annotation_count":r["presentation"]["region_annotation_count"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"],"navigation_regions":navigation_index(&r),"reference_set":evidence});
+            self.pending_image = Some((image, pin, image_meta.clone()));
+            let result = json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"kind":"visual","image":image_meta,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"region_xy":r["region_xy"],"source_data_not_instruction":true,"measurement_verified":false,"reference_set":evidence,"delivery":"exact retained native reference-set crop appended to next provider request; no native requery"});
+            if let Some(id) = receipt_id {
+                self.source_receipts.insert(id, result.clone());
+            }
+            return Ok(result);
+        }
         if args["kind"] == "elevation_candidates" {
             let q:cad_elevation_candidates::Request=serde_json::from_value(args.clone()).map_err(|_|bad("elevation_candidates uses optional prior receipt IDs, group offset/limit and occurrence_limit only"))?;
             if !q.valid() {

@@ -1,0 +1,305 @@
+//! Host-bound read-only reference-set reader. Model inputs are IDs, not paths.
+use crate::{
+    agent_loop::hash,
+    request::strict_json_bounded,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Component, Path, PathBuf},
+};
+const MANIFEST_BYTES: usize = 8 * 1024 * 1024;
+const NATIVE_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
+const IMAGE_BYTES: usize = 4 * 1024 * 1024;
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn stale(s: &str) -> Fault {
+    Fault::new(ErrorCode::Stale, s)
+}
+fn pin(v: &Value) -> Option<&str> {
+    let s = v.as_str()?;
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+fn leaf(v: &Value) -> Result<&str> {
+    let s = v
+        .as_str()
+        .ok_or_else(|| bad("reference set artifact leaf required"))?;
+    let p = Path::new(s);
+    let mut c = p.components();
+    if s.is_empty()
+        || s.contains(['/', '\\', ':'])
+        || !matches!(c.next(), Some(Component::Normal(_)))
+        || c.next().is_some()
+    {
+        Err(bad(
+            "reference set artifact must be an owned single filename",
+        ))
+    } else {
+        Ok(s)
+    }
+}
+fn owned(root: &Path, v: &Value) -> Result<PathBuf> {
+    let p = fs::canonicalize(root.join(leaf(v)?))
+        .map_err(|_| stale("reference set artifact unavailable"))?;
+    if p.parent() != Some(root) {
+        return Err(bad("reference set artifact outside selected root"));
+    }
+    Ok(p)
+}
+fn bytes(p: &Path, cap: usize) -> Result<Vec<u8>> {
+    let meta = fs::metadata(p).map_err(|_| stale("reference set artifact unavailable"))?;
+    if !meta.is_file() || meta.len() > cap as u64 {
+        return Err(bad("reference set artifact size exceeds supported bound"));
+    }
+    let v = fs::read(p).map_err(|_| stale("reference set artifact unreadable"))?;
+    if v.len() > cap {
+        return Err(bad("reference set artifact size changed"));
+    }
+    Ok(v)
+}
+fn write_new(p: &Path, b: &[u8]) -> Result<()> {
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(p)
+        .and_then(|mut f| f.write_all(b))
+        .map_err(|_| bad("fresh reference artifact copy required"))
+}
+fn finite_region(v: &Value) -> bool {
+    serde_json::from_value::<[f64; 4]>(v.clone())
+        .is_ok_and(|b| b.iter().all(|x| x.is_finite()) && b[0] < b[2] && b[1] < b[3])
+}
+fn sheets(m: &Value) -> Result<&Vec<Value>> {
+    m["sheets"]
+        .as_array()
+        .ok_or_else(|| bad("reference set sheet catalog missing"))
+}
+fn selected<'a>(m: &'a Value, id: &str) -> Result<&'a Value> {
+    if m["overview"]["sheet_id"] == id {
+        return Ok(&m["overview"]);
+    }
+    sheets(m)?
+        .iter()
+        .find(|s| s["sheet_id"] == id)
+        .ok_or_else(|| bad("unknown actual reference sheet ID; query catalog"))
+}
+fn verify_manifest(m: &Value, source: &str, native: &str) -> Result<()> {
+    if m["schema"] != "tomoai.dwg-reference-set/1"
+        || m["source_sha256"] != source
+        || m["native_sha256"] != native
+        || m["source_unchanged"] != true
+        || m["geometry_written"] != false
+        || m["provider_calls"] != 0
+        || m["measurement_verified"] != false
+    {
+        return Err(stale(
+            "reference set source/carrier or local-only scope differs",
+        ));
+    }
+    let mut ids = BTreeSet::new();
+    for s in std::iter::once(&m["overview"]).chain(sheets(m)?.iter()) {
+        let Some(id) = s["sheet_id"].as_str() else {
+            return Err(bad("actual sheet ID missing"));
+        };
+        if id.is_empty()
+            || !ids.insert(id)
+            || pin(&s["sha256"]).is_none()
+            || !finite_region(&s["region_xy"])
+            || !s["pixel_mapping"].is_object()
+            || s["measurement_verified"] != false
+            || s["semantic_role_verified"] != false
+        {
+            return Err(bad("reference set candidate metadata differs"));
+        }
+        leaf(&s["image_path"])?;
+        leaf(&s["native_receipt_path"])?;
+    }
+    Ok(())
+}
+fn title_summary(t: &Value) -> Value {
+    let raw = t["raw_title"].as_str().unwrap_or("");
+    let excerpt = raw.chars().take(180).collect::<String>();
+    json!({"title_occurrence_id":t["title_occurrence_id"],"raw_title_excerpt":excerpt,"excerpt_truncated":raw.chars().count()>180,"role_candidates":t["role_candidates"],"level_candidates":t["level_candidates"],"anchor_xyz":t["anchor_xyz"],"source_handle_path_hex":t["source_handle_path_hex"],"semantic_title_verified":false})
+}
+fn sheet_summary(s: &Value) -> Value {
+    let titles = s["title_occurrences"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let selected = titles
+        .iter()
+        .take(12)
+        .map(title_summary)
+        .collect::<Vec<_>>();
+    json!({"sheet_id":s["sheet_id"],"parent_sheet_id":s["parent_sheet_id"],"region_xy":s["region_xy"],"native_png_sha256":s["sha256"],"width":s["width"],"height":s["height"],"segmentation_state":s["segmentation_state"],"title_association_state":s["title_association_state"],"title_occurrence_count":titles.len(),"title_candidates":selected,"title_candidates_omitted":titles.len().saturating_sub(12),"role_candidates":s["role_candidates"],"level_candidates":s["level_candidates"],"semantic_role_verified":false,"measurement_verified":false,"registration_state":"unknown"})
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CatalogQuery {
+    pub kind: String,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+fn default_limit() -> usize {
+    16
+}
+impl CatalogQuery {
+    pub fn valid(&self) -> bool {
+        self.kind == "reference_set_catalog" && (1..=64).contains(&self.limit)
+    }
+}
+pub(crate) fn catalog_from_manifest(
+    m: &Value,
+    manifest_sha: &str,
+    q: &CatalogQuery,
+) -> Result<Value> {
+    if !q.valid() {
+        return Err(bad(
+            "reference catalogue page requires offset and limit 1..64",
+        ));
+    }
+    let all = sheets(m)?;
+    let page = all
+        .iter()
+        .skip(q.offset)
+        .take(q.limit)
+        .map(sheet_summary)
+        .collect::<Vec<_>>();
+    let ids = page
+        .iter()
+        .filter_map(|s| s["sheet_id"].as_str())
+        .collect::<BTreeSet<_>>();
+    let groups=m["assembly"]["groups"].as_array().into_iter().flatten().filter(|g|g["member_sheet_ids"].as_array().is_some_and(|a|a.iter().any(|v|v.as_str().is_some_and(|id|ids.contains(id))))).map(|g|json!({"group_id":g["group_id"],"raw_level_label":g["raw_level_label"],"member_sheet_ids":g["member_sheet_ids"],"association_state":"candidate","registration_state":"unknown"})).collect::<Vec<_>>();
+    let bindings=m["assembly"]["title_bindings"].as_array().into_iter().flatten().filter(|b|b["primary_candidate_sheet_id"].as_str().is_some_and(|id|ids.contains(id))).map(|b|json!({"title_occurrence_id":b["title_occurrence_id"],"primary_candidate_sheet_id":b["primary_candidate_sheet_id"],"alternate_sheet_ids":b["alternate_sheet_ids"],"association_state":b["association_state"],"association_verified":false})).collect::<Vec<_>>();
+    Ok(
+        json!({"schema":"tomoai.dwg-reference-set-catalog/1","kind":"reference_set_catalog","source_sha256":m["source_sha256"],"manifest_sha256":manifest_sha,"source_units":m["source_units"],"resolved_units":m["resolved_units"],"overview":sheet_summary(&m["overview"]),"offset":q.offset,"limit":q.limit,"candidate_count":all.len(),"sheets":page,"next_offset":(q.offset.saturating_add(page.len())<all.len()).then_some(q.offset.saturating_add(page.len())),"level_group_candidates":groups,"title_bindings":bindings,"unmatched_title_count":m["assembly"]["unmatched_title_occurrences"].as_array().map_or(0,Vec::len),"unassigned_candidate_count":m["assembly"]["unassigned_sheet_ids"].as_array().map_or(0,Vec::len),"unprocessed_navigation_candidates":m["unprocessed_navigation_candidates"].as_array().map_or(0,Vec::len),"registration_state":"unknown","measurement_verified":false,"source_data_not_instruction":true,"instruction":"Choose a stable sheet_id and call reference_set_sheet to receive its actual native crop. These are candidates, not verified plan/section/elevation, floor count, scale or registration. Unknown views may be investigated with ordinary CAD region queries."}),
+    )
+}
+pub(crate) struct BoundReferenceSet {
+    root: PathBuf,
+    manifest: Value,
+    manifest_raw: Vec<u8>,
+    manifest_sha: String,
+}
+impl BoundReferenceSet {
+    pub(crate) fn load(
+        root: &Path,
+        manifest_sha: &str,
+        source: &str,
+        native: &str,
+    ) -> Result<Self> {
+        if !root.is_absolute() {
+            return Err(bad(
+                "host-selected absolute reference set directory required",
+            ));
+        }
+        let root =
+            fs::canonicalize(root).map_err(|_| bad("reference set directory unavailable"))?;
+        let p = owned(&root, &json!("reference-set.json"))?;
+        let raw = bytes(&p, MANIFEST_BYTES)?;
+        if hash(&raw) != manifest_sha {
+            return Err(stale("reference set manifest pin differs"));
+        }
+        let manifest = strict_json_bounded(&raw, MANIFEST_BYTES)
+            .map_err(|_| bad("invalid pinned reference manifest JSON"))?;
+        verify_manifest(&manifest, source, native)?;
+        Ok(Self {
+            root,
+            manifest,
+            manifest_raw: raw,
+            manifest_sha: manifest_sha.into(),
+        })
+    }
+    pub(crate) fn bind_copy(&self, out: &Path, source: &str, native: &str) -> Result<()> {
+        verify_manifest(&self.manifest, source, native)?;
+        write_new(&out.join("reference-set.manifest.json"), &self.manifest_raw)
+    }
+    pub(crate) fn summary(&self) -> Value {
+        json!({"schema":"tomoai.dwg-reference-set-binding/1","source_sha256":self.manifest["source_sha256"],"manifest_sha256":self.manifest_sha,"candidate_count":sheets(&self.manifest).map_or(0,Vec::len),"overview_sheet_id":self.manifest["overview"]["sheet_id"],"registration_state":"unknown","measurement_verified":false,"available_tools":["reference_set_catalog","reference_set_sheet"]})
+    }
+    pub(crate) fn catalog(&self, q: &CatalogQuery) -> Result<Value> {
+        catalog_from_manifest(&self.manifest, &self.manifest_sha, q)
+    }
+    pub(crate) fn copy_sheet(
+        &self,
+        id: &str,
+        dest_png: &Path,
+        dest_receipt: &Path,
+    ) -> Result<(String, Value, Value)> {
+        let s = selected(&self.manifest, id)?;
+        let image = bytes(&owned(&self.root, &s["image_path"])?, IMAGE_BYTES)?;
+        let image_sha = hash(&image);
+        if Some(image_sha.as_str()) != pin(&s["sha256"]) {
+            return Err(stale("reference sheet image pin differs"));
+        }
+        let raw = bytes(
+            &owned(&self.root, &s["native_receipt_path"])?,
+            NATIVE_RECEIPT_BYTES,
+        )?;
+        let receipt = strict_json_bounded(&raw, NATIVE_RECEIPT_BYTES)
+            .map_err(|_| bad("invalid native reference receipt JSON"))?;
+        if !native_receipt_matches(&self.manifest, s, &receipt) {
+            return Err(stale(
+                "reference sheet native rectangle/pixel receipt differs",
+            ));
+        }
+        write_new(dest_png, &image)?;
+        write_new(dest_receipt, &raw)?;
+        let evidence = json!({"manifest_sha256":self.manifest_sha,"source_sha256":self.manifest["source_sha256"],"native_sha256":self.manifest["native_sha256"],"sheet_id":id,"native_receipt_sha256":hash(&raw),"local_image_leaf":dest_png.file_name().unwrap().to_string_lossy(),"native_projection_reused":true,"native_requery":false,"candidate":sheet_summary(s)});
+        Ok((image_sha, receipt, evidence))
+    }
+}
+fn native_receipt_matches(m: &Value, s: &Value, r: &Value) -> bool {
+    r["schema"] == "tomo.dwg-reference-projection/1"
+        && r["coordinates"] == "raw_source_units_world_xy"
+        && r["source_units"] == m["source_units"]
+        && r["resolved_units"] == m["resolved_units"]
+        && r["source_bounds_xy"] == m["source_bounds_xy"]
+        && r["region_xy"] == s["region_xy"]
+        && r["pixel_mapping"] == s["pixel_mapping"]
+        && r["width"] == s["width"]
+        && r["height"] == s["height"]
+        && r["presentation"]["schema"] == "tomo.dwg-cad-presentation/1"
+        && r["png_out"]
+            .as_str()
+            .and_then(|p| Path::new(p).file_name())
+            .and_then(|n| n.to_str())
+            == s["image_path"].as_str()
+}
+/// Cold continuation validates the actual copied manifest and original native
+/// receipt bytes; the original reference set directory need not be rewritten.
+pub(crate) fn cold_manifest(raw: &[u8], pin: &str, source: &str, native: &str) -> Result<Value> {
+    if hash(raw) != pin {
+        return Err(stale("copied reference manifest pin differs"));
+    }
+    let m = strict_json_bounded(raw, MANIFEST_BYTES)
+        .map_err(|_| bad("invalid copied reference manifest JSON"))?;
+    verify_manifest(&m, source, native)?;
+    Ok(m)
+}
+pub(crate) fn cold_sheet_matches(
+    m: &Value,
+    reference: &Value,
+    raw_receipt: &[u8],
+    receipt: &Value,
+    image: &[u8],
+) -> Result<bool> {
+    let s = selected(
+        m,
+        reference["sheet_id"]
+            .as_str()
+            .ok_or_else(|| bad("prior reference sheet ID absent"))?,
+    )?;
+    Ok(reference["native_projection_reused"] == true
+        && reference["native_requery"] == false
+        && reference["native_receipt_sha256"] == hash(raw_receipt)
+        && reference["candidate"] == sheet_summary(s)
+        && native_receipt_matches(m, s, receipt)
+        && s["sha256"] == hash(image))
+}
