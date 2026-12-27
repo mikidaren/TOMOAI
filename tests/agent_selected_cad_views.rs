@@ -702,7 +702,10 @@ fn run_fixture(continued: bool) {
             prior_contract_sha256: hash(&prior_root.join("professional/resume-contract.json")),
             source: drawing.clone(),
             source_sha256: drawing_sha.clone(),
-            prompt_sha256: format!("{:x}", Sha256::digest(user.as_bytes())),
+            prompt_sha256: Sha256::digest(user.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
             native: config.native.clone(),
             native_sha256: config.native_sha.clone(),
             curl: config.curl.clone(),
