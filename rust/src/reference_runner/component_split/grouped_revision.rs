@@ -29,6 +29,8 @@ struct Request {
     checkpoint_sha256: String,
     revision: u64,
     targets: Vec<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    room_parameter_transition: Option<Value>,
 }
 
 fn box_archive(o: &Value) -> Result<Value> {
@@ -182,7 +184,93 @@ pub(super) fn public_groups(rows: &[Value]) -> Vec<Value> {
     }
     groups.into_iter().map(|((prototype,part),(instances,groups,members))|json!({"prototype":prototype,"part":part,"instances":instances,"groups":groups,"members":members})).collect()
 }
+fn bound_room_members(family: &Value, members: &[Value]) -> Option<Vec<Value>> {
+    let proto = &family["prototype"];
+    let mut out = Vec::new();
+    let mut shift = None;
+    for part in family["boundary_wall_members"].as_array()? {
+        let key = part["part"].as_str()?;
+        let matching = members
+            .iter()
+            .filter(|m| {
+                m["prototype"] == *proto
+                    && m["part"]
+                        .as_str()
+                        .is_some_and(|s| s.split('/').next() == Some(key))
+            })
+            .collect::<Vec<_>>();
+        if matching.len() != 1 {
+            return None;
+        }
+        let m = matching[0];
+        let actual = mm(&m["staged_origin_mm"]).ok()?;
+        let local = mm(&part["rect"]["origin_mm"]).ok()?;
+        let delta = std::array::from_fn::<_, 3, _>(|k| actual[k] - local[k]);
+        // TOMO stages each prototype in a disjoint native seed chart. All
+        // members must retain the identical chart offset and local sizes.
+        if shift.is_some_and(|x| x != delta) || m["size_mm"] != part["rect"]["size_mm"] {
+            return None;
+        }
+        shift = Some(delta);
+        out.push(m.clone());
+    }
+    (out.len() == members.iter().filter(|m| m["prototype"] == *proto).count()).then_some(out)
+}
+pub(super) fn room_controls(families: &Value, members: &[Value]) -> Vec<Value> {
+    families
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| bound_room_members(r, members).is_some())
+        .cloned()
+        .collect()
+}
+fn room_transition(family: &Value, changes: &Value, members: &[Value]) -> Result<(Value, Value)> {
+    let current = bound_room_members(family, members)
+        .ok_or_else(|| bad("current room walls differ from retained parameter recipe"))?;
+    let (_, after) = crate::room_enclosure_family::changed(&family["parameter_recipe"], changes)?;
+    let mut targets = Vec::new();
+    for new in rows(&after["boundary_wall_members"])? {
+        let key = str_key(new, "part")?;
+        let m = current
+            .iter()
+            .find(|v| {
+                v["part"]
+                    .as_str()
+                    .is_some_and(|s| s.split('/').next() == Some(key))
+            })
+            .ok_or_else(|| bad("room member control disappeared"))?;
+        let origin = mm(&new["rect"]["origin_mm"])?;
+        let previous = rows(&family["boundary_wall_members"])?
+            .iter()
+            .find(|v| v["part"] == key)
+            .ok_or_else(|| bad("old room member recipe"))?;
+        let old = mm(&previous["rect"]["origin_mm"])?;
+        let size = mm(&new["rect"]["size_mm"])?;
+        if origin == old && m["size_mm"] == new["rect"]["size_mm"] {
+            continue;
+        }
+        targets.push(json!({"prototype":family["prototype"],"part":m["part"],"repeat_indices":[m["repeat_index"]],"replacements":[{"key":key,"origin_mm":std::array::from_fn::<_,3,_>(|k|origin[k]-old[k]),"size_mm":size}]}));
+    }
+    if targets.is_empty() {
+        return Err(bad("room parameter change has no native member effect"));
+    }
+    let proof = json!({"schema":"tomoai.room-parameter-transition/1","prototype":family["prototype"],"changes":changes,"before":family,"after":after,"net_space_preserved":family["space_annotation"]==after["space_annotation"],"classification":"adjustable_assumption","confirmation_required":true});
+    Ok((json!(targets), proof))
+}
 pub(super) fn model_frame(packet: &mut Value, controls: &Value) -> Result<()> {
+    if let Some(families) = controls["room_parameter_controls"].as_array() {
+        if !families.is_empty() {
+            packet["room_parameter_controls"] = json!(families);
+            packet["offers"]
+                .as_array_mut()
+                .unwrap()
+                .insert(0, json!("revise_room_parameters"));
+            packet["reply_contract"]["exactly_one_json_object"].as_array_mut().unwrap().insert(0,json!({"type":"revise_room_parameters","prototype":"exact offered room family","changes":{"thickness_mm":"optional whole mm","entry_width_mm":"optional whole mm; increase only"}}));
+            packet["room_parameter_scope"]=json!("Prefer the typed room family edit for changing wall thickness or widening the existing entry. The net room boundary and all unrelated geometry remain fixed; the host checks native walls and clear entry.");
+        }
+    }
+
     if let Some(v) = controls.get("grouped_member_controls") {
         let groups = public_groups(rows(v)?);
         if groups.is_empty() {
@@ -239,6 +327,33 @@ fn selected<'a, 'b>(
     Ok(out)
 }
 pub(super) fn bind(raw: &[u8], controls: &Value) -> Result<Vec<u8>> {
+    let value = crate::request::strict_json_bounded(raw, 32768)
+        .map_err(|_| bad("strict room/grouped decision"))?;
+    if value["type"] == "revise_room_parameters" {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RoomChoice {
+            #[serde(rename = "type")]
+            _kind: String,
+            prototype: String,
+            changes: Value,
+        }
+        let choice: RoomChoice =
+            serde_json::from_value(value).map_err(|_| bad("room parameter decision"))?;
+        let family = rows(&controls["room_parameter_controls"])?
+            .iter()
+            .find(|v| v["prototype"] == choice.prototype)
+            .ok_or_else(|| bad("room parameter prototype not offered"))?;
+        let (targets, transition) = room_transition(
+            family,
+            &choice.changes,
+            rows(&controls["grouped_member_controls"])?,
+        )?;
+        return encode(
+            &json!({"schema":SCHEMA,"receipt_sha256":controls["receipt_sha256"],"checkpoint_sha256":controls["checkpoint_sha256"],"revision":controls["revision"],"targets":targets,"room_parameter_transition":transition}),
+        );
+    }
+
     let c: Choice = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 32768)
             .map_err(|_| bad("strict grouped edit decision"))?,
@@ -267,6 +382,7 @@ struct Planned {
     edits: Vec<Edit>,
     commands: Vec<Value>,
     ids: BTreeSet<String>,
+    room_parameter_transition: Option<Value>,
 }
 fn plan(h: &Head, r: &Request) -> Result<Planned> {
     if r.schema != SCHEMA
@@ -280,6 +396,19 @@ fn plan(h: &Head, r: &Request) -> Result<Planned> {
         return Err(bad("scope-certified source needs scope-aware revision"));
     }
     let c = controls(h)?;
+    if let Some(transition) = &r.room_parameter_transition {
+        let family = rows(&h.room_families)?
+            .iter()
+            .find(|v| v["prototype"] == transition["prototype"])
+            .ok_or_else(|| bad("room parameter family changed"))?;
+        let (expected_targets, expected_transition) =
+            room_transition(family, &transition["changes"], &c)?;
+        if expected_transition != *transition || json!(r.targets) != expected_targets {
+            return Err(bad(
+                "room parameter transition differs from canonical native controls",
+            ));
+        }
+    }
     let targets = selected(&r.targets, &c)?;
     let g = graph(&h.cp)?;
     let mut edits = Vec::new();
@@ -328,6 +457,7 @@ fn plan(h: &Head, r: &Request) -> Result<Planned> {
         edits,
         commands,
         ids,
+        room_parameter_transition: r.room_parameter_transition.clone(),
     })
 }
 // Exact factorized raw spans and integer-mm nominal endpoints. A nominal
@@ -433,11 +563,24 @@ fn contact_residual(a: WorldBox, b: WorldBox, n: Span) -> Result<Option<i128>> {
     }
     Ok((max_residual > 0).then_some(max_residual))
 }
+fn rooms_after(h: &Head, transition: Option<&Value>) -> Value {
+    let mut families = h.room_families.clone();
+    if let Some(t) = transition {
+        if let Some(r) = families
+            .as_array_mut()
+            .and_then(|rs| rs.iter_mut().find(|r| r["prototype"] == t["prototype"]))
+        {
+            *r = t["after"].clone();
+        }
+    }
+    families
+}
 fn verify_world_revision(
     h: &Head,
     expected: &Value,
     lineage: &BTreeMap<String, String>,
     labels: &BTreeMap<String, String>,
+    room_transition: Option<&Value>,
 ) -> Result<(Value, Option<Fault>)> {
     let old = graph(&h.cp)?;
     let mut old_spans = BTreeMap::new();
@@ -532,6 +675,22 @@ fn verify_world_revision(
             for (j, v) in voids.iter().enumerate() {
                 void_pairs += 1;
                 if let Some(n) = a.raw.positive_intersection(*v) {
+                    let original = &h.candidate["world_protected_voids"][j]["bounds_mm"];
+                    let vlo = mm(&original["origin_mm"])?;
+                    let vhi = add(vlo, mm(&original["size_mm"])?)?;
+                    if contact_residual(
+                        **a,
+                        WorldBox {
+                            raw: *v,
+                            lo: vlo,
+                            hi: vhi,
+                        },
+                        n,
+                    )?
+                    .is_some()
+                    {
+                        continue;
+                    }
                     if !olda
                         .raw
                         .positive_intersection(*v)
@@ -546,7 +705,80 @@ fn verify_world_revision(
             }
         }
     }
-    let check = json!({"world_occurrences":new_spans.len(),"changed_body_pairs_checked":pairs,"changed_void_pairs_checked":void_pairs,"protected_voids":voids.len(),"no_added_positive_intersections":conflict_count==0&&contacts==0,"no_added_design_material_overlap":conflict_count==0,"concept_contact_raw_positive_pair_count":contacts,"max_contact_raw_overlap_thickness_mm":max_thickness as f64/Q_SCALE as f64,"max_contact_raw_overlap_mm_numerator":max_thickness.to_string(),"max_contact_raw_overlap_mm_denominator":Q_SCALE.to_string(),"contact_raw_overlap_volume_m3_approx":volume,"contact_basis":"nominal_integer_mm_face_edge_or_point_contact_explained_by_actual_binary64_endpoint_errors_le_1nm","conflict_count":conflict_count,"conflicts":conflicts});
+    let mut updated_room_entry_world = Vec::new();
+    let current_room_families = rooms_after(h, room_transition);
+    for family in current_room_families.as_array().into_iter().flatten() {
+        let prototype = &family["prototype"];
+        let proto = rows(&h.candidate["document_manifest_template"]["prototypes"])?
+            .iter()
+            .find(|v| v["key"] == *prototype)
+            .ok_or_else(|| bad("room prototype binding"))?;
+        let instance_rows = rows(&proto["instances"])?;
+        // Candidate template translations are native seed-chart translations,
+        // not the semantic family origin. Recover the actual common offset
+        // from the admitted pre-edit member controls.
+        let before = rows(&h.room_families)?
+            .iter()
+            .find(|v| v["prototype"] == *prototype)
+            .ok_or_else(|| bad("room predecessor recipe"))?;
+        let members = controls(h)?;
+        let original = rows(&before["boundary_wall_members"])?
+            .first()
+            .ok_or_else(|| bad("room member recipe"))?;
+        let bound_member = members
+            .iter()
+            .find(|m| {
+                m["prototype"] == *prototype
+                    && m["part"]
+                        .as_str()
+                        .is_some_and(|s| s.split('/').next() == original["part"].as_str())
+            })
+            .ok_or_else(|| bad("room native chart binding"))?;
+        let staged = mm(&bound_member["staged_origin_mm"])?;
+        let local = mm(&original["rect"]["origin_mm"])?;
+        let shift = std::array::from_fn::<_, 3, _>(|k| staged[k] - local[k]);
+
+        let rect = &family["entrance_clear_volume_mm"];
+        let local_lo = mm(&rect["origin_mm"])?;
+        let size = mm(&rect["size_mm"])?;
+        for row in instance_rows {
+            if !rows(&expected["instances"])?
+                .iter()
+                .any(|i| i["name"] == row["key"])
+            {
+                return Err(bad("room root missing after revision"));
+            }
+            // The native graph has already bound the initial nominal world
+            // occurrence and grouped revision cannot move any instance.
+            let origin = add(mm(&row["translation_mm"])?, shift)?;
+            let lo = add(origin, local_lo)?;
+            let hi = add(lo, size)?;
+            let v = WorldBox {
+                raw: Span::checked(q3(lo)?, q3(hi)?)?,
+                lo,
+                hi,
+            };
+            for ((i, o), a) in &new_spans {
+                if let Some(intersection) = a.raw.positive_intersection(v.raw) {
+                    if contact_residual(*a, v, intersection)?.is_some() {
+                        continue;
+                    }
+                    conflict_count += 1;
+                    if conflicts.len() < 8 {
+                        conflicts.push(json!({"kind":"updated_room_entrance_intrusion","first":describe(i,o),"first_nominal_world_mm":[a.lo,a.hi],"protected_void_bounds_mm":{"origin_mm":lo,"size_mm":size},"actual_overlap_size_mm":raw_overlap_mm(intersection)?.map(|v|v as f64/Q_SCALE as f64)}));
+                    }
+                }
+            }
+            updated_room_entry_world.push(json!({"origin_mm":lo,"size_mm":size}));
+        }
+        if updated_room_entry_world.is_empty() {
+            return Err(bad("updated room entrance has no actual instance"));
+        }
+    }
+    let mut check = json!({"world_occurrences":new_spans.len(),"changed_body_pairs_checked":pairs,"changed_void_pairs_checked":void_pairs,"protected_voids":voids.len(),"no_added_positive_intersections":conflict_count==0&&contacts==0,"no_added_design_material_overlap":conflict_count==0,"concept_contact_raw_positive_pair_count":contacts,"max_contact_raw_overlap_thickness_mm":max_thickness as f64/Q_SCALE as f64,"max_contact_raw_overlap_mm_numerator":max_thickness.to_string(),"max_contact_raw_overlap_mm_denominator":Q_SCALE.to_string(),"contact_raw_overlap_volume_m3_approx":volume,"contact_basis":"nominal_integer_mm_face_edge_or_point_contact_explained_by_actual_binary64_endpoint_errors_le_1nm","conflict_count":conflict_count,"conflicts":conflicts});
+    if !updated_room_entry_world.is_empty() {
+        check["updated_room_entry_world"] = json!(updated_room_entry_world);
+    }
     let fault = (conflict_count != 0).then(|| {
         bad(format!(
             "grouped revision has {conflict_count} actual material/void conflicts; {}",
@@ -639,7 +871,13 @@ fn prove(
     {
         return Err(bad("revision would empty a Block definition"));
     }
-    let (check, fault) = verify_world_revision(h, &expected, &lineage, &labels)?;
+    let (check, fault) = verify_world_revision(
+        h,
+        &expected,
+        &lineage,
+        &labels,
+        p.room_parameter_transition.as_ref(),
+    )?;
     let mut command = facade_pattern::atomic_command_rows(g, &edit_rows)?;
     command["edit"]["edit"]["operation"] = json!("revise_definition_members");
     Ok((expected, command, check, fault))
@@ -840,7 +1078,7 @@ fn finish(
     }
     facade_pattern::verify_batch_successor(&h.cp, &expected, &p.ids, &after)?;
     verify_all_pins(&h.pins)?;
-    let result = json!({"schema":RESULT,"state":"isolated_same_history_grouped_revision_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&next_raw),"request_sha256":digest(raw),"seed_sha256":seed.map(digest),"selected_members":p.edits.len(),"replacement_members":p.ids.len(),"world_occurrences_checked":check["world_occurrences"],"world_proof":check,"single_undo":true,"native_undo_steps":1,"new_full_document_generated":false,"project_write_authorized":false,"source_binding":h.binding});
+    let result = json!({"schema":RESULT,"state":"isolated_same_history_grouped_revision_verified","source_checkpoint_sha256":h.cp_sha,"source_receipt_sha256":h.receipt_sha,"source_revision":r.revision,"successor_revision":after["revision"],"successor_checkpoint_sha256":digest(&next_raw),"request_sha256":digest(raw),"seed_sha256":seed.map(digest),"selected_members":p.edits.len(),"replacement_members":p.ids.len(),"world_occurrences_checked":check["world_occurrences"],"world_proof":check,"room_parameter_transition":r.room_parameter_transition,"room_families_after":rooms_after(h,r.room_parameter_transition.as_ref()),"single_undo":true,"native_undo_steps":1,"new_full_document_generated":false,"project_write_authorized":false,"source_binding":h.binding});
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
 }
@@ -933,6 +1171,20 @@ pub(super) fn replay(mut h: Head, dir: &Path, raw_receipt: &[u8], prior: &Value)
                 &e.control["role"],
             )?;
             h.controls.push(c);
+        }
+    }
+    if prior["room_families_after"] != rooms_after(&h, r.room_parameter_transition.as_ref()) {
+        return Err(bad("room semantic recipe receipt differs"));
+    }
+    if prior["room_parameter_transition"] != json!(r.room_parameter_transition) {
+        return Err(bad("room parameter receipt differs"));
+    }
+    if let Some(transition) = r.room_parameter_transition {
+        if let Some(family) = h.room_families.as_array_mut().and_then(|rows| {
+            rows.iter_mut()
+                .find(|v| v["prototype"] == transition["prototype"])
+        }) {
+            *family = transition["after"].clone();
         }
     }
     h.placed = check["world_occurrences"]

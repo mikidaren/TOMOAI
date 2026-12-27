@@ -775,6 +775,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     expand_prototype_variants(&mut v)?;
     let window_families = crate::window_family::expand(&mut v)?;
     let stair_families = crate::stair_family::expand(&mut v)?;
+    let room_families = crate::room_enclosure_family::expand(&mut v)?;
     if !v.is_object()
         || !v["evidence"].is_object()
         || !["materials", "prototypes", "instances"]
@@ -1254,6 +1255,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if let Some(s) = stair_families {
         plan["stair_families"] = s;
     }
+    if let Some(s) = room_families {
+        plan["room_enclosure_families"] = s;
+    }
     Ok(plan)
 }
 fn derive_module_repeat(r: &Request, photo: bool) -> Result<Option<Value>> {
@@ -1574,6 +1578,7 @@ pub fn layout_schema() -> Value {
     variant["properties"]["local_min_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
     variant["properties"]["protected_voids"] = arr(rect.clone(), 0, 32);
     r["properties"]["prototype_variants"] = arr(variant, 1, 15);
+    r["properties"]["room_enclosure_families"] = crate::room_enclosure_family::schema();
     r["properties"]["prototype_variants"]["description"]=json!("Explicit concept only. Clone an original full placed prototype (not another variant); new independent Block key and explicit extent. Each named part override changes only supplied origin_mm, size_mm, repeats, material or note; all other fields inherited literally. Optional local_min_mm/protected_voids replace the base values. No scaling, guessed dimensions or live linkage. Total full+variant prototypes <=16; normal expanded geometry/ID budgets apply.");
     r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=128 expanded instances, <=1024 placed parts and voids each.");
     r["properties"]["module_repeat"] = obj(

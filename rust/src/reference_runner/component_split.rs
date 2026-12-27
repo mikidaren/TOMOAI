@@ -133,6 +133,7 @@ type Mm = [i64; 3];
 struct Head {
     pins: Vec<InputPin>,
     candidate: Value,
+    room_families: Value,
     cp: Value,
     cp_raw: Vec<u8>,
     binding: Value,
@@ -340,6 +341,7 @@ fn load(draft: &Path, expected: Option<(&str, &str)>) -> Result<Head> {
     let placed = rows(&candidate["world_components"])?.len();
     Ok(Head {
         pins,
+        room_families: candidate["room_enclosure_families"]["families"].clone(),
         candidate,
         cp,
         cp_raw,
@@ -385,7 +387,11 @@ pub(crate) fn inspect_agent_controls_with_facade(
     let tiers = taper::inspect(&h)?;
     let nominal = nominal_taper::inspect(&h)?;
     let grouped = grouped_revision::controls(&h)?;
+    let room_families = grouped_revision::room_controls(&h.room_families, &grouped);
     let mut controls = material::inspect(h, previous.len())?;
+    if !room_families.is_empty() {
+        controls["room_parameter_controls"] = json!(room_families);
+    }
     controls["grouped_member_controls"] = json!(grouped);
     controls["verified_world_occurrence_count"] = json!(facade_count);
     if let Some(c) = facade {
@@ -582,7 +588,10 @@ pub(crate) fn bind(raw: &[u8], controls: &Value) -> Result<Option<Vec<u8>>> {
 
     let value = crate::request::strict_json_bounded(raw, 32768)
         .map_err(|_| bad("strict split decision JSON"))?;
-    if value["type"] == "revise_grouped_members" {
+    if matches!(
+        value["type"].as_str(),
+        Some("revise_grouped_members" | "revise_room_parameters")
+    ) {
         return grouped_revision::bind(raw, controls).map(Some);
     }
     if value["type"] == "refine_facade_pattern" {
