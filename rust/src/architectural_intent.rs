@@ -202,7 +202,7 @@ fn reference(r: &Reference, binding: &Value, observations: &[(u32, Value)]) -> O
                 return None;
             }
             Some(
-                json!({"kind":"cad_region","receipt_id":receipt_id,"source_sha256":source,"observation_kind":kind,"region_xy":actual["region_xy"],"observation_sha256":digest(actual),"row_index":row_index,"row_sha256":row.map(digest),"source_handle_path_hex":row.map(|r|r["source_handle_path_hex"].clone()),"root_handle_hex":row.map(|r|r["root_handle_hex"].clone()),"member_handle_hex":row.map(|r|r["member_handle_hex"].clone()),"native_png_sha256":actual["image"]["native_png_sha256"]}),
+                json!({"kind":"cad_region","receipt_id":receipt_id,"source_sha256":source,"observation_kind":kind,"region_xy":actual["region_xy"],"observation_sha256":digest(actual),"row_index":row_index,"row_sha256":row.map(digest),"source_handle_path_hex":row.map(|r|r["source_handle_path_hex"].clone()),"root_handle_hex":row.map(|r|r["root_handle_hex"].clone()),"member_handle_hex":row.map(|r|r["member_handle_hex"].clone()),"source_entity_type_code":row.map(|r|r["source_entity_type_code"].clone()),"source_dxf_class_name":row.map(|r|r["source_dxf_class_name"].clone()),"native_png_sha256":actual["image"]["native_png_sha256"]}),
             )
         }
     }

@@ -68,7 +68,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
+    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -297,6 +297,7 @@ impl CadRegionSession {
             Some("source_curves") => Some("curves"),
             Some("source_annotations") => Some("annotations"),
             Some("source_dimensions") => Some("dimension"),
+            Some("source_elevations") => Some("elevations"),
             _ => None,
         };
         let root = match q.root_handle_hex.as_deref() {
@@ -357,6 +358,37 @@ impl CadRegionSession {
                 &r,
             )?;
             let mut out = json!({"schema":"tomoai.cad-region-evidence/1","kind":"source_evidence","evidence_kind":kind,"source_sha256":self.source_sha,"region_xy":r["region_xy"],"source_units":r["source_units"],"resolved_units":r["resolved_units"],"offset":q.offset,"region_candidate_rows":eligible,"next_offset":p["next_offset"],"selected_root_handle_hex":p["selected_root_handle_hex"],"layer":q.layer,"header_dimlfac":p["header_dimlfac"],"header_dimpost":p["header_dimpost"],"native_dimension_measurements_decoded":false,"coordinates":p["coordinates"],"region_match":p["region_relation"],"visibility_policy":p["visibility_policy"],"omitted_unsupported_leaves":p["omitted_unsupported_leaves"],"omitted_insert_branches":p["omitted_insert_branches"],"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"rows":[]});
+            // Actual native class census is additive metadata, not a semantic
+            // classification or a certified dimension. Keep only useful
+            // available source-type hints inside the existing compact page.
+            if let Some(classes) = p["dynamic_classes"].as_array() {
+                let chosen = classes
+                    .iter()
+                    .filter(|c| {
+                        c["indexed_source_records"].as_u64().unwrap_or(0) > 0
+                            && c["dxf_class_name"].as_str().is_some_and(|s| {
+                                let name = s.to_ascii_uppercase();
+                                name.contains("ELEVATION")
+                                    || name.contains("DIMENSION")
+                                    || name.contains("AXIS")
+                            })
+                    })
+                    .take(16)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                out["dynamic_class_count"] = json!(classes.len());
+                out["dynamic_classes"] = json!(chosen);
+                out["dynamic_classes_omitted_count"] = json!(classes.len() - chosen.len());
+            }
+            for field in [
+                "header_insunits_code",
+                "indexed_builtin_dimension_records",
+                "decoded_builtin_dimension_graph_links",
+            ] {
+                if let Some(v) = p.get(field) {
+                    out[field] = v.clone();
+                }
+            }
             let mut kept = Vec::new();
             for row in rows {
                 let mut candidate = kept.clone();
