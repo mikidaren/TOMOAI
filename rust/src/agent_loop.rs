@@ -3821,3 +3821,11 @@ pub(crate) fn run_pdf_loop(
     }
     Ok(json!({"state":"turn_budget","observations":observations}))
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "retained_dwg_architecture.rs"]
+mod retained_dwg_architecture;
+#[cfg(not(target_arch = "wasm32"))]
+pub use retained_dwg_architecture::{
+    run_retained_dwg_architecture, RetainedDwgArchitectureRequest,
+};
