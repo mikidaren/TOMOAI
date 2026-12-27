@@ -1160,6 +1160,8 @@ fn run_dual_inner(
     let mut last_review = Value::Null;
     let mut stop = "round_limit";
     let mut unknown_usage = false;
+    let mut review_refs = o.refs.clone();
+    let mut review_context = None::<Value>;
     for i in 0..o.rounds {
         if cad.as_ref().is_some_and(|c| {
             file_pin(&c.drawing, 8 * 1024 * 1024).ok().as_deref() != Some(c.pin.as_str())
@@ -1330,6 +1332,15 @@ fn run_dual_inner(
         if i == 0 {
             if let Some(c) = cad.as_ref() {
                 o.refs = c.images.clone();
+                review_refs = o.refs.clone();
+                let mut ctx = c.context.clone();
+                crate::selected_cad_views::append_builder_review_visuals(
+                    &mut review_refs,
+                    &mut ctx,
+                    &result,
+                    &dir.join("cad-source"),
+                );
+                review_context = Some(ctx);
                 if !o.refs.is_empty() {
                     o.common.push("--allow-local-reference-image-vision".into());
                     for (path, pin) in &o.refs {
@@ -1581,7 +1592,7 @@ fn run_dual_inner(
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"next_elevation_mm":f.scope.next_elevation_mm,"source_registration":cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|s|json!({"source_sha256":s["source_sha256"],"level_id":s["level_id"],"registration":s["registration"],"plan_reference":s["plan_reference"],"elevation_references":s["elevation_references"],"coordinate_mode":s["coordinate_mode"],"execution_basis":s["execution_basis"],"source_mapping_available":s["registration"]["source_transform_complete"],"direction_review_required":s["registration"]["direction_review_required"]})),"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"next_elevation_mm":f.scope.next_elevation_mm,"source_registration":cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|s|json!({"source_sha256":s["source_sha256"],"level_id":s["level_id"],"registration":s["registration"],"plan_reference":s["plan_reference"],"elevation_references":s["elevation_references"],"coordinate_mode":s["coordinate_mode"],"execution_basis":s["execution_basis"],"source_mapping_available":s["registration"]["source_transform_complete"],"direction_review_required":s["registration"]["direction_review_required"]})),"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":review_context.as_ref().unwrap_or(&c.context)["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);
@@ -1597,22 +1608,27 @@ fn run_dual_inner(
         }
         let stage_start = Instant::now();
         eprintln!("dual-agent round {}: independent review", i + 1);
-        let review =
-            match supervisor.supervise_once(goal, &o.refs, &candidate, true, vision.as_ref()) {
-                Ok(r) => r,
-                Err(e) => {
-                    stage["supervisor_fault"] = json!(e);
-                    let boundary = supervisor.review_boundary_started();
-                    stage["supervisor_boundary_attempts"] = json!(u64::from(boundary));
-                    if !boundary {
-                        stage["supervisor_actual_remote_model_calls"] = json!(0);
-                    }
-                    history.push(stage);
-                    unknown_usage |= boundary;
-                    stop = "supervisor_unavailable";
-                    break;
+        let review = match supervisor.supervise_once(
+            goal,
+            &review_refs,
+            &candidate,
+            true,
+            vision.as_ref(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                stage["supervisor_fault"] = json!(e);
+                let boundary = supervisor.review_boundary_started();
+                stage["supervisor_boundary_attempts"] = json!(u64::from(boundary));
+                if !boundary {
+                    stage["supervisor_actual_remote_model_calls"] = json!(0);
                 }
-            };
+                history.push(stage);
+                unknown_usage |= boundary;
+                stop = "supervisor_unavailable";
+                break;
+            }
+        };
         let review_value =
             serde_json::to_value(&review).map_err(|_| invalid("supervisor review encoding"))?;
         let review_pin = persist(&dir.join("supervisor.json"), &review_value)?;

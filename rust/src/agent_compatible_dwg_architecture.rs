@@ -389,7 +389,7 @@ impl CompatibleHost {
         retain(&out.join("source-cache-binding.json"), &cache)?;
         Ok(cache)
     }
-    fn validated_dwg_visuals(&self, report: &Value, drawing_sha256: &str) -> Vec<Value> {
+    pub(crate) fn validated_dwg_visuals(&self, report: &Value, drawing_sha256: &str) -> Vec<Value> {
         self.cad_retained_visuals
             .iter()
             .filter_map(|v| {

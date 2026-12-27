@@ -1499,6 +1499,8 @@ fn run_controlled_with_cad(
             host.recheck_dual_cad_source()?;
         }
         result["cad_source_observation"] = c.context.clone();
+        result["local_query_images"] =
+            serde_json::json!(host.validated_dwg_visuals(&result, &c.pin));
         if cached_initial {
             result["cad_source_cache"] = c.cache_receipt.clone().unwrap_or(Value::Null);
         }

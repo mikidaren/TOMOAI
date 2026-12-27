@@ -110,10 +110,27 @@ fn run_fixture(revise_upper: bool) {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..(6 + usize::from(revise_upper)) {
+        for wire_turn in 0..(7 + usize::from(revise_upper)) {
+            let turn = if wire_turn > 2 {
+                wire_turn - 1
+            } else {
+                wire_turn
+            };
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
+            if wire_turn == 2 {
+                let b: [f64; 4] =
+                    serde_json::from_value(f["cad_drawing"]["presentation_bounds_xy"].clone())
+                        .unwrap();
+                let roi = [b[0], b[1], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+                respond(
+                    socket,
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"visual","region_xy":roi}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
             if turn == 6 {
                 assert_eq!(f["schema"], "tomoai.scoped-box-agent-turn/1");
                 assert!(f["original"].as_str().unwrap().contains(user));
@@ -265,6 +282,14 @@ fn run_fixture(revise_upper: bool) {
             let f = frame(&req);
             assert_eq!(f["original_task"], user);
             assert!(images(&req) >= 2);
+            if i == 0 {
+                assert_eq!(images(&req), 3);
+                assert!(f["comparison_context"]["source_observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["source_reference_receipt_id"].is_number()));
+            }
             let summary = &f["current_document_summary"];
             assert_eq!(summary["occurrence_count"], (i.min(1) + 1) * 6);
             if i == 2 {
@@ -394,13 +419,25 @@ fn run_fixture(revise_upper: bool) {
     assert_eq!(status["occurrence_count"], 12);
     assert_eq!(
         status["reported_tokens"],
-        if revise_upper { 1300 } else { 1040 }
+        if revise_upper { 1430 } else { 1170 }
     );
     assert_eq!(status["actual_remote_model_calls"], 0);
     assert_eq!(
         status["provider_boundary_attempts"],
-        if revise_upper { 10 } else { 8 }
+        if revise_upper { 11 } else { 9 }
     );
+    let ground = run_root.join("professional/floor-01/round-01");
+    let builder = read(&ground.join("receipt.json"));
+    let review = read(&ground.join("supervisor.json"));
+    let crop = &builder["local_query_images"][0];
+    assert_eq!(
+        hash(Path::new(crop["transport_path"].as_str().unwrap())),
+        crop["transport_sha256"].as_str().unwrap()
+    );
+    assert!(review["reference_sha256"]
+        .as_array()
+        .unwrap()
+        .contains(&crop["transport_sha256"]));
     let proof = read(&run_root.join("professional/complete.json"));
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
