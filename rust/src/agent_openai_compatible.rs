@@ -109,6 +109,8 @@ pub struct CompatibleConfig {
     provider: CompatibleProvider,
     model: String,
     expected_model: String,
+    documented_reported_alias: Option<String>,
+    request_json_object: bool,
     key: Option<String>,
     timeout: Duration,
     task_time_budget_seconds: Option<u64>,
@@ -118,6 +120,7 @@ pub struct CompatibleConfig {
     context_compaction_tokens: Option<u64>,
     non_streaming: bool,
     stop_after_unreported_usage: bool,
+    documented_catalog_limits: Option<(u64, u64, String)>,
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty()
@@ -157,6 +160,8 @@ impl CompatibleConfig {
             provider,
             model: model.to_owned(),
             expected_model: model.to_owned(),
+            documented_reported_alias: None,
+            request_json_object: true,
             key: credential,
             timeout: Duration::from_secs(timeout_seconds),
             task_time_budget_seconds: None,
@@ -168,6 +173,7 @@ impl CompatibleConfig {
             context_compaction_tokens: Self::default_context_compaction_tokens_for(provider, model),
             non_streaming: false,
             stop_after_unreported_usage: false,
+            documented_catalog_limits: None,
         })
     }
 
@@ -204,6 +210,25 @@ impl CompatibleConfig {
         Ok(self)
     }
 
+    /// Accept only the explicitly catalogue-identified canonical alias in
+    /// addition to the requested exact model (never another selected model).
+    pub fn with_documented_reported_alias(mut self, canonical: &str) -> Result<Self> {
+        if !model_id(canonical) {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "documented reported model alias required",
+            ));
+        }
+        self.documented_reported_alias = Some(canonical.to_owned());
+        Ok(self)
+    }
+    /// Some documented chat models support vision but do not advertise the
+    /// response_format feature. Keep strict returned JSON parsing without
+    /// requesting an unadvertised protocol option.
+    pub fn with_json_prompt_only(mut self) -> Self {
+        self.request_json_object = false;
+        self
+    }
     fn large_deepseek(&self) -> bool {
         matches!(
             self.provider,
@@ -285,7 +310,33 @@ impl CompatibleConfig {
     }
     // Advertised OpenCode Go model catalog, not a live capability probe.
     // No speculative context limit for arbitrary provider/model combinations.
+    /// The owning host verified the exact selected provider/model catalogue.
+    /// This is advertised context/output capacity, not a live inference probe.
+    pub fn with_documented_catalog_limits(
+        mut self,
+        context: u64,
+        output: u64,
+        documentation_https: &str,
+    ) -> Result<Self> {
+        if context < 1024
+            || output == 0
+            || output > context
+            || !documentation_https.starts_with("https://")
+            || documentation_https.len() > 2048
+            || documentation_https.chars().any(char::is_control)
+        {
+            return Err(err(
+                ErrorCode::InvalidIntent,
+                "documented selected model limits required",
+            ));
+        }
+        self.documented_catalog_limits = Some((context, output, documentation_https.to_owned()));
+        Ok(self)
+    }
     fn provider_context_window_tokens(&self) -> Option<u64> {
+        if let Some((context, _, _)) = &self.documented_catalog_limits {
+            return Some(*context);
+        }
         (matches!(self.provider, CompatibleProvider::OpenCodeGo)
             && self.model == "deepseek-v4.1-flash")
             .then_some(1_000_000)
@@ -317,7 +368,19 @@ impl CompatibleConfig {
         Some(150_000)
     }
     fn provider_output_limit(&self) -> u64 {
-        Self::provider_output_limit_for(self.provider, &self.model)
+        self.documented_catalog_limits.as_ref().map_or_else(
+            || Self::provider_output_limit_for(self.provider, &self.model),
+            |(_, output, _)| *output,
+        )
+    }
+    fn provider_output_ceiling_basis(&self) -> Value {
+        if let Some((_, _, doc)) = &self.documented_catalog_limits {
+            json!({"kind":"owner_verified_advertised_catalog_not_live_probe","url":doc})
+        } else if self.go_deepseek() {
+            json!({"kind":"advertised_catalog_not_live_probe","url":GO_DEEPSEEK_CATALOG,"checked":GO_DEEPSEEK_CATALOG_CHECKED})
+        } else {
+            json!({"kind":"existing_conservative_product_ceiling"})
+        }
     }
     fn requested_output_limit(&self) -> u64 {
         self.max_output_tokens
@@ -462,6 +525,7 @@ fn reported_usage(u: &Value) -> Result<Value> {
 /// returned. Reasoning deltas are not exposed to the planning loop.
 struct Sse<'a> {
     model: &'a str,
+    documented_alias: Option<&'a str>,
     max_reply: usize,
     prefix: Option<&'static str>,
     observed_model: Option<String>,
@@ -478,6 +542,7 @@ impl<'a> Sse<'a> {
     fn new(model: &'a str, max_reply: usize) -> Self {
         Self {
             model,
+            documented_alias: None,
             max_reply,
             prefix: None,
             observed_model: None,
@@ -490,6 +555,10 @@ impl<'a> Sse<'a> {
             failed_reason: None,
             done: false,
         }
+    }
+    fn with_documented_alias(mut self, alias: Option<&'a str>) -> Self {
+        self.documented_alias = alias;
+        self
     }
     fn with_provider(mut self, provider: CompatibleProvider) -> Self {
         self.prefix = match provider {
@@ -560,11 +629,13 @@ impl<'a> Sse<'a> {
             || v["object"] != "chat.completion.chunk"
             || !v["model"].as_str().is_some_and(|m| {
                 model_id(m)
-                    && matching_model(self.model, m, self.prefix)
-                    && self
-                        .observed_model
-                        .as_deref()
-                        .is_none_or(|o| matching_model(o, m, self.prefix))
+                    && (matching_model(self.model, m, self.prefix)
+                        || self
+                            .documented_alias
+                            .is_some_and(|a| matching_model(a, m, self.prefix)))
+                    && self.observed_model.as_deref().is_none_or(|o| {
+                        matching_model(o, m, self.prefix) || self.documented_alias.is_some()
+                    })
             })
             || v.get("error").is_some_and(|e| !e.is_null())
         {
@@ -732,7 +803,14 @@ fn json_completion(
         .with_provider(config.provider)
         .prefix;
     if v["object"] != "chat.completion"
-        || !model.is_some_and(|m| model_id(m) && matching_model(&config.expected_model, m, prefix))
+        || !model.is_some_and(|m| {
+            model_id(m)
+                && (matching_model(&config.expected_model, m, prefix)
+                    || config
+                        .documented_reported_alias
+                        .as_deref()
+                        .is_some_and(|a| matching_model(a, m, prefix)))
+        })
         || v.get("error").is_some_and(|x| !x.is_null())
     {
         return Err(err(
@@ -2237,7 +2315,7 @@ impl CompatibleHost {
         }
 
         let mut receipt = json!({"state":"unknown_no_replay","provider":self.config.provider.name(),
-            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"logical_output_token_ceiling":self.config.requested_output_limit(),"provider_output_token_ceiling":self.config.provider_output_limit(),"provider_output_ceiling_basis":if self.config.go_deepseek(){json!({"kind":"advertised_catalog_not_live_probe","url":GO_DEEPSEEK_CATALOG,"checked":GO_DEEPSEEK_CATALOG_CHECKED})}else{json!({"kind":"existing_conservative_product_ceiling"})},"task_time_budget_seconds":self.config.task_time_budget_seconds,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":unreported_reservation,
+            "requested_model":self.config.model,"request_sha256":hash(&body),"request_bytes":body.len(),"reported_usage":null,"task_token_ceiling":self.config.total_limit(),"remaining_token_budget_before":remaining,"requested_output_token_ceiling":output_limit,"logical_output_token_ceiling":self.config.requested_output_limit(),"provider_context_window_tokens":self.config.provider_context_window_tokens(),"provider_output_token_ceiling":self.config.provider_output_limit(),"provider_output_ceiling_basis":self.config.provider_output_ceiling_basis(),"task_time_budget_seconds":self.config.task_time_budget_seconds,"request_timeout_seconds":self.config.timeout.as_secs(),"unreported_token_reservation":unreported_reservation,
             "http_status":null,"actual_remote_model_calls":null,"first_content_ms":null});
         if local_multimodal {
             receipt["unreported_reservation_basis"] =
@@ -2295,7 +2373,9 @@ impl CompatibleHost {
         });
         let mut data = Vec::new();
         let mut observer = streaming.then(|| {
-            Sse::new(&self.config.expected_model, max_reply).with_provider(self.config.provider)
+            Sse::new(&self.config.expected_model, max_reply)
+                .with_provider(self.config.provider)
+                .with_documented_alias(self.config.documented_reported_alias.as_deref())
         });
         let mut first_content = None;
         let mut failure = None;
@@ -2406,7 +2486,8 @@ impl CompatibleHost {
             if code == "200" {
                 let (result, usage) = if streaming {
                     let mut p = Sse::new(&self.config.expected_model, max_reply)
-                        .with_provider(self.config.provider);
+                        .with_provider(self.config.provider)
+                        .with_documented_alias(self.config.documented_reported_alias.as_deref());
                     let pushed = p.push(&data[..i]);
                     let usage = p.usage.clone();
                     if pushed.is_ok()
@@ -2512,6 +2593,11 @@ pub use vision::DocumentedVisionCapability;
 #[path = "agent_compatible_supervisor.rs"]
 mod supervisor;
 pub use supervisor::{SupervisorCandidate, SupervisorDecision, SupervisorReview, SupervisorState};
+#[path = "agent_compatible_retained_floor.rs"]
+mod retained_floor;
+pub use retained_floor::{
+    load_retained_floor_review, RetainedFloorReviewPlan, RetainedFloorReviewRequest,
+};
 
 #[cfg(test)]
 mod tests {

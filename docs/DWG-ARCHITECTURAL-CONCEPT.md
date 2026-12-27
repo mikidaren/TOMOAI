@@ -104,3 +104,26 @@ row index in architectural evidence, not the recall wrapper. Missing receipts
 are reported as unavailable; this optional feature never certifies measurement
 or determines geometric intent. Compaction statistics are serialized frame bytes,
 not estimated provider tokens; actual provider usage is reported separately.
+
+For an existing first-floor native draft whose original independent review was
+refused locally by the previous reference/summary preflight, the owning host can
+inspect `load_retained_floor_review` and, after a **new explicit review-only
+approval**, call `CompatibleHost::review_retained_floor_once_with_selected_documentation`.
+This is a new supervisor request, not source planning or builder replay. The
+prior terminal receipt, original task/source, admitted provider usage,
+native checkpoint, actual cumulative preview and admitted source image pins
+are rechecked; an uncertain earlier supervisor transport is not eligible.
+The remaining original task token/time allowance bounds the new selected
+supervisor. A sibling owner claim prevents automatic duplicate requests; the
+prior run and project are untouched. Its result is advisory for the retained
+floor only, never an Apply authorization, a completed building, or surveyed
+fidelity. It does not automatically begin the remaining floor stages.
+
+When the user explicitly chooses another documented multimodal model for the
+single new review, the host binds the exact new provider/model using
+`review_retained_floor_once_with_selected_role`. The old and new supervisor
+identities are separately recorded. This does not change the retained builder,
+source, remaining allowance or one-request claim. Catalog context and output
+limits are owner-verified advertised limits, not a live model capability probe.
+If a selected provider does not advertise response-format support, it can omit
+that request option while retaining strict returned JSON parsing.

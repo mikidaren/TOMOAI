@@ -164,7 +164,7 @@ fn verify_current(path: &Path, expected: &str, cap: u64) -> Result<()> {
         "current source or carrier pin differs",
     )
 }
-fn verify_image(
+pub(crate) fn verify_image(
     root: &Path,
     native: &Path,
     transport: &Path,
@@ -191,7 +191,7 @@ fn verify_image(
         "retained native/transport image pixels differ",
     )
 }
-fn verify_native_projection(root: &Path, native: &Path, meta: &Value) -> Result<()> {
+pub(crate) fn verify_native_projection(root: &Path, native: &Path, meta: &Value) -> Result<()> {
     let raw = read_json(root, &native.with_extension("json"), NATIVE_REPORT_BYTES)?;
     require(
         raw["schema"] == "tomo.dwg-reference-projection/1"
@@ -203,7 +203,7 @@ fn verify_native_projection(root: &Path, native: &Path, meta: &Value) -> Result<
         "retained source projection mapping differs",
     )
 }
-fn initial_images(root: &Path, schedule: &Value) -> Result<Vec<(PathBuf, String)>> {
+pub(crate) fn initial_images(root: &Path, schedule: &Value) -> Result<Vec<(PathBuf, String)>> {
     let context = &schedule["source_observation"];
     let rows = arr(&schedule["local_source_images"])?;
     let metadata = arr(&context["images"])?;
