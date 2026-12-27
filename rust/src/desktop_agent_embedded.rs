@@ -124,9 +124,11 @@ pub struct EmbeddedDesktopAgentRun {
     deadline_reached: Arc<AtomicBool>,
     source: Option<DesktopSourceContext>,
 }
+pub const MAX_DESKTOP_TASK_SECONDS: u64 = 10800;
+pub use crate::agent_provider::compatible::MAX_PROFESSIONAL_ROUNDS;
 fn provider_call_timeout(c: &DesktopEmbeddedConfig) -> Result<u64> {
-    if !(1..=7200).contains(&c.timeout_seconds) {
-        return Err(bad("desktop task wall budget must be 1..7200 seconds"));
+    if !(1..=MAX_DESKTOP_TASK_SECONDS).contains(&c.timeout_seconds) {
+        return Err(bad("desktop task wall budget must be 1..10800 seconds"));
     }
     let max = if matches!(
         c.provider,
@@ -185,7 +187,8 @@ impl EmbeddedDesktopAgentRun {
         let professional = match &o.mode {
             DesktopAgentMode::Quick => None,
             DesktopAgentMode::Professional(p) => {
-                if !p.allow_supervisor_review
+                if !(1..=MAX_PROFESSIONAL_ROUNDS).contains(&p.rounds)
+                    || !p.allow_supervisor_review
                     || !g.preview
                     || g.public_research
                     || g.researched_concept
@@ -260,7 +263,7 @@ impl EmbeddedDesktopAgentRun {
                     selected_pdf=Some((a.path.clone(),a.sha256.clone(),opts.clone()));
                 }
                 DesktopAttachmentKind::DwgReference(opts)|DesktopAttachmentKind::DxfReference(opts)=>{
-                    if o.attachments.len()!=1||professional.is_some()||(o.allow_image_vision&&matches!(&a.kind,DesktopAttachmentKind::DxfReference(_)))||g.public_research{
+                    if o.attachments.len()!=1||(professional.is_some()&&(!o.allow_image_vision||!opts.allow_derived_text||matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))))||(o.allow_image_vision&&matches!(&a.kind,DesktopAttachmentKind::DxfReference(_)))||g.public_research{
                         return Err(bad("select one DWG/DXF and its separate derived-reference scope"));
                     }
                     selected_cad=Some((a.path.clone(),a.sha256.clone(),opts.clone(),matches!(&a.kind,DesktopAttachmentKind::DxfReference(_))));
@@ -331,8 +334,32 @@ impl EmbeddedDesktopAgentRun {
                     // Same library entry as CLI; the trusted typed desktop
                     // configuration supplies all options. No process spawn.
                     worker_phase.store(2, Ordering::Relaxed);
-                    let report = crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?;
-                    let status = project_professional(&report, &work)?;
+                    let report = if let Some((path, source_pin, opts, false)) = &selected_cad {
+                        crate::agent_compatible_cli::run_dual_with_dwg(
+                            &args,
+                            prompt.as_bytes(),
+                            path.clone(),
+                            source_pin.clone(),
+                            opts.explicit_units.clone(),
+                        )?
+                    } else {
+                        crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?
+                    };
+                    let mut status = project_professional(&report, &work)?;
+                    if let Some(source) = report
+                        .get("cad_source_observation")
+                        .filter(|v| v.is_object())
+                    {
+                        status["geometry_kind"] = json!("dwg_architectural_concept");
+                        status["source_sha256"] = source["source_sha256"].clone();
+                        status["scale_verified"] = json!(false);
+                        status["source_whole_file_imported"] = json!(false);
+                        status["append_eligible"] = json!(
+                            status["state"] == "isolated_native_draft_verified"
+                                && report["state"] != "cad_source_changed"
+                        );
+                        status["drawing_review"] = json!({"admitted_source_rows":source["admitted_exact_rows"],"unselected_or_unsupported_count":source["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":source["model_scale_assumption_required"]});
+                    }
                     write_new(&work.join("receipt.json"), &report)?;
                     return Ok(status);
                 }
@@ -1060,6 +1087,10 @@ mod desktop_budget_tests {
         c.provider = CompatibleProvider::OpenCodeGo;
         c.model = "deepseek-v4.1-flash".into();
         assert_eq!(provider_call_timeout(&c).unwrap(), 1800);
+        c.timeout_seconds = MAX_DESKTOP_TASK_SECONDS;
+        assert_eq!(provider_call_timeout(&c).unwrap(), 1800);
+        c.timeout_seconds += 1;
+        assert!(provider_call_timeout(&c).is_err());
         c.timeout_seconds = 0;
         assert!(provider_call_timeout(&c).is_err());
         let token = CancelToken::default();

@@ -1041,12 +1041,13 @@ fn verify_split_history(
 
     Ok(())
 }
+pub const MAX_COMPONENT_PREDECESSORS: usize = 64;
 /// Verify a caller-chosen ordered chain of actual isolated successor packages.
 /// No predecessor command is executed; every past graph and selected native
 /// seed is checked against the already verified current head.
 fn load_chain(draft: &Path, previous: &[PathBuf]) -> Result<Head> {
-    if previous.len() > 8 {
-        return Err(bad("split continuation depth exceeds eight"));
+    if previous.len() > MAX_COMPONENT_PREDECESSORS {
+        return Err(bad("split continuation depth exceeds 64"));
     }
     let mut h = load(draft, None)?;
     let mut seen = BTreeSet::new();

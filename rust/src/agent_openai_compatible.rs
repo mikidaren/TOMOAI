@@ -28,6 +28,7 @@ const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;
 pub const MAX_LOGICAL_OUTPUT_TOKENS: u64 = 500_000;
+pub const MAX_PROFESSIONAL_ROUNDS: u64 = 64;
 const MAX_TOKENS: u64 = MAX_LOGICAL_OUTPUT_TOKENS;
 const GO_DEEPSEEK_CATALOG_OUTPUT: u64 = 384_000;
 const GO_DEEPSEEK_CATALOG: &str = "https://models.opencode.ai/providers/opencode-go/";
@@ -162,13 +163,7 @@ impl CompatibleConfig {
                 MAX_FRAME
             },
             max_task_tokens: None,
-            context_compaction_tokens: if matches!(provider, CompatibleProvider::OpenCodeGo)
-                && model == "deepseek-v4.1-flash"
-            {
-                Some(150_000)
-            } else {
-                None
-            },
+            context_compaction_tokens: Self::default_context_compaction_tokens_for(provider, model),
             non_streaming: false,
             stop_after_unreported_usage: false,
         })
@@ -297,23 +292,34 @@ impl CompatibleConfig {
         matches!(self.provider, CompatibleProvider::OpenCodeGo)
             && self.model == "deepseek-v4.1-flash"
     }
-    fn provider_output_limit(&self) -> u64 {
-        if self.go_deepseek() {
-            GO_DEEPSEEK_CATALOG_OUTPUT
-        } else if self.large_deepseek() {
-            200_000
-        } else {
-            32_768
+    /// Static configured policy, not a live capability probe.
+    pub fn provider_output_limit_for(provider: CompatibleProvider, model: &str) -> u64 {
+        match (provider, model) {
+            (CompatibleProvider::OpenCodeGo, "deepseek-v4.1-flash") => GO_DEEPSEEK_CATALOG_OUTPUT,
+            (CompatibleProvider::OpenCode, "deepseek-v4.1-flash") => 200_000,
+            _ => 32_768,
         }
     }
+    pub fn default_logical_output_limit_for(provider: CompatibleProvider, model: &str) -> u64 {
+        if matches!(provider, CompatibleProvider::OpenCodeGo) && model == "deepseek-v4.1-flash" {
+            MAX_LOGICAL_OUTPUT_TOKENS
+        } else {
+            Self::provider_output_limit_for(provider, model)
+        }
+    }
+    pub fn default_context_compaction_tokens_for(
+        provider: CompatibleProvider,
+        model: &str,
+    ) -> Option<u64> {
+        (matches!(provider, CompatibleProvider::OpenCodeGo) && model == "deepseek-v4.1-flash")
+            .then_some(150_000)
+    }
+    fn provider_output_limit(&self) -> u64 {
+        Self::provider_output_limit_for(self.provider, &self.model)
+    }
     fn requested_output_limit(&self) -> u64 {
-        self.max_output_tokens.unwrap_or_else(|| {
-            if self.go_deepseek() {
-                MAX_LOGICAL_OUTPUT_TOKENS
-            } else {
-                self.provider_output_limit()
-            }
-        })
+        self.max_output_tokens
+            .unwrap_or_else(|| Self::default_logical_output_limit_for(self.provider, &self.model))
     }
     fn output_limit(&self) -> u64 {
         self.requested_output_limit()

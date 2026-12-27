@@ -116,10 +116,14 @@ fn make_ref(p: &Path) {
 const GOAL:&str="Model an editable generic concept assembly with two separate rectangular panel and post components from the supplied image; keep the post while refining the panel. This is an adjustable concept, not an as-built survey.";
 const FEEDBACK: &str =
     "Narrow the panel from 1000 mm to 750 mm; retain the post and other geometry.";
-fn run_fixture(unknown: bool, embedded: bool) {
+fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
     let root =
         PathBuf::from(std::env::var_os("TOMOAI_DUAL_PROOF_ROOT").unwrap()).join(if embedded {
-            "embedded-professional"
+            if cad {
+                "embedded-professional-dwg"
+            } else {
+                "embedded-professional"
+            }
         } else if unknown {
             "unknown-usage"
         } else {
@@ -154,7 +158,37 @@ fn run_fixture(unknown: bool, embedded: bool) {
             .iter()
             .any(|v| v["tool"] == "component_layout"));
         let refs = images(&b);
-        assert_eq!(refs.len(), 1);
+        if cad {
+            assert!(!refs.is_empty() && refs.len() <= 5);
+            assert_eq!(f["cad_drawing"]["source_units"], "Unitless");
+            assert_eq!(
+                f["cad_drawing"]["images"].as_array().unwrap().len(),
+                refs.len()
+            );
+        } else {
+            assert_eq!(refs.len(), 1);
+        }
+        let s = if cad {
+            respond(
+                s,
+                json!({"type":"call","tool":"cad_region","arguments":{"kind":"annotations","region_xy":f["cad_drawing"]["presentation_bounds_xy"],"limit":8},"finish_if_prepared":false}),
+                true,
+                "fixture",
+            );
+            let next = receive(&l);
+            let wire = body(&next);
+            let frame = text(&wire);
+            assert!(frame["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["status"] == "cad_region_observed"
+                    && o["result"]["kind"] == "annotations"));
+            assert_eq!(images(&wire), refs);
+            next
+        } else {
+            s
+        };
         respond(
             s,
             json!({"type":"call","tool":"component_layout","arguments":recipe(),"finish_if_prepared":true}),
@@ -170,8 +204,12 @@ fn run_fixture(unknown: bool, embedded: bool) {
         assert!(b.get("tools").is_none());
         assert!(f.get("offers").is_none());
         let si = images(&b);
-        assert_eq!(si.len(), 2);
-        assert_eq!(si[0], refs[0]);
+        assert_eq!(si.len(), refs.len() + 1);
+        assert_eq!(&si[..refs.len()], refs.as_slice());
+        if cad {
+            assert!(f.to_string().contains("source_bounds_xy"));
+            assert!(f.to_string().contains("source_spatial_zoom") || refs.len() == 1)
+        }
         let source = server_out.join("round-01/native/document/master.checkpoint.json");
         let original = fs::read(&source).unwrap();
         let orig = read(&source);
@@ -228,9 +266,9 @@ fn run_fixture(unknown: bool, embedded: bool) {
         let si2 = images(&b);
         assert_eq!(f["original_task"], GOAL);
         assert!(b.get("tools").is_none());
-        assert_eq!(si2.len(), 2);
-        assert_eq!(si2[0], refs[0]);
-        assert_ne!(si2[1], si[1]);
+        assert_eq!(si2.len(), refs.len() + 1);
+        assert_eq!(&si2[..refs.len()], refs.as_slice());
+        assert_ne!(si2.last(), si.last());
         assert_eq!(fs::read(&source).unwrap(), original);
         let next = read(&server_out.join("round-02/native/successor.checkpoint.json"));
         let previous = orig["edits"].as_array().unwrap();
@@ -290,7 +328,7 @@ fn run_fixture(unknown: bool, embedded: bool) {
             provider: CompatibleProvider::Local { port },
             model: "fixture".into(),
             pdf: None,
-            timeout_seconds: 120,
+            timeout_seconds: if cad { 10800 } else { 120 },
             max_task_tokens: None,
             max_output_tokens: Some(1000),
         };
@@ -311,17 +349,30 @@ fn run_fixture(unknown: bool, embedded: bool) {
                 supervisor_provider: CompatibleProvider::Local { port: review_port },
                 supervisor_model: "supervisor-fixture".into(),
                 supervisor_vision_documentation: None,
-                rounds: 2,
+                rounds: if cad { 16 } else { 2 },
                 max_task_tokens: 80000,
-                time_budget_seconds: 600,
+                time_budget_seconds: if cad { 10800 } else { 600 },
                 allow_supervisor_review: true,
             }),
             source_context: Some(source.clone()),
-            attachments: vec![DesktopAttachment {
-                path: reference,
-                sha256: reference_pin,
-                kind: DesktopAttachmentKind::Image,
-            }],
+            attachments: if cad {
+                let drawing =
+                    PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap());
+                vec![DesktopAttachment {
+                    sha256: digest(&fs::read(&drawing).unwrap()),
+                    path: drawing,
+                    kind: DesktopAttachmentKind::DwgReference(DesktopDwgReferenceOptions {
+                        explicit_units: Some("mm".into()),
+                        allow_derived_text: true,
+                    }),
+                }]
+            } else {
+                vec![DesktopAttachment {
+                    path: reference,
+                    sha256: reference_pin,
+                    kind: DesktopAttachmentKind::Image,
+                }]
+            },
             allow_image_vision: true,
         };
         let mut run =
@@ -351,9 +402,12 @@ fn run_fixture(unknown: bool, embedded: bool) {
         assert_eq!(status["orchestration"], "embedded_tomoai_core");
         assert_eq!(status["cli_reported_state"], "supervisor_accepted");
         assert_eq!(status["supervisor_accepted"], true);
-        assert_eq!(status["reported_tokens"], 520);
+        assert_eq!(status["reported_tokens"], if cad { 650 } else { 520 });
         assert_eq!(status["provider_mode"], "loopback_response");
-        assert_eq!(status["provider_boundary_attempts"], 4);
+        assert_eq!(
+            status["provider_boundary_attempts"],
+            if cad { 5 } else { 4 }
+        );
         assert_eq!(status["actual_remote_model_calls"], 0);
         assert_eq!(status["role_stages"].as_array().unwrap().len(), 4);
         assert_eq!(
@@ -366,6 +420,16 @@ fn run_fixture(unknown: bool, embedded: bool) {
         );
         assert_eq!(status["project_write_authorized"], false);
         assert_eq!(status["native_revision"], 9);
+        if cad {
+            let source = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap());
+            assert_eq!(
+                digest(&fs::read(source).unwrap()),
+                status["source_sha256"].as_str().unwrap()
+            );
+            assert_eq!(status["geometry_kind"], "dwg_architectural_concept");
+            assert_eq!(status["scale_verified"], false);
+            assert_eq!(status["append_eligible"], true);
+        }
         assert_eq!(run.poll(), status);
         server.join().unwrap();
         return;
@@ -463,12 +527,12 @@ fn run_fixture(unknown: bool, embedded: bool) {
 #[test]
 #[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
 fn actual_dual_preview_to_same_history_revision_and_accept() {
-    run_fixture(false, false);
+    run_fixture(false, false, false);
 }
 #[test]
 #[ignore = "explicit pinned local curl/native and fresh proof directory; no remote provider"]
 fn actual_dual_unknown_supervisor_usage_retains_model_without_replay() {
-    run_fixture(true, false);
+    run_fixture(true, false, false);
 }
 
 // A real valid analytic native draft cannot be continued by the flat grouped
@@ -598,5 +662,11 @@ fn actual_dual_unsupported_analytic_initial_retained_without_review() {
 #[test]
 #[ignore = "actual in-process professional worker; two independent local provider fixtures and native B-Rep"]
 fn actual_embedded_professional_same_history() {
-    run_fixture(false, true);
+    run_fixture(false, true, false);
+}
+
+#[test]
+#[ignore = "actual local native DWG source projections and independent two-role revision"]
+fn actual_embedded_professional_dwg_same_history() {
+    run_fixture(false, true, true);
 }
