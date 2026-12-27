@@ -1,85 +1,90 @@
-# TOMO AI（图谋智能）
+# TOMOAI（图谋智能）
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
-**TOMOAI 理解设计意图，TOMO3D 持有工程，建筑师决定是否采纳。** 首个流程从一根选中的柱开始，完成阵列预览、本地改参、一次可撤销提交和独立读回。
+**TOMOAI 理解建筑设计意图，TOMO3D 持有精确几何与工程历史，建筑师决定是否采纳。**
 
-[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-111111)](ARCHITECTURE.md)
-[![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12_JSON-0ea5e9)](benchmarks/pilot/TOMO-AI-pilot.json)
-[![Kernel Baseline](https://img.shields.io/badge/Upstream_Kernel-OpenRhino--RS%20%40%20661abd7-444444)](https://github.com/mikidaren/OpenRhino-RS/tree/661abd72a8a7d9f336d8f2422757348b33c1ed78)
-[![Status](https://img.shields.io/badge/Status-Design_%26_Spec-555555)](docs/REVIEW-AND-PILOT.md)
+面向建筑师与开发者的 **纯 Rust AI 原生建筑规划引擎**：融合自然语言愿望、DWG/DXF/PDF/实景照片多源证据、568 张本地构造知识卡与双代理独立监督，以受控 MCP 协议向 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 输出可编辑、可撤销的原生参数化提案。
 
-**Rust-first 开发阶段。** [开发职责](AGENTS.md) · [双仓架构 v0.3](ARCHITECTURE.md) · [12 项试点用例](benchmarks/pilot/TOMO-AI-pilot.json)。下图保留 v0.1 产品流程，真实桌面宿主联调尚待执行；当前证据详见状态板。
-
----
-
-## 一、顶层系统架构图
-
-![TOMO AI（图谋智能）顶层系统架构图](docs/assets/architecture-zh.svg)
+[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D%20v0.3.4-0D0D0D)](https://github.com/mikidaren/OpenRhino-RS)
+[![Core: Pure Rust](https://img.shields.io/badge/Core-Pure%20Rust%20(295%2B%20.rs)-D92626)](rust/src/lib.rs)
+[![Architecture v0.3](https://img.shields.io/badge/Architecture-v0.3-444444)](ARCHITECTURE.md)
+[![Knowledge Base](https://img.shields.io/badge/Knowledge-568%20Cards-444444)](docs/STATUS.md)
+[![Pilot Suite](https://img.shields.io/badge/Pilot_Cases-12%20JSON-444444)](benchmarks/pilot/TOMO-AI-pilot.json)
 
 ---
 
-## 二、四大核心竞争壁垒
+## 系统架构（从上到下：输入 → 门禁 → 规划 → 受控交付）
 
-1. **建筑语言直接设计**：以楼层、轴网、墙体、柱网、洞口、幕墙分格等轻量化语义替代底层图元与坐标堆砌。
-2. **成果持续可编辑**：一次 AI 推理生成参数与依赖关系，后续支持自然语言、滑块、视口控制点与 Blueprint 双向修改。
-3. **局部修改低成本**：围绕增量变更回执（`revision / created / updated / removed / affected_drawings`），实现视口、索引、上下文、图纸与算量的局部刷新。
-4. **可验证且可安全撤销**：四层独立几何验收（参数 / 几何 / 建筑关系 / 设计意图）+ 修订锁 + 幂等原子提交与一次撤销。
+![TOMOAI（图谋智能）系统架构图](docs/assets/architecture-zh.svg)
 
----
-
-## 三、文档与资产导航
-
-| 路径 | 内容说明 |
-| --- | --- |
-| [DOT 操作指令](docs/DOT-PLAYBOOK.md) · [当前状态](docs/STATUS.md) | 可直接交给主 DOT 的启动指令、六路分工、半小时汇报与断点续做 |
-| [`AGENTS.md`](AGENTS.md) | 开发职责、双仓协作、验收证据与交付要求 |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 双仓分工、意图契约、宿主接口、事务恢复、持续编辑与 M0–M4 验收 |
-| [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | **《建筑改模试点设计与工程评审方案》**——主线复用清单、5 阶段交付与停止条件、公平对比与独立验收协议 |
-| [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | **《Neon 报告评审、竞品核查与 TOMO-AgentBench 基准设计》**——七维评分、Rhino 9 与 ALPA 核查、文献纠错与 H1–H3 研究假设 |
-| [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | **首批 12 项机器可读验收用例**（`C1–C5` 柱阵列、`N1–N5` 交互护栏、`W1–W2` 窗洞平移与冲突） |
-| [`docs/assets/architecture-zh.svg`](docs/assets/architecture-zh.svg) | OpenRhino 风格单色建筑工程图风架构图（[EN](docs/assets/architecture-en.svg) · [生成脚本](tools/generate_architecture_svg.mjs)） |
+> 架构铁律：**TOMOAI 只生成结构化意图与受控提案，永不直接修改 CAD 工程文件。** 所有几何真源、修订锁、幽灵预览、用户确认与一次撤销均由 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 纯 Rust 内核负责。
 
 ---
 
-## 四、近期交付顺序
+## 核心能力与真实边界
 
-| 阶段 | 建筑师能验证的结果 |
-| --- | --- |
-| M0 契约与回放 | 明确指令、缺参、未识别、能力不足得到不同处理 |
-| M1 选柱阵列 | 预览改间距，改选后旧确认失效，重复确认只写一次 |
-| M2 局部性能 | 移动一根柱，核对其余 999 根及视口重建量 |
-| M3 墙与洞口 | 移窗不改邻墙，越界时解释冲突并保留原模型 |
-| M4 持久编辑 | 重开工程后继续改参，保留人工调整 |
+| 模块 | 已实现能力 | 当前验证边界 |
+| --- | --- | --- |
+| **Quick / Professional 双模式** | 单代理快速构建 (`agent-compatible-build`) 与双代理独立监督 (`agent-compatible-dual-build`)：建模 Agent 调 MCP 写草案，监督 Agent 仅读目标、参考图与原生 PNG 提出同历史局改 | 本机 localhost 协议 + 真实 TOMO3D 原生路径已闭环；真实远端多模态双模型建筑保真仍在持续迭代 |
+| **多源证据抽取与配准** | 支持 DWG、DXF、PDF、实景照片只读导入、区域缩放裁切 (`cad_region`)、标高与标注解码、楼层坐标系配准，原文件始终留在本机 | 合成与私有图纸技术链路已通；无单位图纸保持未知或显式名义假设，**不冒充测绘或施工认证** |
+| **建筑知识库与建模 Skills** | 20 册 568 张本地结构化知识卡可检索（含 24 个 3DM 绑定）+ 3 套建筑建模 Skills，默认不自动外发 | 保留用户显式选卡门禁；外部版权/正式入库状态需人工核实 |
+| **OpenAI 兼容通道与预算护栏** | 接入 OpenCode Go / DeepSeek / 自定义兼容 API；强制显式出站授权、Token/时长预算上限、顺序断点日志，缺证即问不编造 | 支持单轮高上限配置（受服务端上限约束）；中断后保留已知事实，不自动重放重复付费 |
+| **双仓单向内嵌接口** | 原生 CLI、标准 MCP (`tomoai mcp`) 与 `desktop-session/1` WASM 嵌入接口；只输出可编辑原生构件（B-Rep / Block / Group），绝不用 Mesh 冒充 | 桌面 UI 实机端到端联调与真实工程保真持续推进中，详见 [当前状态](docs/STATUS.md) |
 
-后续方向包括 Blueprint 联动、图纸与算量更新、方案求解和研究评测。精确几何和工程状态由 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 管理。
+---
 
-## 开发入口
+## 快速开始与 CLI / MCP 入口
 
-TOMOAI 默认采用 Rust，与 TOMO3D 深度协作。运行 `cargo test --locked`；Rust CLI 先提供只读规划提案，不能直接改模。Node/TypeScript 源码及测试是历史 M0 对照和真实 WASM 回读夹具，不是另一个生产核心。见 [当前状态](docs/STATUS.md)。
-
-本地只读愿望入口（不联网、不建模、不执行写入）：
+需要 Rust 工具链（CI 在 Ubuntu 与 Windows 双平台运行 `cargo test --locked` 与 WASM 对拍）：
 
 ```sh
-printf '%s\n' '{"input":"请从OSM获取场地资料并生成白模"}' | cargo run --locked -- goal
+# 1. 运行默认 Rust 门禁测试
+cargo test --locked
+
+# 2. 自然语言统一只读入口（不联网、不改模、仅生成工作流或澄清）
+printf '%s\n' '帮我整理一座现代公寓的场地与体块建模步骤' | cargo run --locked -- ask
+
+# 3. 启动标准 MCP 服务
 cargo run --locked -- mcp
 ```
 
-`tomoai_plan` 生成当前有明确参数的局部阵列提案；`tomoai_goal_intake` 识别更宽泛的建筑目标与待补证据。只有 TOMO3D 可执行真实工程写入。
+常用子命令一览：
 
-局部移动只读提案：`cargo run --locked -- move` 接受与 `plan` 相同的 JSON 请求形状（input、capability、snapshot）；要求宿主显式声明 move，输出预计零新增/一个更新，并非真实 CAD 回执。MCP 对应 `tomoai_move`。
+| 入口 / MCP 工具 | 用途 |
+| --- | --- |
+| `tomoai ask` / `tomoai_ask` | 自然语言统一入口：分流至局部提案、目标工作流或缺参澄清 |
+| `tomoai goal` / `tomoai_goal_intake` | 识别建筑目标与待补证据清单（只读，不联网） |
+| `tomoai workflow` / `tomoai_goal_workflow` | 根据愿望与可选参考尺寸输出有界建模阶段 |
+| `tomoai plan` / `tomoai_plan` | 基于选中对象生成局部参数化阵列提案 |
+| `tomoai move` / `tomoai_move` | 生成局部移动只读提案（需宿主显式声明能力） |
+| `tomoai opening` / `tomoai_opening_check` | 表达窗洞相对平移并校验矩形声明证据（宿主绑定待补齐） |
+| `tomoai optimize` / `tomoai_optimize_column_grid` | 显式柱数/柱宽/净距/跨度下的概念列阵对比 |
+| `tomoai osm-inventory` / `cad-diagnostic` / `report` | OSM XML 清单、原生 CAD 诊断与范围受限交付报告 |
+| `agent-compatible-build` / `agent-compatible-dual-build` | 显式授权下的 Quick 单代理 / Professional 双代理建模拟合 |
 
-`tomoai opening` / MCP `tomoai_opening_check` 可表达现有窗洞的相对平移，并检查调用方提供的矩形声明证据；当前内核没有真实绑定，输出明确不可执行、未验证实际几何。见 [实际宿主缺口](docs/HOST-INTEGRATION-GAPS.md)。
+---
 
-`tomoai workflow` / MCP `tomoai_goal_workflow` 接受自然语言建筑目标和可选声明参考尺寸，生成有界步骤与缺证据清单；源材料读取、真实几何及确认必须另行验证。查看 [马赛公寓名义包络真实原生 CAD/FreeCAD 证据](benchmarks/results/marseille-nominal-envelope/README.md)、[真实 OSM 小场地](docs/REAL-SITE-PILOT.md)、[原始公开 DXF 真实诊断](benchmarks/wish/public-cad/SOURCE.md)。包络**不是完整建筑模型**。
+## 文档与基准导航
 
-来源核验有独立只读 stdin 入口：`tomoai osm-inventory` 可读实际 OSM XML，`tomoai cad-diagnostic` 可读真实 native inspect 报告；`tomoai source-receipt` 检查声明记录，字节核验由 Rust 专用接口处理。 `tomoai report` / MCP `tomoai_delivery_report` 生成真实范围受限的声明交付报告，不允许自报完整或已验证，不执行工程写入。
+| 路径 | 说明 |
+| --- | --- |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 双仓分工、意图契约、宿主接口、事务恢复与 M0–M4 验收标准 |
+| [`docs/DUAL-AGENT.md`](docs/DUAL-AGENT.md) | 快速建模与专业双代理监督协议与本地端到端验收记录 |
+| [`docs/DWG-ARCHITECTURAL-CONCEPT.md`](docs/DWG-ARCHITECTURAL-CONCEPT.md) | DWG 建筑概念提取与 `cad_region` 交互规范 |
+| [`docs/REVIEW-AND-PILOT.md`](docs/REVIEW-AND-PILOT.md) | 建筑改模试点设计与 5 阶段工程评审方案 |
+| [`docs/EVIDENCE-AND-BENCHMARKS.md`](docs/EVIDENCE-AND-BENCHMARKS.md) | 竞品核查、文献纠错与 `TOMO-AgentBench` 基准设计 |
+| [`docs/HOST-INTEGRATION-GAPS.md`](docs/HOST-INTEGRATION-GAPS.md) | 当前与 TOMO3D 宿主之间的真实缺口清单 |
+| [`benchmarks/pilot/TOMO-AI-pilot.json`](benchmarks/pilot/TOMO-AI-pilot.json) | 首批 12 项机器可读验收用例（`C1–C5`、`N1–N5`、`W1–W2`） |
+| [`benchmarks/results/marseille-nominal-envelope/README.md`](benchmarks/results/marseille-nominal-envelope/README.md) | 马赛公寓名义包络真实原生 CAD/FreeCAD 证据 |
+| [`benchmarks/results/optimization-column-grid/README.md`](benchmarks/results/optimization-column-grid/README.md) | 双场景真实内核隔离列阵优化证据 |
+| [`docs/REAL-SITE-PILOT.md`](docs/REAL-SITE-PILOT.md) · [`benchmarks/wish/public-cad/SOURCE.md`](benchmarks/wish/public-cad/SOURCE.md) | 真实 OSM 小场地与公开 DXF 原始诊断 |
+| [`AGENTS.md`](AGENTS.md) · [`docs/STATUS.md`](docs/STATUS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) | 仓库协作准则、当前接力状态板与持续开发手册 |
+| [`docs/assets/architecture-zh.svg`](docs/assets/architecture-zh.svg) · [`EN`](docs/assets/architecture-en.svg) | 上到下黑白灰红系统架构图（双语 SVG / PNG） |
 
-不懂 CAD 命令也可先试统一入口：
-```sh
-printf '%s\n' '上网搜寻资料，去给我做一个马赛公寓的精确建模' | cargo run --locked -- ask
-```
-只生成目标工作流、局部提案或澄清。显式柱数/柱宽/最小净距/最大跨度条件可用
-`tomoai optimize` 或 MCP `tomoai_optimize_column_grid` 比较有限概念列阵，
-[已实跑两个真实内核隔离场景](benchmarks/results/optimization-column-grid/README.md)，
-不得作为现有建筑工程优化或结构规范结论。
+---
+
+## 关联仓库
+
+- **宿主与精确几何内核**：[mikidaren/OpenRhino-RS (TOMO3D)](https://github.com/mikidaren/OpenRhino-RS) — 纯 Rust 精确 B-Rep 内核、`TOMO.BREP/2` 快照、桌面端 Tauri 与在线 Web Studio。
+- **Node/TypeScript 目录说明**：仓库内 `src/` 与 `tests/*.test.ts` 仅作为历史 M0 对照与真实 WASM 宿主回读夹具，不是生产规划核心；所有生产 AI 能力均在 `rust/` 下演进。

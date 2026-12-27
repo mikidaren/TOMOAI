@@ -1,98 +1,185 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 850" width="1420" height="850" role="img" aria-label="TOMO AI 顶层架构图">
-  <title>TOMO AI · 顶层架构图</title>
-  <desc>AI 原生建筑设计与精确建模系统 · 15 节点主干闭环（严格对应 Astra 顶层架构）</desc>
-  <rect x="0" y="0" width="1420" height="850" fill="#FFFFFF"/>
-  <rect x="32" y="26" width="4" height="36" fill="#111111"/>
-  <text x="46" y="42" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="1.2" fill="#111111">TOMO AI · 顶层架构图</text>
-  <text x="46" y="59" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.9" fill="#555555">AI 原生建筑设计与精确建模系统 · 15 节点主干闭环（严格对应 Astra 顶层架构）</text>
-  <rect x="1240" y="28" width="148" height="26" fill="#FFFFFF" stroke="#111111" stroke-width="1.1"/>
-  <text x="1314" y="45" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="#111111">ARCHITECTURE v0.1</text>
-  <line x1="470" y1="134" x2="470" y2="164" stroke="#111111" stroke-width="2"/>
-  <path d="M 465.58 158.8 L 470 164 L 474.42 158.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="470,212 470,231 245,231 245,248" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="miter"/>
-  <path d="M 241.26 243.6 L 245 248 L 248.74 243.6" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="470" y1="212" x2="470" y2="248" stroke="#111111" stroke-width="1.6"/>
-  <path d="M 466.26 243.6 L 470 248 L 473.74 243.6" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="470,212 470,231 695,231 695,248" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="miter"/>
-  <path d="M 691.26 243.6 L 695 248 L 698.74 243.6" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="245,298 245,326 470,326 470,352" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="miter"/>
-  <polyline points="695,298 695,326 470,326 470,352" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="miter"/>
-  <line x1="470" y1="298" x2="470" y2="352" stroke="#111111" stroke-width="2"/>
-  <path d="M 465.58 346.8 L 470 352 L 474.42 346.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="612" y1="388" x2="868" y2="388" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 863.4 384.09 L 868 388 L 863.4 391.91" fill="none" stroke="#111111" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M 616.6 384.09 L 612 388 L 616.6 391.91" fill="none" stroke="#111111" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="870,274 828,274 828,368 612,368" fill="none" stroke="#111111" stroke-width="1.3" stroke-linejoin="miter" stroke-dasharray="4 3"/>
-  <path d="M 616.3 364.35 L 612 368 L 616.3 371.65" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="470" y1="404" x2="470" y2="444" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 465.58 438.8 L 470 444 L 474.42 438.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="470" y1="494" x2="470" y2="528" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 465.58 522.8 L 470 528 L 474.42 522.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="470" y1="588" x2="470" y2="622" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 465.58 616.8 L 470 622 L 474.42 616.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="470" y1="672" x2="470" y2="710" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 465.58 704.8 L 470 710 L 474.42 704.8" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="330,728 114,728 114,470 328,470" fill="none" stroke="#111111" stroke-width="1.3" stroke-linejoin="miter" stroke-dasharray="4 3"/>
-  <path d="M 323.6 466.26 L 328 470 L 323.6 473.74" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="183" y="460" width="74" height="20" fill="#FFFFFF" stroke="#111111" stroke-width="0.9" stroke-dasharray="3 2"/>
-  <text x="220" y="473.2" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="700" letter-spacing="0.3" fill="#111111">可确定修复</text>
-  <polyline points="330,750 54,750 54,189 348,189" fill="none" stroke="#111111" stroke-width="1.3" stroke-linejoin="miter" stroke-dasharray="4 3"/>
-  <path d="M 343.6 185.26 L 348 189 L 343.6 192.74" fill="none" stroke="#111111" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="155" y="179" width="86" height="20" fill="#FFFFFF" stroke="#111111" stroke-width="0.9" stroke-dasharray="3 2"/>
-  <text x="198" y="192.2" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="700" letter-spacing="0.3" fill="#111111">需要设计决策</text>
-  <line x1="610" y1="739" x2="868" y2="739" stroke="#111111" stroke-width="2.2"/>
-  <path d="M 862.8 734.58 L 868 739 L 862.8 743.42" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="715" y="729" width="48" height="20" fill="#FFFFFF" stroke="#111111" stroke-width="0.9" stroke-dasharray="3 2"/>
-  <text x="739" y="742.2" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.6" font-weight="700" letter-spacing="0.3" fill="#111111">通过</text>
-  <line x1="995" y1="713" x2="995" y2="586" stroke="#111111" stroke-width="2"/>
-  <path d="M 990.58 591.2 L 995 586 L 999.42 591.2" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <polyline points="995,650 1272,650 1272,586" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="miter"/>
-  <path d="M 1267.75 591 L 1272 586 L 1276.25 591" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <line x1="995" y1="534" x2="995" y2="406" stroke="#111111" stroke-width="1.8"/>
-  <path d="M 991.26 410.4 L 995 406 L 998.74 410.4" fill="none" stroke="#111111" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="310" y="86" width="320" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="470" y="107" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.4" fill="#111111">用户输入</text>
-  <text x="470" y="122" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="8.8" font-weight="400" letter-spacing="0.15" fill="#555555">自然语言、选择对象、图纸、参数</text>
-  <rect x="350" y="166" width="240" height="46" fill="#111111"/>
-  <text x="470" y="193" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">意图识别与任务路由</text>
-  <rect x="150" y="250" width="190" height="48" fill="#111111"/>
-  <text x="245" y="278" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">本地确定性规划</text>
-  <rect x="375" y="250" width="190" height="48" fill="#111111"/>
-  <text x="470" y="278" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">建筑技能与参数模板</text>
-  <rect x="600" y="250" width="190" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="695" y="278" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">大模型规划与复杂推理</text>
-  <rect x="870" y="250" width="250" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="995" y="278" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.4" fill="#111111">当前文档、选集与场景索引</text>
-  <rect x="330" y="354" width="280" height="50" fill="#111111"/>
-  <text x="470" y="383" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">统一的结构化设计指令</text>
-  <rect x="870" y="354" width="250" height="50" fill="#111111"/>
-  <text x="995" y="383" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">建筑语义与构件依赖关系</text>
-  <rect x="330" y="446" width="280" height="48" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="470" y="474" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">参数、约束与权限校验</text>
-  <rect x="330" y="530" width="280" height="58" fill="#111111"/>
-  <text x="470" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="0.6" fill="#FFFFFF">Rust KernelSession</text>
-  <rect x="330" y="624" width="280" height="48" fill="#111111"/>
-  <text x="470" y="652" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">精确几何预览</text>
-  <rect x="330" y="712" width="280" height="54" fill="#FFFFFF" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <rect x="336" y="718" width="268" height="42" fill="#FFFFFF" stroke="#111111" stroke-width="1" stroke-dasharray="3 3"/>
-  <text x="470" y="743" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11.2" font-weight="700" letter-spacing="0.45" fill="#111111">独立几何及设计验收</text>
-  <rect x="870" y="713" width="250" height="52" fill="#111111"/>
-  <text x="995" y="743" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">用户确认与原子提交</text>
-  <rect x="870" y="534" width="250" height="50" fill="#FFFFFF" stroke="#111111" stroke-width="1.25" stroke-dasharray="5 3"/>
-  <text x="995" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.6" font-weight="700" letter-spacing="0.4" fill="#111111">可编辑参数与操作历史</text>
-  <rect x="1156" y="534" width="232" height="50" fill="#111111"/>
-  <text x="1272" y="563" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="10.4" font-weight="700" letter-spacing="0.45" fill="#FFFFFF">增量视口、算量与图纸更新</text>
-  <rect x="1156" y="684" width="232" height="114" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1"/>
-  <text x="1170" y="703" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="700" letter-spacing="1" fill="#555555">图例说明</text>
-  <rect x="1170" y="716" width="16" height="11" fill="#111111"/>
-  <text x="1194" y="725" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="600" fill="#111111">核心模块 / 执行锚点</text>
-  <rect x="1170" y="736" width="16" height="11" fill="#FFFFFF" stroke="#111111" stroke-width="1.2" stroke-dasharray="3 2"/>
-  <text x="1194" y="745" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="600" fill="#111111">输入 / 校验 / 外部推理 / 历史</text>
-  <line x1="1170" y1="761" x2="1188" y2="761" stroke="#111111" stroke-width="2"/>
-  <path d="M 1184.2 757.77 L 1188 761 L 1184.2 764.23" fill="none" stroke="#111111" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="1194" y="764.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="600" fill="#111111">主干指令与提交流</text>
-  <line x1="1170" y1="780" x2="1188" y2="780" stroke="#111111" stroke-width="1.3" stroke-dasharray="4 3"/>
-  <path d="M 1184.2 776.77 L 1188 780 L 1184.2 783.23" fill="none" stroke="#111111" stroke-width="1.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="1194" y="783.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="600" fill="#111111">反馈回路与上下文读取</text>
-  <text x="32" y="826" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', Inter, Arial, sans-serif" font-size="9" font-weight="400" fill="#666666">TOMO AI · 顶层架构设计 v0.1 · github.com/mikidaren/TOMOAI</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840">
+  <defs>
+    <marker id="arr-black" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#0D0D0D"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#D92626"/>
+    </marker>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L10,5 L0,9 z" fill="#7A7A7A"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'Cascadia Mono', 'Consolas', monospace; }
+  </style>
+
+  <!-- Stark Gallery Canvas -->
+  <rect x="0" y="0" width="1200" height="840" fill="#FFFFFF"/>
+
+  <!-- Header -->
+  <rect x="36" y="28" width="4" height="46" fill="#D92626"/>
+  <text x="52" y="50" class="sans" font-size="22" font-weight="700" fill="#0D0D0D" letter-spacing="0.5">TOMOAI（图谋智能）· 系统架构</text>
+  <text x="52" y="70" class="mono" font-size="11" fill="#7A7A7A" letter-spacing="0.6">AI 原生建筑规划引擎 · 纯 RUST 核心 · 只提提案，永不绕过内核写模</text>
+
+  <rect x="1064" y="34" width="96" height="30" fill="#0D0D0D"/>
+  <text x="1112" y="54" class="mono" font-size="11.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.8">RUST CORE</text>
+
+  <!-- Left Band Index Column -->
+  <text x="36" y="152" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">01</text>
+  <text x="36" y="170" class="sans" font-size="12" font-weight="600" fill="#7A7A7A">意图与证据</text>
+
+  <text x="36" y="268" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">02</text>
+  <text x="36" y="286" class="sans" font-size="12" font-weight="600" fill="#7A7A7A">证据与门禁</text>
+
+  <text x="36" y="458" class="mono" font-size="18" font-weight="700" fill="#D92626">03</text>
+  <text x="36" y="476" class="sans" font-size="12" font-weight="600" fill="#0D0D0D">规划核心</text>
+
+  <text x="36" y="688" class="mono" font-size="18" font-weight="700" fill="#0D0D0D">04</text>
+  <text x="36" y="706" class="sans" font-size="12" font-weight="600" fill="#7A7A7A">受控交付</text>
+
+  <!-- Return Rail (Independent Preview QA Loop, Zero Crossings) -->
+  <polyline points="1099,376 1099,102 283,102 283,121" fill="none" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <line x1="580" y1="102" x2="580" y2="121" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <rect x="646" y="92" width="220" height="18" fill="#FFFFFF"/>
+  <text x="756" y="105" class="mono" font-size="10" fill="#7A7A7A" text-anchor="middle">独立复核回环 · 原生 PNG / 偏差纠正</text>
+
+  <!-- BAND 01: INPUTS (y=124..192, x=150..1010) -->
+  <!-- Box 1: Architect Wish -->
+  <rect x="150" y="124" width="266" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="283" y="153" class="sans" font-size="15" font-weight="700" fill="#0D0D0D" text-anchor="middle">建筑师自然语言</text>
+  <text x="283" y="174" class="sans" font-size="11.5" fill="#7A7A7A" text-anchor="middle">文字愿望 · 局部改参 · 选集上下文</text>
+
+  <!-- Box 2: Local Evidence -->
+  <rect x="447" y="124" width="266" height="68" fill="#FFFFFF" stroke="#D92626" stroke-width="1.5"/>
+  <rect x="447" y="124" width="266" height="3.5" fill="#D92626"/>
+  <text x="580" y="153" class="sans" font-size="15" font-weight="700" fill="#0D0D0D" text-anchor="middle">本地图纸与参考</text>
+  <text x="580" y="174" class="sans" font-size="11.5" fill="#7A7A7A" text-anchor="middle">DWG · DXF · PDF · 实景照片（原件留本机）</text>
+
+  <!-- Box 3: Knowledge & Skills -->
+  <rect x="744" y="124" width="266" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="877" y="153" class="sans" font-size="15" font-weight="700" fill="#0D0D0D" text-anchor="middle">知识库与技能</text>
+  <text x="877" y="174" class="sans" font-size="11.5" fill="#7A7A7A" text-anchor="middle">20 册 568 知识卡 · 建筑建模 Skills</text>
+
+  <!-- Band 01 -> Band 02 Connectors -->
+  <line x1="283" y1="192" x2="283" y2="237" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
+  <line x1="580" y1="192" x2="580" y2="237" stroke="#D92626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <polyline points="877,192 877,216 776,216 776,237" fill="none" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
+
+  <!-- BAND 02: EVIDENCE & GATE (y=240..308, x=150..1010) -->
+  <!-- Evidence Extraction -->
+  <rect x="150" y="240" width="340" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="320" y="269" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">多源证据抽取与配准</text>
+  <text x="320" y="290" class="sans" font-size="11.5" fill="#7A7A7A" text-anchor="middle">图纸裁切 · 标高 / 标注解码 · 楼层坐标系配准</text>
+
+  <!-- Extraction -> Gate -->
+  <line x1="490" y1="274" x2="511" y2="274" stroke="#0D0D0D" stroke-width="1.5" marker-end="url(#arr-black)"/>
+
+  <!-- Outbound & Budget Gate -->
+  <rect x="514" y="240" width="330" height="68" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <rect x="514" y="240" width="5" height="68" fill="#D92626"/>
+  <text x="681" y="269" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">出站授权与预算门禁</text>
+  <text x="681" y="290" class="sans" font-size="11.5" fill="#7A7A7A" text-anchor="middle">显式授权 · Token / 时长上限 · 断点顺序日志</text>
+
+  <!-- Gate -> Strict Stop -->
+  <line x1="844" y1="274" x2="873" y2="274" stroke="#D92626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+
+  <!-- Strict Stop -->
+  <rect x="876" y="240" width="134" height="68" fill="#FFFFFF" stroke="#D92626" stroke-width="1.5"/>
+  <text x="943" y="269" class="sans" font-size="14" font-weight="700" fill="#D92626" text-anchor="middle">防幻觉止损</text>
+  <text x="943" y="290" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">缺证即问 · 不编造</text>
+
+  <!-- Band 02 -> Band 03 Red Spine -->
+  <line x1="580" y1="308" x2="580" y2="369" stroke="#D92626" stroke-width="2.5" marker-end="url(#arr-red)"/>
+
+  <!-- BAND 03: PLANNING CORE (y=350..578, x=150..1010) -->
+  <rect x="150" y="350" width="860" height="228" fill="#FAFAFA" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="6,4"/>
+  <text x="166" y="366" class="mono" font-size="10" font-weight="700" fill="#7A7A7A" letter-spacing="0.8">PURE RUST · TOMOAI-CORE · ZERO DIRECT CAD WRITE</text>
+
+  <!-- Hero Monolith -->
+  <rect x="290" y="372" width="580" height="74" fill="#0D0D0D"/>
+  <rect x="290" y="372" width="580" height="4" fill="#D92626"/>
+  <text x="580" y="405" class="sans" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.4">TOMOAI-CORE — 建筑语义规划与编排引擎</text>
+  <text x="580" y="427" class="sans" font-size="11.5" fill="#D4D4D4" text-anchor="middle">Quick 单代理 / Professional 双代理 · 结构化参数方案 · 零代码执行</text>
+
+  <!-- Preview QA Loop Box (Right Rail) -->
+  <line x1="870" y1="409" x2="1035" y2="409" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arr-gray)"/>
+  <rect x="1038" y="376" width="122" height="68" fill="#FFFFFF" stroke="#7A7A7A" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="1099" y="405" class="sans" font-size="13" font-weight="700" fill="#0D0D0D" text-anchor="middle">独立复核回环</text>
+  <text x="1099" y="425" class="sans" font-size="10.5" fill="#7A7A7A" text-anchor="middle">原生 PNG · 偏差纠正</text>
+
+  <!-- Horizontal Manifold -->
+  <line x1="580" y1="446" x2="580" y2="466" stroke="#0D0D0D" stroke-width="1.5"/>
+  <line x1="264" y1="466" x2="896" y2="466" stroke="#0D0D0D" stroke-width="1.5"/>
+
+  <line x1="264" y1="466" x2="264" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="474" y1="466" x2="474" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="684" y1="466" x2="684" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="896" y1="466" x2="896" y2="483" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+
+  <!-- 4 Equal Core Boxes (w=196, gap=14, x=166..994) -->
+  <rect x="166" y="486" width="196" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="264" y="517" class="sans" font-size="13.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">快速建模 Agent</text>
+  <text x="264" y="538" class="sans" font-size="10.5" fill="#7A7A7A" text-anchor="middle">单轮 / 多轮构建 · 局部阵列与改模</text>
+
+  <rect x="376" y="486" width="196" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="474" y="517" class="sans" font-size="13.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">专业双代理监督</text>
+  <text x="474" y="538" class="sans" font-size="10.5" fill="#7A7A7A" text-anchor="middle">独立复核原生预览 · 同历史局改</text>
+
+  <rect x="586" y="486" width="196" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="684" y="517" class="sans" font-size="13.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">OpenAI 兼容通道</text>
+  <text x="684" y="538" class="sans" font-size="10.5" fill="#7A7A7A" text-anchor="middle">OpenCode Go / DeepSeek / 自定义 API</text>
+
+  <rect x="796" y="486" width="198" height="72" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.2"/>
+  <text x="895" y="517" class="sans" font-size="13.5" font-weight="700" fill="#0D0D0D" text-anchor="middle">原生 MCP 协议栈</text>
+  <text x="895" y="538" class="mono" font-size="9.5" fill="#7A7A7A" text-anchor="middle">cad_region · component_layout</text>
+
+  <!-- Core -> TOMO3D Host Boundary Bus -->
+  <line x1="264" y1="558" x2="264" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="474" y1="558" x2="474" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="684" y1="558" x2="684" y2="616" stroke="#0D0D0D" stroke-width="1.2"/>
+  <line x1="895" y1="558" x2="895" y2="616" stroke="#D92626" stroke-width="1.5"/>
+
+  <!-- BAND 04: HOST DELIVERY (y=616..738, x=150..1010) -->
+  <line x1="150" y1="616" x2="1010" y2="616" stroke="#D92626" stroke-width="2.2"/>
+  <rect x="488" y="606" width="184" height="19" fill="#FFFFFF"/>
+  <text x="580" y="620" class="sans" font-size="11" font-weight="700" fill="#D92626" text-anchor="middle" letter-spacing="0.8">TOMO3D 宿主边界总线</text>
+
+  <line x1="251.5" y1="616" x2="251.5" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="470.5" y1="616" x2="470.5" y2="643" stroke="#D92626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+  <line x1="689.5" y1="616" x2="689.5" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+  <line x1="908.5" y1="616" x2="908.5" y2="643" stroke="#0D0D0D" stroke-width="1.4" marker-end="url(#arr-black)"/>
+
+  <!-- 4 Equal Deliverable Cards (w=203, gap=16) -->
+  <rect x="150" y="646" width="203" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="251.5" y="685" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">只读幽灵预览</text>
+  <text x="251.5" y="707" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">先看后写 · 实时调参</text>
+
+  <rect x="369" y="646" width="203" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <rect x="369" y="734" width="203" height="4" fill="#D92626"/>
+  <text x="470.5" y="685" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">原子确认提交</text>
+  <text x="470.5" y="707" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">修订锁 · 一次撤销 (Undo)</text>
+
+  <rect x="588" y="646" width="203" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="689.5" y="685" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">可编辑原生工程</text>
+  <text x="689.5" y="707" class="mono" font-size="10.2" fill="#7A7A7A" text-anchor="middle">TOMO3D B-Rep · Block / Group</text>
+
+  <rect x="807" y="646" width="203" height="92" fill="#FFFFFF" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="908.5" y="685" class="sans" font-size="14" font-weight="700" fill="#0D0D0D" text-anchor="middle">独立验收与基准</text>
+  <text x="908.5" y="707" class="sans" font-size="11" fill="#7A7A7A" text-anchor="middle">四层几何验收 · TOMO-AgentBench</text>
+
+  <!-- Footer -->
+  <line x1="36" y1="778" x2="1160" y2="778" stroke="#E5E5E5" stroke-width="1"/>
+  <line x1="36" y1="803" x2="64" y2="803" stroke="#D92626" stroke-width="2.5"/>
+  <text x="72" y="807" class="sans" font-size="11" fill="#7A7A7A">授权门禁 / 宿主边界 / 原子确认</text>
+
+  <line x1="274" y1="803" x2="302" y2="803" stroke="#0D0D0D" stroke-width="1.5"/>
+  <text x="310" y="807" class="sans" font-size="11" fill="#7A7A7A">证据输入 / 规划编排主干</text>
+
+  <line x1="478" y1="803" x2="506" y2="803" stroke="#7A7A7A" stroke-width="1.4" stroke-dasharray="5,3"/>
+  <text x="514" y="807" class="sans" font-size="11" fill="#7A7A7A">独立复核回环 / 只读边界</text>
+
+  <text x="1160" y="807" class="mono" font-size="10.5" fill="#7A7A7A" text-anchor="end">TOMOAI · github.com/mikidaren/TOMOAI ↔ OpenRhino-RS</text>
 </svg>
