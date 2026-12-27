@@ -3007,34 +3007,35 @@ pub fn run_loop(
                         });
                     }
                 }
-                if local_cad_visual
+                // Keep the original host source binding byte-identical through
+                // compiler/inline selection; attach the advisory ledger only
+                // to the successfully prepared candidate below.
+                let intent_ledger = if local_cad_visual
                     && matches!(
                         t,
                         PrepareTool::ComponentLayout | PrepareTool::AnalyticComponentLayout
-                    )
-                {
-                    if let Some(b) = source_binding.as_mut() {
+                    ) {
+                    source_binding.as_ref().map(|b| {
                         let mut intent = architectural_intent.clone().unwrap_or_else(|| json!({}));
                         if intent.is_object() && intent.get("levels").is_none() {
                             if let Some(schedule) = &j.architectural_level_schedule_input {
                                 intent["levels"] = schedule.clone();
                             }
                         }
-                        b["architectural_intent_ledger"] = crate::architectural_intent::build(
+                        crate::architectural_intent::build(
                             (architectural_intent.is_some()
                                 || j.architectural_level_schedule_input.is_some())
                             .then_some(&intent),
                             b,
                             &j.local_results,
                             &a,
-                        );
-                    }
-                }
+                        )
+                    })
+                } else {
+                    None
+                };
                 let (candidate, mut observation) = summarize(t, &result, source_binding.as_ref())?;
-                if let Some(ledger) = source_binding
-                    .as_ref()
-                    .and_then(|b| b.get("architectural_intent_ledger"))
-                {
+                if let Some(ledger) = &intent_ledger {
                     observation["architectural_evidence"] = ledger["summary"].clone();
                 }
                 if t == PrepareTool::PublicResearch {
@@ -3222,6 +3223,9 @@ pub fn run_loop(
                     }
                 }
                 if candidate {
+                    if let (Some(b), Some(ledger)) = (source_binding.as_mut(), intent_ledger) {
+                        b["architectural_intent_ledger"] = ledger;
+                    }
                     last_prepared_tool = Some(t);
                     ready.insert(rpc_id);
                     j.prepared_inputs
