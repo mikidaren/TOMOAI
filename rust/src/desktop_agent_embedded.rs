@@ -421,10 +421,8 @@ impl EmbeddedDesktopAgentRun {
                         status["geometry_kind"] = json!("pdf_scan_visual_concept");
                         status["scale_verified"] = json!(false);
                         status["vector_geometry_extracted"] = json!(false);
-                        status["append_eligible"] = json!(
-                            status["state"] == "isolated_native_draft_verified"
-                                && report["state"] != "cad_source_changed"
-                        );
+                        status["append_eligible"] =
+                            json!(status["state"] == "isolated_native_draft_verified");
                         status["source_image_sha256"] =
                             scan["local_page_image"]["image_sha256"].clone();
                         if scan["state"] == "needs_scan_vision" {
@@ -479,10 +477,8 @@ impl EmbeddedDesktopAgentRun {
                             report["source_observation"]["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
-                        status["append_eligible"] = json!(
-                            status["state"] == "isolated_native_draft_verified"
-                                && report["state"] != "cad_source_changed"
-                        );
+                        status["append_eligible"] =
+                            json!(status["state"] == "isolated_native_draft_verified");
                         status["drawing_review"] = json!({"admitted_source_rows":report["source_observation"]["admitted_exact_rows"],"unselected_or_unsupported_count":report["source_observation"]["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":report["source_observation"]["model_scale_assumption_required"]});
                         if let Some(leaf) = status["checkpoint_leaf"].as_str() {
                             status["checkpoint_leaf"] = json!(format!("cad-architecture/{leaf}"));
