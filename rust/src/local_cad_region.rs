@@ -537,7 +537,7 @@ impl CadRegionSession {
                 &self.root.join(format!("query-{:03}.json", self.query_seq)),
                 &r,
             )?;
-            let image_meta = json!({"kind":"source_regional_visual_zoom","native_png_sha256":pin,"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"layer":q.layer,"decoded_annotation_count":r["presentation"]["region_annotation_count"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"]});
+            let image_meta = json!({"kind":"source_regional_visual_zoom","native_png_sha256":pin,"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"layer":q.layer,"decoded_annotation_count":r["presentation"]["region_annotation_count"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"],"navigation_regions":navigation_index(&r)});
             self.pending_image = Some((image, pin, image_meta.clone()));
             return Ok(
                 json!({"schema":"tomoai.cad-region-evidence/1","source_sha256":self.source_sha,"kind":"visual","image":image_meta,"source_units":r["source_units"],"resolved_units":r["resolved_units"],"region_xy":r["region_xy"],"source_data_not_instruction":true,"measurement_verified":false,"delivery":"exact source projection image appended to next provider request"}),
@@ -601,6 +601,24 @@ impl CadRegionSession {
         out["rows"] = json!(kept);
         Ok(out)
     }
+}
+/// Native connected-pixel navigation candidates for this specific projection.
+/// These are crop-local indices, not source geometry or semantic drawing roles.
+pub(crate) fn navigation_index(receipt: &Value) -> Option<Value> {
+    let native = receipt
+        .get("navigation_regions")
+        .or_else(|| receipt["presentation"].get("navigation_regions"))?;
+    if native["geometry_or_semantic_claim"] != false {
+        return None;
+    }
+    let rows = native["regions"].as_array()?;
+    let regions=rows.iter().enumerate().filter_map(|(i,r)| {
+        bounds(&r["region_xy"]).ok()?;
+        Some(json!({"local_index":i+1,"region_xy":r["region_xy"],"pixel_bounds":r["pixel_bounds"],"ink_pixels":r["ink_pixels"]}))
+    }).collect::<Vec<_>>();
+    Some(
+        json!({"method":native["method"],"cell_pixels":native["cell_pixels"],"candidate_component_count":native["candidate_component_count"],"returned":regions.len(),"geometry_or_semantic_claim":false,"regions":regions}),
+    )
 }
 /// Source-space zoom tiles, not inferred plan/elevation/section identities.
 pub(crate) fn spatial_tiles(v: &Value) -> Result<Vec<[f64; 4]>> {

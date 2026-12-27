@@ -54,7 +54,7 @@ fn transport_image(path: PathBuf, native_pin: &str) -> Result<(PathBuf, String, 
     ))
 }
 fn image_observation(index: usize, sha: &str, r: &Value, transport: Value) -> Value {
-    json!({"image_index":index,"sha256":sha,"kind":if index==1{"source_overview"}else{"source_spatial_zoom"},"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"],"transport":transport})
+    json!({"image_index":index,"sha256":sha,"kind":if index==1{"source_overview"}else{"source_spatial_zoom"},"region_xy":r["region_xy"],"pixel_mapping":r["pixel_mapping"],"width":r["width"],"height":r["height"],"text_glyphs_rendered":r["presentation"]["text_glyphs_rendered"],"navigation_regions":crate::local_cad_region::navigation_index(r),"transport":transport})
 }
 impl CompatibleHost {
     pub(super) fn admit_pending_cad_query_image(&mut self) -> Result<()> {
