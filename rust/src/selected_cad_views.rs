@@ -162,3 +162,68 @@ pub(crate) fn select_stage_views(
         context: stage_context,
     })
 }
+
+/// Independent review sees the actual current builder crop only if a valid
+/// provider delivery and the same-source native tool result both exist.
+/// Keep this separate from the initial/reference inputs of later builder edits.
+pub(crate) fn append_builder_review_visuals(
+    references: &mut Vec<(PathBuf, String)>,
+    context: &mut Value,
+    result: &Value,
+    source_root: &Path,
+) {
+    let Some(source) = context["source_sha256"].as_str().map(str::to_owned) else {
+        return;
+    };
+    let Ok(root) = fs::canonicalize(source_root) else {
+        return;
+    };
+    let Some(progress) =
+        crate::desktop_reference_progress::read_dwg_reference_progress(source_root, &source)
+    else {
+        return;
+    };
+    let Some(queries) = progress["source_queries"].as_array() else {
+        return;
+    };
+    let Some(images) = context["images"].as_array_mut() else {
+        return;
+    };
+    if images.len() != references.len() {
+        return;
+    }
+    for v in result["local_query_images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if v["source_sha256"] != source || !v["provider_request_sha256"].is_string() {
+            continue;
+        }
+        let Some(q) = queries.iter().find(|q| {
+            q["native_png_sha256"] == v["native_png_sha256"]
+                && q["region_xy"] == v["metadata"]["region_xy"]
+                && q["receipt_id"].is_number()
+        }) else {
+            continue;
+        };
+        let Ok(_) = pinned(v, "native_path", "native_png_sha256", &root) else {
+            continue;
+        };
+        let Ok((path, pin)) = pinned(v, "transport_path", "transport_sha256", &root) else {
+            continue;
+        };
+        if references.iter().any(|(_, p)| p == &pin) {
+            continue;
+        }
+        let mut meta = v["metadata"].clone();
+        meta["sha256"] = json!(pin);
+        meta["image_index"] = json!(references.len() + 1);
+        meta["source_sha256"] = json!(source);
+        meta["source_reference_receipt_id"] = q["receipt_id"].clone();
+        meta["provider_request_sha256"] = v["provider_request_sha256"].clone();
+        meta["source_view_role_verified"] = false.into();
+        references.push((path, pin));
+        images.push(meta);
+    }
+}

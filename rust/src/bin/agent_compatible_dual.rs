@@ -1117,7 +1117,7 @@ fn run_progressive_dwg(
         Some(if completed { "accepted" } else { "incomplete" }),
         completed,
     )?;
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":receipts.iter().filter(|r|r["cross_floor_conflict"].is_object()||r["cross_floor_repair_result"].is_object()).map(|r|json!({"conflict":r["cross_floor_conflict"],"source_context":r["source_conflict_context"],"local_change":r["cross_floor_repair_result"],"confirmation_required":true})).collect::<Vec<_>>(),"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }
@@ -1160,6 +1160,8 @@ fn run_dual_inner(
     let mut last_review = Value::Null;
     let mut stop = "round_limit";
     let mut unknown_usage = false;
+    let mut review_refs = o.refs.clone();
+    let mut review_context = None::<Value>;
     for i in 0..o.rounds {
         if cad.as_ref().is_some_and(|c| {
             file_pin(&c.drawing, 8 * 1024 * 1024).ok().as_deref() != Some(c.pin.as_str())
@@ -1330,6 +1332,15 @@ fn run_dual_inner(
         if i == 0 {
             if let Some(c) = cad.as_ref() {
                 o.refs = c.images.clone();
+                review_refs = o.refs.clone();
+                let mut ctx = c.context.clone();
+                crate::selected_cad_views::append_builder_review_visuals(
+                    &mut review_refs,
+                    &mut ctx,
+                    &result,
+                    &dir.join("cad-source"),
+                );
+                review_context = Some(ctx);
                 if !o.refs.is_empty() {
                     o.common.push("--allow-local-reference-image-vision".into());
                     for (path, pin) in &o.refs {
@@ -1470,6 +1481,12 @@ fn run_dual_inner(
                         },
                     });
                     stage["floor_stage"] = h.receipt.clone();
+                    if let Some(previous) = history
+                        .last()
+                        .filter(|r| r["cross_floor_repair_requested"] == true)
+                    {
+                        stage["cross_floor_repair_result"] = json!({"level_id":f.scope.level_id,"before_checkpoint_sha256":previous["cross_floor_conflict"]["current_checkpoint_sha256"],"after_checkpoint_sha256":h.sha,"state":"actual_nominal_cross_floor_conflict_resolved_before_append","classification":"evidence_insufficient","source_consistency_verified":false,"accepted_predecessor_preserved":true,"user_confirmation_notice":"Local geometry changed to resolve a material conflict. Review nominal source/elevation assumptions; no original drawing was changed."});
+                    }
                     if scoped_requested {
                         stage["native"] =
                             overview(cumulative.as_ref().expect("verified scoped cumulative"));
@@ -1485,6 +1502,56 @@ fn run_dual_inner(
                 }
                 Err(e) => {
                     stage["floor_stage_fault"] = json!(e);
+                    // A verified local candidate blocked solely by actual cross-floor
+                    // conflict can return to the existing grouped local-edit route.
+                    // The accepted predecessor is never modified or appended here.
+                    let conflict_path = stage_dir.join("cross-floor-conflict.json");
+                    if let Ok(raw) = fs::read(&conflict_path) {
+                        if let Ok(conflict) = serde_json::from_slice::<Value>(&raw) {
+                            if conflict["schema"] == "tomoai.cross-floor-conflict/1" {
+                                stage["cross_floor_conflict"] = conflict.clone();
+                                stage["cross_floor_conflict"]["current_checkpoint_sha256"] =
+                                    json!(local.sha);
+                                stage["cross_floor_conflict"]["level_id"] = json!(f.scope.level_id);
+                                stage["source_conflict_context"]=cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|v|json!({"source_sha256":v["source_sha256"],"plan_reference":v["plan_reference"],"elevation_references":v["elevation_references"],"registration":v["registration"]})).unwrap_or(Value::Null);
+                                let mut retry = goal.to_owned();
+                                retry.push_str("\n\nNative cross-floor check: current isolated floor conflicts with protected accepted geometry. Determine whether drawing evidence is inconsistent, your modeling is wrong, or evidence is insufficient. Only edit current affected members, keep earlier floor unchanged; don't silently change source or measured claims. Explain adjustable assumptions/confirmation needs in the intent ledger. Legitimate continuous stair/shaft is allowed but positive shared material or obstructed void must be resolved. Actual nominal mm bounds:\n");
+                                for row in conflict["examples"].as_array().into_iter().flatten() {
+                                    let line = format!(
+                                        "{} current {} / {} {:?}; accepted {} / {} {:?}\n",
+                                        row["kind"].as_str().unwrap_or("conflict"),
+                                        row["current"]["instance"].as_str().unwrap_or("void"),
+                                        row["current"]["member"].as_str().unwrap_or(""),
+                                        row["current"]["bounds_mm"],
+                                        row["accepted"]["instance"].as_str().unwrap_or("void"),
+                                        row["accepted"]["member"].as_str().unwrap_or(""),
+                                        row["accepted"]["bounds_mm"]
+                                    );
+                                    if retry.encode_utf16().count() + line.encode_utf16().count()
+                                        > 1950
+                                    {
+                                        break;
+                                    }
+                                    retry.push_str(&line);
+                                }
+                                retry.push_str(&format!("Total {} actual conflicts; inspect current controls and resolve all.\n",conflict["conflict_count"]));
+                                if i + 1 < o.rounds
+                                    && retry.encode_utf16().count() <= 2048
+                                    && available(&watch, deadline, used, o.total).is_none()
+                                    && !last_feedback
+                                        .as_ref()
+                                        .is_some_and(|(p, f)| p == &local.sha && *f == conflict)
+                                {
+                                    last_feedback = Some((local.sha.clone(), conflict));
+                                    stage["cross_floor_repair_requested"] = json!(true);
+                                    history.push(stage);
+                                    prompt = retry;
+                                    f.progress.emit("floor_building", Some("revise"), false)?;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     history.push(stage);
                     stop = "floor_accumulation_unverified";
                     break;
@@ -1581,7 +1648,7 @@ fn run_dual_inner(
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"next_elevation_mm":f.scope.next_elevation_mm,"source_registration":cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|s|json!({"source_sha256":s["source_sha256"],"level_id":s["level_id"],"registration":s["registration"],"plan_reference":s["plan_reference"],"elevation_references":s["elevation_references"],"coordinate_mode":s["coordinate_mode"],"execution_basis":s["execution_basis"],"source_mapping_available":s["registration"]["source_transform_complete"],"direction_review_required":s["registration"]["direction_review_required"]})),"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"next_elevation_mm":f.scope.next_elevation_mm,"source_registration":cad.as_ref().and_then(|c|c.floor_scope.as_ref()).map(|s|json!({"source_sha256":s["source_sha256"],"level_id":s["level_id"],"registration":s["registration"],"plan_reference":s["plan_reference"],"elevation_references":s["elevation_references"],"coordinate_mode":s["coordinate_mode"],"execution_basis":s["execution_basis"],"source_mapping_available":s["registration"]["source_transform_complete"],"direction_review_required":s["registration"]["direction_review_required"]})),"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":review_context.as_ref().unwrap_or(&c.context)["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);
@@ -1597,22 +1664,27 @@ fn run_dual_inner(
         }
         let stage_start = Instant::now();
         eprintln!("dual-agent round {}: independent review", i + 1);
-        let review =
-            match supervisor.supervise_once(goal, &o.refs, &candidate, true, vision.as_ref()) {
-                Ok(r) => r,
-                Err(e) => {
-                    stage["supervisor_fault"] = json!(e);
-                    let boundary = supervisor.review_boundary_started();
-                    stage["supervisor_boundary_attempts"] = json!(u64::from(boundary));
-                    if !boundary {
-                        stage["supervisor_actual_remote_model_calls"] = json!(0);
-                    }
-                    history.push(stage);
-                    unknown_usage |= boundary;
-                    stop = "supervisor_unavailable";
-                    break;
+        let review = match supervisor.supervise_once(
+            goal,
+            &review_refs,
+            &candidate,
+            true,
+            vision.as_ref(),
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                stage["supervisor_fault"] = json!(e);
+                let boundary = supervisor.review_boundary_started();
+                stage["supervisor_boundary_attempts"] = json!(u64::from(boundary));
+                if !boundary {
+                    stage["supervisor_actual_remote_model_calls"] = json!(0);
                 }
-            };
+                history.push(stage);
+                unknown_usage |= boundary;
+                stop = "supervisor_unavailable";
+                break;
+            }
+        };
         let review_value =
             serde_json::to_value(&review).map_err(|_| invalid("supervisor review encoding"))?;
         let review_pin = persist(&dir.join("supervisor.json"), &review_value)?;

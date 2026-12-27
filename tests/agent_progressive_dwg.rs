@@ -87,14 +87,19 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false);
+    run_fixture(false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true);
+    run_fixture(true, false);
 }
-fn run_fixture(revise_upper: bool) {
+#[test]
+#[ignore = "actual native cross-floor conflict and grouped correction"]
+fn actual_cross_floor_conflict_local_recovery() {
+    run_fixture(false, true);
+}
+fn run_fixture(revise_upper: bool, recover_cross: bool) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -110,10 +115,39 @@ fn run_fixture(revise_upper: bool) {
     let user = "帮我建模";
     let source_pin = drawing_sha.clone();
     let build_thread = thread::spawn(move || {
-        for turn in 0..(6 + usize::from(revise_upper)) {
+        for wire_turn in 0..(7 + usize::from(revise_upper) + usize::from(recover_cross)) {
+            let turn = if wire_turn > 2 {
+                wire_turn - 1
+            } else {
+                wire_turn
+            };
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
+            if wire_turn == 2 {
+                let b: [f64; 4] =
+                    serde_json::from_value(f["cad_drawing"]["presentation_bounds_xy"].clone())
+                        .unwrap();
+                let roi = [b[0], b[1], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+                respond(
+                    socket,
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"visual","region_xy":roi}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if turn == 6 && recover_cross {
+                assert!(f["original"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Native cross-floor check"));
+                respond(
+                    socket,
+                    json!({"type":"revise_grouped_members","targets":[{"prototype":"floor-b-bay","part":"slab","repeat_indices":[0],"replacements":[{"key":"slab-local","origin_mm":[100,0,0],"size_mm":[1800,1200,100]}]}]}),
+                    "builder-fixture",
+                );
+                continue;
+            }
             if turn == 6 {
                 assert_eq!(f["schema"], "tomoai.scoped-box-agent-turn/1");
                 assert!(f["original"].as_str().unwrap().contains(user));
@@ -220,7 +254,16 @@ fn run_fixture(revise_upper: bool) {
                         .iter()
                         .any(|o| o["tool"] == "component_layout"));
                     if turn == 2 {
-                        json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
+                        let mut proposal = layout(group, 0);
+                        if recover_cross {
+                            proposal["prototypes"][0]["extent_mm"][2] = json!(3100);
+                            for part in proposal["prototypes"][0]["parts"].as_array_mut().unwrap() {
+                                if part["role"] == "wall" {
+                                    part["rect"]["size_mm"][2] = json!(3000);
+                                }
+                            }
+                        }
+                        json!({"type":"call","tool":"component_layout","arguments":proposal,"finish_if_prepared":true})
                     } else if turn == 4 {
                         assert_eq!(
                             f["floor_stage_context"]["registration"]["world_anchor_xy_mm"],
@@ -245,6 +288,14 @@ fn run_fixture(revise_upper: bool) {
                             observed["registered_floor_local_mm"].is_object(),
                             "registered actual source region projection absent"
                         );
+                        if recover_cross {
+                            respond(
+                                socket,
+                                json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true}),
+                                "builder-fixture",
+                            );
+                            continue;
+                        }
                         let catalog = f["floor_stage_context"]["reuse_catalog"]
                             .as_array()
                             .unwrap();
@@ -265,6 +316,14 @@ fn run_fixture(revise_upper: bool) {
             let f = frame(&req);
             assert_eq!(f["original_task"], user);
             assert!(images(&req) >= 2);
+            if i == 0 {
+                assert_eq!(images(&req), 3);
+                assert!(f["comparison_context"]["source_observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["source_reference_receipt_id"].is_number()));
+            }
             let summary = &f["current_document_summary"];
             assert_eq!(summary["occurrence_count"], (i.min(1) + 1) * 6);
             if i == 2 {
@@ -394,13 +453,37 @@ fn run_fixture(revise_upper: bool) {
     assert_eq!(status["occurrence_count"], 12);
     assert_eq!(
         status["reported_tokens"],
-        if revise_upper { 1300 } else { 1040 }
+        if revise_upper {
+            1430
+        } else if recover_cross {
+            1300
+        } else {
+            1170
+        }
     );
     assert_eq!(status["actual_remote_model_calls"], 0);
     assert_eq!(
         status["provider_boundary_attempts"],
-        if revise_upper { 10 } else { 8 }
+        if revise_upper {
+            11
+        } else if recover_cross {
+            10
+        } else {
+            9
+        }
     );
+    let ground = run_root.join("professional/floor-01/round-01");
+    let builder = read(&ground.join("receipt.json"));
+    let review = read(&ground.join("supervisor.json"));
+    let crop = &builder["local_query_images"][0];
+    assert_eq!(
+        hash(Path::new(crop["transport_path"].as_str().unwrap())),
+        crop["transport_sha256"].as_str().unwrap()
+    );
+    assert!(review["reference_sha256"]
+        .as_array()
+        .unwrap()
+        .contains(&crop["transport_sha256"]));
     let proof = read(&run_root.join("professional/complete.json"));
     assert_eq!(
         proof["progressive_floor_workflow"]["accepted_floors"]
@@ -416,6 +499,33 @@ fn run_fixture(revise_upper: bool) {
     assert_eq!(hash(&drawing), drawing_sha);
     let first =
         read(&run_root.join("professional/floor-01/round-01/floor-accumulation/stage.json"));
+    if recover_cross {
+        assert_eq!(
+            status["design_confirmation_notices"],
+            proof["design_confirmation_notices"]
+        );
+        let bad =
+            read(&run_root.join(
+                "professional/floor-02/round-01/floor-accumulation/cross-floor-conflict.json",
+            ));
+        assert!(bad["conflict_count"].as_u64().unwrap() > 0);
+        let good =
+            read(&run_root.join("professional/floor-02/round-02/floor-accumulation/stage.json"));
+        assert_eq!(
+            good["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(good["previous_floor_geometry_and_graph_preserved"], true);
+        assert!(proof["design_confirmation_notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["local_change"]["state"]
+                == "actual_nominal_cross_floor_conflict_resolved_before_append"));
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
     let second =
         read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
     assert_eq!(
