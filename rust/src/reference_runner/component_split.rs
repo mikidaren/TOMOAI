@@ -118,6 +118,8 @@ mod resize;
 mod resize_world;
 #[path = "component_split/taper.rs"]
 mod taper;
+#[path = "component_split/scoped_box.rs"]
+pub mod scoped_box;
 type Mm = [i64; 3];
 struct Head {
     pins: Vec<InputPin>,
