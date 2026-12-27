@@ -16,6 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "cad_elevation_candidates.rs"]
+pub(crate) mod cad_elevation_candidates;
 #[path = "cad_sheet_candidates.rs"]
 mod cad_sheet_candidates;
 
@@ -79,7 +81,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation","find_sheet_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation; find_sheet_candidates defaults to full actual presentation bounds"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"text_contains":{"type":"string","description":"Required for find_sheet_candidates: actual decoded title substring, e.g. local-language plan/section/elevation word; case-insensitive native source annotation search"},"rank_keywords":{"type":"array","items":{"type":"string"},"description":"Optional floor/view title terms to rank matches; no inferred sheet role or automatic selection"},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
+    json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions","source_elevations","source_unlocated_elevations","compare_axis_candidates","recall_observation","find_sheet_candidates","elevation_candidates"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared. Required for regional queries; omit for source_unlocated_elevations or compare_axis_candidates or recall_observation; find_sheet_candidates defaults to full actual presentation bounds; omit for elevation_candidates (retained pages only)"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32},"text_contains":{"type":"string","description":"Required for find_sheet_candidates: actual decoded title substring, e.g. local-language plan/section/elevation word; case-insensitive native source annotation search"},"rank_keywords":{"type":"array","items":{"type":"string"},"description":"Optional floor/view title terms to rank matches; no inferred sheet role or automatic selection"},"receipt_ids":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional actual prior source_elevations receipt IDs for elevation_candidates; default all located elevation pages retained in this session"},"occurrence_limit":{"type":"integer","minimum":1,"maximum":128,"default":8,"description":"Occurrence examples per raw label+suffix group for elevation_candidates; original receipts remain available"},"receipt_id":{"type":"integer","minimum":1,"description":"Original actual same-session CAD observation receipt ID; recall_observation only"},"row_indexes":{"type":"array","items":{"type":"integer","minimum":1},"description":"Optional original 1-based row indexes; omit to recall full original page, not a new CAD query"},"first_receipt_id":{"type":"integer","minimum":1,"description":"First actual same-session source_curves MCP receipt ID; compare_axis_candidates only"},"second_receipt_id":{"type":"integer","minimum":1,"description":"Second actual same-session source_curves MCP receipt ID from another region; compare_axis_candidates only"},"page_budget_kib":{"type":"integer","minimum":4,"maximum":128,"description":"Optional numeric page byte budget in KiB; defaults to host task context allowance, capped by host. Use returned next_offset for further real rows."}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -450,6 +452,19 @@ impl CadRegionSession {
         receipt_id: Option<u64>,
         args: &Value,
     ) -> Result<Value> {
+        if args["kind"] == "elevation_candidates" {
+            let q:cad_elevation_candidates::Request=serde_json::from_value(args.clone()).map_err(|_|bad("elevation_candidates uses optional prior receipt IDs, group offset/limit and occurrence_limit only"))?;
+            if !q.valid() {
+                return Err(bad(
+                    "use valid optional elevation candidate page and occurrence limits",
+                ));
+            }
+            return Ok(cad_elevation_candidates::summarize(
+                &self.source_sha,
+                &self.source_receipts,
+                &q,
+            ));
+        }
         if args["kind"] == "recall_observation" {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
