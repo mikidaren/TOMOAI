@@ -183,7 +183,7 @@ pub fn run_retained_dwg_architecture(req: RetainedDwgArchitectureRequest<'_>) ->
         .as_str()
         .ok_or_else(|| invalid("original prompt absent"))?;
     let prompt_sha = hash(prompt.as_bytes());
-    let binding = frame["observations"]
+    let mut binding = frame["observations"]
         .as_array()
         .and_then(|rows| {
             rows.iter().find_map(|v| {
@@ -260,6 +260,7 @@ pub fn run_retained_dwg_architecture(req: RetainedDwgArchitectureRequest<'_>) ->
         arguments,
         reported_envelope: None,
         finish_if_prepared: Some(true),
+        architectural_intent,
     } = decision
     else {
         return Err(invalid(
@@ -275,6 +276,26 @@ pub fn run_retained_dwg_architecture(req: RetainedDwgArchitectureRequest<'_>) ->
         return Err(invalid("original offered analytic draft decision required"));
     }
     t.validate(&arguments, prompt)?;
+    let prior_cad = frame["observations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            if o["status"] != "cad_region_observed" {
+                return None;
+            }
+            Some((
+                u32::try_from(o["receipt_id"].as_u64()?).ok()?,
+                o["result"].clone(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    binding["architectural_intent_ledger"] = crate::architectural_intent::build(
+        architectural_intent.as_ref(),
+        &binding,
+        &prior_cad,
+        &arguments,
+    );
     fs::create_dir(req.out).map_err(|_| invalid("fresh retained execution directory required"))?;
     let provenance = json!({"schema":"tomoai.retained-dwg-decision/1","original_provider_started_sha256":req.provider_started_sha256,"original_provider_finished_sha256":req.provider_finished_sha256,"original_provider_reply_sha256":hash(reply.as_bytes()),"original_prompt_sha256":prompt_sha,"source_sha256":req.source_sha256,"original_reported_tokens":receipt["reported_usage"]["total_tokens"],"original_arguments_sha256":hash(&bytes(&arguments)),"new_provider_calls":0,"automatic_replay_authorized":false,"project_write_authorized":false});
     write_local(&req.out.join("re-admission-started.json"), &provenance)?;

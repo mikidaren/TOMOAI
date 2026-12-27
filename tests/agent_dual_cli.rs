@@ -141,12 +141,44 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
     let review_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     review_listener.set_nonblocking(true).unwrap();
     let review_port = review_listener.local_addr().unwrap().port();
-    let server_out = if embedded {
+    let outer = if embedded {
         out.join("professional")
     } else {
         out.clone()
     };
+    let server_out = if cad {
+        outer.join("component-workflow")
+    } else {
+        outer.clone()
+    };
     let server = thread::spawn(move || {
+        let scheduled_refs = if cad {
+            let s = receive(&l);
+            let b = body(&s);
+            let f = text(&b);
+            assert_eq!(f["original"], GOAL);
+            assert!(f["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["tool"] == "cad_region"));
+            assert!(f["reply_contract"]["exactly_one_json_object"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["type"] == "level_schedule"));
+            let refs = images(&b);
+            assert!(!refs.is_empty());
+            respond(
+                s,
+                json!({"type":"level_schedule","subject":"non_building_component","subject_references":[{"kind":"initial_image","image_index":1}],"levels":[]}),
+                true,
+                "fixture",
+            );
+            Some(refs)
+        } else {
+            None
+        };
         let s = receive(&l);
         let b = body(&s);
         assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
@@ -164,6 +196,21 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
             assert_eq!(
                 f["cad_drawing"]["images"].as_array().unwrap().len(),
                 refs.len()
+            );
+            assert_eq!(scheduled_refs.as_ref().unwrap(), &refs);
+            let schedule = read(&outer.join("schedule.json"));
+            assert_eq!(schedule["actual_geometry_generated"], false);
+            assert_eq!(
+                schedule["level_schedule"]["subject"],
+                "non_building_component"
+            );
+            assert_eq!(
+                schedule["level_schedule"]["subject_reference_integrity_verified"],
+                true
+            );
+            assert_eq!(
+                schedule["level_schedule"]["non_building_fallback_eligible"],
+                true
             );
         } else {
             assert_eq!(refs.len(), 1);
@@ -189,12 +236,11 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         } else {
             s
         };
-        respond(
-            s,
-            json!({"type":"call","tool":"component_layout","arguments":recipe(),"finish_if_prepared":true}),
-            true,
-            "fixture",
-        );
+        let mut decision = json!({"type":"call","tool":"component_layout","arguments":recipe(),"finish_if_prepared":true});
+        if cad {
+            decision["architectural_intent"] = json!({"claims":[{"category":"view_role","basis":"source_referenced","note":"Fixture interpretation of the selected source plan region; not a certified orientation.","references":[{"kind":"initial_image","image_index":1}],"targets":[{"prototype":"frame","part":"panel"}],"detail":{"view_role":"plan","orientation":"unknown"}}]});
+        }
+        respond(s, decision, true, "fixture");
         let s = receive(&review_listener);
         let b = body(&s);
         assert!(b["max_tokens"].as_u64().is_some_and(|n| n > 0 && n <= 1000));
@@ -208,7 +254,15 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         assert_eq!(&si[..refs.len()], refs.as_slice());
         if cad {
             assert!(f.to_string().contains("source_bounds_xy"));
-            assert!(f.to_string().contains("source_spatial_zoom") || refs.len() == 1)
+            assert!(f.to_string().contains("source_spatial_zoom") || refs.len() == 1);
+            let ctx = &f["comparison_context"];
+            assert_eq!(ctx["source_observations"][0]["id"], "image-1");
+            assert_eq!(ctx["source_observations"][0]["source_region_bound"], true);
+            assert!(ctx["source_observations"][0]["region_xy"].is_array());
+            assert_eq!(ctx["native_views"], json!(["iso", "front", "right", "top"]));
+            assert_eq!(ctx["native_zones"][1]["id"], "zone-1");
+            assert_eq!(ctx["native_zones"][1]["prototype"], "frame");
+            assert_eq!(ctx["metric_scale_verified"], false);
         }
         let source = server_out.join("round-01/native/document/master.checkpoint.json");
         let original = fs::read(&source).unwrap();
@@ -216,12 +270,12 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         let preview = read(&server_out.join("round-01/preview/complete.json"));
         assert_eq!(preview["checkpoint_sha256"], digest(&original));
         assert_eq!(f["current_revision"], orig["revision"]);
-        respond(
-            s,
-            json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null}),
-            !unknown,
-            "supervisor-fixture",
-        );
+        let mut advice = json!({"decision":"revise","deviations":["Panel is wider than the desired concept."],"local_corrections":[FEEDBACK],"user_question":null});
+        if cad {
+            advice["evidence_comparisons"] = json!([{"source_observation_id":"image-1","source_view":"plan","native_view":"top","native_zone_id":"zone-1","feature":"plan_layout","basis":"inferred","finding":"mismatch","detail":"Fixture-selected concept panel appears too wide relative to the supplied source region; nominal scale not verified.","source_claim_index":1}]);
+            advice["local_corrections"]=json!([format!("{FEEDBACK} Compare image-1 and native zone-1 top panel; this is an adjustable concept.")]);
+        }
+        respond(s, advice, !unknown, "supervisor-fixture");
         if unknown {
             // The process must terminate without a third carrier request.
             l.set_nonblocking(true).unwrap();
@@ -245,6 +299,24 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         let f = text(&b);
         assert!(f.to_string().contains(FEEDBACK));
         assert!(f.to_string().contains(GOAL));
+        if cad {
+            assert!(f.to_string().contains("image-1 and native zone-1"));
+            let review = read(&server_out.join("round-01/supervisor.json"));
+            let evidence = &review["reference_evidence_review"];
+            assert_eq!(evidence["actionable_mismatch_reported"], true);
+            let comparison = &evidence["comparisons"][0];
+            assert_eq!(comparison["source_observation"]["id"], "image-1");
+            assert_eq!(comparison["native_zone"]["prototype"], "frame");
+            assert_eq!(comparison["source_and_native_view_ids_bound"], true);
+            assert_eq!(comparison["effective_finding"], "mismatch");
+            assert_eq!(
+                comparison["builder_claim_reference_matches_review_image"],
+                true
+            );
+            assert_eq!(comparison["builder_claim_is_not_independent_proof"], true);
+            assert_eq!(evidence["engineering_verified"], false);
+            assert_eq!(evidence["metric_scale_verified"], false);
+        }
         assert_eq!(images(&b), si);
         let groups = f["grouped_members"].as_array().unwrap();
         let panel = groups
@@ -308,12 +380,12 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
             read(&server_out.join("round-02/native/result.json"))["single_undo"],
             true
         );
-        respond(
-            s,
-            json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),
-            true,
-            "supervisor-fixture",
-        );
+        let mut advice = json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null});
+        if cad {
+            advice["evidence_comparisons"] = json!([{"source_observation_id":"image-1","source_view":"plan","native_view":"top","native_zone_id":"zone-1","feature":"plan_layout","basis":"inferred","finding":"consistent_visible","detail":"Fixture selected concept correction is reflected in the new top projection; not measured."},
+            {"source_observation_id":"image-1","source_view":"section","native_view":"front","native_zone_id":"whole_model","feature":"story_count","basis":"inferred","finding":"consistent_visible","detail":"No actual native section panel; this comparison must remain unknown."}]);
+        }
+        respond(s, advice, true, "supervisor-fixture");
     });
     if embedded {
         use tomoai_core::{
@@ -402,14 +474,17 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
         assert_eq!(status["orchestration"], "embedded_tomoai_core");
         assert_eq!(status["cli_reported_state"], "supervisor_accepted");
         assert_eq!(status["supervisor_accepted"], true);
-        assert_eq!(status["reported_tokens"], if cad { 650 } else { 520 });
+        assert_eq!(status["reported_tokens"], if cad { 780 } else { 520 });
         assert_eq!(status["provider_mode"], "loopback_response");
         assert_eq!(
             status["provider_boundary_attempts"],
-            if cad { 5 } else { 4 }
+            if cad { 6 } else { 4 }
         );
         assert_eq!(status["actual_remote_model_calls"], 0);
-        assert_eq!(status["role_stages"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            status["role_stages"].as_array().unwrap().len(),
+            if cad { 5 } else { 4 }
+        );
         assert_eq!(
             status["checkpoint_sha256"],
             digest(&fs::read(out.join(status["checkpoint_leaf"].as_str().unwrap())).unwrap())
@@ -429,6 +504,20 @@ fn run_fixture(unknown: bool, embedded: bool, cad: bool) {
             assert_eq!(status["geometry_kind"], "dwg_architectural_concept");
             assert_eq!(status["scale_verified"], false);
             assert_eq!(status["append_eligible"], true);
+            assert_eq!(
+                status["progressive_floor_workflow"]["subject"],
+                "non_building_component"
+            );
+            assert_eq!(status["progressive_floor_workflow"]["completed"], false);
+            let evidence = &status["last_supervisor_review"]["reference_evidence_review"];
+            assert_eq!(
+                evidence["comparisons"][0]["effective_finding"],
+                "consistent_visible"
+            );
+            assert_eq!(evidence["comparisons"][1]["effective_finding"], "unknown");
+            assert_eq!(evidence["visual_fidelity_verified"], false);
+            assert_eq!(evidence["survey_verified"], false);
+            assert_eq!(evidence["engineering_verified"], false);
         }
         assert_eq!(run.poll(), status);
         server.join().unwrap();

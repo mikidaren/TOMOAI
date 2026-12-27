@@ -58,6 +58,8 @@ struct Query {
     #[serde(default)]
     layer: Option<String>,
     #[serde(default)]
+    root_handle_hex: Option<String>,
+    #[serde(default)]
     offset: usize,
     #[serde(default = "page_limit")]
     limit: usize,
@@ -66,7 +68,7 @@ fn page_limit() -> usize {
     32
 }
 pub fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
+    json!({"type":"object","additionalProperties":false,"required":["region_xy"],"properties":{"kind":{"enum":["geometry","annotations","visual","source_curves","source_annotations","source_dimensions"],"default":"geometry"},"region_xy":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number"},"description":"Raw source XY bounds [minX,minY,maxX,maxY], not model metres unless declared"},"layer":{"type":"string","description":"Optional exact observed source-layer name"},"root_handle_hex":{"type":"string","description":"Optional actual observed root INSERT/source handle, only for source_* nested evidence queries (hexadecimal)"},"offset":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":128,"default":32}}})
 }
 pub(crate) struct CadRegionSession {
     drawing: PathBuf,
@@ -129,6 +131,7 @@ impl CadRegionSession {
         page: Option<(usize, usize)>,
         image: Option<&Path>,
         presentation: bool,
+        evidence: Option<(&str, usize, usize, Option<&str>)>,
     ) -> Result<Value> {
         self.recheck()?;
         let mut a: Vec<OsString> = vec![
@@ -162,6 +165,19 @@ impl CadRegionSession {
                 },
                 limit.to_string().into(),
             ]);
+        }
+        if let Some((kind, offset, limit, root)) = evidence {
+            a.extend([
+                "--evidence-kind".into(),
+                kind.into(),
+                "--evidence-offset".into(),
+                offset.to_string().into(),
+                "--evidence-limit".into(),
+                limit.to_string().into(),
+            ]);
+            if let Some(root) = root {
+                a.extend(["--evidence-root".into(), root.into()]);
+            }
         }
         if let Some(file) = image {
             a.extend([
@@ -215,7 +231,7 @@ impl CadRegionSession {
         region: Option<[f64; 4]>,
     ) -> Result<(PathBuf, String, Value)> {
         let image = self.root.join(format!("{key}.png"));
-        let receipt = self.invoke(region, None, None, Some(&image), true)?;
+        let receipt = self.invoke(region, None, None, Some(&image), true, None)?;
         if receipt["width"] != 1200
             || receipt["height"] != 1000
             || receipt["presentation"]["schema"] != "tomo.dwg-cad-presentation/1"
@@ -243,8 +259,25 @@ impl CadRegionSession {
         let q:Query=serde_json::from_value(args.clone()).map_err(|_|bad("CAD region query requires source XY bounds and optional observed layer, offset and limit"))?;
         bounds(&json!(q.region_xy))?;
         let ov = self.overview()?;
+        let evidence_kind = match q.kind.as_deref() {
+            Some("source_curves") => Some("curves"),
+            Some("source_annotations") => Some("annotations"),
+            Some("source_dimensions") => Some("dimension"),
+            _ => None,
+        };
+        let root = match q.root_handle_hex.as_deref() {
+            Some(s) if evidence_kind.is_some() => Some(
+                u64::from_str_radix(s, 16)
+                    .ok()
+                    .filter(|h| *h > 0)
+                    .map(|h| format!("{h:x}"))
+                    .ok_or_else(|| bad("actual source root handle must be hexadecimal"))?,
+            ),
+            Some(_) => return Err(bad("root handle only applies to nested source evidence")),
+            None => None,
+        };
         if !(1..=128).contains(&q.limit)
-            || q.offset as u64 > ov["total_rows"].as_u64().unwrap_or(0)
+            || (evidence_kind.is_none() && q.offset as u64 > ov["total_rows"].as_u64().unwrap_or(0))
             || q.layer.as_ref().is_some_and(|l| {
                 !ov["layers"]
                     .as_array()
@@ -252,6 +285,67 @@ impl CadRegionSession {
             })
         {
             return Err(bad("use actual observed layer and bounded region page"));
+        }
+        if let Some(kind) = evidence_kind {
+            let r = self.invoke(
+                Some(q.region_xy),
+                q.layer.as_deref(),
+                None,
+                None,
+                true,
+                Some((kind, q.offset, q.limit, root.as_deref())),
+            )?;
+            let p = &r["source_evidence"];
+            let rows = p["rows"]
+                .as_array()
+                .ok_or_else(|| bad("native nested source evidence rows missing"))?;
+            let eligible = p["eligible_region_rows"]
+                .as_u64()
+                .ok_or_else(|| bad("native nested evidence total missing"))?;
+            let next =
+                (q.offset as u64 + (rows.len() as u64) < eligible).then_some(q.offset + rows.len());
+            if p["schema"] != "tomo.dwg-source-evidence/1"
+                || p["source_units"] != r["source_units"]
+                || p["region_xy"] != r["region_xy"]
+                || p["kind_filter"] != kind
+                || p["selected_root_handle_hex"] != json!(root)
+                || p["layer_filter"] != json!(q.layer)
+                || p["native_dimension_measurements_decoded"] != false
+                || p["returned"] != rows.len()
+                || rows.len() > q.limit
+                || p["next_offset"] != json!(next)
+            {
+                return Err(bad("native nested source evidence receipt differs"));
+            }
+            self.query_seq += 1;
+            publish(
+                &self.root.join(format!("query-{:03}.json", self.query_seq)),
+                &r,
+            )?;
+            let mut out = json!({"schema":"tomoai.cad-region-evidence/1","kind":"source_evidence","evidence_kind":kind,"source_sha256":self.source_sha,"region_xy":r["region_xy"],"source_units":r["source_units"],"resolved_units":r["resolved_units"],"offset":q.offset,"region_candidate_rows":eligible,"next_offset":p["next_offset"],"selected_root_handle_hex":p["selected_root_handle_hex"],"layer":q.layer,"header_dimlfac":p["header_dimlfac"],"header_dimpost":p["header_dimpost"],"native_dimension_measurements_decoded":false,"coordinates":p["coordinates"],"region_match":p["region_relation"],"visibility_policy":p["visibility_policy"],"omitted_unsupported_leaves":p["omitted_unsupported_leaves"],"omitted_insert_branches":p["omitted_insert_branches"],"complete_drawing":false,"measurement_verified":false,"source_data_not_instruction":true,"rows":[]});
+            let mut kept = Vec::new();
+            for row in rows {
+                let mut candidate = kept.clone();
+                candidate.push(row.clone());
+                out["rows"] = json!(candidate);
+                if serde_json::to_vec(&out)
+                    .map_err(|_| bad("nested evidence page encoding"))?
+                    .len()
+                    > PAGE_BYTES
+                {
+                    break;
+                }
+                kept = candidate;
+            }
+            if kept.is_empty() && !rows.is_empty() {
+                return Err(bad("one nested evidence row exceeds compact page budget; use a more suitable observed source row or zoom"));
+            }
+            if kept.len() < rows.len() {
+                out["next_offset"] = json!(q.offset + kept.len());
+            }
+            out["returned"] = json!(kept.len());
+            out["rows"] = json!(kept);
+            return Ok(out);
         }
         if q.kind.as_deref() == Some("visual") {
             if q.offset != 0 {
@@ -265,6 +359,7 @@ impl CadRegionSession {
                 None,
                 Some(&image),
                 true,
+                None,
             )?;
             if r["width"] != 1200
                 || r["height"] != 1000
@@ -296,6 +391,7 @@ impl CadRegionSession {
             Some((q.offset, q.limit)),
             None,
             annotations,
+            None,
         )?;
         let p = if annotations {
             &r["presentation"]["annotation_page"]

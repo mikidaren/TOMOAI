@@ -987,6 +987,8 @@ pub(crate) struct DualCadSource {
     pub units: Option<String>,
     pub images: Vec<(PathBuf, String)>,
     pub context: Value,
+    pub schedule_only: bool,
+    pub floor_scope: Option<Value>,
 }
 fn run_controlled(
     args: &[OsString],
@@ -1111,6 +1113,19 @@ fn run_controlled_with_cad(
             .parent()
             .ok_or_else(|| invalid("CAD source root"))?
             .join("cad-source");
+        if c.schedule_only {
+            return Ok(host.run_local_dwg_level_schedule(
+                text,
+                &c.drawing,
+                &c.pin,
+                c.units.as_deref(),
+                &b.native,
+                &b.native_pin,
+                &source_root,
+                true,
+                true,
+            ));
+        }
         let (context, images) = host.prepare_local_dwg_architecture(
             text,
             &c.drawing,
@@ -1127,6 +1142,11 @@ fn run_controlled_with_cad(
         c.images = images;
     } else if let Some(c) = cad.as_deref() {
         host.bind_dual_cad_context(c.context.clone())?;
+    }
+    if let Some(scope) = cad.as_ref().and_then(|c| c.floor_scope.as_ref()) {
+        if p.refinement_draft.is_none() {
+            host.enable_floor_stage_context(scope.clone())?;
+        }
     }
     // A cancellation created during evidence-root binding must be observed
     // synchronously before the watcher can race a provider boundary.

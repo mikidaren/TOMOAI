@@ -354,9 +354,13 @@ impl EmbeddedDesktopAgentRun {
                         status["source_sha256"] = source["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
+                        if report["progressive_floor_workflow"].is_object() {
+                            status["progressive_floor_workflow"] =
+                                report["progressive_floor_workflow"].clone();
+                        }
                         status["append_eligible"] = json!(
                             status["state"] == "isolated_native_draft_verified"
-                                && report["state"] != "cad_source_changed"
+                                && report["state"] == "supervisor_accepted"
                         );
                         status["drawing_review"] = json!({"admitted_source_rows":source["admitted_exact_rows"],"unselected_or_unsupported_count":source["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":source["model_scale_assumption_required"]});
                     }
@@ -477,6 +481,10 @@ impl EmbeddedDesktopAgentRun {
                             report["source_observation"]["source_sha256"].clone();
                         status["scale_verified"] = json!(false);
                         status["source_whole_file_imported"] = json!(false);
+                        if report["progressive_floor_workflow"].is_object() {
+                            status["progressive_floor_workflow"] =
+                                report["progressive_floor_workflow"].clone();
+                        }
                         status["append_eligible"] =
                             json!(status["state"] == "isolated_native_draft_verified");
                         status["drawing_review"] = json!({"admitted_source_rows":report["source_observation"]["admitted_exact_rows"],"unselected_or_unsupported_count":report["source_observation"]["omitted_exact_rows"],"scale_verified":false,"model_scale_assumption_required":report["source_observation"]["model_scale_assumption_required"]});
@@ -715,7 +723,11 @@ impl EmbeddedDesktopAgentRun {
         }
         let mut v = match self.rx.try_recv() {
             Err(TryRecvError::Empty) => {
-                return json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false})
+                let mut status = json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false});
+                if let Some(progress) = progressive_floor_progress(&self.root) {
+                    status["progressive_floor_progress"] = progress;
+                }
+                return status;
             }
             Ok(Ok(v)) => v,
             Ok(Err(e)) => json!({"state":"unknown_no_replay","fault":e}),
@@ -727,6 +739,9 @@ impl EmbeddedDesktopAgentRun {
         v["project_write_authorized"] = json!(false);
         v["automatic_replay_authorized"] = json!(false);
         v["phase"] = json!("terminal");
+        if let Some(progress) = progressive_floor_progress(&self.root) {
+            v["progressive_floor_progress"] = progress;
+        }
         v["deadline_reached"] = json!(
             self.deadline_reached.load(Ordering::Acquire)
                 || v["cli_reported_state"] == "time_budget"
@@ -734,6 +749,35 @@ impl EmbeddedDesktopAgentRun {
         self.terminal = Some(v.clone());
         v
     }
+}
+/// Latest complete immutable host progress record; partially written records
+/// are ignored in favour of the previous actual event.
+fn progressive_floor_progress(root: &Path) -> Option<Value> {
+    let mut paths = fs::read_dir(root.join("professional/progress"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("floor-status-") && n.ends_with(".json"))
+        })
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    paths.sort();
+    for p in paths.into_iter().rev() {
+        let m = fs::symlink_metadata(&p).ok()?;
+        if !m.is_file() || m.len() > 256 * 1024 {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(&fs::read(&p).ok()?) {
+            if v["schema"] == "tomoai.progressive-floor-progress/1"
+                && v["project_write_authorized"] == false
+            {
+                return Some(v);
+            }
+        }
+    }
+    None
 }
 fn professional_args(
     c: &DesktopEmbeddedConfig,
@@ -878,7 +922,7 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
     Ok(
         json!({"state":if cp.is_some(){"isolated_native_draft_verified"}else if r["actual_geometry_generated"]==true{"unknown_no_replay"}else{"finished_without_verified_draft"},
         "orchestration":"embedded_tomoai_core","professional_mode":true,"cli_reported_state":r["state"],"supervisor_accepted":r["supervisor_accepted"]==true,"last_supervisor_review":r["last_supervisor_review"],
-        "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],
+        "checkpoint_leaf":cp,"checkpoint_sha256":if cp.is_some(){latest["checkpoint_sha256"].clone()}else{Value::Null},"native_revision":latest["revision"],"occurrence_count":latest["occurrence_count"],"architectural_evidence":latest["architectural_evidence"],
         "preview_leaf":png,"preview_sha256":if png.is_some(){latest["preview_sha256"].clone()}else{Value::Null},"native_preview_state":if png.is_some(){"captured"}else{"not_verified"},
         "reported_tokens":r["reported_tokens"],"token_usage_complete":r["token_usage_complete"]==true,"provider_mode":role["provider_mode"],"provider_boundary_attempts":role["provider_boundary_attempts"],"actual_remote_model_calls":role["actual_remote_model_calls"],"role_stages":role["role_stages"],"project_write_authorized":false,"automatic_replay_authorized":false}),
     )
@@ -1063,6 +1107,9 @@ fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     s["checkpoint_sha256"] = json!(sha);
     s["native_revision"] = json!(rev);
     s["occurrence_count"] = json!(count);
+    if let Some(ledger) = leaf["binding"]["source_evidence"].get("architectural_intent_ledger") {
+        s["architectural_evidence"] = json!({"summary":ledger["summary"],"current_native_revision":true,"source_native_revision":rev});
+    }
     Ok(s)
 }
 

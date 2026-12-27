@@ -40,6 +40,7 @@ pub fn dual_help() -> Value {
         "single_agent_default_unchanged":true,"actual_provider_calls":0})
 }
 
+#[derive(Clone)]
 struct SupervisorSelection {
     provider: CompatibleProvider,
     model: String,
@@ -134,6 +135,7 @@ fn supervisor_selection(values: &BTreeMap<String, OsString>) -> Result<Superviso
     })
 }
 
+#[derive(Clone)]
 struct Options {
     supervisor: SupervisorSelection,
     common: Vec<OsString>,
@@ -457,12 +459,15 @@ fn build_args(
     }
     args
 }
+#[derive(Clone)]
 struct Native {
     cp: PathBuf,
     sha: String,
     rev: u64,
     count: u64,
     preview: Option<(PathBuf, String, PathBuf, String)>,
+    intent_ledger: Option<Value>,
+    intent_revision: u64,
 }
 fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<Native>> {
     let (cp, sha, rev, count) = if old.is_none() {
@@ -561,17 +566,28 @@ fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<N
     } else {
         None
     };
+    let intent_ledger = if let Some(previous) = old {
+        previous.intent_ledger.clone()
+    } else {
+        result["native_draft"]["binding"]["source_evidence"]
+            .get("architectural_intent_ledger")
+            .filter(|v| v.is_object())
+            .cloned()
+    };
+    let intent_revision = old.map_or(rev, |p| p.intent_revision);
     Ok(Some(Native {
         cp,
         sha,
         rev,
         count,
         preview,
+        intent_ledger,
+        intent_revision,
     }))
 }
 fn overview(n: &Native) -> Value {
     json!({"checkpoint":n.cp,"checkpoint_sha256":n.sha,"revision":n.rev,"occurrence_count":n.count,
-        "preview":n.preview.as_ref().map(|p|&p.0),"preview_sha256":n.preview.as_ref().map(|p|&p.1)})
+        "preview":n.preview.as_ref().map(|p|&p.0),"preview_sha256":n.preview.as_ref().map(|p|&p.1),"architectural_evidence":n.intent_ledger.as_ref().map(|v|json!({"summary":v["summary"],"current_native_revision":n.intent_revision==n.rev,"source_native_revision":n.intent_revision}))})
 }
 fn correction(original: &str, r: &SupervisorReview) -> Result<String> {
     let v = serde_json::to_value(r).map_err(|_| invalid("supervisor review encoding"))?;
@@ -599,7 +615,7 @@ fn correction(original: &str, r: &SupervisorReview) -> Result<String> {
     Ok(prompt)
 }
 pub fn run_dual(args: &[OsString], raw: &[u8]) -> Result<Value> {
-    run_dual_inner(args, raw, None)
+    run_dual_inner(options(args)?, raw, None, None)
 }
 pub(crate) fn run_dual_with_dwg(
     args: &[OsString],
@@ -608,19 +624,303 @@ pub(crate) fn run_dual_with_dwg(
     pin: String,
     units: Option<String>,
 ) -> Result<Value> {
-    run_dual_inner(
-        args,
-        raw,
-        Some(DualCadSource {
-            drawing,
-            pin,
-            units,
-            images: Vec::new(),
-            context: Value::Null,
-        }),
-    )
+    run_progressive_dwg(options(args)?, raw, drawing, pin, units)
 }
-fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>) -> Result<Value> {
+use crate::reference_runner::progressive_floor::{stage_current_floor, FloorHead, FloorScope};
+#[derive(Clone)]
+struct FloorProgress {
+    root: PathBuf,
+    sequence: usize,
+    planned: Value,
+    current: Value,
+    accepted: Vec<Value>,
+    subject: Option<String>,
+    preview: Option<(PathBuf, String, String, u64)>,
+}
+impl FloorProgress {
+    fn emit(&mut self, phase: &str, review: Option<&str>, completed: bool) -> Result<()> {
+        self.sequence += 1;
+        let preview = self.preview.as_ref().and_then(|(p, pin, level, revision)| {
+            let leaf = p
+                .strip_prefix(self.root.parent()?)
+                .ok()?
+                .to_str()?
+                .replace('\\', "/");
+            Some((leaf, pin, level, revision))
+        });
+        persist(
+            &self
+                .root
+                .join("progress")
+                .join(format!("floor-status-{:06}.json", self.sequence)),
+            &json!({"schema":"tomoai.progressive-floor-progress/1","phase":phase,"sequence":self.sequence,"subject":self.subject,"planned_levels":self.planned,"current_level":self.current,"accepted_floors":self.accepted,"current_review":review,"preview_leaf":preview.as_ref().map(|p|&p.0),"preview_sha256":preview.as_ref().map(|p|p.1),"preview_level_id":preview.as_ref().map(|p|p.2),"preview_revision":preview.as_ref().map(|p|p.3),"completed":completed,"project_write_authorized":false}),
+        )?;
+        Ok(())
+    }
+}
+struct FloorRound {
+    scope: FloorScope,
+    previous: Option<FloorHead>,
+    pending_levels: Value,
+    stage: Option<FloorHead>,
+    progress: FloorProgress,
+}
+/// Professional DWG always determines the subject/schedule from actual source
+/// evidence first, even for a terse request such as "model this". No keyword
+/// guess or whole-building fallback for unresolved architecture.
+fn run_progressive_dwg(
+    mut o: Options,
+    raw: &[u8],
+    drawing: PathBuf,
+    pin: String,
+    units: Option<String>,
+) -> Result<Value> {
+    if !o.refs.is_empty() {
+        return Err(invalid("professional DWG source-only scope"));
+    }
+    // Preserve an explicit caller cap. Rich local CAD/tool schemas actually
+    // exceeded the former 64KiB default before any model request.
+    if o.context.is_none() {
+        o.context = Some(crate::agent_loop::MAX_PROVIDER_FRAME_BYTES);
+    }
+    fs::create_dir(&o.root).map_err(|_| invalid("fresh progressive output required"))?;
+    fs::create_dir(o.root.join("progress")).map_err(|_| invalid("progress directory"))?;
+    let mut progress = FloorProgress {
+        root: o.root.clone(),
+        sequence: 0,
+        planned: json!([]),
+        current: Value::Null,
+        accepted: vec![],
+        subject: None,
+        preview: None,
+    };
+    progress.emit("level_schedule", None, false)?;
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(o.seconds);
+    let watch = Watch::new(deadline, o.cancel.clone());
+    persist(
+        &o.root.join("started.json"),
+        &json!({"schema":"tomoai.progressive-dwg-started/1","original_prompt_sha256":hash(raw),"source_sha256":pin,"max_rounds":o.rounds,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"project_write_authorized":false}),
+    )?;
+    let schedule_dir = o.root.join("schedule");
+    fs::create_dir(&schedule_dir).map_err(|_| invalid("fresh schedule directory"))?;
+    let mut source = DualCadSource {
+        drawing: drawing.clone(),
+        pin: pin.clone(),
+        units: units.clone(),
+        images: Vec::new(),
+        context: Value::Null,
+        schedule_only: true,
+        floor_scope: None,
+    };
+    let args = build_args(&o, &schedule_dir, None, &[], None);
+    let scheduled = run_controlled_with_cad(
+        &args,
+        raw,
+        watch.token.clone(),
+        Some(DualBudget {
+            total: o.total,
+            output: o.output_tokens,
+            context: o.context,
+            wall_seconds: o.seconds,
+        }),
+        Some(&mut source),
+    )?;
+    let schedule_path = o.root.join("schedule.json");
+    let schedule_pin = persist(&schedule_path, &scheduled)?;
+    let provider = &scheduled["provider_report"];
+    let mut used = 0;
+    let preflight_stop = charge(
+        &mut used,
+        o.total,
+        usage(provider),
+        provider["token_usage_complete"] == true
+            || usage(provider) == Some(0) && provider["provider_boundary_attempts"] == 0,
+    );
+    let mut unknown = preflight_stop == Some("usage_unknown");
+    let mut receipts = vec![
+        json!({"stage":"level_schedule","builder_receipt":schedule_path,"builder_receipt_sha256":schedule_pin,"builder_reported_tokens":usage(provider),"builder_boundary_attempts":provider["provider_boundary_attempts"],"builder_actual_remote_model_calls":provider["actual_remote_model_calls"],"builder_mode":provider["mode"],"builder_elapsed_ms":start.elapsed().as_millis(),"native_geometry_generated":false}),
+    ];
+    let schedule = &scheduled["level_schedule"];
+    progress.subject = schedule["subject"].as_str().map(str::to_owned);
+    let mut stop = preflight_stop
+        .or_else(|| available(&watch, deadline, used, o.total))
+        .unwrap_or("schedule_not_ready");
+    let mut accepted = Vec::new();
+    let mut head: Option<FloorHead> = None;
+    let mut latest = Value::Null;
+    let mut last_review = Value::Null;
+    let mut component_accepted = false;
+    if preflight_stop.is_none()
+        && available(&watch, deadline, used, o.total).is_none()
+        && schedule["source_sha256"] == pin
+    {
+        if schedule["non_building_fallback_eligible"] == true {
+            progress.emit("component_review", None, false)?;
+            // An actual source-bound non-building component keeps the old,
+            // proven local-edit review path; never infer this from prompt text.
+            let mut sub = o.clone();
+            sub.root = o.root.join("component-workflow");
+            sub.total = o.total - used;
+            sub.seconds = deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1);
+            let cad = DualCadSource {
+                drawing: drawing.clone(),
+                pin: pin.clone(),
+                units: units.clone(),
+                images: Vec::new(),
+                context: Value::Null,
+                schedule_only: false,
+                floor_scope: None,
+            };
+            let report = run_dual_inner(sub, raw, Some(cad), None)?;
+            used = used.saturating_add(report["reported_tokens"].as_u64().unwrap_or(0));
+            unknown |= report["token_usage_complete"] != true;
+            receipts.extend(
+                report["stage_receipts"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            latest = report["latest_verified_native"].clone();
+            last_review = report["last_supervisor_review"].clone();
+            component_accepted = report["supervisor_accepted"] == true;
+            stop = if component_accepted {
+                "supervisor_accepted"
+            } else {
+                "component_review_incomplete"
+            };
+        } else if schedule["ready_for_progressive_floor_stages"] == true {
+            let mut levels = schedule["levels"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| invalid("reviewed levels absent"))?;
+            levels.sort_by_key(|v| v["elevation_mm"].as_i64());
+            let all_unique = levels
+                .windows(2)
+                .all(|w| w[0]["elevation_mm"].as_i64() < w[1]["elevation_mm"].as_i64());
+            if !all_unique {
+                return Err(invalid("registered level elevations must be distinct"));
+            }
+            progress.planned=json!(levels.iter().map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"],"anchor_id":l["registration"]["anchor_id"],"world_anchor_xy_mm":l["registration"]["world_anchor_xy_mm"]})).collect::<Vec<_>>());
+            progress.emit("anchor_registration", None, false)?;
+            let mut rounds_left = o.rounds;
+            for (i, level) in levels.iter().enumerate() {
+                if let Some(s) = available(&watch, deadline, used, o.total) {
+                    stop = s;
+                    break;
+                }
+                if rounds_left == 0 {
+                    stop = "round_limit";
+                    break;
+                }
+                if file_pin(&drawing, 8 * 1024 * 1024)? != pin {
+                    stop = "cad_source_changed";
+                    break;
+                }
+                let label = |v: &Value| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| invalid("registered floor key"))
+                };
+                let scope = FloorScope {
+                    level_id: label(&level["level_id"])?,
+                    group: label(&level["group_binding"]["group"])?,
+                    elevation_mm: level["elevation_mm"]
+                        .as_i64()
+                        .ok_or_else(|| invalid("registered elevation"))?,
+                    next_elevation_mm: levels.get(i + 1).and_then(|l| l["elevation_mm"].as_i64()),
+                    anchor_id: label(&level["registration"]["anchor_id"])?,
+                    world_anchor_xy_mm: serde_json::from_value(
+                        level["registration"]["world_anchor_xy_mm"].clone(),
+                    )
+                    .map_err(|_| invalid("registered anchor"))?,
+                };
+                let stage_context = json!({"source_sha256":pin,"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"registration":level["registration"],"plan_reference":level["plan_reference"],"elevation_references":level["elevation_references"],"previous_stage_summary":{"accepted_groups":accepted,"native_occurrences":head.as_ref().map(|h|h.count)},"native_namespace_instruction":"Use floor-specific unique building and prototype keys; repeat identical components as Blocks within this floor. Only the registered floor group; keep openings and shared anchor. Do not model pending floors."});
+                let pending=json!(levels.iter().skip(i+1).map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"]})).collect::<Vec<_>>());
+                progress.current = json!({"index":i+1,"total":levels.len(),"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm});
+                progress.emit("floor_building", None, false)?;
+                let mut round = FloorRound {
+                    scope,
+                    previous: head.clone(),
+                    pending_levels: pending,
+                    stage: None,
+                    progress: progress.clone(),
+                };
+                let mut sub = o.clone();
+                sub.root = o.root.join(format!("floor-{:02}", i + 1));
+                sub.total = o.total - used;
+                sub.seconds = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs()
+                    .max(1);
+                sub.rounds = rounds_left;
+                let cad = DualCadSource {
+                    drawing: drawing.clone(),
+                    pin: pin.clone(),
+                    units: units.clone(),
+                    images: Vec::new(),
+                    context: Value::Null,
+                    schedule_only: false,
+                    floor_scope: Some(stage_context),
+                };
+                let report = run_dual_inner(sub, raw, Some(cad), Some(&mut round))?;
+                progress = round.progress.clone();
+                let stage_rows = report["stage_receipts"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                rounds_left = rounds_left.saturating_sub(stage_rows.len());
+                receipts.extend(stage_rows);
+                used = used.saturating_add(report["reported_tokens"].as_u64().unwrap_or(0));
+                unknown |= report["token_usage_complete"] != true;
+                last_review = report["last_supervisor_review"].clone();
+                if report["supervisor_accepted"] != true || round.stage.is_none() {
+                    stop = "floor_review_incomplete";
+                    break;
+                }
+                let h = round.stage.take().unwrap();
+                accepted.push(json!({"level_id":h.receipt["level_id"],"group":h.receipt["group"],"group_id":h.receipt["group_id"],"elevation_mm":h.receipt["elevation_mm"],"checkpoint_sha256":h.sha,"native_revision":h.revision,"floor_occurrences":h.receipt["floor_occurrences"],"native_occurrences":h.count}));
+                latest = report["latest_verified_native"].clone();
+                progress.accepted = accepted.clone();
+                progress.emit("floor_accepted", Some("accepted"), false)?;
+                head = Some(h);
+                stop = if i + 1 == levels.len() {
+                    "supervisor_accepted"
+                } else {
+                    "floor_workflow_partial"
+                };
+                if unknown {
+                    stop = "usage_unknown";
+                    break;
+                }
+            }
+        }
+    }
+    let source_unchanged =
+        file_pin(&drawing, 8 * 1024 * 1024).ok().as_deref() == Some(pin.as_str());
+    if !source_unchanged {
+        stop = "cad_source_changed";
+    }
+    let completed = stop == "supervisor_accepted";
+    progress.emit(
+        if completed { "complete" } else { "incomplete" },
+        Some(if completed { "accepted" } else { "incomplete" }),
+        completed,
+    )?;
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":start.elapsed().as_millis(),"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"progressive_floor_workflow":{"subject":schedule["subject"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":false,"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    persist(&o.root.join("complete.json"), &result)?;
+    Ok(result)
+}
+
+fn run_dual_inner(
+    mut o: Options,
+    raw: &[u8],
+    mut cad: Option<DualCadSource>,
+    mut floor: Option<&mut FloorRound>,
+) -> Result<Value> {
     let goal = std::str::from_utf8(raw).map_err(|_| invalid("UTF-8 original goal required"))?;
     if raw.len() > super::MAX_INPUT
         || goal.trim().is_empty()
@@ -631,7 +931,6 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
     {
         return Err(invalid("bounded original goal required"));
     }
-    let mut o = options(args)?;
     if cad.is_some() && !o.refs.is_empty() {
         return Err(invalid("professional DWG source-only scope"));
     }
@@ -807,7 +1106,64 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
             }
             stage["local_revision_supported"] = json!(true);
         }
-        let n = latest.as_ref().unwrap();
+        let local = latest.as_ref().unwrap();
+        let mut cumulative = None;
+        if let Some(f) = floor.as_deref_mut() {
+            let b = p
+                .build
+                .as_ref()
+                .ok_or_else(|| invalid("registered floor native build required"))?;
+            let stage_dir = dir.join("floor-accumulation");
+            let successor = (i > 0).then_some((
+                local.cp.as_path(),
+                local.sha.as_str(),
+                local.rev,
+                local.count,
+            ));
+            match stage_current_floor(
+                &f.scope,
+                &initial_dir.join("native"),
+                successor,
+                f.previous.as_ref(),
+                &b.native,
+                &b.native_pin,
+                &stage_dir,
+            ) {
+                Ok(h) => {
+                    let c = h.supervisor_candidate(&stage_dir, Value::Null)?;
+                    cumulative = Some(Native {
+                        cp: h.checkpoint.clone(),
+                        sha: h.sha.clone(),
+                        rev: h.revision,
+                        count: h.count,
+                        preview: Some((
+                            c.preview.clone(),
+                            c.preview_sha256.clone(),
+                            c.preview_receipt,
+                            c.preview_receipt_sha256,
+                        )),
+                        intent_ledger: local.intent_ledger.clone(),
+                        intent_revision: h.revision,
+                    });
+                    stage["floor_stage"] = h.receipt.clone();
+                    f.progress.preview = Some((
+                        c.preview.clone(),
+                        c.preview_sha256.clone(),
+                        f.scope.level_id.clone(),
+                        h.revision,
+                    ));
+                    f.progress.emit("floor_review", Some("pending"), false)?;
+                    f.stage = Some(h);
+                }
+                Err(e) => {
+                    stage["floor_stage_fault"] = json!(e);
+                    history.push(stage);
+                    stop = "floor_accumulation_unverified";
+                    break;
+                }
+            }
+        }
+        let n = cumulative.as_ref().unwrap_or(local);
         let Some((png, png_sha, preview_receipt, preview_receipt_sha)) = n.preview.as_ref() else {
             history.push(stage);
             stop = "native_preview_unavailable";
@@ -895,7 +1251,7 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
             preview_sha256: png_sha.clone(),
             preview_receipt: preview_receipt.clone(),
             preview_receipt_sha256: preview_receipt_sha.clone(),
-            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
+            document_summary: json!({"revision":n.rev,"occurrence_count":n.count,"native_verified_isolated_document":true,"floor_stage_scope":floor.as_ref().map(|f|json!({"current_level_id":f.scope.level_id,"nominal_z_mm":f.scope.elevation_mm,"group":f.scope.group,"stage":f.stage.as_ref().map(|h|h.review_summary()),"pending_levels":f.pending_levels,"partial_floors_expected":true})),"architectural_intent_ledger":n.intent_ledger.as_ref().map(|v|crate::architectural_intent::review_summary(v,n.intent_revision==n.rev)),"cad_source":cad.as_ref().map(|c|json!({"source_sha256":c.context["source_sha256"],"source_units":c.context["source_units"],"resolved_units":c.context["resolved_units"],"source_bounds_xy":c.context["source_bounds_xy"],"images":c.context["images"],"measurement_verified":false,"source_drawing_complete":false}))}),
         };
         if let Some(s) = available(&watch, deadline, used, o.total) {
             history.push(stage);
@@ -939,7 +1295,7 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
         stage["supervisor_actual_remote_model_calls"] =
             review_value["provider_receipt"]["actual_remote_model_calls"].clone();
         stage["supervisor_elapsed_ms"] = json!(stage_start.elapsed().as_millis());
-        last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"]});
+        last_review = json!({"decision":review_value["decision"],"deviations":review_value["deviations"],"local_corrections":review_value["local_corrections"],"user_question":review_value["user_question"],"reference_evidence_review":review_value["reference_evidence_review"]});
         stage["supervisor_reported_tokens"] = json!(review_tokens);
         history.push(stage);
         if review_value["state"] != "reviewed" {
@@ -948,6 +1304,20 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
         }
         match review_value["decision"].as_str() {
             Some("accept") => {
+                if let Some(f) = floor.as_deref_mut() {
+                    if let Some(h) = f.stage.as_mut() {
+                        if let Err(e) =
+                            h.accept_supervisor(&review, &dir.join("floor-accumulation"))
+                        {
+                            history.push(json!({"floor_acceptance_fault":e}));
+                            stop = "floor_review_not_bound";
+                            break;
+                        }
+                    } else {
+                        stop = "floor_review_not_bound";
+                        break;
+                    }
+                }
                 stop = "supervisor_accepted";
                 break;
             }
@@ -956,6 +1326,9 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
                 break;
             }
             Some("revise") => {
+                if let Some(f) = floor.as_deref_mut() {
+                    f.progress.emit("floor_building", Some("revise"), false)?;
+                }
                 if let Some(s) = review_stop.or_else(|| available(&watch, deadline, used, o.total))
                 {
                     stop = s;
@@ -988,8 +1361,14 @@ fn run_dual_inner(args: &[OsString], raw: &[u8], mut cad: Option<DualCadSource>)
             }
         }
     }
+    let latest_floor=floor.as_ref().and_then(|f|f.stage.as_ref()).and_then(|h|{
+        let p=history.iter().rev().find(|s|s["floor_stage"]["native_checkpoint_sha256"]==h.sha)?;
+        let d=PathBuf::from(p["builder_receipt"].as_str()?).parent()?.join("floor-accumulation");
+        let c=h.supervisor_candidate(&d,Value::Null).ok()?;
+        Some(json!({"checkpoint":h.checkpoint,"checkpoint_sha256":h.sha,"revision":h.revision,"occurrence_count":h.count,"preview":c.preview,"preview_sha256":c.preview_sha256}))
+    });
     let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,
-        "latest_verified_native":latest.as_ref().map(overview),
+        "latest_verified_native":latest_floor.or_else(||latest.as_ref().map(overview)),
         "supervisor_accepted":stop=="supervisor_accepted","last_supervisor_review":last_review,
         "actual_geometry_generated":latest.is_some(),
         "stage_receipts":history,"reported_tokens":used,"token_usage_complete":!unknown_usage,

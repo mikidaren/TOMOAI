@@ -43,14 +43,19 @@ fn base64(b: &[u8]) -> String {
 #[test]
 #[ignore = "actual pinned local native DWG projection and compatible protocol; no remote provider"]
 fn actual_dwg_architectural_agent_visual_region_and_native_building() {
-    run_cad_fixture(false);
+    run_cad_fixture(false, false);
 }
 #[test]
 #[ignore = "actual pinned local native DWG projection and compatible protocol; no remote provider"]
 fn actual_dwg_layout_metadata_correction_query_and_native() {
-    run_cad_fixture(true);
+    run_cad_fixture(true, false);
 }
-fn run_cad_fixture(repair: bool) {
+#[test]
+#[ignore = "actual local CAD level schedule before any geometry; no remote provider"]
+fn actual_dwg_level_schedule_before_native_geometry() {
+    run_cad_fixture(false, true);
+}
+fn run_cad_fixture(repair: bool, schedule: bool) {
     let path = |k| PathBuf::from(std::env::var_os(k).expect(k));
     let native = path("TOMOAI_CAD_ARCH_NATIVE");
     let source = path("TOMOAI_CAD_ARCH_SYNTHETIC_DWG");
@@ -103,7 +108,13 @@ fn run_cad_fixture(repair: bool) {
     assert!(!root.exists());
     let shared = root.clone();
     let source_path = source.clone();
-    let turns = if repair { 3 } else { 4 };
+    let turns = if schedule {
+        2
+    } else if repair {
+        3
+    } else {
+        4
+    };
     let server = std::thread::spawn(move || {
         for turn in 0..turns {
             let (mut s, _) = listener.accept().unwrap();
@@ -148,18 +159,28 @@ fn run_cad_fixture(repair: bool) {
             assert_eq!(frame["original"], "帮我建模");
             assert_eq!(frame["cad_drawing"]["source_units"], "Unitless");
             let workflow = frame["workflow_rule"].as_str().unwrap();
-            assert!(
-                workflow.contains("plan, elevation and section")
-                    && workflow.contains("matching geometric span")
-            );
-            assert!(workflow.contains("printed scale alone does not determine CAD units"));
-            assert!(
-                workflow.contains("differing facade") && workflow.contains("separate comparison")
-            );
-            assert!(frame["reply_contract"]["inline_finish_explanation"]
-                .as_str()
-                .unwrap()
-                .contains("No native screenshot exists"));
+            if schedule {
+                assert!(workflow.contains("no building geometry yet"));
+                assert!(frame["offers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|o| o["tool"] == "cad_region"));
+            } else {
+                assert!(
+                    workflow.contains("plan, elevation and section")
+                        && workflow.contains("matching geometric span")
+                );
+                assert!(workflow.contains("printed scale alone does not determine CAD units"));
+                assert!(
+                    workflow.contains("differing facade")
+                        && workflow.contains("separate comparison")
+                );
+                assert!(frame["reply_contract"]["inline_finish_explanation"]
+                    .as_str()
+                    .unwrap()
+                    .contains("No native screenshot exists"));
+            }
 
             assert!(frame["cad_drawing"]["model_scale_assumption_required"] == true);
             assert_eq!(frame["cad_drawing"]["admitted_exact_rows"], 2);
@@ -181,9 +202,9 @@ fn run_cad_fixture(repair: bool) {
             assert!(!initial.is_empty());
             assert_eq!(
                 images.len(),
-                initial.len() + usize::from(!repair && turn > 0)
+                initial.len() + usize::from(!repair && !schedule && turn > 0)
             );
-            if !repair && turn > 0 {
+            if !repair && !schedule && turn > 0 {
                 let candidates = [
                     shared.join("projections/query-001.transport.png"),
                     shared.join("projections/query-001.png"),
@@ -200,7 +221,40 @@ fn run_cad_fixture(repair: bool) {
                 let x1 = region[2].as_f64().unwrap();
                 region[2] = json!((x0 + x1) / 2.0);
             }
-            let decision = if repair {
+            let decision = if schedule {
+                if turn == 0 {
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"source_curves","region_xy":frame["cad_drawing"]["presentation_bounds_xy"],"limit":8}})
+                } else {
+                    let observed = frame["observations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|o| {
+                            o["status"] == "cad_region_observed"
+                                && o["result"]["kind"] == "source_evidence"
+                        })
+                        .unwrap();
+                    let (idx, line) = observed["result"]["rows"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, r)| r["source_local_curve"]["kind"] == "line")
+                        .unwrap();
+                    assert!(line["source_handle_path_hex"]
+                        .as_array()
+                        .is_some_and(|p| !p.is_empty()));
+                    assert_eq!(
+                        observed["result"]["native_dimension_measurements_decoded"],
+                        false
+                    );
+                    let point = &line["source_local_curve"]["start"];
+                    let reference = json!({"kind":"cad_region","receipt_id":observed["receipt_id"],"row_index":idx+1});
+                    // Synthetic repeated plan intent, never a claim the drawing has two floors.
+                    let levels=[("ground",0,"floor-a"),("upper",3000,"floor-b")].iter().map(|(id,z,group)|json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption","plan_reference":{"kind":"initial_image","image_index":1},"group":group,"registration":{"anchor_id":"same-observed-line-point","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}})).collect::<Vec<_>>();
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
+                }
+            } else if repair {
                 let part = |key: &str, role: &str, origin, size| json!({"key":key,"role":role,"material":"stone","shape":{"kind":"rect_prism","origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic nominal 1 mm/source unit, adjustable; no survey."});
                 let mut layout = json!({"building_key":"generic-room","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],"prototypes":[{"key":"room","extent_mm":[4000,3000,3000],"parts":[part("deck","floor",[0,0,0],[4000,3000,250]),part("west","wall",[0,0,250],[250,3000,2500]),part("east","wall",[3750,0,250],[250,3000,2500]),part("roof","roof",[0,0,2750],[4000,3000,250])],"protected_voids":[]}],"instances":[{"key":"room-1","prototype":"room","group":"room","origin_mm":[0,0,0]}]});
                 match turn {
@@ -265,12 +319,74 @@ fn run_cad_fixture(repair: bool) {
                     .any(|r| r["row"]["curve"]["kind"] == "line"));
                 let part = |key: &str, role: &str, origin, size| json!({"key":key,"role":role,"material":"stone","rect":{"origin_mm":origin,"size_mm":size},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Generic test concept from the source drawing presentation; use nominal 1 mm/source unit, not measured. Plan relationship only."});
                 let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"generic-room","evidence":{"kind":"explicit_concept"},"materials":[{"key":"stone","rgb":[170,160,150]}],"prototypes":[{"key":"room","extent_mm":[4000,3000,3000],"parts":[part("deck","floor",[0,0,0],[4000,3000,250]),part("west","wall",[0,0,250],[250,3000,2500]),part("east","wall",[3750,0,250],[250,3000,2500]),part("roof","roof",[0,0,2750],[4000,3000,250])],"protected_voids":[]}],"instances":[{"key":"room-1","prototype":"room","group":"room","origin_mm":[0,0,0]}]});
-                json!({"type":"call","tool":"component_layout","arguments":layout,"finish_if_prepared":true})
+                assert_eq!(
+                    frame["architectural_intent_schema"]["properties"]["levels"]["type"],
+                    "array"
+                );
+                let (line_idx, line) = row["result"]["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| r["row"]["curve"]["kind"] == "line")
+                    .unwrap();
+                let point = &line["row"]["curve"]["start"];
+                let reference = json!({"kind":"cad_region","receipt_id":row["receipt_id"],"row_index":line_idx+1});
+                let image = json!({"kind":"initial_image","image_index":1});
+                let intent = json!({"claims":[{"category":"view_role","basis":"source_referenced","note":"Fixture interprets this source projection as a plan; semantic role unverified.","detail":{"view_role":"plan"},"references":[image]},
+                    {"category":"scale_anchor","basis":"adjustable_assumption","note":"Use nominal scale, not certified measurement.","references":[reference]},
+                    {"category":"opening","basis":"source_referenced","note":"Intent cites a missing observation and must be downgraded.","references":[{"kind":"cad_region","receipt_id":99999}],"targets":[{"prototype":"room","part":"west"}]}],
+                    "levels":[{"level_id":"ground","elevation_mm":0,"elevation_basis":"adjustable_assumption","plan_reference":image,"group":"room","registration":{"anchor_id":"observed-line-end","source_anchor_xy":[point[0],point[1]],"world_anchor_xy_mm":[0,0],"rotation_degrees":0,"mm_per_source_unit":1,"basis":"source_referenced","references":[reference]}}]});
+                json!({"type":"call","tool":"component_layout","arguments":layout,"finish_if_prepared":true,"architectural_intent":intent})
             };
             let body=json!({"object":"chat.completion","id":format!("fixture-{turn}"),"model":"cad-architecture-fixture","choices":[{"index":0,"message":{"role":"assistant","content":decision.to_string()},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}}).to_string();
             write!(s,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         }
     });
+    if schedule {
+        let r = host.run_local_dwg_level_schedule(
+            "帮我建模",
+            &source,
+            &source_sha,
+            None,
+            &native,
+            &native_sha,
+            &root,
+            true,
+            true,
+        );
+        assert_eq!(r["state"], "architectural_level_schedule_reviewed", "{r}");
+        assert_eq!(r["actual_geometry_generated"], false);
+        assert_eq!(r["provider_report"]["actual_remote_model_calls"], 0);
+        let l = &r["level_schedule"];
+        assert_eq!(l["ready_for_progressive_floor_stages"], true);
+        assert_eq!(l["summary"]["level_count"], 2);
+        assert_eq!(l["summary"]["levels_with_actual_raw_point_match"], 2);
+        assert_eq!(
+            l["levels"][1]["registration"]["common_nominal_world_anchor_consistent"],
+            true
+        );
+        assert_eq!(
+            l["levels"][1]["registration"]["shared_physical_point_verified"],
+            false
+        );
+        assert_eq!(l["summary"]["native_floor_stage_verified"], false);
+        assert_eq!(
+            l["levels"][1]["group_binding"]["group_exists_in_plan"],
+            false
+        );
+        assert_eq!(hash(&source), source_sha);
+        assert!(!root.join("draft").exists());
+        assert!(progress_records(&root)
+            .iter()
+            .all(|r| r["event"] != "native_started"));
+        server.join().unwrap();
+        println!(
+            "Actual native source level schedule no geometry: {}",
+            root.display()
+        );
+        return;
+    }
     let r = host.run_local_dwg_architecture_agent(
         "帮我建模",
         &source,
@@ -290,6 +406,35 @@ fn run_cad_fixture(repair: bool) {
     assert_eq!(r["native_report"]["actual_remote_model_calls"], 0);
     assert_eq!(r["native_report"]["provider_boundary_attempts"], turns);
     assert_eq!(r["native_report"]["total_reported_tokens"], turns * 130);
+    let ledger = &r["native_report"]["native_draft"]["binding"]["source_evidence"]
+        ["architectural_intent_ledger"];
+    assert_eq!(ledger["schema"], "tomoai.architectural-intent-ledger/1");
+    assert_eq!(ledger["source_sha256"], source_sha);
+    assert_eq!(ledger["visual_likeness_verified"], false);
+    if !repair {
+        assert_eq!(ledger["claims"][0]["effective_basis"], "source_referenced");
+        assert_eq!(ledger["claims"][0]["reference_integrity_verified"], true);
+        assert_eq!(ledger["claims"][2]["effective_basis"], "unknown");
+        assert_eq!(ledger["claims"][2]["unresolved_reference_count"], 1);
+        assert_eq!(
+            ledger["levels"][0]["registration"]["native_source_point_matched"],
+            true
+        );
+        assert_eq!(
+            ledger["levels"][0]["registration"]["shared_physical_point_verified"],
+            false
+        );
+        assert_eq!(
+            ledger["levels"][0]["group_binding"]["all_origins_match_nominal_elevation"],
+            true
+        );
+        assert_eq!(
+            ledger["level_summary"]["missing_common_anchor_registration"],
+            true
+        );
+    } else {
+        assert_eq!(ledger["state"], "unbound_concept");
+    }
     if repair {
         let events = r["native_report"]["mcp_journal"]["events"]
             .as_array()

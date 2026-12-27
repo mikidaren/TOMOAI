@@ -180,6 +180,50 @@ impl CompatibleHost {
         self.config.stop_after_unreported_usage = true;
         Ok((context, images))
     }
+    /// Actual first phase of the progressive DWG workflow: source-bound level
+    /// and anchor planning, with no native geometry write or automatic replay.
+    pub fn run_local_dwg_level_schedule(
+        &mut self,
+        prompt: &str,
+        drawing: &Path,
+        drawing_sha256: &str,
+        explicit_units: Option<&str>,
+        native: &Path,
+        native_sha256: &str,
+        out: &Path,
+        allow_derived_text: bool,
+        allow_derived_image_vision: bool,
+    ) -> Value {
+        let result = (|| -> Result<Value> {
+            let (context, images) = self.prepare_local_dwg_architecture(
+                prompt,
+                drawing,
+                drawing_sha256,
+                explicit_units,
+                native,
+                native_sha256,
+                out,
+                allow_derived_text,
+                allow_derived_image_vision,
+                true,
+            )?;
+            self.progressive_level_schedule = true;
+            let report = self.run(prompt);
+            self.mcp.recheck_local_cad_region()?;
+            let receipt = &report["outcome"]["receipt"];
+            let schedule = if report["outcome"]["state"] == "architectural_level_schedule"
+                && receipt["schema"] == "tomoai.architectural-level-schedule/1"
+            {
+                receipt.clone()
+            } else {
+                Value::Null
+            };
+            let result = json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":if schedule.is_object(){"architectural_level_schedule_reviewed"}else{"schedule_not_available"},"source_observation":context,"local_source_images":images.iter().map(|(p,s)|json!({"path":p,"sha256":s})).collect::<Vec<_>>(),"level_schedule":schedule,"provider_report":report,"source_unchanged":true,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false});
+            retain(&out.join("level-schedule-result.json"), &result)?;
+            Ok(result)
+        })();
+        result.unwrap_or_else(|e|json!({"schema":"tomoai.dwg-level-schedule-agent/1","state":"refused_or_failed","fault":e,"actual_geometry_generated":false,"project_write_authorized":false,"automatic_replay_authorized":false}))
+    }
     /// Explicit local drawing derived-data and image grants, plus a fresh isolated
     /// draft. The original drawing and executable stay in the owning host.
     pub fn run_local_dwg_architecture_agent(
