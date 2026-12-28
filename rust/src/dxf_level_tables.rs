@@ -272,6 +272,208 @@ fn parse_group(rows: &[Label]) -> Vec<Value> {
     }
     tables
 }
+/// Some authored schedules place the storey ordinal and height between
+/// two structural plane datum rows. Keep those intervals separate from
+/// ordinary aligned floor-elevation rows.
+fn interval_floor_header(t: &str) -> bool {
+    let s = t.trim().to_lowercase();
+    s.ends_with("层号")
+        || s == "main storey number"
+        || s == "storey number"
+        || s == "main floor number"
+}
+fn interval_group(rows: &[Label]) -> Vec<Value> {
+    if table_role(rows) != "structural_elevation" {
+        return Vec::new();
+    }
+    let mut tables = Vec::new();
+    for floor in rows.iter().filter(|r| interval_floor_header(&r.text)) {
+        for elev in rows
+            .iter()
+            .filter(|r| elev_header(&r.text) && header_unit(&r.text).is_some())
+        {
+            let d = [
+                elev.point[0] - floor.point[0],
+                elev.point[1] - floor.point[1],
+            ];
+            let cross = if d[0].abs() >= d[1].abs() { 0 } else { 1 };
+            let along = 1 - cross;
+            let separation = d[cross].abs();
+            if separation <= 1e-6 || d[along].abs() > separation * 0.3 {
+                continue;
+            }
+            // Interval row interpretation needs the authored structural
+            // datum header (possibly split over multiple adjacent text rows).
+            let structural_header = rows.iter().find(|r| {
+                let t = r.text.to_lowercase();
+                (t.contains("结构板面")
+                    || t.contains("结构楼面")
+                    || t.contains("structural datum")
+                    || t.contains("structural level"))
+                    && (r.point[cross] - elev.point[cross]).abs() <= separation * 0.3
+                    && (r.point[along] - elev.point[along]).abs() <= separation * 0.4
+            });
+            if structural_header.is_none() {
+                continue;
+            }
+            let unit = header_unit(&elev.text).unwrap();
+            let ordinal = rows
+                .iter()
+                .filter_map(|r| {
+                    let k = level_key(&r.text)?;
+                    ((r.point[cross] - floor.point[cross]).abs() <= separation * 0.35
+                        && (r.point[along] - floor.point[along]).abs() > separation * 0.12
+                        && (k.starts_with("floor_") || k == "roof" || k == "attic"))
+                        .then_some((k, r))
+                })
+                .collect::<Vec<_>>();
+            if ordinal.len() < 2 {
+                continue;
+            }
+            // Text anchors can be left-justified under a centered header.
+            // Group numerical entries by actual column coordinate rather
+            // than requiring their X to equal the header anchor exactly.
+            let mut candidates = rows
+                .iter()
+                .filter_map(|r| {
+                    let n = number(&r.text)?;
+                    ((r.point[cross] - elev.point[cross]).abs() <= separation * 0.48
+                        && (r.point[along] - elev.point[along]).abs() > separation * 0.12)
+                        .then_some((r, n * unit))
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by(|a, b| a.0.point[cross].total_cmp(&b.0.point[cross]));
+            let mut lanes = Vec::<Vec<(&Label, f64)>>::new();
+            for c in candidates {
+                if let Some(l) = lanes
+                    .last_mut()
+                    .filter(|l| (c.0.point[cross] - l[0].0.point[cross]).abs() <= separation * 0.10)
+                {
+                    l.push(c);
+                } else {
+                    lanes.push(vec![c]);
+                }
+            }
+            let mut valid = Vec::new();
+            for mut lane in lanes.into_iter().filter(|l| l.len() >= 3) {
+                lane.sort_by(|a, b| a.0.point[along].total_cmp(&b.0.point[along]));
+                if lane
+                    .windows(2)
+                    .any(|w| (w[0].0.point[along] - w[1].0.point[along]).abs() < separation * 0.01)
+                {
+                    continue;
+                }
+                let mut intervals = Vec::<Value>::new();
+                for (key, ord) in &ordinal {
+                    let y = ord.point[along];
+                    let pair = lane
+                        .windows(2)
+                        .find(|w| w[0].0.point[along] < y && y < w[1].0.point[along]);
+                    let Some(w) = pair else {
+                        continue;
+                    };
+                    let gap = w[1].0.point[along] - w[0].0.point[along];
+                    let fraction = (y - w[0].0.point[along]) / gap;
+                    if !(0.12..=0.88).contains(&fraction) || w[0].1 == w[1].1 {
+                        continue;
+                    }
+                    let (lower, upper) = if w[0].1 < w[1].1 {
+                        (w[0], w[1])
+                    } else {
+                        (w[1], w[0])
+                    };
+                    let difference = upper.1 - lower.1;
+                    let mut height = json!({"state":"height_column_not_bound"});
+                    for header in rows
+                        .iter()
+                        .filter(|r| height_header(&r.text) && header_unit(&r.text).is_some())
+                    {
+                        let h_sep = (header.point[cross] - elev.point[cross]).abs();
+                        if h_sep < separation * 0.35
+                            || (header.point[along] - elev.point[along]).abs() > separation * 0.3
+                        {
+                            continue;
+                        }
+                        let raw_candidates = rows
+                            .iter()
+                            .filter_map(|r| {
+                                let n = number(&r.text)?;
+                                ((r.point[cross] - header.point[cross]).abs() <= separation * 0.48
+                                    && (r.point[along] - y).abs() <= gap * 0.2)
+                                    .then_some((r, n))
+                            })
+                            .collect::<Vec<_>>();
+                        if raw_candidates.len() == 1 {
+                            let (raw, n) = raw_candidates[0];
+                            let u = header_unit(&header.text).unwrap();
+                            let declared = n * u;
+                            height = json!({"state":if (declared-difference).abs()<=1e-8{"agrees_with_adjacent_datums"}else{"declared_height_conflicts_with_adjacent_datums"},
+                                "height_header_reference":header.source,"height_label_reference":raw.source,"raw_height_text":raw.text,
+                                "declared_height_header_unit_to_metres":u,"declared_raw_height_m":declared,
+                                "adjacent_structural_datum_difference_m":difference,"automatic_unit_reinterpretation":false});
+                        }
+                    }
+                    intervals.push(json!({"interval_key":key,"raw_level_label":ord.text,"ordinal_reference":ord.source,
+                        "lower_level_key":format!("interval_{key}_lower"),"upper_level_key":format!("interval_{key}_upper"),
+                        "lower_elevation_m":lower.1,"upper_elevation_m":upper.1,"nominal_span_m":difference,
+                        "lower_datum_reference":lower.0.source,"upper_datum_reference":upper.0.source,
+                        "ordinal_fraction_between_source_rows":fraction,"height_column_evidence":height,"measurement_verified":false}));
+                }
+                let keys = intervals
+                    .iter()
+                    .map(|r| r["interval_key"].as_str().unwrap())
+                    .collect::<BTreeSet<_>>();
+                if intervals.len() < 2 || keys.len() != intervals.len() {
+                    continue;
+                }
+                let mut floor_rows = intervals
+                    .iter()
+                    .filter_map(|r| {
+                        let n = r["interval_key"]
+                            .as_str()?
+                            .strip_prefix("floor_")?
+                            .parse::<u32>()
+                            .ok()?;
+                        Some((n, r))
+                    })
+                    .collect::<Vec<_>>();
+                floor_rows.sort_by_key(|r| r.0);
+                // Require actual consecutive floors to share the intermediate
+                // datum; disconnected numeric rows aren't a level schedule.
+                if floor_rows.len() < 2
+                    || !floor_rows.windows(2).any(|w| {
+                        w[0].0 + 1 == w[1].0
+                            && w[0].1["upper_elevation_m"] == w[1].1["lower_elevation_m"]
+                    })
+                {
+                    continue;
+                }
+                if floor_rows.windows(2).any(|w| {
+                    w[0].0 + 1 == w[1].0
+                        && w[0].1["upper_elevation_m"] != w[1].1["lower_elevation_m"]
+                }) {
+                    continue;
+                }
+                valid.push(intervals);
+            }
+            if valid.len() != 1 {
+                continue;
+            }
+            let intervals = valid.pop().unwrap();
+            let endpoint_rows=intervals.iter().flat_map(|r|[
+                json!({"level_key":r["lower_level_key"],"raw_level_label":r["raw_level_label"],"elevation_m":r["lower_elevation_m"],"datum_role":"interval_lower",
+                    "level_label_reference":r["ordinal_reference"],"elevation_label_reference":r["lower_datum_reference"],"measurement_verified":false}),
+                json!({"level_key":r["upper_level_key"],"raw_level_label":r["raw_level_label"],"elevation_m":r["upper_elevation_m"],"datum_role":"interval_upper",
+                    "level_label_reference":r["ordinal_reference"],"elevation_label_reference":r["upper_datum_reference"],"measurement_verified":false})
+            ]).collect::<Vec<_>>();
+            tables.push(json!({"table_role":"structural_elevation","table_layout":"ordinal_between_adjacent_datums","source_unit_to_metres":unit,
+                "floor_header_reference":floor.source,"elevation_header_reference":elev.source,
+                "structural_split_header_reference":structural_header.unwrap().source,"rows":endpoint_rows,"interval_rows":intervals,
+                "physical_measurement_verified":false}));
+        }
+    }
+    tables
+}
 pub fn source_level_tables(inventory: &Value) -> Value {
     let mut grouped = BTreeMap::<String, Vec<Label>>::new();
     for l in inventory["native_label_evidence"]["labels"]
@@ -315,7 +517,11 @@ pub fn source_level_tables(inventory: &Value) -> Value {
     }
     let tables = grouped
         .values()
-        .flat_map(|rows| parse_group(rows))
+        .flat_map(|rows| {
+            let mut t = parse_group(rows);
+            t.extend(interval_group(rows));
+            t
+        })
         .collect::<Vec<_>>();
     let mut consensus = BTreeMap::<(String, String), Vec<Value>>::new();
     for table in &tables {
@@ -332,8 +538,26 @@ pub fn source_level_tables(inventory: &Value) -> Value {
         json!({"table_role":role,"level_key":key,"state":if values.len()==1{"consistent_source_table_elevation"}else{"conflicting_source_table_elevations"},
             "nominal_elevation_m":if values.len()==1{Some(f64::from_bits(*values.iter().next().unwrap()))}else{None},"independent_source_table_rows":rows.len(),"actual_source_rows":rows})
     }).collect::<Vec<_>>();
+    let mut interval_groups = BTreeMap::<String, Vec<Value>>::new();
+    for table in &tables {
+        for r in table["interval_rows"].as_array().into_iter().flatten() {
+            interval_groups
+                .entry(r["interval_key"].as_str().unwrap().into())
+                .or_default()
+                .push(r.clone());
+        }
+    }
+    let consensus_intervals=interval_groups.into_iter().map(|(key,rows)|{
+        let values=rows.iter().filter_map(|r|Some((r["lower_elevation_m"].as_f64()?.to_bits(),r["upper_elevation_m"].as_f64()?.to_bits()))).collect::<BTreeSet<_>>();
+        let consistent=values.len()==1;
+        json!({"interval_key":key,"state":if consistent{"consistent_source_structural_interval"}else{"conflicting_source_structural_intervals"},
+            "lower_level_key":rows[0]["lower_level_key"],"upper_level_key":rows[0]["upper_level_key"],
+            "lower_elevation_m":if consistent{Some(f64::from_bits(values.iter().next().unwrap().0))}else{None},
+            "upper_elevation_m":if consistent{Some(f64::from_bits(values.iter().next().unwrap().1))}else{None},
+            "independent_source_table_rows":rows.len(),"actual_source_interval_rows":rows,"measurement_verified":false})
+    }).collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-source-level-tables/1","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],
-        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"consensus_level_rows":consensus,"measurement_verified":false,
+        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"consensus_level_rows":consensus,"consensus_interval_rows":consensus_intervals,"measurement_verified":false,
         "basis":"native located source table text, spatial row and column associations, repeated table consistency; not finished/structural equivalence"})
 }
 pub fn run_level_table_request(raw: &[u8]) -> Result<Value> {
