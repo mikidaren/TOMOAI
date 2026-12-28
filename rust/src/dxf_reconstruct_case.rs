@@ -1,0 +1,410 @@
+//! One owner case directory to an isolated, checkpointed native candidate and IFC.
+//! Stage outputs are immutable; a resumed case reuses completed artifacts.
+use crate::{
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn raw(v: &Value) -> Result<Vec<u8>> {
+    serde_json::to_vec(v).map_err(|_| bad("case encoding"))
+}
+fn read(p: &Path) -> Result<Value> {
+    serde_json::from_reader(std::io::BufReader::new(
+        fs::File::open(p).map_err(|_| bad("case receipt read"))?,
+    ))
+    .map_err(|_| bad("case receipt JSON"))
+}
+fn pin(p: &Path) -> Result<String> {
+    digest_file(p, u64::MAX)
+}
+fn path(v: &Value) -> Result<PathBuf> {
+    v.as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| bad("case receipt path missing"))
+}
+fn s(v: &Value) -> Result<&str> {
+    v.as_str().ok_or_else(|| bad("case receipt string missing"))
+}
+fn record(p: &Path, v: &Value) -> Result<()> {
+    use std::io::Write;
+    let temp = p.with_extension("pending");
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|_| bad("case publication already pending"))?;
+    f.write_all(&raw(v)?)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| bad("case publication write"))?;
+    drop(f);
+    fs::rename(&temp, p).map_err(|_| bad("case publication rename"))
+}
+struct Run {
+    root: PathBuf,
+    rows: Vec<Value>,
+    reused: usize,
+    stop_after: Option<String>,
+    paused: bool,
+    native: PathBuf,
+    native_sha: String,
+}
+impl Run {
+    fn step(
+        &mut self,
+        id: &str,
+        leaf: &str,
+        f: impl FnOnce(&Path) -> Result<Value>,
+    ) -> Result<Option<(Value, PathBuf)>> {
+        if self.paused {
+            return Ok(None);
+        }
+        let dir = self.root.join(id);
+        let marker = self.root.join(format!("{id}.json"));
+        let artifact = dir.join(leaf);
+        if marker.exists() {
+            let row = read(&marker)?;
+            if row["stage"] != id {
+                return Err(bad("case stage identity differs"));
+            }
+            if row["state"] == "completed" {
+                if pin(&artifact)? != s(&row["receipt_sha256"])? {
+                    return Err(bad("case stage receipt changed"));
+                }
+                self.rows.push(row);
+                self.reused += 1;
+                return Ok(Some((read(&artifact)?, artifact)));
+            }
+            self.rows.push(row);
+            self.reused += 1;
+            return Ok(None);
+        }
+        // A process may have generated real artifacts but not committed the stage.
+        // Do not overwrite or treat an uncommitted native operation as accepted.
+        if dir.exists() {
+            self.rows
+                .push(json!({"stage":id,"state":"interrupted_uncommitted","path":dir}));
+            return Ok(None);
+        }
+        let outcome = f(&dir);
+        match outcome {
+            Ok(_) if artifact.is_file() => {
+                let receipt = read(&artifact)?;
+                let row = json!({"stage":id,"state":"completed","receipt_path":artifact,"receipt_sha256":pin(&artifact)?,"receipt_state":receipt["state"],"native_geometry_written":receipt["native_geometry_written"],"unresolved_candidate_count":receipt["unresolved_component_candidates"].as_array().map(Vec::len)});
+                record(&marker, &row)?;
+                self.rows.push(row);
+                if self.stop_after.as_deref() == Some(id) {
+                    self.paused = true;
+                }
+                Ok(Some((read(&artifact)?, artifact)))
+            }
+            Ok(v) => {
+                let row = json!({"stage":id,"state":"unresolved","detail":v});
+                record(&marker, &row)?;
+                self.rows.push(row);
+                Ok(None)
+            }
+            Err(e) => {
+                let row = json!({"stage":id,"state":"local_stage_failed","fault":{"code":e.code,"message":e.message}});
+                record(&marker, &row)?;
+                self.rows.push(row);
+                Ok(None)
+            }
+        }
+    }
+    fn draft(&mut self, id: &str, mut req: Value) -> Result<Option<(Value, PathBuf)>> {
+        req["native_append_stage"] = json!(true);
+        self.step(id, "component-draft.json", |out| {
+            req["out"] = json!(out);
+            crate::dxf_component_draft::run_draft_request(&raw(&req)?)
+        })
+    }
+    fn append(
+        &mut self,
+        id: &str,
+        draft: &(Value, PathBuf),
+        prior: &mut Option<(Value, PathBuf)>,
+    ) -> Result<bool> {
+        if draft.0["native_geometry_written"] != true {
+            return Ok(false);
+        }
+        let cp = draft
+            .1
+            .parent()
+            .ok_or_else(|| bad("draft owner"))?
+            .join("native/document/master.checkpoint.json");
+        let cp_pin = s(&draft.0["native_checkpoint_sha256"])?;
+        if pin(&cp)? != cp_pin {
+            return Err(bad("native stage checkpoint changed"));
+        }
+        let native = self.native.clone();
+        let native_sha = self.native_sha.clone();
+        let mut req = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,
+          "stages":[{"component_draft_path":draft.1,"component_draft_sha256":pin(&draft.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}]});
+        if let Some((_, p)) = prior {
+            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?})
+        }
+        if let Some(next) = self.step(id, "progressive-component-draft.json", |out| {
+            req["out"] = json!(out);
+            crate::dxf_progressive_append::run_append_request(&raw(&req)?)
+        })? {
+            let path = path(&next.0["native_checkpoint_path"])?;
+            if pin(&path)? != s(&next.0["native_checkpoint_sha256"])? {
+                return Err(bad("accumulated checkpoint changed"));
+            }
+            *prior = Some(next);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn finish(
+        self,
+        head: Option<(Value, PathBuf)>,
+        ifc: Option<(Value, PathBuf)>,
+    ) -> Result<Value> {
+        let ifc_export_performed = ifc.is_some();
+        let v = json!({"schema":"tomoai.dxf-reconstructed-case/1","state":if self.paused{"case_paused_at_completed_stage"}else if ifc.is_some(){"source_bound_partial_ifc_ready"}else if head.is_some(){"source_bound_native_candidate_ready"}else{"source_evidence_only"},
+          "stages":self.rows,"reused_stage_count":self.reused,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
+          "ifc":ifc.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"receipt":v})),
+          "ifc_export_performed":ifc_export_performed,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false,"independent_evaluation_performed":false,"official_score":null,"complete_reconstruction_claim":false});
+        let summary = self.root.join(format!(
+            "summary-{:04}-{}.json",
+            self.rows.len(),
+            s(&v["state"])?
+        ));
+        if !summary.exists() {
+            record(&summary, &v)?;
+        }
+        Ok(v)
+    }
+}
+pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
+    let req =
+        crate::request::strict_json(bytes).map_err(|_| bad("reconstructed case request JSON"))?;
+    if req["schema"] != "tomoai.dxf-reconstruct-case-request/1"
+        || req["allow_isolated_draft"] != true
+    {
+        return Err(bad("explicit isolated reconstructed case required"));
+    }
+    let root = path(&req["out"])?;
+    let native = path(&req["native"])?;
+    let sha = s(&req["native_sha256"])?.to_owned();
+    if !root.is_absolute() || pin(&native)? != sha {
+        return Err(bad("case output and pinned native required"));
+    }
+    let case = path(&req["case_root"])?;
+    let tol = req["axis_match_tolerance_mm"]
+        .as_f64()
+        .ok_or_else(|| bad("axis match tolerance required"))?;
+    if !tol.is_finite() || tol <= 0. {
+        return Err(bad("positive axis match tolerance required"));
+    }
+    // Mirror the existing intake boundary: only root instruction and DXFs
+    // in input/ (or the flat case directory), never evaluator material.
+    let input_dir = if case.join("input").is_dir() {
+        case.join("input")
+    } else {
+        case.clone()
+    };
+    let mut input_paths = vec![case.join("instruction.md")];
+    for entry in fs::read_dir(input_dir).map_err(|_| bad("case input directory"))? {
+        let entry = entry.map_err(|_| bad("case input entry"))?;
+        if entry
+            .file_type()
+            .map_err(|_| bad("case input type"))?
+            .is_file()
+            && entry
+                .path()
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("dxf"))
+        {
+            input_paths.push(entry.path());
+        }
+    }
+    input_paths.sort();
+    let inputs = input_paths
+        .iter()
+        .map(|p| Ok(json!({"path":p,"sha256":pin(p)?})))
+        .collect::<Result<Vec<_>>>()?;
+    let mut identity_request = req.clone();
+    identity_request
+        .as_object_mut()
+        .ok_or_else(|| bad("case request object"))?
+        .remove("stop_after_stage");
+    identity_request
+        .as_object_mut()
+        .unwrap()
+        .remove("retry_failed_ifc");
+    let identity = json!({"request":identity_request,"input_pins":inputs});
+    if root.exists() {
+        if read(&root.join("request.json"))? != identity {
+            return Err(bad("case continuation identity differs"));
+        }
+    } else {
+        fs::create_dir(&root).map_err(|_| bad("fresh reconstructed case directory"))?;
+        record(&root.join("request.json"), &identity)?;
+    }
+    let mut run = Run {
+        root,
+        rows: vec![],
+        reused: 0,
+        stop_after: req["stop_after_stage"].as_str().map(str::to_owned),
+        paused: false,
+        native: native.clone(),
+        native_sha: sha.clone(),
+    };
+    let mut sources =
+        json!({"case_root":case,"native":native,"native_sha256":sha,"axis_match_tolerance_mm":tol});
+    for k in ["prepared_sources", "source_time_budget_seconds"] {
+        if !req[k].is_null() {
+            sources[k] = req[k].clone()
+        }
+    }
+    let Some((src, src_path)) = run.step("sources", "result.json", |out| {
+        sources["out"] = json!(out);
+        crate::dxf_case_pipeline::run_case_sources(sources)
+    })?
+    else {
+        return run.finish(None, None);
+    };
+    if src["state"] != "full_case_sources_ready" {
+        return run.finish(None, None);
+    }
+    if run.paused {
+        return run.finish(None, None);
+    }
+    let input = src_path
+        .parent()
+        .unwrap()
+        .join("case-input/case-inputs.json");
+    let inventories = src["inventory_pins"].clone();
+    let rows = inventories
+        .as_array()
+        .ok_or_else(|| bad("inventory list"))?;
+    let arch = rows
+        .iter()
+        .find(|x| x["source_id"] == "architectural")
+        .ok_or_else(|| bad("architecture inventory"))?;
+    let st = rows
+        .iter()
+        .find(|x| x["source_id"] == "structural")
+        .ok_or_else(|| bad("structure inventory"))?;
+    let (table, table_sha_owned) = if src["structural_level_table"]["state"] == "source_table_read"
+    {
+        (
+            path(&src["structural_level_table"]["receipt"])?,
+            s(&src["structural_level_table"]["receipt_sha256"])?.to_owned(),
+        )
+    } else {
+        let Some((_,p))=run.step("structural-levels","level-tables.json",|out|crate::dxf_level_tables::run_level_table_request(&raw(&json!({"schema":"tomoai.dxf-source-level-table-request/1","native":native,"native_sha256":sha,"out":out,"source":st}))?))?else{return run.finish(None,None)};
+        let pin = pin(&p)?;
+        (p, pin)
+    };
+    let table_sha = table_sha_owned.as_str();
+    let (reg, reg_result) = if src["registration_state"] == "nominal_candidates_ready" {
+        (src.clone(), src_path.clone())
+    } else {
+        let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol}))?))? else{return run.finish(None,None)};
+        if reg["state"] != "nominal_candidates_ready" {
+            return run.finish(None, None);
+        }
+        (reg, reg_result)
+    };
+    let registration = reg_result
+        .parent()
+        .unwrap()
+        .join(s(&reg["registration_leaf"])?);
+    let reg_sha = s(&reg["registration_sha256"])?;
+    let mut head = None;
+    let mut supports = Vec::<Value>::new();
+    if let Some((_,p))=run.step("vertical-plan","result.json",|out|crate::dxf_case_pipeline::run_case_vertical_draft(&raw(&json!({"registration_result":reg_result,"registration_result_sha256":pin(&reg_result)?,"case_result":src_path,"case_result_sha256":pin(&src_path)?,"level_table":table,"level_table_sha256":table_sha,"native":native,"native_sha256":sha,"out":out,"allow_isolated_draft":true,"all_source_intervals":true,"plan_only":true}))?))?{
+        let planned=p.parent().unwrap().join("draft-request.json");
+        if planned.is_file(){if let Some(d)=run.draft("vertical-native",read(&planned)?)?{if run.append("vertical-append",&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
+    }
+    if let Some((_,p))=run.step("horizontal-plan","horizontal-plan.json",|out|crate::dxf_case_horizontal::run_horizontal_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-horizontal-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"level_table":table,"level_table_sha256":table_sha,"inventories":inventories,"out":out,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"]}))?))?{
+        for kind in ["beam","slab"]{
+            let plan=p.parent().unwrap().join(format!("{kind}-request.json"));
+            if plan.is_file(){let mut draft_req=read(&plan)?; if kind=="slab" {draft_req["scoped_registration"]["support_component_receipts"]=json!(supports);} if let Some(d)=run.draft(&format!("{kind}-native"),draft_req)?{if run.append(&format!("{kind}-append"),&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
+        }
+    }
+    if let Some((_,p))=run.step("datums","source-vertical-datums.json",|out|crate::dxf_source_vertical_datums::run_vertical_datum_request(&raw(&json!({"schema":"tomoai.dxf-source-vertical-datums-request/1","native":native,"native_sha256":sha,"architectural":arch,"structural":st,"structural_level_table":table,"structural_level_table_sha256":table_sha,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"],"out":out}))?))?{
+        if let Some((env,ep))=run.step("envelope-plan","envelope-plan.json",|out|crate::dxf_case_envelope::run_envelope_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-envelope-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"source_datums":p,"source_datums_sha256":pin(&p)?,"structural_level_table":table,"structural_level_table_sha256":table_sha,"inventories":inventories,"out":out,"support_component_receipts":supports,"adjustable_window_sill_concept_mm":req["adjustable_window_sill_concept_mm"]}))?))?{
+            for row in env["actual_source_level_selections"].as_array().into_iter().flatten(){
+                if let Some(leaf)=row["request_leaf"].as_str(){
+                    let planned=ep.parent().unwrap().join(leaf);
+                    let id=leaf.strip_suffix("-request.json").ok_or_else(||bad("envelope stage identity"))?;
+                    if let Some(d)=run.draft(&format!("envelope-{id}"),read(&planned)?)?{run.append(&format!("append-envelope-{id}"),&d,&mut head)?;}
+                    if let Some(leaf)=row["separate_adjustable_window_proposal_request_leaf"].as_str(){let _=run.draft(&format!("concept-{id}"),read(&ep.parent().unwrap().join(leaf))?)?;}
+                }
+            }
+        }
+    }
+    // Host corrections consume only the exact accumulated source-bound head.
+    // A missing or unlinked source opening remains unresolved, not invented.
+    if let Some((_, prior)) = head.clone() {
+        if let Some(d)=run.step("wall-hosts","component-draft.json",|out|crate::dxf_source_wall_hosts::run_wall_request(&raw(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":prior,"prior_receipt_sha256":pin(&prior)?,"native":native,"native_sha256":sha,"out":out}))?))?{
+            run.append("wall-hosts-append",&d,&mut head)?;
+        }
+    }
+    let mut exported = None;
+    if let Some((v, p)) = head.as_ref() {
+        let export_native = if req["export_native"].is_null() {
+            native.clone()
+        } else {
+            path(&req["export_native"])?
+        };
+        let export_sha = if req["export_native"].is_null() {
+            sha.as_str()
+        } else {
+            s(&req["export_native_sha256"])?
+        };
+        if pin(&export_native)? != export_sha {
+            return Err(bad("IFC native carrier pin differs"));
+        }
+        let cp = path(&v["native_checkpoint_path"])?;
+        if pin(&cp)? != s(&v["native_checkpoint_sha256"])? {
+            return Err(bad("final native checkpoint changed"));
+        }
+        // A known terminal local IFC failure can be retried explicitly using
+        // the unchanged native head. Keep the failed receipt and old directory.
+        let failed_marker = run.root.join("ifc.json");
+        let failed =
+            failed_marker.exists() && read(&failed_marker)?["state"] == "local_stage_failed";
+        let retry =
+            failed && (run.root.join("ifc-retry.json").exists() || req["retry_failed_ifc"] == true);
+        let ifc_stage = if retry {
+            let _ = run.step("ifc", "result.json", |_| {
+                Err(bad("never replay old known failure"))
+            })?;
+            "ifc-retry"
+        } else {
+            "ifc"
+        };
+        exported = run.step(ifc_stage, "result.json", |out| {
+            let value = crate::cad2bim_ifc_progressive_mapping::export_cad2bim_ifc_progressive(
+                p,
+                &cp,
+                &export_native,
+                export_sha,
+                out,
+            )?;
+            Ok(value.result)
+        })?;
+        if let Some((v, p)) = exported.as_ref() {
+            if v["actual_ifc_exported"] != true
+                || pin(&p.parent().unwrap().join("model.ifc"))? != s(&v["ifc_sha256"])?
+            {
+                return Err(bad("IFC artifact changed"));
+            }
+        }
+    }
+    run.finish(head, exported)
+}

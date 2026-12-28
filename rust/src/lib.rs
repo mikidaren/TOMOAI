@@ -211,6 +211,8 @@ pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
 pub mod dxf_progressive_append;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_reconstruct_case;
 pub mod dxf_reference_collection;
 mod dxf_reference_title_association;
 pub mod dxf_semantic_inventory;

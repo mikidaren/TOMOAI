@@ -2696,6 +2696,18 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_progressive_append::run_append_request,
         ),
+        Some("dxf-reconstruct-case") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_reconstruct_case::run_reconstructed_case_request,
+        ),
+        Some("dxf-case-vertical-draft") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_pipeline::run_case_vertical_draft,
+        ),
+        Some("dxf-case-registration-resume") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_pipeline::resume_case_registration,
+        ),
         Some("dxf-case-envelope-plan") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_case_envelope::run_envelope_plan_request,
