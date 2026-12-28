@@ -291,6 +291,34 @@ impl EmbeddedDesktopAgentRun {
         prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
         allow_continue: bool,
     ) -> Result<Self> {
+        if !allow_continue {
+            return Err(bad("explicit floor continuation required"));
+        }
+        let contract = Self::floor_continuation_contract(c, g, o, root, prompt, prior)?;
+        let resume = crate::professional_floor_resume::load(prior, &contract)?;
+        Self::start_internal(c, g, o, root, prompt, None, Some(resume), vec![])
+    }
+    /// Read-only eligibility from the same cold loader used to continue.
+    /// Does not claim the prior boundary or authorize a provider request.
+    pub fn inspect_floor_continuation(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
+    ) -> Result<Value> {
+        let contract = Self::floor_continuation_contract(c, g, o, root, prompt, prior)?;
+        crate::professional_floor_resume::inspect(prior, &contract)
+    }
+    fn floor_continuation_contract(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
+    ) -> Result<Value> {
         let DesktopAgentMode::Professional(p) = &o.mode else {
             return Err(bad("floor continuation requires Professional mode"));
         };
@@ -300,8 +328,7 @@ impl EmbeddedDesktopAgentRun {
         let DesktopAttachmentKind::DwgReference(opts) = &attachment.kind else {
             return Err(bad("floor continuation requires DWG"));
         };
-        if !allow_continue
-            || !g.public_text
+        if !g.public_text
             || !g.isolated_draft
             || !g.preview
             || g.public_research
@@ -324,15 +351,22 @@ impl EmbeddedDesktopAgentRun {
         if prior_root.parent() != Some(owner.as_path()) {
             return Err(bad("paused run must belong to the same owner"));
         }
-        let contract = source_resume_contract(
+        if digest_file(
+            &attachment.path,
+            crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+        )? != attachment.sha256
+            || digest_file(&c.native, 256 * 1024 * 1024)? != c.native_sha
+            || digest_file(&c.curl, 64 * 1024 * 1024)? != c.curl_sha
+        {
+            return Err(bad("floor continuation source or carrier pin differs"));
+        }
+        Ok(source_resume_contract(
             c,
             p,
             &attachment.sha256,
             prompt,
             opts.explicit_units.as_deref(),
-        );
-        let resume = crate::professional_floor_resume::load(prior, &contract)?;
-        Self::start_internal(c, g, o, root, prompt, None, Some(resume), vec![])
+        ))
     }
     /// Explicit per-run official Go catalogue selection. No model fallback.
     pub fn start_with_go_catalog(
@@ -1016,8 +1050,11 @@ impl EmbeddedDesktopAgentRun {
     }
     /// Request pause at the next clean accepted-floor boundary. This never
     /// cancels or interrupts an already started model request.
+    pub fn floor_pause_available(&self) -> bool {
+        self.supports_floor_pause && self.terminal.is_none() && !self.cancel.is_cancelled()
+    }
     pub fn request_pause_after_floor(&self) -> Result<()> {
-        if !self.supports_floor_pause || self.terminal.is_some() || self.cancel.is_cancelled() {
+        if !self.floor_pause_available() {
             return Err(bad("active Professional DWG floor pause required"));
         }
         let path = self.root.join("pause-after-floor.request");

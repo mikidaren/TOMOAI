@@ -705,6 +705,7 @@ fn run_fixture(
     let mut run_root = prior_root.clone();
     let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
     if continue_floor {
+        assert!(run.floor_pause_available());
         run.request_pause_after_floor().unwrap();
     }
     let deadline = Instant::now() + Duration::from_secs(900);
@@ -755,6 +756,26 @@ fn run_fixture(
                 "paused-head.json"
             })),
         };
+        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
+            &config,
+            &grant,
+            &opts,
+            &root.join("continued"),
+            user,
+            &request,
+        )
+        .unwrap();
+        assert_eq!(inspection["eligible"], true);
+        assert_eq!(inspection["next_level_index"], 1);
+        assert_eq!(inspection["accepted_floor_count"], 1);
+        assert_eq!(
+            inspection["prior_reported_tokens"],
+            original["reported_tokens"]
+        );
+        assert_eq!(inspection["token_usage_complete"], true);
+        assert_eq!(inspection["known_failure"].is_object(), known_floor);
+        assert_eq!(before, hash_tree(&prior_root));
+        assert!(!root.join("continued").exists());
         assert!(EmbeddedDesktopAgentRun::start_floor_continued(
             &config,
             &grant,
@@ -808,6 +829,17 @@ fn run_fixture(
             request.prior_schedule_sha256
         );
         assert_eq!(before, hash_tree(&prior_root));
+        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
+            &config,
+            &grant,
+            &opts,
+            &root.join("duplicate"),
+            user,
+            &request,
+        )
+        .unwrap();
+        assert_eq!(inspection["eligible"], false);
+        assert_eq!(inspection["reason"], "already_claimed");
         assert!(EmbeddedDesktopAgentRun::start_floor_continued(
             &config,
             &grant,

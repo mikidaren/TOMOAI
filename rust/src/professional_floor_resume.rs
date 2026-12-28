@@ -161,6 +161,102 @@ pub(crate) fn known_unbuilt_failure(
         json!({"schema":"tomoai.known-unbuilt-floor-failure/1","level_id":level,"builder_receipt_sha256":sha,"tool":event["tool"],"code":event["code"],"message":event["message"],"failed_arguments_sha256":event["args_sha256"],"tool_receipt_id":event["receipt_id"],"known_local_geometry_rejection":true,"prior_native_draft_available":false,"next_action":"rebuild_only_unbuilt_current_floor_using_actual_failure_feedback","source_consistency_verified":false,"automatic_replay_authorized":false}),
     ))
 }
+/// Read-only owner inspection; an unsuccessful local validation is never a
+/// claim or permission to retry. Starting still uses the same full loader.
+pub(crate) fn inspect(
+    req: &ProfessionalFloorResumeRequest,
+    expected_contract: &Value,
+) -> Result<Value> {
+    let root =
+        fs::canonicalize(&req.prior_root).map_err(|_| bad("paused owner run unavailable"))?;
+    let professional = root.join("professional");
+    let contract = pin(
+        &root,
+        &professional.join("resume-contract.json"),
+        &req.prior_contract_sha256,
+    )?;
+    if contract != *expected_contract {
+        return Err(bad("paused source/roles/grants/budget contract changed"));
+    }
+    let complete = pin(
+        &root,
+        &professional.join("complete.json"),
+        &req.prior_complete_sha256,
+    )?;
+    let ineligible = |reason: &str| {
+        json!({
+            "eligible":false, "reason":reason, "state":complete["state"],
+            "token_usage_complete":complete["token_usage_complete"],
+            "prior_reported_tokens":complete["reported_tokens"],
+            "automatic_replay_authorized":false,
+        })
+    };
+    if complete["token_usage_complete"] != true {
+        return Ok(ineligible("unknown_provider_usage_or_transport"));
+    }
+    if !complete["floor_continuation"].is_null() {
+        return Ok(ineligible("continuation_segment_already_used"));
+    }
+    if root.parent().is_some_and(|owner| {
+        owner
+            .join(format!(
+                ".floor-continuation-{}.json",
+                req.prior_complete_sha256
+            ))
+            .exists()
+    }) {
+        return Ok(ineligible("already_claimed"));
+    }
+    if complete["state"] == "floor_review_incomplete"
+        && !complete["recovery_head_sha256"].is_string()
+    {
+        let row = complete["stage_receipts"]
+            .as_array()
+            .and_then(|rows| rows.last());
+        let retained = row.is_some_and(|r| {
+            r["actual_geometry_generated"] == true
+                || r["native"].is_object()
+                || r["floor_stage"].is_object()
+                || r["latest_verified_native"].is_object()
+        });
+        return Ok(ineligible(if retained {
+            "retained_unaccepted_native_floor"
+        } else {
+            "no_verified_recovery_boundary"
+        }));
+    }
+    if complete["state"] != "floor_workflow_paused"
+        && complete["state"] != "floor_review_incomplete"
+    {
+        return Ok(ineligible("no_verified_recovery_boundary"));
+    }
+    let resume = load(req, &contract)?;
+    let workflow = &resume.complete["progressive_floor_workflow"];
+    let mut levels = workflow["planned_levels"]
+        .as_array()
+        .ok_or_else(|| bad("paused levels"))?
+        .clone();
+    levels.sort_by_key(|l| l["elevation_mm"].as_i64());
+    Ok(json!({
+        "eligible":true,
+        "reason": if resume.known_failure.is_some() {"known_unbuilt_floor_recovery"} else {"clean_accepted_floor_pause"},
+        "state":resume.complete["state"],
+        "prior_reported_tokens":resume.consumed,
+        "remaining_tokens":num(&contract["total_token_budget"])? - resume.consumed,
+        "prior_elapsed_ms":resume.elapsed_ms,
+        "remaining_time_seconds":num(&contract["time_budget_seconds"])? - resume.elapsed_ms.div_ceil(1000),
+        "remaining_rounds":resume.rounds_left,
+        "next_level_index":resume.next_level,
+        "next_level_id":levels[resume.next_level]["level_id"],
+        "accepted_floor_count":resume.next_level,
+        "known_failure":resume.known_failure,
+        "token_usage_complete":true,
+        "automatic_replay_authorized":false,
+        "source_registration_ready":workflow["source_registration_ready"],
+        "survey_verified":false,
+    }))
+}
+
 pub(crate) fn load(
     req: &ProfessionalFloorResumeRequest,
     expected_contract: &Value,
