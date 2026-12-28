@@ -449,7 +449,8 @@ fn collect_picks(
         }
         if band
             && (!req.allow_nominal_band_end_closure
-                || refs.iter().any(|r| incidence[&source_ref_key(r)] != 1))
+                || (row["source_span_pair_unambiguous"] != true
+                    && refs.iter().any(|r| incidence[&source_ref_key(r)] != 1)))
         {
             pending.push(unresolved(
                 row,
@@ -661,7 +662,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 }
                 let bounds: [f64; 4] = serde_json::from_value(scope["grid_bounds_xy_m"].clone())
                     .map_err(|_| bad("actual source grid bounds"))?;
-                let candidates = crate::dxf_semantic_inventory::scoped_component_candidates(
+                let mut candidates = crate::dxf_semantic_inventory::scoped_component_candidates(
                     &inventory,
                     bounds,
                     req.nominal_quantization_max_residual_mm * 0.001,
@@ -670,7 +671,6 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     "scope-{:03}-candidate.json",
                     bound_scopes.len() + 1
                 ));
-                save(&path, &candidates)?;
                 let map = json!({"registration_state":"nominal_automatic_candidate","nominal_transform_to_reference_m":mapping});
                 let mut dims = dimensions::candidates(&inventory, scope, mapping);
                 for id in &sel.dimension_evidence_scope_ids {
@@ -701,6 +701,25 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     }
                 }
 
+                let actual_beam_widths = dimensions::beam_width_evidence(&dims);
+                if sel.allowed_classes.is_empty() || sel.allowed_classes.iter().any(|c| c == "beam")
+                {
+                    let bands = crate::dxf_semantic_inventory::observed_width_beam_bands(
+                        &inventory,
+                        bounds,
+                        req.nominal_quantization_max_residual_mm * 0.001,
+                        &actual_beam_widths,
+                    );
+                    if !bands.is_empty() {
+                        let target = candidates["parallel_band_candidates"]
+                            .as_array_mut()
+                            .expect("actual source bands");
+                        target.retain(|r| r["semantic_candidates"] != json!(["beam"]));
+                        target.extend(bands);
+                        candidates["beam_pairing_basis"]=json!("actual observed structural section widths; compatible parallel source edge overlaps incl authored layer boundaries; unresolved alternatives retained as connected source candidates");
+                    }
+                }
+                save(&path, &candidates)?;
                 let levels = sel
                     .vertical_level_binding
                     .as_ref()
@@ -892,7 +911,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
-            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"nominal_band_end_closure_assumed":p.closure_assumed,
+            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }

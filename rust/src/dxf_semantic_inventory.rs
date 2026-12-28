@@ -550,3 +550,15 @@ pub(crate) fn scoped_component_candidates(
         axis_tolerance_m,
     ))
 }
+
+pub(crate) fn observed_width_beam_bands(
+    inventory: &Value,
+    scope: [f64; 4],
+    tolerance: f64,
+    widths: &BTreeMap<i64, Value>,
+) -> Vec<Value> {
+    inventory["semantic_records"]
+        .as_array()
+        .map(|r| topology::observed_width_beam_bands(r, scope, tolerance, widths))
+        .unwrap_or_default()
+}

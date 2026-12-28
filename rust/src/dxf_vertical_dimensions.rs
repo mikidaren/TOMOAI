@@ -117,3 +117,17 @@ pub(super) fn choose(
     evidence["relationship_verified"] = json!(false);
     Some((d.height_mm, evidence))
 }
+
+pub(super) fn beam_width_evidence(
+    candidates: &[Dimension],
+) -> std::collections::BTreeMap<i64, Value> {
+    let mut by_width = std::collections::BTreeMap::<i64, Vec<Value>>::new();
+    for d in candidates {
+        if d.class == "beam" {
+            if let Some(w) = d.width_mm {
+                by_width.entry(w).or_default().push(d.evidence.clone());
+            }
+        }
+    }
+    by_width.into_iter().map(|(w,v)|(w,json!({"width_mm":w,"actual_label_count":v.len(),"representative_actual_label":v[0],"localized_to_this_member_verified":false}))).collect()
+}
