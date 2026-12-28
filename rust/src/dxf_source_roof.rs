@@ -708,6 +708,23 @@ fn ordinal(s: &str) -> Option<u32> {
         .position(|x| x.chars().next() == Some(c))
         .map(|i| i as u32 + 1)
 }
+fn roof_column_span_ordinal(s: &str) -> Option<u32> {
+    if s.contains("屋面") && s.contains("墙柱") && s.contains("板面") {
+        return ordinal(s);
+    }
+    let lower = s.to_ascii_lowercase();
+    if !(lower.contains("to roof") && lower.contains("column") && lower.contains("plan")) {
+        return None;
+    }
+    let words: Vec<_> = lower.split_whitespace().collect();
+    words.windows(2).find_map(|w| {
+        if w[0] == "floor" {
+            w[1].parse().ok()
+        } else {
+            None
+        }
+    })
+}
 fn point_on_or_in(r: &[Q], p: Q) -> bool {
     point_in(r, p)
         || r.iter().zip(r.iter().cycle().skip(1)).any(|(a, b)| {
@@ -733,11 +750,9 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
         }
         for t in arr(&r["title_candidates"]) {
             let s = t["raw_text"].as_str().unwrap_or("");
-            if s.contains("屋面") && s.contains("墙柱") && s.contains("板面") {
-                if let Some(n) = ordinal(s) {
-                    scopes.push((r, t, n));
-                    break;
-                }
+            if let Some(n) = roof_column_span_ordinal(s) {
+                scopes.push((r, t, n));
+                break;
             }
         }
     }

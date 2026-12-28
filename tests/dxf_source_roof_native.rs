@@ -68,6 +68,71 @@ fn drawing() -> String {
     s.push_str("0\nENDSEC\n0\nEOF\n");
     s
 }
+fn structure_drawing() -> String {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4\n");
+    for l in ["GRID", "G-SHET-NAME", "COLU", "S-LEVEL"] {
+        s.push_str(&format!("0\nLAYER\n2\n{l}\n70\n0\n62\n7\n6\nCONTINUOUS\n"))
+    }
+    s.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+    let mut id = 100u32;
+    fn line(s: &mut String, id: &mut u32, l: &str, a: [i64; 2], b: [i64; 2]) {
+        s.push_str(&format!(
+            "0\nLINE\n5\n{:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+            *id, a[0], a[1], b[0], b[1]
+        ));
+        *id += 1
+    }
+    fn label(s: &mut String, id: &mut u32, l: &str, a: [i64; 2], t: &str) {
+        s.push_str(&format!(
+            "0\nTEXT\n5\n{:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n40\n100\n1\n{t}\n",
+            *id, a[0], a[1]
+        ));
+        *id += 1
+    }
+    for (x, l) in [(0, "1"), (3000, "2"), (8000, "3")] {
+        line(
+            &mut s,
+            &mut id,
+            "GRID",
+            [x + 20000, -1000],
+            [x + 20000, 11000],
+        );
+        label(&mut s, &mut id, "GRID", [x + 20000, -1300], l);
+    }
+    for (y, l) in [(0, "A"), (4000, "B"), (10000, "C")] {
+        line(&mut s, &mut id, "GRID", [19000, y], [29000, y]);
+        label(&mut s, &mut id, "GRID", [18700, y], l);
+    }
+    label(
+        &mut s,
+        &mut id,
+        "G-SHET-NAME",
+        [23000, -1800],
+        "FLOOR 1 TO ROOF WALL AND COLUMN PLAN",
+    );
+    for (lo, hi) in [
+        ([20700, 2000], [21100, 2300]),
+        ([24200, 5000], [24500, 5300]),
+    ] {
+        let r = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        for i in 0..4 {
+            line(&mut s, &mut id, "COLU", r[i], r[(i + 1) % 4]);
+        }
+    }
+    for (p, t) in [
+        ([32000, 8000], "STRUCTURAL LEVEL TABLE"),
+        ([32000, 7000], "LEVEL"),
+        ([34000, 7000], "ELEVATION (m)"),
+        ([32000, 6400], "1"),
+        ([34000, 6400], "0.000"),
+        ([32000, 5800], "ROOF"),
+        ([34000, 5800], "4.500"),
+    ] {
+        label(&mut s, &mut id, "S-LEVEL", p, t);
+    }
+    s.push_str("0\nENDSEC\n0\nEOF\n");
+    s
+}
 #[test]
 #[ignore = "actual pinned native DXF+roof BRep, no provider"]
 fn actual_generic_roof_marker_to_native_planar_products() {
@@ -103,13 +168,34 @@ fn actual_generic_roof_marker_to_native_planar_products() {
     assert_eq!(inv["all_native_pages_read"], true);
     let inventory = dir.join("semantic-inventory.json");
     let src = json!({"source_id":"architecture","drawing":source,"source_sha256":sha,"inventory":inventory,"inventory_sha256":hash(&inventory),"unit_assumption":"mm"});
+    let structure = root.join("structure.dxf");
+    fs::write(&structure, structure_drawing()).unwrap();
+    let structure_sha = hash(&structure);
+    let cache = tomoai_core::dxf_prepared_pages::prepare_local_dxf_source_pages(
+        &structure,
+        &structure_sha,
+        &native,
+        &native_sha,
+        Some("mm"),
+        &root.join("structure-cache"),
+    )
+    .unwrap();
+    let structural_dir = root.join("structure-inventory");
+    let iq = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":"structure","drawing":structure,"source_sha256":structure_sha,"native":native,"native_sha256":native_sha,"out":structural_dir,"unit_assumption":"mm","prepared_pages":cache["prepared"],"build_topology":false,"retain_all_actual_segments":false});
+    let siv = tomoai_core::dxf_semantic_inventory::run_inventory_request(
+        &serde_json::to_vec(&iq).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(siv["all_native_pages_read"], true);
+    let si = structural_dir.join("semantic-inventory.json");
+    let sp = json!({"source_id":"structure","drawing":structure,"source_sha256":structure_sha,"inventory":si,"inventory_sha256":hash(&si),"unit_assumption":"mm"});
     let out = root.join("registration");
-    let r = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":native,"native_sha256":native_sha,"out":out,"reference_source_id":"architecture","sources":[src],"axis_match_tolerance_mm":1});
+    let r = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":native,"native_sha256":native_sha,"out":out,"reference_source_id":"architecture","sources":[src,sp],"axis_match_tolerance_mm":1});
     let reg = tomoai_core::dxf_sheet_registration::run_registration_request(
         &serde_json::to_vec(&r).unwrap(),
     )
     .unwrap();
-    assert_eq!(reg["unique_nominal_mapping_count"], 1);
+    assert_eq!(reg["unique_nominal_mapping_count"], 2);
     let path = out.join("sheet-registration.json");
     let req = json!({"schema":"tomoai.dxf-source-roof-draft-request/1","architecture":src,"structure":null,"registration":path,"registration_sha256":hash(&path),"native":native,"native_sha256":native_sha,"out":root.join("draft"),"adjustable_default_vertical_thickness_mm":160});
     let actual =
@@ -140,5 +226,40 @@ fn actual_generic_roof_marker_to_native_planar_products() {
             .len(),
         6
     );
+    let td = root.join("levels");
+    let rq = json!({"schema":"tomoai.dxf-source-level-table-request/1","native":native,"native_sha256":native_sha,"out":td,"source":sp});
+    let levels =
+        tomoai_core::dxf_level_tables::run_level_table_request(&serde_json::to_vec(&rq).unwrap())
+            .unwrap();
+    assert!(levels["consensus_level_rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["level_key"] == "floor_1" && r["nominal_elevation_m"] == 0.));
+    let lt = td.join("level-tables.json");
+    let rf = root.join("draft/component-draft.json");
+    let cr = json!({"schema":"tomoai.dxf-roof-column-draft-request/1","structure":sp,"registration":path,"registration_sha256":hash(&path),"level_table":lt,"level_table_sha256":hash(&lt),"roof_draft":rf,"roof_draft_sha256":hash(&rf),"native":native,"native_sha256":native_sha,"out":root.join("columns"),"owner_nominal_level_mm":0});
+    let cols =
+        tomoai_core::dxf_source_roof::run_roof_columns_request(&serde_json::to_vec(&cr).unwrap())
+            .unwrap();
+    assert_eq!(cols["native_geometry_written"], true);
+    assert_eq!(
+        cols["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(cols["native_result"]["actual_occurrence_bounds_checked"], 2);
+    assert!(cols["accepted_component_candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["actual_roof_corner_heights_mm"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v != &c["actual_roof_corner_heights_mm"][0])));
+    assert_eq!(hash(&structure), structure_sha);
     println!("actual generic roof source proof {}", root.display());
 }
