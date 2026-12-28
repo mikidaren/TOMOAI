@@ -1373,7 +1373,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         _ => return Err(bad("invalid declared photo source or digest")),
     };
     if !(1..=32).contains(&r.materials.len())
-        || !(1..=16).contains(&r.prototypes.len())
+        || !(1..=128).contains(&r.prototypes.len())
         || !(1..=128).contains(&r.instances.len())
         || r.world_protected_voids.len() > 32
     {

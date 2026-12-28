@@ -9,7 +9,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -205,6 +205,27 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
             .iter()
             .filter_map(|r| r["component_id"].as_str().map(str::to_owned))
             .collect::<BTreeSet<_>>();
+        let mut replacement_by_id = BTreeMap::<String, Value>::new();
+        for st in &req.stages {
+            let draft = read(&st.component_draft_path, &st.component_draft_sha256)?;
+            if let Some(rows) = draft["wall_replacement_lineage"].as_array() {
+                if draft["prior_progressive_receipt_sha256"] != prior.receipt_sha256
+                    || draft["prior_native_checkpoint_sha256"] != pin
+                    || draft["native_geometry_written"] != true
+                {
+                    return Err(bad("wall replacement prior pin differs"));
+                }
+                for r in rows {
+                    let id = r["old_component_id"]
+                        .as_str()
+                        .ok_or_else(|| bad("wall replacement logical ID"))?
+                        .to_owned();
+                    if replacement_by_id.insert(id, r.clone()).is_some() {
+                        return Err(bad("duplicate wall replacement logical ID"));
+                    }
+                }
+            }
+        }
         let mut remove_roots = BTreeSet::<String>::new();
         let mut new_retired = BTreeSet::new();
         for stage in &stage_rows {
@@ -236,16 +257,59 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                 .ok_or_else(|| bad("prior source components"))?;
             rows.retain(|r| !old_retired.contains(r["component_id"].as_str().unwrap_or("")));
             let live_before = bindings(&d, &before)?;
-            if req.retire_source_annotation_slabs {
+            let requested_replacements: BTreeSet<_> = replacement_by_id.keys().cloned().collect();
+            if req.retire_source_annotation_slabs || !requested_replacements.is_empty() {
                 for r in d["accepted_component_candidates"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|r| annotation_slab(r))
+                    .filter(|r| {
+                        (req.retire_source_annotation_slabs && annotation_slab(r))
+                            || requested_replacements
+                                .contains(r["component_id"].as_str().unwrap_or(""))
+                    })
                 {
                     let id = r["component_id"]
                         .as_str()
                         .ok_or_else(|| bad("retiring logical source ID"))?;
+                    let evidence = if let Some(lineage) = replacement_by_id.remove(id) {
+                        if r["class"] != "wall"
+                            || lineage["original_native_occurrences"] != r["native_occurrences"]
+                        {
+                            return Err(bad("wall replacement original native identity differs"));
+                        }
+                        let old = r["actual_material_boxes_mm"]
+                            .as_array()
+                            .ok_or_else(|| bad("wall replacement source cells"))?;
+                        let mut used = BTreeSet::new();
+                        for cell in lineage["host_original_cells"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .chain(
+                                lineage["retained_remainders"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten(),
+                            )
+                        {
+                            let i = cell["original_box_index"]
+                                .as_u64()
+                                .ok_or_else(|| bad("wall replacement cell index"))?
+                                as usize;
+                            if old.get(i) != Some(&cell["box_mm"]) || !used.insert(i) {
+                                return Err(bad(
+                                    "wall replacement lost or duplicated old material",
+                                ));
+                            }
+                        }
+                        if used.len() != old.len() {
+                            return Err(bad("wall replacement lost material cells"));
+                        }
+                        json!({"basis":"source_bound_wall_host_repartition","wall_replacement_lineage":lineage,"actual_source_segment_references":r["source_segment_references"]})
+                    } else {
+                        json!({"basis":"explicit_source_slab_thickness_annotation_layer_not_physical_floor_boundary","actual_source_segment_references":r["source_segment_references"],"previous_geometry_basis":r["geometry_basis"]})
+                    };
                     let selected = live_before
                         .iter()
                         .filter(|o| o["component_id"] == id)
@@ -269,7 +333,7 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                     }
                     remove_roots.extend(roots.iter().cloned());
                     new_retired.insert(id.to_owned());
-                    retired.push(json!({"stage_id":stage["stage_id"],"component_id":id,"original_occurrence_bindings":selected,"actual_removed_root_ids":roots,"source_reclassification_evidence":{"basis":"explicit_source_slab_thickness_annotation_layer_not_physical_floor_boundary","actual_source_segment_references":r["source_segment_references"],"previous_geometry_basis":r["geometry_basis"]}}));
+                    retired.push(json!({"stage_id":stage["stage_id"],"component_id":id,"original_occurrence_bindings":selected,"actual_removed_root_ids":roots,"source_reclassification_evidence":evidence}));
                 }
             }
             d["accepted_component_candidates"]
@@ -292,6 +356,9 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                 }
             }
             original.push((d, preserved));
+        }
+        if !replacement_by_id.is_empty() {
+            return Err(bad("wall replacement source logical ID not live"));
         }
         if !remove_roots.is_empty() {
             let dir = req.out.join("source-reclassification");
