@@ -107,3 +107,76 @@ Raw source bytes and prior output directories are not replaced. The direct
 orthogonal layout uses the actual native document command and placed-part
 capacity rather than independent small prototype/instance ceilings; a larger
 multi-floor job can be staged separately.
+
+
+For an existing native model and an explicit owner-provided IFC occurrence
+mapping, a case may use action `export-ifc` and request schema
+`tomoai.explicit-native-ifc-export-request/1`. Supply pinned absolute
+`native`, `checkpoint`, `mapping` paths and their respective
+`native_sha256`, `checkpoint_sha256`, `mapping_sha256` values, plus a fresh
+absolute directory `out`; `time_budget_seconds` is optional. This invokes
+the actual native `ifc export-model`, retains its stdout receipt and output
+IFC pin, and checks that input bytes are unchanged. No source recognition or
+semantic mapping is inferred. The batch reports available and newly exported
+IFC counts separately; independent readback/evaluation remains a separate step.
+
+For an already accepted source-bound CAD2BIM native draft, action
+`map-export-ifc` accepts `tomoai.cad2bim-map-export-ifc-request/1` with
+absolute pinned `native`, `checkpoint`, and `component_draft` paths and
+their corresponding `*_sha256` values, fresh `out`, and optional
+`time_budget_seconds`. It derives the mapping using the existing native
+component binding, retains mapping.json and source-binding.json, and invokes
+the same native exporter in out/export. Mapping and export outcomes remain
+separate. An unsupported mapping is not a successful export or an evaluation
+score, and finished cases are reused without re-exporting.
+
+For source-only inputs needing a complete nominal reconstruction, a
+`reconstruct-dxf` batch case uses schema `tomoai.dxf-to-ifc-request/1`.
+Provide fresh absolute out, a nested dxf-component-draft-request/1
+(with no out field; the batch owns that directory), explicit owner units,
+source roles, nominal levels and vertical rules as required by that existing
+draft contract, and absolute ifc_native/ifc_native_sha256 plus optional
+ifc_time_budget_seconds. The existing source collection, semantic inventory,
+native draft builder and deterministic IFC mapping/export run sequentially.
+The result retains separate stage states and unresolved candidate count;
+a standard IFC for accepted components is not a finding of complete source
+recognition or an independent benchmark score.
+
+Discover a directory of case folders in one local command:
+`tomoai agent-professional-dwg prepare-cases < request.json`, with absolute
+case_directory (the parent of isolated inputs) and out. Each immediate case
+with input/ or instruction.md enters the existing failure-isolated batch.
+A case reads only DXF file metadata/hash and UTF-8 owner instruction text,
+retains original text and evidence ranges, extracts explicit unit/axis/level
+hints, and leaves missing or ambiguous hints unresolved. It does not infer
+structural heights, select semantic components, model or export IFC. A
+prepared case receipt is a handoff to source-driven modeling, not a model.
+
+A shared `source_pipeline` object in prepare-cases (native path and SHA,
+explicit axis_match_tolerance_mm, optional source_time_budget_seconds and
+prepared_sources keyed by source SHA) carries all discovered cases through
+native page preparation, full semantic inventory and nominal source-sheet
+registration candidates. Existing prepared page pins avoid native reparse.
+Missing or conflicting scope evidence remains unresolved. A source-stage
+result does not authorize edits or imply a complete model.
+
+For a retained actual semantic inventory, use `tomoai dxf-spatial-roi`
+with a JSON request containing absolute inventory and inventory_sha256,
+plus a fresh absolute out. This optional navigation aid uses actual retained
+engineering/axis line segment midpoints at three median-length scales;
+each candidate retains member source record and curve receipt references
+by index. Parent relations express shared actual membership, and title-based
+neighborhoods retain original source anchor/text evidence. Neither local
+proximity nor a title match establishes sheet boundaries, floor identity or
+physical registration. Fine candidate lists remain local; consumers can
+navigate coarser parents and inspect selected actual source regions as needed.
+
+The case source pipeline automatically attaches a spatial_roi_fallback
+status only for missing existing grid scopes or unmatched actual located
+title candidates. Existing grid scopes and nominal registration remain
+unchanged. The compact result carries coarse candidate IDs and source bounds;
+the pinned local receipt carries the complete member/parent and title
+neighborhood evidence. The cold dxf-spatial-roi command accepts
+fallback_only=true for the same decision on an existing inventory. If all
+existing titles are associated and grid scopes exist, it returns not_needed
+without creating a new spatial index.

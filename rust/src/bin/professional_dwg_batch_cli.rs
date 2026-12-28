@@ -58,8 +58,8 @@ fn unknown(id: &str, reason: &str) -> Value {
 pub fn help() -> Value {
     json!({"schema":"tomoai.headless-professional-dwg-batch-help/1",
         "usage":"tomoai agent-professional-dwg batch < batch.json",
-        "request":{"ledger_root":"ABS new or existing exact batch ledger","cases":[{"id":"case-1","action":"start|inspect|continue|prepare-dxf","request":"same explicit single-case request object; prepare-dxf uses dxf-reference-collection-request/1"}]},
-        "description":"Independent explicit cases, sequential execution, per-case budget and terminal/error status. Repeat identical manifest only reuses finished records; a started case without a valid terminal result is not replayed. Other cases continue. prepare-dxf is local read-only multi-source collection/nominal alignment only, not DXF modeling. No automatic model fallback, project write, IFC export or evaluation score."})
+        "request":{"ledger_root":"ABS new or existing exact batch ledger","cases":[{"id":"case-1","action":"start|inspect|continue|prepare-dxf|export-ifc|map-export-ifc|reconstruct-dxf|prepare-case|prepare-case-sources","request":"same explicit single-case request object; prepare-dxf uses dxf-reference-collection-request/1; export-ifc uses explicit-native-ifc-export-request/1; map-export-ifc uses cad2bim-map-export-ifc-request/1; reconstruct-dxf uses dxf-to-ifc-request/1; prepare-case discovers case_root input files and owner instruction"}]},
+        "description":"Independent explicit cases, sequential execution, per-case budget and terminal/error status. Repeat identical manifest only reuses finished records; a started case without a valid terminal result is not replayed. Other cases continue. prepare-dxf is local read-only multi-source collection/nominal alignment only, not DXF modeling. export-ifc uses an actual native checkpoint and owner-supplied mapping, not semantic inference. map-export-ifc derives a standard mapping from an accepted source-bound native component draft, then exports it. reconstruct-dxf runs source collection, semantic inventory, isolated native draft, automatic mapping and native IFC export with explicit owner assumptions. No automatic model fallback, project write or evaluation score."})
 }
 pub fn run(value: Value) -> Result<Value> {
     let manifest_sha = fingerprint(&value)?;
@@ -82,7 +82,15 @@ pub fn run(value: Value) -> Result<Value> {
             || !ids.insert(case.id.as_str())
             || !matches!(
                 case.action.as_str(),
-                "start" | "inspect" | "continue" | "prepare-dxf"
+                "start"
+                    | "inspect"
+                    | "continue"
+                    | "prepare-dxf"
+                    | "export-ifc"
+                    | "map-export-ifc"
+                    | "reconstruct-dxf"
+                    | "prepare-case"
+                    | "prepare-case-sources"
             )
         {
             return Err(bad(
@@ -90,7 +98,15 @@ pub fn run(value: Value) -> Result<Value> {
             ));
         }
         if case.action != "inspect" {
-            let output_field = if case.action == "prepare-dxf" {
+            let output_field = if matches!(
+                case.action.as_str(),
+                "prepare-dxf"
+                    | "export-ifc"
+                    | "map-export-ifc"
+                    | "reconstruct-dxf"
+                    | "prepare-case"
+                    | "prepare-case-sources"
+            ) {
                 "out"
             } else {
                 "output_root"
@@ -150,7 +166,11 @@ pub fn run(value: Value) -> Result<Value> {
             continue;
         }
         let elapsed = std::time::Instant::now();
-        let result = if case.action == "prepare-dxf" {
+        let result = if case.action == "prepare-case-sources" {
+            tomoai_core::dxf_case_pipeline::run_case_sources(case.request)
+        } else if case.action == "prepare-case" {
+            tomoai_core::dxf_case_input::run_case_request(case.request)
+        } else if case.action == "prepare-dxf" {
             serde_json::to_vec(&case.request)
                 .map_err(|_| bad("DXF collection request encoding"))
                 .and_then(|raw| tomoai_core::dxf_reference_collection::run_collection_request(&raw))
@@ -167,6 +187,18 @@ pub fn run(value: Value) -> Result<Value> {
                     status["native_model_generated"] = json!(false);
                     status
                 })
+        } else if case.action == "reconstruct-dxf" {
+            serde_json::to_vec(&case.request)
+                .map_err(|_| bad("DXF to IFC request encoding"))
+                .and_then(|raw| tomoai_core::explicit_ifc_export::run_dxf_to_ifc_request(&raw))
+        } else if case.action == "map-export-ifc" {
+            serde_json::to_vec(&case.request)
+                .map_err(|_| bad("mapped IFC export request encoding"))
+                .and_then(|raw| tomoai_core::explicit_ifc_export::run_map_export_request(&raw))
+        } else if case.action == "export-ifc" {
+            serde_json::to_vec(&case.request)
+                .map_err(|_| bad("IFC export request encoding"))
+                .and_then(|raw| tomoai_core::explicit_ifc_export::run_export_request(&raw))
         } else {
             professional_dwg_cli::run(&case.action, case.request)
         };
@@ -187,8 +219,69 @@ pub fn run(value: Value) -> Result<Value> {
             rows.push(unknown(&case.id, "terminal_record_outcome_unknown"));
         }
     }
+    let exports = rows
+        .iter()
+        .filter(|r| r["product_status"]["ifc_export_performed"] == true)
+        .count();
+    let new_exports = rows
+        .iter()
+        .filter(|r| r["product_status"]["ifc_export_performed"] == true && r["reused"] == false)
+        .count();
     Ok(
         json!({"schema":"tomoai.professional-dwg-batch-result/1","manifest_sha256":manifest_sha,"cases":rows,
-        "automatic_replay_authorized":false,"ifc_export_performed":false,"independent_evaluation_performed":false}),
+        "automatic_replay_authorized":false,"ifc_export_performed":exports>0,
+        "available_ifc_export_count":exports,"new_ifc_export_count":new_exports,"independent_evaluation_performed":false}),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discovery {
+    case_directory: PathBuf,
+    out: PathBuf,
+    #[serde(default)]
+    source_pipeline: Option<Value>,
+}
+/// Discover each immediate case directory and use the ordinary batch ledger.
+pub fn prepare_cases(value: Value) -> Result<Value> {
+    let req: Discovery =
+        serde_json::from_value(value).map_err(|_| bad("case discovery request fields"))?;
+    if !req.case_directory.is_absolute() || !req.out.is_absolute() || !req.case_directory.is_dir() {
+        return Err(bad("absolute case-directory parent and output required"));
+    }
+    if req.source_pipeline.as_ref().is_some_and(|v| !v.is_object()) {
+        return Err(bad(
+            "source_pipeline must be a shared case configuration object",
+        ));
+    }
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(&req.case_directory).map_err(|_| bad("case directory unreadable"))? {
+        let entry = entry.map_err(|_| bad("case entry unreadable"))?;
+        let path = entry.path();
+        if entry
+            .file_type()
+            .map_err(|_| bad("case entry type unreadable"))?
+            .is_dir()
+            && (path.join("input").is_dir() || path.join("instruction.md").is_file())
+        {
+            dirs.push(path);
+        }
+    }
+    dirs.sort();
+    if dirs.is_empty() {
+        return Err(bad(
+            "no immediate case directories with input or instruction.md",
+        ));
+    }
+    if !req.out.exists() {
+        fs::create_dir(&req.out).map_err(|_| bad("case preparation output unavailable"))?;
+    }
+    let cases:Vec<_>=dirs.iter().enumerate().map(|(i,path)|{
+        let id=format!("case-{:03}",i+1);
+        let mut request=req.source_pipeline.clone().unwrap_or_else(||json!({}));
+        request["case_root"]=json!(path);
+        request["out"]=json!(req.out.join(&id));
+        json!({"id":id,"action":if req.source_pipeline.is_some(){"prepare-case-sources"}else{"prepare-case"},"request":request})
+    }).collect();
+    run(json!({"ledger_root":req.out.join("ledger"),"cases":cases}))
 }

@@ -183,6 +183,8 @@ fn main() {
             })?;
             if action == "batch" {
                 professional_dwg_batch_cli::run(value)
+            } else if action == "prepare-cases" {
+                professional_dwg_batch_cli::prepare_cases(value)
             } else {
                 professional_dwg_cli::run(action, value)
             }
@@ -2674,6 +2676,10 @@ fn main() {
         Some("dxf-sheet-registration") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_sheet_registration::run_registration_request,
+        ),
+        Some("dxf-spatial-roi") => raw_mode(
+            MAX_INPUT_BYTES,
+            tomoai_core::dxf_spatial_roi_candidates::run_request,
         ),
         Some("dxf-semantic-inventory") => raw_mode(
             1024 * 1024,
