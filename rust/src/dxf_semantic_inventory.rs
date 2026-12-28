@@ -435,6 +435,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     let mut pending_segments = 0;
     let mut nongeometry = 0;
     let mut omitted = 0;
+    let mut wide_candidates = 0;
     let mut layer_counts = BTreeMap::<String, usize>::new();
     for (id, (r, record_pin)) in &records {
         *layer_counts
@@ -457,7 +458,12 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         let all_segments_seen = r["accepted_segments"].as_u64() == Some(rows.len() as u64);
         let state = if r["disposition"] == "omitted" {
             omitted += 1;
-            "native_unadmitted_record"
+            if r["wide_polyline_evidence"].is_object() && !classes.is_empty() {
+                wide_candidates += 1;
+                "wide_centerline_source_candidate"
+            } else {
+                "native_unadmitted_record"
+            }
         } else if !all_segments_seen && r["accepted_segments"].as_u64().unwrap_or(0) > 0 {
             pending_segments += 1;
             "native_segments_pending_page"
@@ -490,7 +496,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         let retain = req.retain_all_actual_segments
             || !classes.is_empty()
             || sheet_scopes::grid_layer(r["layer"].as_str().unwrap_or(""));
-        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
+        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"wide_polyline_evidence":r["wide_polyline_evidence"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
     }
     if digest_local_drawing_source(&req.drawing, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)?
         != req.source_sha256
@@ -507,7 +513,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     } else {
         json!({"state":"source_inventory_only","connected_line_candidates":[],"parallel_band_candidates":[]})
     };
-    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
+    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"wide_centerline_candidate_records":wide_candidates,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
     save(&req.out.join("semantic-inventory.json"), &result)?;
     if req.summary_only {
         let mut summary = result;

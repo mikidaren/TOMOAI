@@ -163,7 +163,13 @@ pub fn prepare_local_dxf_source_pages(
         sha.into(),
     ];
     let refs: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    let raw = crate::agent_cad_binding::native_stdout(native, cwd, &refs, CAP)?;
+    let raw = crate::agent_cad_binding::native_stdout_with_timeout(
+        native,
+        cwd,
+        &refs,
+        CAP,
+        std::time::Duration::from_secs(600),
+    )?;
     let v = crate::request::strict_json_bounded(&raw, CAP)
         .map_err(|_| bad("native prepared pages result JSON"))?;
     if v["schema"] != "tomo.dxf-source-pages-result/1"

@@ -152,7 +152,18 @@ pub(crate) fn native_stdout(
     fixed_args: &[&OsStr],
     cap: usize,
 ) -> Result<Vec<u8>> {
-    let deadline = Instant::now() + NATIVE_TIMEOUT;
+    native_stdout_with_timeout(cli, scratch, fixed_args, cap, NATIVE_TIMEOUT)
+}
+/// Same bounded native transport, with a caller-selected local preparation
+/// deadline. Large one-pass pages use a separate wall-clock allowance.
+pub(crate) fn native_stdout_with_timeout(
+    cli: &Path,
+    scratch: &Path,
+    fixed_args: &[&OsStr],
+    cap: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
     let mut child = Command::new(cli)
         .args(fixed_args)
         .current_dir(scratch)

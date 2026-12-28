@@ -199,10 +199,71 @@ fn band_candidates(
     }
     out
 }
+fn wide_closed_outline(row: &Value, scope: Option<[f64; 4]>) -> Option<Value> {
+    let wide = &row["wide_polyline_evidence"];
+    if wide["raw_source"]["closed"] != true {
+        return None;
+    }
+    let role = &row["semantic_candidates"];
+    if role.as_array()?.len() != 1 {
+        return None;
+    }
+    let segs = wide["world_centerline_metres"].as_array()?;
+    if segs.len() < 3 || segs.len() != wide["raw_source"]["vertices"].as_array()?.len() {
+        return None;
+    }
+    let mut ring = Vec::<[f64; 3]>::new();
+    let mut refs = Vec::new();
+    let mut last = None;
+    for segment in segs {
+        let c = &segment["curve"];
+        if c["kind"] != "line" {
+            return None;
+        }
+        let a = super::xyz(&c["start"])?;
+        let b = super::xyz(&c["end"])?;
+        if a == b
+            || a[2] != b[2]
+            || last.is_some_and(|p: [f64; 3]| p != a)
+            || ring.first().is_some_and(|p| p[2] != a[2])
+        {
+            return None;
+        }
+        if scope.is_some_and(|q| {
+            [a, b]
+                .iter()
+                .any(|p| p[0] < q[0] || p[0] > q[2] || p[1] < q[1] || p[1] > q[3])
+        }) {
+            return None;
+        }
+        ring.push(a);
+        last = Some(b);
+        let mut r = row["source_record_reference"].clone();
+        r["segment"] = segment["segment"].clone();
+        r["native_wide_evidence_receipt_sha256"] = r["native_record_receipt_sha256"].clone();
+        refs.push(r);
+    }
+    if last != ring.first().copied() {
+        return None;
+    }
+    let rect = cardinal_rect(&ring);
+    Some(
+        json!({"component_candidate_id":id(&refs,role),"semantic_candidates":role,
+        "geometry_basis":"closed_drawn_centerline_profile","source_segment_references":refs,
+        "nominal_outline_xyz_m":ring,"nominal_exact_cardinal_rectangle_xy_m":rect,
+        "wide_outline_interpretation":{"basis":"actual_closed_drawn_centerline_as_nominal_profile","raw_source_constant_width":wide["raw_source"]["source_constant_width"],
+            "pen_width_not_material_width":true,"native_boundary_geometry_verified":false,"candidate_only":true},
+        "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}),
+    )
+}
 pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m: f64) -> Value {
     let mut sets = BTreeMap::<String, (Value, Vec<Edge>)>::new();
     let mut nonline_refs = 0;
+    let mut wide_closed = Vec::new();
     for row in records {
+        if let Some(c) = wide_closed_outline(row, scope) {
+            wide_closed.push(c);
+        }
         if row["native_disposition"] != "accepted"
             || row["all_record_segments_seen"] != true
             || !row["semantic_candidates"]
@@ -298,5 +359,7 @@ pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m
             axis_tolerance_m,
         ));
     }
-    json!({"schema":"tomoai.dxf-source-component-candidates/1","grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
+    let wide_count = wide_closed.len();
+    components.extend(wide_closed);
+    json!({"schema":"tomoai.dxf-source-component-candidates/1","actual_closed_drawn_centerline_candidates":wide_count,"grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
 }

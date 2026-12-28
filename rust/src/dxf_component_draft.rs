@@ -1,5 +1,7 @@
 //! Deterministic, isolated nominal material draft from actual multi-DXF source
 //! candidates. The ordinary native component-layout compiler remains geometry authority.
+#[path = "dxf_vertical_dimensions.rs"]
+mod dimensions;
 use crate::{
     component_layout::prepare_component_layout,
     types::{ErrorCode, Fault, Result},
@@ -46,8 +48,12 @@ struct ScopeSelection {
     owner_nominal_level_m: f64,
     #[serde(default)]
     allowed_classes: Vec<String>,
+    #[serde(default)]
+    dimension_evidence_scope_ids: Vec<String>,
+    #[serde(default)]
+    vertical_rules_override: BTreeMap<String, VerticalRule>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct VerticalRule {
     base_offset_mm: i64,
@@ -65,6 +71,7 @@ struct Pick {
     residual_mm: f64,
     closure_assumed: bool,
     source_scope_id: Option<String>,
+    vertical_dimension_evidence: Option<Value>,
 }
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -305,6 +312,8 @@ fn collect_picks(
     id: &str,
     z: f64,
     allowed_classes: &[String],
+    dimensions: &[dimensions::Dimension],
+    rules_override: &BTreeMap<String, VerticalRule>,
     scope_id: Option<&str>,
     group_by_z: &mut BTreeMap<i64, String>,
     picked: &mut Vec<Pick>,
@@ -369,7 +378,11 @@ fn collect_picks(
             ));
             continue;
         }
-        let Some(rule) = req.vertical_rules.get(class).filter(|r| r.height_mm > 0) else {
+        let Some(rule) = rules_override
+            .get(class)
+            .or_else(|| req.vertical_rules.get(class))
+            .filter(|r| r.height_mm > 0)
+        else {
             pending.push(unresolved(
                 row,
                 "vertical_dimension_requires_adjustable_rule",
@@ -401,7 +414,10 @@ fn collect_picks(
         let Some((bounds, err)) =
             map_rectangle(rect, registration, req.nominal_quantization_max_residual_mm).or_else(
                 || {
-                    if !band && row["geometry_basis"] == "closed_planar_line_loop" {
+                    if !band
+                        && (row["geometry_basis"] == "closed_planar_line_loop"
+                            || row["geometry_basis"] == "closed_drawn_centerline_profile")
+                    {
                         map_closed_ring_rectangle(
                             &row["nominal_outline_xyz_m"],
                             registration,
@@ -426,11 +442,21 @@ fn collect_picks(
             ));
             continue;
         };
-        let (Some(base), Some(top)) = (
-            z.checked_add(rule.base_offset_mm),
-            z.checked_add(rule.base_offset_mm)
-                .and_then(|x| x.checked_add(rule.height_mm)),
-        ) else {
+        let observed = dimensions::choose(class, bounds, dimensions);
+        let height = observed
+            .as_ref()
+            .map_or(rule.height_mm, |(height, _)| *height);
+        let nominal_base = z.checked_add(rule.base_offset_mm);
+        let (base, top) = if rule.base_offset_mm < 0 {
+            let top = nominal_base.and_then(|x| x.checked_add(rule.height_mm));
+            (top.and_then(|x| x.checked_sub(height)), top)
+        } else {
+            (
+                nominal_base,
+                nominal_base.and_then(|x| x.checked_add(height)),
+            )
+        };
+        let (Some(base), Some(top)) = (base, top) else {
             pending.push(unresolved(row, "vertical_rule_out_of_range"));
             continue;
         };
@@ -448,6 +474,7 @@ fn collect_picks(
             residual_mm: err,
             closure_assumed: band,
             source_scope_id: scope_id.map(str::to_owned),
+            vertical_dimension_evidence: observed.map(|(_, e)| e),
         });
     }
 }
@@ -533,6 +560,35 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 ));
                 save(&path, &candidates)?;
                 let map = json!({"registration_state":"nominal_automatic_candidate","nominal_transform_to_reference_m":mapping});
+                let mut dims = dimensions::candidates(&inventory, scope, mapping);
+                for id in &sel.dimension_evidence_scope_ids {
+                    let Some(other_scope) = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|s| s["sheet_grid_candidate_id"] == *id)
+                    else {
+                        continue;
+                    };
+                    let Some(other) = registration["source_sheet_comparisons"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|r| {
+                            r["source_id"] == source.source_id
+                                && r["source_sha256"] == source.source_sha256
+                                && r["inventory_sha256"] == source.inventory_sha256
+                                && r["sheet_grid_candidate_id"] == *id
+                        })
+                    else {
+                        continue;
+                    };
+                    let m = &other["comparison"]["nominal_mapping"];
+                    if m.is_object() {
+                        dims.extend(dimensions::candidates(&inventory, other_scope, m));
+                    }
+                }
+
                 collect_picks(
                     &req,
                     &inventory,
@@ -541,6 +597,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     &source.source_id,
                     sel.owner_nominal_level_m,
                     &sel.allowed_classes,
+                    &dims,
+                    &sel.vertical_rules_override,
                     Some(&sel.sheet_grid_candidate_id),
                     &mut group_by_z,
                     &mut picked,
@@ -588,6 +646,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 id,
                 source["owner_nominal_level_m"].as_f64().unwrap_or(0.),
                 &[],
+                &[],
+                &BTreeMap::new(),
                 None,
                 &mut group_by_z,
                 &mut picked,
@@ -694,9 +754,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
-            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"nominal_band_end_closure_assumed":p.closure_assumed,
+            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(box_volume([p.minimum,p.maximum])-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
-            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":"explicit_adjustable_rule","semantic_verified":false}));
+            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
