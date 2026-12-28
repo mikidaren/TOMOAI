@@ -425,10 +425,11 @@ fn prepare_mapping(
         let id = format!("storey-{}", uuid(scope, "level", group));
         spatial.push(json!({"id":id,"uuid":uuid(scope,"storey",group),"name":group,"parent_id":"building","aggregation_uuid":uuid(scope,"level-aggregation",group),"kind":"storey","world_frame":frame(level.elevation_mm/1000.)}));
     }
-    if draft
-        .get("accepted_opening_bindings")
-        .and_then(Value::as_array)
-        .is_some_and(|v| !v.is_empty())
+    if !factorized
+        && draft
+            .get("accepted_opening_bindings")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty())
     {
         return Err(fault(ErrorCode::Unsupported,"accepted opening geometry needs explicit native host/cutter/fill mapping; do not omit it"));
     }
@@ -447,6 +448,18 @@ fn prepare_mapping(
     if factorized {
         source_binding["logical_products"] = manifest["logical_products"].clone();
         source_binding["identity_basis"] = json!("stable_accepted_logical_component_id");
+    }
+    if factorized {
+        let openings = draft["accepted_opening_bindings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        source_binding["accepted_opening_bindings"] = json!(openings);
+        source_binding["opening_relationship_state"] = json!(if openings.is_empty() {
+            "not_requested"
+        } else {
+            "source_bound_but_not_native_ifc_linked"
+        });
     }
     Ok(Cad2bimIfcMapping {
         manifest,
