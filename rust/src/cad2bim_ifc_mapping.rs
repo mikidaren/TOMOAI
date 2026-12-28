@@ -390,7 +390,7 @@ fn prepare_mapping(
                 .unwrap_or("strict_default");
             if !matches!(
                 profile,
-                "strict_default" | "cardinal_facets" | "advanced_brep"
+                "strict_default" | "cardinal_facets" | "advanced_brep" | "planar_facets"
             ) {
                 return Err(fault(
                     ErrorCode::InvalidIntent,
