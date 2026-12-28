@@ -4,7 +4,7 @@ use crate::{
     dxf_sheet_registration::{load_inventory, InventoryPin},
     types::{ErrorCode, Fault, Result},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},

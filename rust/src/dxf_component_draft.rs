@@ -454,17 +454,10 @@ fn collect_picks(
             ));
             continue;
         }
-        let Some(rule) = rules_override
+        let rule = rules_override
             .get(class)
             .or_else(|| req.vertical_rules.get(class))
-            .filter(|r| r.height_mm > 0)
-        else {
-            pending.push(unresolved(
-                row,
-                "vertical_dimension_requires_adjustable_rule",
-            ));
-            continue;
-        };
+            .filter(|r| r.height_mm > 0);
         if !inventory["all_native_pages_read"]
             .as_bool()
             .unwrap_or(false)
@@ -521,28 +514,46 @@ fn collect_picks(
         let observed = dimensions::choose(class, bounds, dimensions);
         let height = observed
             .as_ref()
-            .map_or(rule.height_mm, |(height, _)| *height);
-        let nominal_base = z.checked_add(rule.base_offset_mm);
+            .map(|(h, _)| *h)
+            .or(rule.map(|r| r.height_mm));
+        let full_span = levels.is_some_and(|l| {
+            l.mode == "span_structure_levels" || l.mode == "owner_bottom_to_structure_top"
+        });
+        if !full_span && height.is_none() {
+            pending.push(unresolved(
+                row,
+                "vertical_dimension_requires_adjustable_rule",
+            ));
+            continue;
+        }
+        let nominal_base = z.checked_add(rule.map_or(0, |r| r.base_offset_mm));
         let (base, top) = if let Some(l) = levels {
             match l.mode.as_str() {
                 "span_structure_levels" => (l.lower_mm, Some(l.upper_mm)),
-                "top_structure_level" => (l.upper_mm.checked_sub(height), Some(l.upper_mm)),
+                "top_structure_level" => (
+                    height.and_then(|h| l.upper_mm.checked_sub(h)),
+                    Some(l.upper_mm),
+                ),
                 "owner_bottom_to_structure_top" => (nominal_base, Some(l.upper_mm)),
                 _ => (None, None),
             }
-        } else if rule.base_offset_mm < 0 {
-            let top = nominal_base.and_then(|x| x.checked_add(rule.height_mm));
-            (top.and_then(|x| x.checked_sub(height)), top)
+        } else if rule.is_some_and(|r| r.base_offset_mm < 0) {
+            let top = nominal_base.and_then(|x| rule.and_then(|r| x.checked_add(r.height_mm)));
+            (top.and_then(|x| height.and_then(|h| x.checked_sub(h))), top)
         } else {
             (
                 nominal_base,
-                nominal_base.and_then(|x| x.checked_add(height)),
+                nominal_base.and_then(|x| height.and_then(|h| x.checked_add(h))),
             )
         };
         let (Some(base), Some(top)) = (base, top) else {
             pending.push(unresolved(row, "vertical_rule_out_of_range"));
             continue;
         };
+        if top <= base {
+            pending.push(unresolved(row, "source_vertical_interval_not_positive"));
+            continue;
+        }
         if band {
             covered.extend(refs.iter().map(source_ref_key));
         }
@@ -885,7 +896,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(box_volume([p.minimum,p.maximum])-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
-            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
+            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
