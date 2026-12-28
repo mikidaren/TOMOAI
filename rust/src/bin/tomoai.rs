@@ -2673,6 +2673,14 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_level_tables::run_level_table_request,
         ),
+        Some("dxf-roof-beam-material") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_roof::run_roof_beam_material_request,
+        ),
+        Some("dxf-roof-beams") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_roof::run_roof_beams_request,
+        ),
         Some("dxf-roof-columns") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_source_roof::run_roof_columns_request,
@@ -2687,6 +2695,18 @@ fn main() {
         Some("dxf-progressive-append") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_progressive_append::run_append_request,
+        ),
+        Some("dxf-case-envelope-plan") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_envelope::run_envelope_plan_request,
+        ),
+        Some("dxf-source-vertical-datums") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_vertical_datums::run_vertical_datum_request,
+        ),
+        Some("dxf-case-horizontal-plan") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_horizontal::run_horizontal_plan_request,
         ),
         Some("dxf-sheet-registration") => raw_mode(
             1024 * 1024,

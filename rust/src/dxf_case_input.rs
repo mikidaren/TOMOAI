@@ -32,6 +32,122 @@ fn evidence(c: &regex::Captures<'_>) -> Value {
     let m = c.get(0).unwrap();
     json!({"raw_text":m.as_str(),"byte_range":[m.start(),m.end()]})
 }
+/// A stated reference plan is distinct from a floor elevation or a grid match.
+pub(crate) fn reference_plan_anchor_hint(text: &str) -> Option<Value> {
+    let zh = rx(
+        r"(?:以|采用|选用)\s*(首层|[一二三四五六七八九十百0-9]+层|屋顶层|屋面层|闷顶层)\s*(?:建筑(?:施工图)?)?\s*平面(?:图)?",
+    );
+    let en = rx(
+        r"(?i)(?:use|using|take)\s+(?:the\s+)?(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)?)\s+(?:floor\s+)?(?:architectural\s+)?(?:floor\s+)?plan",
+    );
+    let hints=zh.captures_iter(text).chain(en.captures_iter(text)).filter_map(|c|
+        Some(json!({"label":&c[1],"level_key":plan_level_key(&c[1])?,"role":"plan","evidence":evidence(&c)}))).collect::<Vec<_>>();
+    let keys = hints
+        .iter()
+        .map(|v| v["level_key"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    if keys.len() == 1 {
+        hints.first().cloned()
+    } else {
+        None
+    }
+}
+pub(crate) fn plan_level_key(label: &str) -> Option<String> {
+    let v = label.trim().to_lowercase();
+    let n = match v.as_str() {
+        "首层" | "一层" | "ground" | "first" | "1st" => 1,
+        "二层" | "second" | "2nd" => 2,
+        "三层" | "third" | "3rd" => 3,
+        "四层" | "fourth" | "4th" => 4,
+        "五层" | "fifth" => 5,
+        "六层" | "sixth" => 6,
+        "七层" | "seventh" => 7,
+        "八层" | "eighth" => 8,
+        "九层" | "ninth" => 9,
+        "十层" | "tenth" => 10,
+        "屋顶层" | "屋面层" | "roof" => return Some("roof".into()),
+        "闷顶层" | "attic" => return Some("attic".into()),
+        _ => v
+            .trim_end_matches("层")
+            .trim_end_matches("st")
+            .trim_end_matches("nd")
+            .trim_end_matches("rd")
+            .trim_end_matches("th")
+            .parse::<u32>()
+            .ok()?,
+    };
+    (n > 0).then(|| format!("floor_{n}"))
+}
+pub(crate) fn actual_plan_title_matches(title: &str, owner_key: &str) -> bool {
+    let lowercase = title.to_lowercase();
+    if [
+        "\u{697c}\u{68af}",
+        "\u{5927}\u{6837}",
+        "\u{8be6}\u{56fe}",
+        "stair",
+        "detail",
+    ]
+    .iter()
+    .any(|w| lowercase.contains(w))
+    {
+        return false;
+    }
+    let lower = title.to_ascii_lowercase();
+    if !title.contains("平面") && !lower.contains("plan") {
+        return false;
+    }
+    if title.contains("剖面")
+        || title.contains("立面")
+        || lower.contains("section")
+        || lower.contains("elevation")
+    {
+        return false;
+    }
+    let range = rx(
+        r"([一二三四五六七八九十0-9]+)\s*层?\s*(?:~|～|—|-|至)\s*([一二三四五六七八九十0-9]+)\s*层",
+    );
+    let en_range = rx(r"(?i)\bfloors?\s+([0-9]+)\s*(?:-|~|to)\s*([0-9]+)\b");
+    let ranges = range
+        .captures_iter(title)
+        .map(|c| {
+            (
+                plan_level_key(&format!("{}层", &c[1])),
+                plan_level_key(&format!("{}层", &c[2])),
+            )
+        })
+        .chain(
+            en_range
+                .captures_iter(title)
+                .map(|c| (plan_level_key(&c[1]), plan_level_key(&c[2]))),
+        )
+        .collect::<Vec<_>>();
+    if !ranges.is_empty() {
+        if ranges.len() != 1 {
+            return false;
+        }
+        let (a, b) = &ranges[0];
+        let ord = |v: &str| v.strip_prefix("floor_")?.parse::<u32>().ok();
+        return a
+            .as_deref()
+            .and_then(ord)
+            .zip(b.as_deref().and_then(ord))
+            .zip(ord(owner_key))
+            .is_some_and(|((lo, hi), n)| lo <= n && n <= hi);
+    }
+    let zh = rx(r"首层|[一二三四五六七八九十百0-9]+层|屋顶层|屋面层|闷顶层");
+    let en = rx(
+        r"(?i)\b(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)?)\s+floor\b",
+    );
+    let keys = zh
+        .find_iter(title)
+        .filter_map(|m| plan_level_key(m.as_str()))
+        .chain(
+            en.captures_iter(title)
+                .filter_map(|c| plan_level_key(&c[1])),
+        )
+        .collect::<BTreeSet<_>>();
+    keys.len() == 1 && keys.contains(owner_key)
+}
 fn parse_instruction(text: &str) -> Value {
     let num = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)";
     let unit =
@@ -153,7 +269,7 @@ fn parse_instruction(text: &str) -> Value {
     }
     json!({"instruction_unit_assumption":chosen_unit,"unit_evidence":unit_refs,
       "source_origin_candidates":origins,"axis_direction_candidates":directions,"explicit_axis_pair_spans":pairs,
-      "sheet_anchor_hints":hints,"finished_level_elevations":levels,
+      "sheet_anchor_hints":hints,"reference_plan_hint":reference_plan_anchor_hint(text),"finished_level_elevations":levels,
       "physical_registration_verified":false,"measurement_verified":false,
       "vertical_rules_inferred":false,"unparsed_instruction_preserved":true})
 }

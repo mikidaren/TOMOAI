@@ -333,6 +333,72 @@ fn rect_from_jambs(
         .all(|(b, _)| (0..2).all(|i| (0..2).all(|j| (b[i][j] - first.0[i][j]).abs() <= tol)))
         .then_some(first)
 }
+/// A directly authored opening mark need not be inside an INSERT. Match its
+/// actual label anchor to exactly one pair of drawn jambs separated by the
+/// independently read schedule width. Do not use a nearest-wall heuristic.
+fn direct_mark_jambs(
+    anchor: [f64; 2],
+    walls: &[Segment],
+    width: f64,
+    tol: f64,
+) -> Option<([[f64; 2]; 2], Vec<Value>)> {
+    let mut matches = Vec::<([[f64; 2]; 2], Vec<Value>)>::new();
+    for axis in 0..2 {
+        let tr = 1 - axis;
+        let near = walls
+            .iter()
+            .filter(|s| {
+                (s.a[axis] - s.b[axis]).abs() <= tol
+                    && (s.a[tr] - s.b[tr]).abs() > tol
+                    && (s.a[axis] - anchor[axis]).abs() <= width * 1.5
+                    && anchor[tr] >= s.a[tr].min(s.b[tr]) - width
+                    && anchor[tr] <= s.a[tr].max(s.b[tr]) + width
+            })
+            .collect::<Vec<_>>();
+        for (i, a) in near.iter().enumerate() {
+            for b in &near[i + 1..] {
+                let lo = a.a[axis].min(b.a[axis]);
+                let hi = a.a[axis].max(b.a[axis]);
+                let t0 = a.a[tr].min(a.b[tr]).max(b.a[tr].min(b.b[tr]));
+                let t1 = a.a[tr].max(a.b[tr]).min(b.a[tr].max(b.b[tr]));
+                if (hi - lo - width).abs() > 2. * tol
+                    || t1 - t0 <= tol
+                    || t1 - t0 > width * 0.5
+                    || anchor[axis] < lo - width * 0.1
+                    || anchor[axis] > hi + width * 0.1
+                {
+                    continue;
+                }
+                let d = (lo - anchor[axis])
+                    .max(0.)
+                    .max(anchor[axis] - hi)
+                    .hypot((t0 - anchor[tr]).max(0.).max(anchor[tr] - t1));
+                if d > width {
+                    continue;
+                }
+                let mut r = [[0.; 2]; 2];
+                r[0][axis] = lo;
+                r[1][axis] = hi;
+                r[0][tr] = t0;
+                r[1][tr] = t1;
+                if !matches
+                    .iter()
+                    .any(|(v, _)| (0..2).all(|i| (0..2).all(|j| (v[i][j] - r[i][j]).abs() <= tol)))
+                {
+                    matches.push((r, vec![a.reference.clone(), b.reference.clone()]));
+                }
+            }
+        }
+    }
+    if matches.len() == 1 {
+        matches.pop()
+    } else {
+        None
+    }
+}
+fn touches_rect(s: &Segment, r: [[f64; 2]; 2], tol: f64) -> bool {
+    (0..2).all(|k| s.a[k].min(s.b[k]) <= r[1][k] + tol && s.a[k].max(s.b[k]) >= r[0][k] - tol)
+}
 fn thin_symbol_rect(
     symbol: &[Segment],
     width: f64,
@@ -536,6 +602,32 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         .into_iter()
         .filter(|s| inside(s.a, scope) && inside(s.b, scope))
         .collect::<Vec<_>>();
+    let direct_symbols = |class: &str, rect: [[f64; 2]; 2]| {
+        let source = records
+            .iter()
+            .filter(|r| r["semantic_candidates"] == json!([class]))
+            .collect::<Vec<_>>();
+        segments(&source)
+            .into_iter()
+            .filter(|s| touches_rect(s, rect, tol))
+            .collect::<Vec<_>>()
+    };
+    let direct_labels = labels
+        .iter()
+        .filter(|l| {
+            inside(l.xy, scope)
+                && by_code.contains_key(l.text)
+                && l.evidence["native_row"]["occurrence_path"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+        })
+        .filter_map(|l| {
+            let row = by_code[l.text];
+            let w = row["width_mm"].as_i64()? as f64 * 0.001;
+            let (rect, refs) = direct_mark_jambs(l.xy, &walls, w, tol)?;
+            Some((l, rect, refs))
+        })
+        .collect::<Vec<_>>();
     let mut accepted = Vec::new();
     let mut unresolved = Vec::new();
     let mut seen = BTreeSet::new();
@@ -563,34 +655,88 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             }
         }
         let pending = |why: &str| json!({"opening_code":label.text,"class":class,"reason":why,"actual_instance_label":label.evidence,"source_schedule":row});
-        if ids.is_empty() {
-            unresolved.push(pending(
-                "requires_native_symbol_occurrence_or_unique_wall_gap",
-            ));
-            continue;
-        }
-        if !seen.insert(ids.clone()) {
-            continue;
-        }
-        let descendants = records
-            .iter()
-            .filter(|r| {
-                r["source_record_reference"]["occurrence_path"]
-                    .as_array()
-                    .is_some_and(|p| {
-                        p.len() >= ids.len()
-                            && ids.iter().zip(p).all(|(a, b)| b.as_u64() == Some(*a))
-                    })
-            })
-            .collect::<Vec<_>>();
-        let symbol = segments(&descendants);
-        if symbol.is_empty() {
-            unresolved.push(pending("actual_native_symbol_lines_unavailable"));
-            continue;
-        }
+        let direct = if ids.is_empty() && path.is_some_and(Vec::is_empty) {
+            direct_labels
+                .iter()
+                .find(|(l, _, _)| std::ptr::eq(*l, label))
+                .and_then(|(_, r, refs)| {
+                    let count = direct_labels
+                        .iter()
+                        .filter(|(_, v, _)| {
+                            (0..2).all(|i| (0..2).all(|j| (v[i][j] - r[i][j]).abs() <= tol))
+                        })
+                        .count();
+                    (count == 1).then_some((*r, refs.clone()))
+                })
+        } else {
+            None
+        };
+        let symbol = if let Some((rect, _)) = direct.as_ref() {
+            direct_symbols(class, *rect)
+        } else {
+            if ids.is_empty() {
+                unresolved.push(pending(
+                    "requires_native_symbol_occurrence_or_unique_wall_gap",
+                ));
+                continue;
+            }
+            if !seen.insert(ids.clone()) {
+                continue;
+            }
+            let descendants = records
+                .iter()
+                .filter(|r| {
+                    r["source_record_reference"]["occurrence_path"]
+                        .as_array()
+                        .is_some_and(|p| {
+                            p.len() >= ids.len()
+                                && ids.iter().zip(p).all(|(a, b)| b.as_u64() == Some(*a))
+                        })
+                })
+                .collect::<Vec<_>>();
+            let symbol = segments(&descendants);
+            if symbol.is_empty() {
+                unresolved.push(pending("actual_native_symbol_lines_unavailable"));
+                continue;
+            }
+            symbol
+        };
         if class == "unfilled_opening" {
             unresolved.push(pending("unfilled_opening_requires_wall_host_relation"));
             continue;
+        }
+        let geometry = direct
+            .as_ref()
+            .map(|(r, refs)| (*r, refs.clone(), "actual_source_wall_jamb_pair"))
+            .or_else(|| {
+                rect_from_jambs(&symbol, &walls, w as f64 * 0.001, tol)
+                    .map(|(r, refs)| (r, refs, "actual_source_wall_jamb_pair"))
+                    .or_else(|| {
+                        thin_symbol_rect(&symbol, w as f64 * 0.001, tol, class)
+                            .map(|r| (r, vec![], "actual_thin_symbol_span_and_schedule_width"))
+                    })
+            });
+        let Some((rect, jambs, basis)) = geometry else {
+            unresolved.push(pending("symbol_span_or_actual_wall_jambs_unresolved"));
+            continue;
+        };
+        let (filling, fill_evidence) = (!symbol.is_empty()).then(|| actual_fill_rect(
+            &symbol,
+            rect,
+            w as f64 * 0.001,
+            tol,
+            class,
+        )).flatten()
+        .unwrap_or((
+            rect,
+            json!({"basis":"nominal_simplified_full_opening_filling_thickness","adjustable":true}),
+        ));
+        let mut refs = symbol
+            .iter()
+            .map(|s| s.reference.clone())
+            .collect::<Vec<_>>();
+        if direct.is_some() {
+            refs.extend(jambs.clone());
         }
         let Some((base_mm, vertical)) = (if class == "door" {
             Some((
@@ -600,36 +746,17 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         } else {
             sill(label.text, w, h, &notes)
         }) else {
-            unresolved.push(pending(
-                "window_sill_not_resolved_from_source_note_and_code",
-            ));
+            let mut p = pending("window_sill_not_resolved_from_source_note_and_code");
+            p["actual_opening_footprint_basis"] = json!(basis);
+            p["rough_opening_footprint_xy_m"] = json!(rect);
+            p["nominal_exact_cardinal_rectangle_xy_m"] = json!(filling);
+            p["actual_filling_footprint_evidence"] = fill_evidence;
+            p["actual_wall_jamb_references"] = json!(jambs);
+            p["source_segment_references"] = json!(refs);
+            p["direct_source_mark_unique_jamb_pair"] = json!(direct.is_some());
+            unresolved.push(p);
             continue;
         };
-        let geometry = rect_from_jambs(&symbol, &walls, w as f64 * 0.001, tol)
-            .map(|(r, refs)| (r, refs, "actual_source_wall_jamb_pair"))
-            .or_else(|| {
-                thin_symbol_rect(&symbol, w as f64 * 0.001, tol, class)
-                    .map(|r| (r, vec![], "actual_thin_symbol_span_and_schedule_width"))
-            });
-        let Some((rect, jambs, basis)) = geometry else {
-            unresolved.push(pending("symbol_span_or_actual_wall_jambs_unresolved"));
-            continue;
-        };
-        let (filling, fill_evidence) = actual_fill_rect(
-            &symbol,
-            rect,
-            w as f64 * 0.001,
-            tol,
-            class,
-        )
-        .unwrap_or((
-            rect,
-            json!({"basis":"nominal_simplified_full_opening_filling_thickness","adjustable":true}),
-        ));
-        let refs = symbol
-            .iter()
-            .map(|s| s.reference.clone())
-            .collect::<Vec<_>>();
         let identity = json!([
             inventory["source_sha256"],
             label.evidence["native_row"]["source"],
@@ -637,7 +764,28 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             class
         ]);
         let id = crate::agent_loop::hash(serde_json::to_vec(&identity).unwrap().as_slice());
-        accepted.push(json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"nominal_exact_cardinal_rectangle_xy_m":filling,"rough_opening_footprint_xy_m":rect,"actual_filling_footprint_evidence":fill_evidence,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false}));
+        accepted.push(json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"direct_source_mark_unique_jamb_pair":direct.is_some(),"nominal_exact_cardinal_rectangle_xy_m":filling,"rough_opening_footprint_xy_m":rect,"actual_filling_footprint_evidence":fill_evidence,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false}));
     }
     json!({"schema":"tomoai.dxf-source-opening-candidates/1","source_schedule":schedule,"accepted_candidates":accepted,"unresolved_candidates":unresolved,"geometry_written":false})
+}
+
+#[cfg(test)]
+mod direct_mark_tests {
+    use super::*;
+    #[test]
+    fn standalone_code_requires_unique_drawn_schedule_width_jamb_pair() {
+        let seg = |x: f64, y: f64| Segment {
+            a: [x, y],
+            b: [x, y + 0.2],
+            reference: json!({"physical_source":x,"y":y}),
+        };
+        let walls = vec![seg(0., 0.), seg(1., 0.)];
+        let (r, refs) = direct_mark_jambs([0.5, 0.5], &walls, 1., 0.001).unwrap();
+        assert_eq!(r, [[0., 0.], [1., 0.2]]);
+        assert_eq!(refs.len(), 2);
+        assert!(direct_mark_jambs([0.5, 0.5], &walls, 1.2, 0.001).is_none());
+        let mut competing = walls;
+        competing.extend([seg(0., 0.7), seg(1., 0.7)]);
+        assert!(direct_mark_jambs([0.5, 0.5], &competing, 1., 0.001).is_none());
+    }
 }

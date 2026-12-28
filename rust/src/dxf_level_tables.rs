@@ -652,6 +652,253 @@ fn ordered_group(rows: &[Label]) -> Vec<Value> {
     }
     tables
 }
+// Some source sets express column continuity by exact elevations in the
+// primary registered plan title, not a traditional storey table. The signed
+// numeric bounds are usable only with an actual explicit elevation unit note.
+// Foundation-to-known-height titles retain unknown lower bounds.
+fn adjacent_column_span<'a>(
+    inventory: &Value,
+    labels: &'a [Value],
+    actual: &Value,
+    scope: &Value,
+) -> Vec<(f64, &'a Value)> {
+    let r = &actual["native_row"];
+    let Some(p) = serde_json::from_value::<[f64; 3]>(r["nominal_world_anchor_metres"].clone()).ok()
+    else {
+        return vec![];
+    };
+    let Some(dir) = serde_json::from_value::<[f64; 3]>(
+        r["direction_evidence"]["world_text_or_baseline_direction"].clone(),
+    )
+    .ok() else {
+        return vec![];
+    };
+    let Some(b) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok() else {
+        return vec![];
+    };
+    let radius = (b[2] - b[0]).hypot(b[3] - b[1]) / 2.;
+    let distance = |a: [f64; 3], q: [f64; 3]| {
+        let d = [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
+        (
+            ((d[0] * dir[0] + d[1] * dir[1]).abs()),
+            (d[0] * dir[1] - d[1] * dir[0]).abs(),
+        )
+    };
+    let span=regex::Regex::new(r"(?i)^\s*(?:[+-]?\d+(?:\.\d+)?\s*)?(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*[+-]?\d+(?:\.\d+)?\s*(?:mm|m)\s*$").unwrap();
+    let mut out = Vec::new();
+    for l in labels {
+        let q = &l["native_row"];
+        if q["effective_layer"] != r["effective_layer"]
+            || q["occurrence_path"] != r["occurrence_path"]
+            || q["direction_evidence"]["world_text_or_baseline_direction"]
+                != r["direction_evidence"]["world_text_or_baseline_direction"]
+        {
+            continue;
+        }
+        let Some(text) = q["display_text"].as_str() else {
+            continue;
+        };
+        if !span.is_match(text) {
+            continue;
+        }
+        let Some(anchor) =
+            serde_json::from_value::<[f64; 3]>(q["nominal_world_anchor_metres"].clone()).ok()
+        else {
+            continue;
+        };
+        let (d, off) = distance(p, anchor);
+        if d <= 0. || d > radius || off > 1e-7 || p[2] != anchor[2] {
+            continue;
+        }
+        // A fragment belongs to the unique closest primary title on its authored baseline.
+        let competes = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["title_candidates"].get(0))
+            .any(|t| {
+                if t["source"] == r["source"] && t["occurrence_path"] == r["occurrence_path"] {
+                    return false;
+                }
+                if t["layer"] != r["effective_layer"]
+                    || t["occurrence_path"] != r["occurrence_path"]
+                {
+                    return false;
+                }
+                let Some(a) = serde_json::from_value::<[f64; 2]>(t["anchor_xy_m"].clone()).ok()
+                else {
+                    return false;
+                };
+                let (other, cross) = distance([a[0], a[1], p[2]], anchor);
+                cross <= 1e-7 && other <= d + 1e-7
+            });
+        if !competes {
+            out.push((d, l));
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+fn title_span_tables(inventory: &Value) -> (Vec<Value>, Vec<Value>) {
+    let units=regex::Regex::new(r"(?i)(?:\u{6807}\u{9ad8}\s*(?:\u{5747})?\s*\u{4ee5}\s*(\u{6beb}\u{7c73}|\u{7c73})\s*\u{4e3a}\u{5355}\u{4f4d}|elevations?\s+(?:are\s+)?in\s+(millimetres|millimeters|metres|meters))").unwrap();
+    let span=regex::Regex::new(r"(?i)(?:\u{6807}\u{9ad8}|elevation)\s*([+-]?\d+(?:\.\d+)?)\s*(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*(?:(?:\u{6807}\u{9ad8}|elevation)\s*)?([+-]?\d+(?:\.\d+)?)").unwrap();
+    let upper_only=regex::Regex::new(r"(?i)(?:\u{57fa}\u{7840}|foundation)\s*(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*(?:\u{6807}\u{9ad8}|elevation)\s*([+-]?\d+(?:\.\d+)?)").unwrap();
+    let labels = inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let source = |l: &Value| {
+        let r = &l["native_row"];
+        json!({"source_sha256":inventory["source_sha256"],"native_label_receipt_sha256":l["native_label_receipt_sha256"],"source":r["source"],"occurrence_path":r["occurrence_path"],"raw_text":r["display_text"],"source_anchor_metres":r["nominal_world_anchor_metres"],"effective_layer":r["effective_layer"]})
+    };
+    let mut unit_values = BTreeSet::new();
+    let mut unit_refs = Vec::new();
+    let mut zero_refs = Vec::new();
+    for l in labels {
+        let Some(t) = l["native_row"]["display_text"].as_str() else {
+            continue;
+        };
+        for c in units.captures_iter(t) {
+            let u = c
+                .get(1)
+                .or_else(|| c.get(2))
+                .unwrap()
+                .as_str()
+                .to_lowercase();
+            let factor: f64 = if u == "\u{6beb}\u{7c73}" || u.starts_with("milli") {
+                0.001
+            } else {
+                1.0
+            };
+            unit_values.insert(factor.to_bits());
+            unit_refs.push(source(l));
+        }
+        if (t.contains("\u{00b1}0.000") || t.contains("+/-0.000"))
+            && (t.contains("\u{5730}\u{9762}\u{6807}\u{9ad8}")
+                || t.to_lowercase().contains("floor elevation"))
+        {
+            zero_refs.push(source(l));
+        }
+    }
+    let unit =
+        (unit_values.len() == 1).then(|| f64::from_bits(*unit_values.iter().next().unwrap()));
+    let mut tables = Vec::new();
+    let mut candidates = Vec::new();
+    let mut seen = BTreeSet::new();
+    for scope in inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = scope["sheet_grid_candidate_id"].as_str() else {
+            continue;
+        };
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(titles) = scope["title_candidates"].as_array() else {
+            continue;
+        };
+        let Some(title) = titles.first() else {
+            continue;
+        };
+        let Some(text) = title["raw_text"].as_str() else {
+            continue;
+        };
+        let lower = text.to_lowercase();
+        let column_role = (text.contains("\u{67f1}") && text.contains("\u{5e73}\u{9762}\u{56fe}"))
+            || (lower.contains("column") && lower.contains("plan"));
+        if !column_role || text.chars().count() > 60 {
+            continue;
+        }
+        let Some(dist) = title["distance_to_grid_bounds_m"].as_f64() else {
+            continue;
+        };
+        if titles.iter().skip(1).any(|t| {
+            t["distance_to_grid_bounds_m"]
+                .as_f64()
+                .is_some_and(|d| (d - dist).abs() < 1e-7)
+                && t["raw_text"] != text
+        }) {
+            continue;
+        }
+        let Some(actual) = labels.iter().find(|l| {
+            l["native_label_receipt_sha256"] == title["native_label_receipt_sha256"]
+                && l["native_row"]["source"] == title["source"]
+                && l["native_row"]["occurrence_path"] == title["occurrence_path"]
+                && l["native_row"]["display_text"] == text
+        }) else {
+            continue;
+        };
+        let title_ref = source(actual);
+        let raw_spans = span.captures_iter(text).collect::<Vec<_>>();
+        let maybe_upper = upper_only.captures(text).and_then(|c| number(&c[1]));
+        let mut evidence_ref = title_ref.clone();
+        let mut used_unit = unit;
+        let mut basis = "explicit_column_plan_title_continuous_span";
+        let mut endpoints = raw_spans
+            .first()
+            .filter(|_| raw_spans.len() == 1)
+            .and_then(|c| Some((number(&c[1])?, number(&c[2])?)));
+        let mut upper = maybe_upper;
+        if endpoints.is_none() && upper.is_none() {
+            let nearby = adjacent_column_span(inventory, labels, actual, scope);
+            // More than one adjacent authored numeric fragment is ambiguous even if one is closer.
+            if nearby.len() != 1 {
+                if !nearby.is_empty() {
+                    candidates.push(json!({"source_scope_id":id,"actual_title_reference":title_ref,"state":"competing_adjacent_elevation_fragments","actual_elevation_fragment_candidates":nearby.iter().map(|(_,l)|source(l)).collect::<Vec<_>>(),"native_geometry_generated":false}));
+                }
+                continue;
+            }
+            let (_, fragment) = nearby[0];
+            let t = fragment["native_row"]["display_text"]
+                .as_str()
+                .unwrap_or("");
+            let re=regex::Regex::new(r"(?i)^\s*([+-]?\d+(?:\.\d+)?)?\s*(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*([+-]?\d+(?:\.\d+)?)\s*(mm|m)\s*$").unwrap();
+            let Some(c) = re.captures(t) else {
+                continue;
+            };
+            used_unit = Some(if c[3].eq_ignore_ascii_case("mm") {
+                0.001
+            } else {
+                1.
+            });
+            let Some(hi) = number(&c[2]) else {
+                continue;
+            };
+            if let Some(lo) = c.get(1).and_then(|m| number(m.as_str())) {
+                endpoints = Some((lo, hi));
+            } else {
+                upper = Some(hi);
+            }
+            evidence_ref = source(fragment);
+            basis = "same_authored_baseline_unique_adjacent_column_plan_span";
+        }
+        let Some(unit) = used_unit else {
+            candidates.push(json!({"source_scope_id":id,"actual_title_reference":title_ref,"state":"explicit_elevation_unit_unresolved","native_geometry_generated":false}));
+            continue;
+        };
+        if let Some(upper) = upper.filter(|_| endpoints.is_none()) {
+            candidates.push(json!({"source_scope_id":id,"actual_title_reference":title_ref,"actual_elevation_fragment_reference":evidence_ref,"nominal_source_basis":basis,"explicit_elevation_unit_to_metres":unit,"actual_elevation_unit_references":unit_refs,"state":"unknown_foundation_lower_datum","lower_elevation_m":null,"upper_elevation_m":upper*unit,"native_geometry_generated":false}));
+            continue;
+        }
+        let Some((lo, hi)) = endpoints else {
+            continue;
+        };
+        let (lo, hi) = (lo * unit, hi * unit);
+        if hi <= lo {
+            continue;
+        }
+        let key = format!("source_title_column_span_{id}");
+        let lower_key = format!("{key}_lower");
+        let upper_key = format!("{key}_upper");
+        let interval = json!({"interval_key":key,"source_scope_id":id,"raw_level_label":text,"lower_level_key":lower_key,"upper_level_key":upper_key,"lower_elevation_m":lo,"upper_elevation_m":hi,"nominal_span_m":hi-lo,"actual_source_title_reference":title_ref,"actual_elevation_unit_references":unit_refs,"actual_local_zero_datum_notes":zero_refs,"lower_datum_reference":evidence_ref,"upper_datum_reference":evidence_ref,"nominal_source_basis":basis,"finished_floor_equivalence_assumed":false,"measurement_verified":false});
+        let endpoint_rows=[(&lower_key,lo,"title_span_lower"),(&upper_key,hi,"title_span_upper")].iter().map(|(key,z,role)|json!({"level_key":key,"raw_level_label":text,"elevation_m":z,"datum_role":role,"level_label_reference":title_ref,"elevation_label_reference":evidence_ref,"actual_elevation_unit_references":unit_refs,"measurement_verified":false})).collect::<Vec<_>>();
+        candidates.push(json!({"source_scope_id":id,"actual_title_reference":title_ref,"actual_elevation_fragment_reference":evidence_ref,"nominal_source_basis":basis,"state":"explicit_source_column_span_candidate","interval_key":key,"lower_level_key":lower_key,"upper_level_key":upper_key,"lower_elevation_m":lo,"upper_elevation_m":hi,"explicit_elevation_unit_to_metres":unit,"actual_elevation_unit_references":unit_refs,"native_geometry_generated":false}));
+        tables.push(json!({"table_role":"structural_elevation","table_layout":"explicit_primary_source_column_title_span","source_unit_to_metres":unit,"actual_source_title_reference":title_ref,"actual_elevation_unit_references":unit_refs,"rows":endpoint_rows,"interval_rows":[interval],"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
+    }
+    (tables, candidates)
+}
 pub fn source_level_tables(inventory: &Value) -> Value {
     let mut grouped = BTreeMap::<String, Vec<Label>>::new();
     for l in inventory["native_label_evidence"]["labels"]
@@ -683,7 +930,7 @@ pub fn source_level_tables(inventory: &Value) -> Value {
         grouped.entry(key).or_default().push(Label{text:text.trim().into(),point:[p[0],p[1]],
             source:json!({"source_sha256":inventory["source_sha256"],"native_label_receipt_sha256":l["native_label_receipt_sha256"],"source":r["source"],"occurrence_path":r["occurrence_path"],"raw_text":text,"source_anchor_metres":p,"effective_layer":layer})});
     }
-    let tables = grouped
+    let mut tables = grouped
         .values()
         .flat_map(|rows| {
             let legacy = rows.first().is_some_and(|r| {
@@ -709,6 +956,10 @@ pub fn source_level_tables(inventory: &Value) -> Value {
             t
         })
         .collect::<Vec<_>>();
+    let (title_tables, title_span_candidates) = title_span_tables(inventory);
+    if tables.is_empty() {
+        tables.extend(title_tables);
+    }
     let mut consensus = BTreeMap::<(String, String), Vec<Value>>::new();
     for table in &tables {
         for row in table["rows"].as_array().into_iter().flatten() {
@@ -743,7 +994,7 @@ pub fn source_level_tables(inventory: &Value) -> Value {
             "independent_source_table_rows":rows.len(),"actual_source_interval_rows":rows,"measurement_verified":false})
     }).collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-source-level-tables/1","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],
-        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"consensus_level_rows":consensus,"consensus_interval_rows":consensus_intervals,"measurement_verified":false,
+        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"explicit_column_title_span_candidates":title_span_candidates,"consensus_level_rows":consensus,"consensus_interval_rows":consensus_intervals,"measurement_verified":false,
         "basis":"native located source table text, spatial row and column associations, repeated table consistency; not finished/structural equivalence"})
 }
 pub fn run_level_table_request(raw: &[u8]) -> Result<Value> {
