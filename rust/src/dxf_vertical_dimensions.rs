@@ -102,6 +102,17 @@ pub(super) fn choose(
     candidates: &[Dimension],
     candidate_id: &str,
 ) -> Option<(i64, Value)> {
+    if class == "foundation" {
+        let rows = candidates
+            .iter()
+            .filter(|d| d.class == "foundation")
+            .collect::<Vec<_>>();
+        let first = rows.first()?;
+        if rows.iter().all(|r| r.height_mm == first.height_mm) {
+            return Some((first.height_mm, first.evidence.clone()));
+        }
+        return None;
+    }
     let width = (rect[1][0] - rect[0][0]).min(rect[1][1] - rect[0][1]);
     let mut matches = candidates
         .iter()
@@ -235,4 +246,40 @@ pub(super) fn bind_oriented_beam_annotations(
         d.evidence["association_basis"] =
             json!("actual_text_baseline_axis_width_and_unique_local_source_span");
     }
+}
+
+/// Explicit raft default note near the actual foundation sheet title.
+pub(super) fn foundation_notes(
+    inventory: &Value,
+    scope: &Value,
+    mapping: &Value,
+) -> Vec<Dimension> {
+    let re = Regex::new(r"(?i)(?:筏板厚度为|筏板厚度|raft thickness(?: is| =)?\s*)(\d{2,5})\s*mm")
+        .unwrap();
+    let Some(title) = scope["title_candidates"].as_array().and_then(|r| {
+        r.iter().find(|r| {
+            r["raw_text"].as_str().is_some_and(|s| {
+                s.contains("基础") || s.to_ascii_lowercase().contains("foundation")
+            })
+        })
+    }) else {
+        return vec![];
+    };
+    let Some(anchor) = serde_json::from_value::<[f64; 2]>(title["anchor_xy_m"].clone()).ok() else {
+        return vec![];
+    };
+    let Some(bounds) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok()
+    else {
+        return vec![];
+    };
+    let span = (bounds[2] - bounds[0]).min(bounds[3] - bounds[1]);
+    let Some(m) = serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone()).ok()
+    else {
+        return vec![];
+    };
+    let Some(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()).ok() else {
+        return vec![];
+    };
+    inventory["native_label_evidence"]["labels"].as_array().into_iter().flatten().filter_map(|r|{let a=&r["native_row"];let text=a["display_text"].as_str()?;let c=re.captures(text)?;let h=c.get(1)?.as_str().parse::<i64>().ok()?;let p=serde_json::from_value::<[f64;3]>(a["nominal_world_anchor_metres"].clone()).ok()?;if (p[0]-anchor[0]).hypot(p[1]-anchor[1])>span*0.5{return None;}
+        let pos=[1000.*(m[0][0]*p[0]+m[0][1]*p[1]+t[0]),1000.*(m[1][0]*p[0]+m[1][1]*p[1]+t[1])];Some(Dimension{class:"foundation",width_mm:None,height_mm:h,anchor_world_mm:pos,world_axis:None,in_place_annotation:false,assigned_beam:None,evidence:json!({"basis":"actual_raft_foundation_sheet_default_thickness_note","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"actual_note":r,"actual_sheet_title":title,"height_mm":h,"measurement_verified":false})})}).collect()
 }

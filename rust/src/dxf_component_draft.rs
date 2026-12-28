@@ -4,6 +4,8 @@
 mod dimensions;
 #[path = "dxf_orthogonal_profile.rs"]
 mod orthogonal;
+#[path = "dxf_source_slabs.rs"]
+mod source_slabs;
 use crate::{
     component_layout::prepare_component_layout,
     types::{ErrorCode, Fault, Result},
@@ -45,6 +47,8 @@ struct ScopedRegistration {
     selections: Vec<ScopeSelection>,
     #[serde(default)]
     level_table_receipt: Option<LevelTablePin>,
+    #[serde(default)]
+    support_component_receipts: Vec<LevelTablePin>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +134,8 @@ struct ScopeSelection {
     vertical_rules_override: BTreeMap<String, VerticalRule>,
     #[serde(default)]
     vertical_level_binding: Option<LevelBinding>,
+    #[serde(default)]
+    derive_source_slab_panels: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -442,6 +448,21 @@ fn collect_picks(
             ));
             continue;
         }
+        if class == "slab"
+            && refs.iter().all(|r| {
+                r["layer"].as_str().is_some_and(|l| {
+                    l.contains("板厚")
+                        || l.to_ascii_lowercase().contains("slab-thickness")
+                        || l.to_ascii_lowercase().contains("slab_thickness")
+                })
+            })
+        {
+            pending.push(unresolved(
+                row,
+                "actual_slab_thickness_annotation_is_not_slab_boundary",
+            ));
+            continue;
+        }
         let opening = row["geometry_basis"] == "schedule_and_native_opening_symbol";
         if matches!(class, "door" | "window" | "curtain_wall") && !opening {
             pending.push(unresolved(
@@ -669,6 +690,37 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             })
             .transpose()?;
 
+        let mut accepted_supports = Vec::<Value>::new();
+        for pin in &selected.support_component_receipts {
+            if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256 {
+                return Err(bad("source slab support receipt pin differs"));
+            }
+            let d: Value = serde_json::from_slice(
+                &fs::read(&pin.path).map_err(|_| bad("source slab support receipt read"))?,
+            )
+            .map_err(|_| bad("source slab support receipt JSON"))?;
+            let cp = pin
+                .path
+                .parent()
+                .ok_or_else(|| bad("source slab support directory"))?
+                .join("native/document/master.checkpoint.json");
+            if d["schema"] != "tomoai.dxf-component-draft/1"
+                || d["native_geometry_written"] != true
+                || d["native_result"]["native_document"]["native_graph_verified"] != true
+                || crate::reference_runner::digest_file(&cp, 128 * 1024 * 1024)?
+                    != d["native_checkpoint_sha256"].as_str().unwrap_or("")
+            {
+                return Err(bad("source slab support checkpoint binding differs"));
+            }
+            accepted_supports.extend(
+                d["accepted_component_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c["native_binding_verified"] == true)
+                    .cloned(),
+            );
+        }
         for source in &selected.inventories {
             let inventory = crate::dxf_sheet_registration::load_inventory(
                 source,
@@ -710,12 +762,46 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     bounds,
                     req.nominal_quantization_max_residual_mm * 0.001,
                 )?;
+                if sel.allowed_classes.iter().any(|c| c == "foundation") {
+                    for r in candidates["connected_line_candidates"]
+                        .as_array_mut()
+                        .unwrap()
+                    {
+                        if r["semantic_candidates"] == json!(["slab"])
+                            && r["source_segment_references"].as_array().is_some_and(|rs| {
+                                !rs.is_empty()
+                                    && rs.iter().all(|x| {
+                                        x["layer"].as_str().is_some_and(|l| {
+                                            l.contains("筏板")
+                                                || l.to_ascii_lowercase().contains("raft")
+                                        })
+                                    })
+                            })
+                        {
+                            let id = crate::agent_loop::hash(
+                                &serde_json::to_vec(&json!([
+                                    r["component_candidate_id"],
+                                    "foundation"
+                                ]))
+                                .unwrap(),
+                            );
+                            r["component_candidate_id"] = json!(id);
+                            r["semantic_candidates"] = json!(["foundation"]);
+                            r["source_reclassification_basis"] =
+                                json!("explicit_raft_foundation_source_layer");
+                        }
+                    }
+                }
                 let path = req.out.join(format!(
                     "scope-{:03}-candidate.json",
                     bound_scopes.len() + 1
                 ));
                 let map = json!({"registration_state":"nominal_automatic_candidate","nominal_transform_to_reference_m":mapping});
                 let mut dims = dimensions::candidates(&inventory, scope, mapping);
+                if sel.allowed_classes.iter().any(|c| c == "foundation") {
+                    dims.extend(dimensions::foundation_notes(&inventory, scope, mapping));
+                }
+                let mut references = Vec::<(Value, Value)>::new();
                 for id in &sel.dimension_evidence_scope_ids {
                     let Some(other_scope) = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
                         .as_array()
@@ -741,6 +827,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     let m = &other["comparison"]["nominal_mapping"];
                     if m.is_object() {
                         dims.extend(dimensions::candidates(&inventory, other_scope, m));
+                        references.push((other_scope.clone(), m.clone()));
                     }
                 }
 
@@ -832,6 +919,62 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         )
                     })
                     .transpose()?;
+                if sel.derive_source_slab_panels {
+                    let l = levels
+                        .as_ref()
+                        .filter(|l| l.mode == "top_structure_level")
+                        .ok_or_else(|| bad("actual structural target slab datum required"))?;
+                    let z = mm(sel.owner_nominal_level_m)
+                        .ok_or_else(|| bad("source slab nominal level"))?
+                        .0;
+                    let n = group_by_z.len() + 1;
+                    let group = group_by_z
+                        .entry(z)
+                        .or_insert_with(|| format!("level-{n}"))
+                        .clone();
+                    let (panels, unresolved) = source_slabs::derive(
+                        &inventory,
+                        scope,
+                        mapping,
+                        &references,
+                        &accepted_supports,
+                        l.upper_mm,
+                    );
+                    pending.extend(unresolved);
+                    for panel in panels {
+                        let base = l
+                            .upper_mm
+                            .checked_sub(panel.thickness)
+                            .ok_or_else(|| bad("source slab thickness interval"))?;
+                        let gross_parts = panel
+                            .rects
+                            .iter()
+                            .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], l.upper_mm]])
+                            .collect::<Vec<_>>();
+                        let minimum = std::array::from_fn(|k| {
+                            gross_parts.iter().map(|r| r[0][k]).min().unwrap()
+                        });
+                        let maximum = std::array::from_fn(|k| {
+                            gross_parts.iter().map(|r| r[1][k]).max().unwrap()
+                        });
+                        picked.push(Pick {
+                            candidate: panel.candidate,
+                            source_id: source.source_id.clone(),
+                            class: "slab".into(),
+                            minimum,
+                            maximum,
+                            gross_parts,
+                            rough_opening: None,
+                            group: group.clone(),
+                            level_elevation_mm: z,
+                            residual_mm: 0.,
+                            closure_assumed: false,
+                            source_scope_id: Some(sel.sheet_grid_candidate_id.clone()),
+                            vertical_dimension_evidence: Some(panel.evidence),
+                            vertical_datum_evidence: Some(l.evidence.clone()),
+                        });
+                    }
+                }
                 collect_picks(
                     &req,
                     &inventory,
@@ -1023,7 +1166,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
-            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_filling_footprint_evidence":p.candidate["actual_filling_footprint_evidence"],"rough_opening_world_bounds_mm":p.rough_opening,"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
+            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_filling_footprint_evidence":p.candidate["actual_filling_footprint_evidence"],"actual_support_component_ids":p.candidate["actual_support_component_ids"],"actual_slab_field_labels":p.candidate["actual_slab_field_labels"],"nominal_panel_area_mm2":p.candidate["nominal_panel_area_mm2"],"unverified_hidden_opening_possible":p.candidate["unverified_hidden_opening_possible"],"rough_opening_world_bounds_mm":p.rough_opening,"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.candidate["geometry_basis"]=="schedule_and_native_opening_symbol"{"actual_source_opening_schedule_and_nominal_sill"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }

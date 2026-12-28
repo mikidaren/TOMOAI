@@ -29,6 +29,29 @@ struct Request {
     native_sha256: String,
     out: PathBuf,
     stages: Vec<Stage>,
+    #[serde(default)]
+    prior: Option<Prior>,
+    #[serde(default)]
+    retire_source_annotation_slabs: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prior {
+    receipt_path: PathBuf,
+    receipt_sha256: String,
+}
+fn annotation_slab(c: &Value) -> bool {
+    c["class"] == "slab"
+        && c["source_segment_references"].as_array().is_some_and(|rs| {
+            !rs.is_empty()
+                && rs.iter().all(|r| {
+                    r["layer"].as_str().is_some_and(|l| {
+                        l.contains("板厚")
+                            || l.to_ascii_lowercase().contains("slab-thickness")
+                            || l.to_ascii_lowercase().contains("slab_thickness")
+                    })
+                })
+        })
 }
 fn bad(m: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, m)
@@ -130,7 +153,7 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
     )
     .map_err(|_| bad("progressive source append fields"))?;
     if req.schema != "tomoai.dxf-progressive-component-draft-request/1"
-        || req.stages.is_empty()
+        || (req.stages.is_empty() && req.prior.is_none())
         || !req.out.is_absolute()
         || digest_file(&req.native, 256 * 1024 * 1024)? != req.native_sha256
     {
@@ -142,6 +165,202 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
     let mut stage_rows = Vec::new();
     let mut append_rows = Vec::new();
     let mut logical = BTreeSet::new();
+    let mut retired = Vec::<Value>::new();
+    let mut corrections = Vec::<Value>::new();
+    if let Some(prior) = &req.prior {
+        let receipt = read(&prior.receipt_path, &prior.receipt_sha256)?;
+        if receipt["schema"] != "tomoai.dxf-progressive-component-draft/1"
+            || receipt["native_graph_verified"] != true
+        {
+            return Err(bad("prior cumulative source receipt"));
+        }
+        let path = PathBuf::from(
+            receipt["native_checkpoint_path"]
+                .as_str()
+                .ok_or_else(|| bad("prior checkpoint path"))?,
+        );
+        let pin = receipt["native_checkpoint_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("prior checkpoint pin"))?
+            .to_owned();
+        let before = read(&path, &pin)?;
+        let revision_before = revision(&before)?;
+        stage_rows = receipt["stages"]
+            .as_array()
+            .ok_or_else(|| bad("prior stages"))?
+            .clone();
+        append_rows = receipt["append_receipts"]
+            .as_array()
+            .ok_or_else(|| bad("prior append receipts"))?
+            .clone();
+        retired = receipt["retired_components"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        corrections = receipt["correction_proofs"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let old_retired = retired
+            .iter()
+            .filter_map(|r| r["component_id"].as_str().map(str::to_owned))
+            .collect::<BTreeSet<_>>();
+        let mut remove_roots = BTreeSet::<String>::new();
+        let mut new_retired = BTreeSet::new();
+        for stage in &stage_rows {
+            let f = PathBuf::from(
+                stage["component_draft_path"]
+                    .as_str()
+                    .ok_or_else(|| bad("prior stage path"))?,
+            );
+            let pin = stage["component_draft_sha256"]
+                .as_str()
+                .ok_or_else(|| bad("prior stage pin"))?;
+            let mut d = read(&f, pin)?;
+            let old_cp = read(
+                Path::new(
+                    stage["checkpoint_path"]
+                        .as_str()
+                        .ok_or_else(|| bad("prior source checkpoint path"))?,
+                ),
+                stage["checkpoint_sha256"]
+                    .as_str()
+                    .ok_or_else(|| bad("prior source checkpoint pin"))?,
+            )?;
+            let original_bindings = bindings(&d, &old_cp)?;
+            if stage["occurrence_bindings"] != json!(original_bindings) {
+                return Err(bad("prior source stage mapping differs"));
+            }
+            let rows = d["accepted_component_candidates"]
+                .as_array_mut()
+                .ok_or_else(|| bad("prior source components"))?;
+            rows.retain(|r| !old_retired.contains(r["component_id"].as_str().unwrap_or("")));
+            let live_before = bindings(&d, &before)?;
+            if req.retire_source_annotation_slabs {
+                for r in d["accepted_component_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| annotation_slab(r))
+                {
+                    let id = r["component_id"]
+                        .as_str()
+                        .ok_or_else(|| bad("retiring logical source ID"))?;
+                    let selected = live_before
+                        .iter()
+                        .filter(|o| o["component_id"] == id)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let roots = selected
+                        .iter()
+                        .map(|o| o["actual_instance_path"][0].as_str().unwrap().to_owned())
+                        .collect::<BTreeSet<_>>();
+                    if roots.is_empty() {
+                        return Err(bad("selected annotation slab native roots absent"));
+                    }
+                    for root in &roots {
+                        if live_before.iter().any(|o| {
+                            o["actual_instance_path"][0] == *root && o["component_id"] != id
+                        }) {
+                            return Err(bad(
+                                "annotation root shared with retained logical component",
+                            ));
+                        }
+                    }
+                    remove_roots.extend(roots.iter().cloned());
+                    new_retired.insert(id.to_owned());
+                    retired.push(json!({"stage_id":stage["stage_id"],"component_id":id,"original_occurrence_bindings":selected,"actual_removed_root_ids":roots,"source_reclassification_evidence":{"basis":"explicit_source_slab_thickness_annotation_layer_not_physical_floor_boundary","actual_source_segment_references":r["source_segment_references"],"previous_geometry_basis":r["geometry_basis"]}}));
+                }
+            }
+            d["accepted_component_candidates"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| !new_retired.contains(r["component_id"].as_str().unwrap_or("")));
+            let preserved = bindings(&d, &before)?;
+            for c in d["accepted_component_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if !logical.insert(
+                    c["component_id"]
+                        .as_str()
+                        .ok_or_else(|| bad("prior logical component"))?
+                        .to_owned(),
+                ) {
+                    return Err(bad("duplicate live prior logical ID"));
+                }
+            }
+            original.push((d, preserved));
+        }
+        if !remove_roots.is_empty() {
+            let dir = req.out.join("source-reclassification");
+            fs::create_dir(&dir).map_err(|_| bad("source correction output"))?;
+            let cmds = dir.join("remove-annotation-roots.json");
+            let output = dir.join("corrected.checkpoint.json");
+            fs::write(&cmds,serde_json::to_vec(&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision_before,"commands":[{"type":"document_edit","edit":{"kind":"remove","edit":remove_roots}}]})).unwrap()).map_err(|_|bad("actual source reclassification command"))?;
+            let result = std::process::Command::new(&req.native)
+                .args(["kernel", "apply", "--commands"])
+                .arg(&cmds)
+                .arg("--checkpoint-in")
+                .arg(&path)
+                .arg("--checkpoint-out")
+                .arg(&output)
+                .output()
+                .map_err(|_| bad("native source correction carrier"))?;
+            let receipt_path = dir.join("correction.stdout.json");
+            fs::write(&receipt_path, &result.stdout)
+                .map_err(|_| bad("actual correction receipt"))?;
+            fs::write(dir.join("correction.stderr.txt"), &result.stderr)
+                .map_err(|_| bad("actual correction log"))?;
+            if !result.status.success() {
+                return Err(bad(
+                    "native source correction failed; original source retained",
+                ));
+            }
+            let actual: Value = serde_json::from_slice(&result.stdout)
+                .map_err(|_| bad("native source correction receipt JSON"))?;
+            let corrected_pin = digest_file(&output, 128 * 1024 * 1024)?;
+            let after = read(&output, &corrected_pin)?;
+            let mut expected = graph(&before)?.clone();
+            expected["instances"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| !remove_roots.contains(r["id"].as_str().unwrap_or("")));
+            for g in expected["groups"].as_array_mut().unwrap() {
+                g["members"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|r| !remove_roots.contains(r.as_str().unwrap_or("")));
+            }
+            if actual["ok"] != true
+                || revision(&after)? != revision_before + 1
+                || graph(&after)? != &expected
+                || after["current"] != before["current"]
+                || after["snapshots"] != before["snapshots"]
+                || after["edits"]
+                    .as_array()
+                    .and_then(|r| r.get(..before["edits"].as_array().unwrap().len()))
+                    != before["edits"].as_array().map(Vec::as_slice)
+            {
+                return Err(bad(
+                    "native correction changed nonselected source geometry or history",
+                ));
+            }
+            for (d, b) in &original {
+                if bindings(d, &after)? != *b {
+                    return Err(bad("source correction changed retained logical occurrence"));
+                }
+            }
+            if digest_file(&path, 128 * 1024 * 1024)? != pin {
+                return Err(bad("original cumulative checkpoint changed"));
+            }
+            corrections.push(json!({"before_checkpoint_sha256":pin,"after_checkpoint_sha256":corrected_pin,"after_checkpoint_path":output,"receipt_path":receipt_path,"receipt_sha256":digest_file(&receipt_path,65536)?,"command_batch_path":cmds,"command_batch_sha256":digest_file(&cmds,1024*1024)?,"actual_prior_nonselected_geometry_verified":true,"actual_removed_root_ids":remove_roots,"native_revision":revision_before+1}));
+            current = Some((output, corrected_pin, after));
+        } else {
+            current = Some((path, pin, before));
+        }
+    }
     for (i, s) in req.stages.iter().enumerate() {
         let d = read(&s.component_draft_path, &s.component_draft_sha256)?;
         let source = read(&s.checkpoint_path, &s.checkpoint_sha256)?;
@@ -232,11 +451,8 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
         }
     }
     let (path, pin, cp) = current.unwrap();
-    let count = stage_rows
-        .iter()
-        .map(|r| r["occurrence_bindings"].as_array().unwrap().len())
-        .sum::<usize>();
-    let v = json!({"schema":"tomoai.dxf-progressive-component-draft/1","stages":stage_rows,"append_receipts":append_rows,"native_checkpoint_path":path,"native_checkpoint_sha256":pin,"native_revision":revision(&cp)?,"native_graph_verified":true,"actual_native_occurrence_count":count,"logical_component_count":logical.len(),"source_stages_unchanged":true,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false});
+    let count = original.iter().map(|(_, b)| b.len()).sum::<usize>();
+    let v = json!({"schema":"tomoai.dxf-progressive-component-draft/1","stages":stage_rows,"append_receipts":append_rows,"retired_components":retired,"correction_proofs":corrections,"native_checkpoint_path":path,"native_checkpoint_sha256":pin,"native_revision":revision(&cp)?,"native_graph_verified":true,"actual_native_occurrence_count":count,"logical_component_count":logical.len(),"source_stages_unchanged":true,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false});
     fs::write(
         req.out.join("progressive-component-draft.json"),
         serde_json::to_vec(&v).map_err(|_| bad("progressive source receipt encoding"))?,
