@@ -239,6 +239,275 @@ fn mapping(
         None
     }
 }
+// Drawings often stop both axis families at the building perimeter. The
+// connected-component method then sees only the dimension strip. Recover a
+// *nominal* grid from true opposed equal-offset leaders and endpoint labels.
+// Do not synthesize line entities or claim the extended intersection was drawn.
+fn main_plan_title(t: &str) -> bool {
+    let l = t.to_lowercase();
+    (t.contains("\u{5e73}\u{9762}\u{56fe}")
+        || t.contains("\u{914d}\u{7b4b}\u{56fe}")
+        || l.contains("plan"))
+        && ![
+            "\u{697c}\u{68af}",
+            "\u{8be6}\u{56fe}",
+            "\u{5927}\u{6837}",
+            "stair",
+            "detail",
+            "section",
+        ]
+        .iter()
+        .any(|s| l.contains(s))
+        && t.chars().count() < 45
+}
+fn endpoint_label<'a>(
+    a: &Axis,
+    side: f64,
+    labels: &'a [(&Value, &Value, [f64; 2])],
+) -> Option<(&'a Value, &'a Value, [f64; 2], f64)> {
+    let end = if side < 0. { a.lo } else { a.hi };
+    let span = a.hi - a.lo;
+    let mut candidates = labels
+        .iter()
+        .filter_map(|(l, r, p)| {
+            let _ = label_text(r)?;
+            let q = side * (p[a.a] - end);
+            let d = (p[1 - a.a] - a.offset).hypot(q);
+            (q >= -span * 0.1 && d <= span * 0.25).then_some((*l, *r, *p, d))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|a, b| a.3.total_cmp(&b.3));
+    let first = *candidates.first()?;
+    if candidates
+        .get(1)
+        .is_some_and(|v| (v.3 - first.3).abs() < 1e-7 && label_text(v.1) != label_text(first.1))
+    {
+        return None;
+    }
+    Some(first)
+}
+fn perimeter_scope(
+    axes: &[Axis],
+    bounds: [f64; 4],
+    titles: &[(f64, Value)],
+    labels: &[(&Value, &Value, [f64; 2])],
+    hints: Option<&SheetAnchorHints>,
+) -> Option<Value> {
+    let (_, primary) = titles.first()?;
+    let raw = primary["raw_text"].as_str()?;
+    if !main_plan_title(raw) {
+        return None;
+    }
+    let at = point(&primary["anchor_xy_m"])?;
+    let size = [bounds[2] - bounds[0], bounds[3] - bounds[1]];
+    let long = usize::from(size[1] > size[0]);
+    let short = 1 - long;
+    let band = size[short];
+    let width = size[long];
+    if band <= 0. || width < band * 4. || at[long] < bounds[long] || at[long] > bounds[long + 2] {
+        return None;
+    }
+    let side = if at[short] < bounds[short] {
+        -1.
+    } else if at[short] > bounds[short + 2] {
+        1.
+    } else {
+        return None;
+    };
+    let edge = if side < 0. {
+        bounds[short + 2]
+    } else {
+        bounds[short]
+    };
+    let direction = -side;
+    let candidates = axes
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            a.a == long
+                && direction * (a.offset - edge) > 0.
+                && direction * (a.offset - edge) <= width * 1.25
+                && a.hi - a.lo >= band * 0.6
+        })
+        .collect::<Vec<_>>();
+    let left = candidates
+        .iter()
+        .filter(|(_, a)| a.hi <= bounds[long] && bounds[long] - a.hi <= band)
+        .collect::<Vec<_>>();
+    let right = candidates
+        .iter()
+        .filter(|(_, a)| a.lo >= bounds[long + 2] && a.lo - bounds[long + 2] <= band)
+        .collect::<Vec<_>>();
+    // Group pairs by the actual inward leader endpoints. Different perimeter
+    // frames compete rather than being merged merely by similar axis offsets.
+    let mut groups: Vec<Vec<(usize, usize)>> = vec![];
+    for &&(i, a) in &left {
+        for &&(j, b) in &right {
+            if (a.offset - b.offset).abs() > 1e-7
+                || ((a.hi - a.lo) - (b.hi - b.lo)).abs() > band * 0.05
+            {
+                continue;
+            }
+            let la = endpoint_label(a, -1., labels);
+            let lb = endpoint_label(b, 1., labels);
+            if !matches!((la,lb),(Some(x),Some(y)) if label_text(x.1)==label_text(y.1)) {
+                continue;
+            }
+            let pair = (i, j);
+            if let Some(g) = groups.iter_mut().find(|g| {
+                (axes[g[0].0].hi - a.hi).abs() < 1e-6 && (axes[g[0].1].lo - b.lo).abs() < 1e-6
+            }) {
+                g.push(pair);
+            } else {
+                groups.push(vec![pair]);
+            }
+        }
+    }
+    for g in &mut groups {
+        g.sort_by(|a, b| axes[a.0].offset.total_cmp(&axes[b.0].offset));
+        g.dedup_by(|a, b| (axes[a.0].offset - axes[b.0].offset).abs() < 1e-6);
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    let pair = groups.first()?;
+    if pair.len() < 3 || groups.get(1).is_some_and(|g| g.len() == pair.len()) {
+        return None;
+    }
+    let y0 = axes[pair.first()?.0].offset;
+    let y1 = axes[pair.last()?.0].offset;
+    if y1 - y0 < band {
+        return None;
+    }
+    let mut ids = Vec::new();
+    let mut located = BTreeMap::<String, Vec<(usize, Value, f64)>>::new();
+    let mut add = |i: usize, l: &Value, r: &Value, p: [f64; 2], d: f64| {
+        let Some(name) = label_text(r) else {
+            return;
+        };
+        ids.push(i);
+        located.entry(name.into()).or_default().push((i,json!({"raw_text":name,"source":r["source"],"occurrence_path":r["occurrence_path"],"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"axis_source_reference":axes[i].reference}),d));
+    };
+    for &(i, j) in pair {
+        for (k, sgn) in [(i, -1.), (j, 1.)] {
+            let (l, r, p, d) = endpoint_label(&axes[k], sgn, labels)?;
+            add(k, l, r, p, d);
+        }
+    }
+    // True long grid offsets are labelled perpendicular stubs on the title
+    // side of the strip; recover a stub that missed the orthogonal union by
+    // floating-point endpoint separation, but not unlabelled dimensions.
+    let mut cross = axes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            if a.a != short
+                || a.offset < bounds[long] - 1e-6
+                || a.offset > bounds[long + 2] + 1e-6
+                || a.hi - a.lo < band * 0.6
+            {
+                return None;
+            }
+            let end = if side < 0. { a.lo } else { a.hi };
+            let bound = if side < 0. {
+                bounds[short]
+            } else {
+                bounds[short + 2]
+            };
+            if (end - bound).abs() > band * 0.25 {
+                return None;
+            }
+            let (l, r, p, d) = endpoint_label(a, side, labels)?;
+            Some((i, l, r, p, d))
+        })
+        .collect::<Vec<_>>();
+    cross.sort_by(|a, b| {
+        axes[a.0]
+            .offset
+            .total_cmp(&axes[b.0].offset)
+            .then(a.4.total_cmp(&b.4))
+    });
+    cross.dedup_by(|a, b| (axes[a.0].offset - axes[b.0].offset).abs() < 1e-6);
+    if cross.len() < 3 {
+        return None;
+    }
+    for (i, l, r, p, d) in cross {
+        add(i, l, r, p, d);
+    }
+    let mut transform = hints.and_then(|h| {
+        let mut m = mapping(h, &ids, axes, &located)?;
+        let tol = h.nominal_position_tolerance_m.unwrap_or(0.01);
+        for (names, span) in [
+            (&h.x_axis_labels, h.x_axis_span_m),
+            (&h.y_axis_labels, h.y_axis_span_m),
+        ] {
+            let span = span?;
+            let a = located.get(&names[0])?.first()?.0;
+            let b = located.get(&names[1])?.first()?.0;
+            if ((axes[a].offset - axes[b].offset).abs() - span).abs() > tol {
+                return None;
+            }
+        }
+        m["nominal_extended_axis_intersection_xy_m"] = m["actual_grid_intersection_xy_m"].take();
+        m["state"] = json!("nominal_intersection_of_opposed_labelled_source_axis_stubs");
+        m["drawn_axis_intersection_verified"] = json!(false);
+        Some(m)
+    });
+    // Bounds cover the actual inward perimeter leaders and known title strip;
+    // they are navigation/selection candidates, not a measured floor outline.
+    let mut expanded = bounds;
+    expanded[long] = axes[pair[0].0].hi;
+    expanded[long + 2] = axes[pair[0].1].lo;
+    expanded[short] = bounds[short].min(y0);
+    expanded[short + 2] = bounds[short + 2].max(y1);
+    // If a true perpendicular leader on the opposite side of the same frame
+    // shares one of the admitted long offsets, include its observed endpoint.
+    for a in axes.iter().filter(|a| a.a == short) {
+        if !ids
+            .iter()
+            .any(|i| axes[*i].a == short && (axes[*i].offset - a.offset).abs() < 1e-7)
+        {
+            continue;
+        }
+        let (near, far, limit) = if direction > 0. {
+            (a.lo, a.hi, y1)
+        } else {
+            (a.hi, a.lo, y0)
+        };
+        if direction * (near - limit) >= -band * 0.25
+            && direction * (near - limit) <= band
+            && direction * (far - limit) <= band * 2.
+        {
+            expanded[short] = expanded[short].min(a.lo);
+            expanded[short + 2] = expanded[short + 2].max(a.hi);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let refs = ids.iter().map(|i| &axes[*i].reference).collect::<Vec<_>>();
+    let id = crate::agent_loop::hash(&serde_json::to_vec(&refs).ok()?);
+    let mut associated = titles
+        .iter()
+        .map(|(_, t)| {
+            let mut t = t.clone();
+            if let Some(p) = point(&t["anchor_xy_m"]) {
+                t["distance_to_grid_bounds_m"] = json!(bbox_distance(p, expanded));
+            }
+            t
+        })
+        .collect::<Vec<_>>();
+    associated.sort_by(|a, b| {
+        a["distance_to_grid_bounds_m"]
+            .as_f64()
+            .unwrap_or(f64::INFINITY)
+            .total_cmp(
+                &b["distance_to_grid_bounds_m"]
+                    .as_f64()
+                    .unwrap_or(f64::INFINITY),
+            )
+    });
+    Some(
+        json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":expanded,"native_axis_segment_count":ids.len(),"actual_axis_references":refs,"title_candidates":associated,"located_axis_labels":located.iter().map(|(label,rows)|json!({"label":label,"occurrences":rows.iter().map(|(_,v,d)|json!({"source":v,"line_distance_m":d})).collect::<Vec<_>>() })).collect::<Vec<_>>(),"nominal_mapping":transform.take(),"sheet_identity_verified":false,"source_grid_basis":"opposed_labelled_perimeter_axis_stubs","drawn_axis_intersection_verified":false,"opposed_axis_pair_count":pair.len()}),
+    )
+}
 pub(super) fn find_scopes(
     records: &[Value],
     label_evidence: &Value,
@@ -363,6 +632,9 @@ pub(super) fn find_scopes(
         let refs = ids.iter().map(|i| &axes[*i].reference).collect::<Vec<_>>();
         let id = crate::agent_loop::hash(&serde_json::to_vec(&refs).expect("source refs"));
         let transform = hints.and_then(|h| mapping(h, ids, &axes, &located));
+        if let Some(scope) = perimeter_scope(&axes, bounds, &titles, &labels, hints) {
+            scopes.push(scope);
+        }
         scopes.push(json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":bounds,"native_axis_segment_count":ids.len(),"actual_axis_references":refs,
             "title_candidates":titles.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"located_axis_labels":located.iter().map(|(label,rows)|json!({"label":label,"occurrences":rows.iter().map(|(_,v,d)|json!({"source":v,"line_distance_m":d})).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "nominal_mapping":transform,"sheet_identity_verified":false}));

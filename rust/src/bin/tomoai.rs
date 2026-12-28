@@ -2673,6 +2673,21 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_level_tables::run_level_table_request,
         ),
+        Some("dxf-roof-columns") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_roof::run_roof_columns_request,
+        ),
+        Some("dxf-source-roof") => {
+            raw_mode(1024 * 1024, tomoai_core::dxf_source_roof::run_roof_request)
+        }
+        Some("dxf-source-wall-hosts") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_wall_hosts::run_wall_request,
+        ),
+        Some("dxf-progressive-append") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_append_request,
+        ),
         Some("dxf-sheet-registration") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_sheet_registration::run_registration_request,

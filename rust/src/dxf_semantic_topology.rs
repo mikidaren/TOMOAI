@@ -363,3 +363,114 @@ pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m
     components.extend(wide_closed);
     json!({"schema":"tomoai.dxf-source-component-candidates/1","actual_closed_drawn_centerline_candidates":wide_count,"grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
 }
+
+/// Resolve actual parallel edges using widths observed in a registered structural
+/// dimension drawing. Different authored layers may describe opposite faces of
+/// the same member. A shared long source edge can support different disjoint spans.
+pub(super) fn observed_width_beam_bands(
+    records: &[Value],
+    scope: [f64; 4],
+    tolerance: f64,
+    widths: &BTreeMap<i64, Value>,
+) -> Vec<Value> {
+    if widths.is_empty() {
+        return vec![];
+    }
+    let mut edges = Vec::<Edge>::new();
+    for row in records {
+        if row["semantic_candidates"] != json!(["beam"])
+            || row["native_disposition"] != "accepted"
+            || row["all_record_segments_seen"] != true
+        {
+            continue;
+        }
+        for seg in row["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let c = &seg["curve"];
+            if c["kind"] != "line" {
+                continue;
+            }
+            let (Some(a), Some(b)) = (super::xyz(&c["start"]), super::xyz(&c["end"])) else {
+                continue;
+            };
+            if [a, b]
+                .iter()
+                .any(|p| p[0] < scope[0] || p[0] > scope[2] || p[1] < scope[1] || p[1] > scope[3])
+            {
+                continue;
+            }
+            let mut reference = row["source_record_reference"].clone();
+            reference["segment"] = seg["segment"].clone();
+            reference["native_curve_receipt_sha256"] = seg["native_curve_receipt_sha256"].clone();
+            edges.push(Edge {
+                start: a,
+                end: b,
+                reference,
+            });
+        }
+    }
+    let mut lines = edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| axis_line(e, i, tolerance))
+        .collect::<Vec<_>>();
+    lines.sort_by(|a, b| a.axis.cmp(&b.axis).then(a.offset.total_cmp(&b.offset)));
+    let max_width = *widths.keys().max().unwrap() as f64 * 0.001;
+    let mut pairs = Vec::new();
+    for (i, a) in lines.iter().enumerate() {
+        for b in &lines[i + 1..] {
+            if a.axis != b.axis || b.offset - a.offset > max_width + 2. * tolerance {
+                break;
+            }
+            if (a.z - b.z).abs() > tolerance
+                || edges[a.edge].reference["occurrence_path"]
+                    != edges[b.edge].reference["occurrence_path"]
+            {
+                continue;
+            }
+            let d = b.offset - a.offset;
+            let matching = widths
+                .iter()
+                .filter(|(w, _)| (d - **w as f64 * 0.001).abs() <= 2. * tolerance + 1e-9)
+                .collect::<Vec<_>>();
+            if matching.len() != 1 {
+                continue;
+            }
+            let lo = a.lo.max(b.lo);
+            let hi = a.hi.min(b.hi);
+            if hi - lo <= tolerance {
+                continue;
+            }
+            pairs.push((*a, *b, lo, hi, *matching[0].0, matching[0].1));
+        }
+    }
+    // The same actual drawn edge may continue on the other side of an intervening
+    // joint. Do not reject disjoint overlaps or select among overlapping alternatives.
+    let mut out = Vec::new();
+    for (i, (a, b, lo, hi, width, source_width)) in pairs.iter().enumerate() {
+        if pairs.iter().enumerate().any(|(j, (c, d, cl, ch, _, _))| {
+            i != j
+                && [a.edge, b.edge]
+                    .iter()
+                    .any(|x| [*&c.edge, *&d.edge].contains(x))
+                && lo.max(*cl) + tolerance < hi.min(*ch)
+        }) {
+            continue;
+        }
+        let mut order = [a.edge, b.edge];
+        order.sort_unstable();
+        let refs = order.map(|k| edges[k].reference.clone()).to_vec();
+        let mut bounds = [[0.; 2]; 2];
+        bounds[0][a.axis] = *lo;
+        bounds[1][a.axis] = *hi;
+        bounds[0][1 - a.axis] = a.offset;
+        bounds[1][1 - a.axis] = b.offset;
+        out.push(json!({"component_candidate_id":id(&refs,&json!(["beam"])),"semantic_candidates":["beam"],"source_segment_references":refs,
+             "geometry_basis":"observed_width_parallel_source_edges","nominal_overlap_bounds_xy_m":bounds,"nominal_transverse_gap_m":b.offset-a.offset,"nominal_source_z_m":a.z,
+             "source_width_evidence":source_width,"source_width_mm":width,"source_span_pair_unambiguous":true,"boundary_ends_verified":false,"candidate_only":true,"semantic_verified":false,"native_brep_generated":false}));
+    }
+    out
+}

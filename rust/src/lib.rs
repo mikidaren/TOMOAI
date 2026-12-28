@@ -204,6 +204,7 @@ pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
+pub mod dxf_progressive_append;
 pub mod dxf_reference_collection;
 pub mod dxf_semantic_inventory;
 pub mod dxf_sheet_registration;
@@ -222,6 +223,9 @@ pub mod source_schedule_resume;
 
 mod room_enclosure_family;
 
+mod dxf_roof_receiving;
+pub mod dxf_source_roof;
+pub mod dxf_source_wall_hosts;
 mod pitched_plate;
 pub mod professional_floor_resume;
 mod switchback_stair_family;

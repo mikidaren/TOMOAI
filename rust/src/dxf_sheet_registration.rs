@@ -20,6 +20,11 @@ pub struct InventoryPin {
     pub inventory: PathBuf,
     pub inventory_sha256: String,
     pub unit_assumption: Option<String>,
+    /// Allow independently pinned cached drawings from different native carrier versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_native: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_native_sha256: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +42,11 @@ fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
 pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) -> Result<Value> {
+    let (native, native_sha) = match (&p.source_native, &p.source_native_sha256) {
+        (Some(path), Some(pin)) => (path.as_path(), pin.as_str()),
+        (None, None) => (native, native_sha),
+        _ => return Err(bad("source native carrier path and pin must be paired")),
+    };
     let actual = crate::reference_runner::digest_file(&p.inventory, 512 * 1024 * 1024)?;
     if actual != p.inventory_sha256 {
         return Err(Fault::new(
@@ -352,7 +362,7 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
         {
             let raw = scope_offsets(scope, &rows)?;
             let c = compare(&world, &raw, tol);
-            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
+            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"source_native_sha256":inventory["native_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
                 "grid_bounds_xy_m":scope["grid_bounds_xy_m"],"title_candidates":scope["title_candidates"],"comparison":c,"role_verified":false,"level_verified":false}));
         }
     }
