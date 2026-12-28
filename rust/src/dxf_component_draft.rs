@@ -39,6 +39,78 @@ struct ScopedRegistration {
     registration_sha256: String,
     inventories: Vec<crate::dxf_sheet_registration::InventoryPin>,
     selections: Vec<ScopeSelection>,
+    #[serde(default)]
+    level_table_receipt: Option<LevelTablePin>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LevelTablePin {
+    path: PathBuf,
+    sha256: String,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LevelBinding {
+    lower_level_key: Option<String>,
+    upper_level_key: String,
+    mode: String,
+}
+#[derive(Clone)]
+struct ActualLevelBounds {
+    lower_mm: Option<i64>,
+    upper_mm: i64,
+    evidence: Value,
+    mode: String,
+}
+fn level_bounds(
+    binding: &LevelBinding,
+    table: &Value,
+    table_pin: &str,
+) -> Result<ActualLevelBounds> {
+    let select = |key: &str| {
+        let rows = table["consensus_level_rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["table_role"] == "structural_elevation"
+                    && r["level_key"] == key
+                    && r["state"] == "consistent_source_table_elevation"
+            })
+            .collect::<Vec<_>>();
+        if rows.len() != 1 {
+            return Err(bad("source structural level row absent or conflicting"));
+        }
+        let value = rows[0]["nominal_elevation_m"]
+            .as_f64()
+            .and_then(mm)
+            .ok_or_else(|| bad("source structural level needs representable nominal datum"))?
+            .0;
+        Ok((
+            value,
+            json!({"level_key":key,"nominal_elevation_mm":value,"actual_source_row_count":rows[0]["independent_source_table_rows"],"representative_actual_source_row":rows[0]["actual_source_rows"][0]}),
+        ))
+    };
+    let (upper, upper_evidence) = select(&binding.upper_level_key)?;
+    let lower = binding
+        .lower_level_key
+        .as_ref()
+        .map(|k| select(k))
+        .transpose()?;
+    if !matches!(
+        binding.mode.as_str(),
+        "span_structure_levels" | "top_structure_level" | "owner_bottom_to_structure_top"
+    ) || binding.mode == "span_structure_levels"
+        && lower.as_ref().is_none_or(|(l, _)| *l >= upper)
+    {
+        return Err(bad("actual source level interval mode"));
+    }
+    Ok(ActualLevelBounds {
+        lower_mm: lower.as_ref().map(|(n, _)| *n),
+        upper_mm: upper,
+        mode: binding.mode.clone(),
+        evidence: json!({"basis":"actual_source_structural_level_table","source_level_table_receipt_sha256":table_pin,"table_source_id":table["source_id"],"table_source_sha256":table["source_sha256"],"lower":lower.map(|(_,v)|v),"upper":upper_evidence,"mode":binding.mode,"measurement_verified":false}),
+    })
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +124,8 @@ struct ScopeSelection {
     dimension_evidence_scope_ids: Vec<String>,
     #[serde(default)]
     vertical_rules_override: BTreeMap<String, VerticalRule>,
+    #[serde(default)]
+    vertical_level_binding: Option<LevelBinding>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,6 +146,7 @@ struct Pick {
     closure_assumed: bool,
     source_scope_id: Option<String>,
     vertical_dimension_evidence: Option<Value>,
+    vertical_datum_evidence: Option<Value>,
 }
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -314,6 +389,7 @@ fn collect_picks(
     allowed_classes: &[String],
     dimensions: &[dimensions::Dimension],
     rules_override: &BTreeMap<String, VerticalRule>,
+    levels: Option<&ActualLevelBounds>,
     scope_id: Option<&str>,
     group_by_z: &mut BTreeMap<i64, String>,
     picked: &mut Vec<Pick>,
@@ -447,7 +523,14 @@ fn collect_picks(
             .as_ref()
             .map_or(rule.height_mm, |(height, _)| *height);
         let nominal_base = z.checked_add(rule.base_offset_mm);
-        let (base, top) = if rule.base_offset_mm < 0 {
+        let (base, top) = if let Some(l) = levels {
+            match l.mode.as_str() {
+                "span_structure_levels" => (l.lower_mm, Some(l.upper_mm)),
+                "top_structure_level" => (l.upper_mm.checked_sub(height), Some(l.upper_mm)),
+                "owner_bottom_to_structure_top" => (nominal_base, Some(l.upper_mm)),
+                _ => (None, None),
+            }
+        } else if rule.base_offset_mm < 0 {
             let top = nominal_base.and_then(|x| x.checked_add(rule.height_mm));
             (top.and_then(|x| x.checked_sub(height)), top)
         } else {
@@ -475,6 +558,7 @@ fn collect_picks(
             closure_assumed: band,
             source_scope_id: scope_id.map(str::to_owned),
             vertical_dimension_evidence: observed.map(|(_, e)| e),
+            vertical_datum_evidence: levels.map(|l| l.evidence.clone()),
         });
     }
 }
@@ -513,6 +597,32 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         fs::create_dir(req.out.join("collection"))
             .map_err(|_| bad("new scoped collection output"))?;
         let mut bound_scopes = Vec::new();
+        let level_table = selected
+            .level_table_receipt
+            .as_ref()
+            .map(|pin| -> Result<Value> {
+                if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256
+                {
+                    return Err(bad("actual source level table pin differs"));
+                }
+                let table: Value = serde_json::from_slice(
+                    &fs::read(&pin.path).map_err(|_| bad("source level table read"))?,
+                )
+                .map_err(|_| bad("source level table JSON"))?;
+                if table["schema"] != "tomoai.dxf-source-level-tables/1"
+                    || table["native_sha256"] != req.native_sha256
+                    || !selected.inventories.iter().any(|i| {
+                        table["source_id"] == i.source_id
+                            && table["source_sha256"] == i.source_sha256
+                            && table["inventory_sha256"] == i.inventory_sha256
+                    })
+                {
+                    return Err(bad("actual source level table identity differs"));
+                }
+                Ok(table)
+            })
+            .transpose()?;
+
         for source in &selected.inventories {
             let inventory = crate::dxf_sheet_registration::load_inventory(
                 source,
@@ -589,6 +699,23 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     }
                 }
 
+                let levels = sel
+                    .vertical_level_binding
+                    .as_ref()
+                    .map(|b| {
+                        level_bounds(
+                            b,
+                            level_table
+                                .as_ref()
+                                .ok_or_else(|| bad("source level evidence required"))?,
+                            &selected
+                                .level_table_receipt
+                                .as_ref()
+                                .ok_or_else(|| bad("source level receipt required"))?
+                                .sha256,
+                        )
+                    })
+                    .transpose()?;
                 collect_picks(
                     &req,
                     &inventory,
@@ -599,6 +726,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     &sel.allowed_classes,
                     &dims,
                     &sel.vertical_rules_override,
+                    levels.as_ref(),
                     Some(&sel.sheet_grid_candidate_id),
                     &mut group_by_z,
                     &mut picked,
@@ -648,6 +776,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 &[],
                 &[],
                 &BTreeMap::new(),
+                None,
                 None,
                 &mut group_by_z,
                 &mut picked,
@@ -756,7 +885,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(box_volume([p.minimum,p.maximum])-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
-            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"semantic_verified":false}));
+            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,

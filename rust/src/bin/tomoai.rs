@@ -2667,6 +2667,10 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_component_draft::run_draft_request,
         ),
+        Some("dxf-source-level-tables") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_level_tables::run_level_table_request,
+        ),
         Some("dxf-sheet-registration") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_sheet_registration::run_registration_request,
