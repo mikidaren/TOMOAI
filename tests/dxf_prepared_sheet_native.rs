@@ -13,8 +13,8 @@ fn hash(p: &Path) -> String {
         .collect()
 }
 fn make_drawing(reference: bool) -> Vec<u8> {
-    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3\n");
-    for layer in ["GRID", "G-SHET-NAME", "COLU"] {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4\n");
+    for layer in ["GRID", "G-SHET-NAME", "COLU", "LEVEL"] {
         s.push_str(&format!(
             "0\nLAYER\n2\n{layer}\n70\n0\n62\n7\n6\nCONTINUOUS\n"
         ));
@@ -69,6 +69,23 @@ fn make_drawing(reference: bool) -> Vec<u8> {
         id += 1;
     }
     if !reference {
+        // This is independent native source text, never inferred from body bounds.
+        for (raw, x, y) in [
+            ("STRUCTURAL LEVEL TABLE", 40000, 2000),
+            ("floor", 40000, 1000),
+            ("storey height (m)", 42000, 1000),
+            ("elevation (m)", 44000, 1000),
+            ("foundation top", 40000, 0),
+            ("-0.45", 44000, 0),
+            ("2", 40000, -1000),
+            ("3.20", 44000, -1000),
+            ("3.65", 42000, -500),
+        ] {
+            s.push_str(&format!(
+                "0\nTEXT\n5\n{id:X}\n8\nLEVEL\n10\n{x}\n20\n{y}\n30\n0\n40\n200\n1\n{raw}\n"
+            ));
+            id += 1;
+        }
         for i in 0..41i64 {
             let x = (i % 8) * 750 + 100;
             let y = (i / 8) * 1300 + 100;
@@ -156,10 +173,32 @@ fn actual_prepared_sheets_and_shared_native_components() {
     assert_eq!(registration["unique_nominal_mapping_count"], 3);
     let selected = rows.iter().find(|r| r["source_id"] == "structure").unwrap();
     assert!(selected["comparison"]["nominal_mapping"].is_object());
+    let level_dir = root.join("source-levels");
+    let level_request = json!({"schema":"tomoai.dxf-source-level-table-request/1","native":native,"native_sha256":native_sha,"out":level_dir,"source":sources[1]});
+    let levels = tomoai_core::dxf_level_tables::run_level_table_request(
+        &serde_json::to_vec(&level_request).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(levels["actual_tables"].as_array().unwrap().len(), 1);
+    let rows = levels["consensus_level_rows"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r["level_key"] == "foundation_top"
+        && r["nominal_elevation_m"] == -0.45
+        && r["table_role"] == "structural_elevation"));
+    assert!(rows
+        .iter()
+        .any(|r| r["level_key"] == "floor_2" && r["nominal_elevation_m"] == 3.2));
+    assert_eq!(
+        levels["actual_tables"][0]["adjacent_height_evidence"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let level_path = level_dir.join("level-tables.json");
     let reg_path = reg_dir.join("sheet-registration.json");
     let request = json!({"schema":"tomoai.dxf-component-draft-request/1","native":native,"native_sha256":native_sha,"out":root.join("draft"),"sources":[],
-        "scoped_registration":{"registration":reg_path,"registration_sha256":hash(&reg_path),"inventories":sources,"selections":[{"source_id":"structure","sheet_grid_candidate_id":selected["sheet_grid_candidate_id"],"owner_nominal_level_m":0,"allowed_classes":["column"]}]},
-        "vertical_rules":{"column":{"base_offset_mm":0,"height_mm":3000}},"allow_isolated_draft":true,"nominal_quantization_max_residual_mm":0.5});
+        "scoped_registration":{"registration":reg_path,"registration_sha256":hash(&reg_path),"inventories":sources,"level_table_receipt":{"path":level_path,"sha256":hash(&level_path)},"selections":[{"source_id":"structure","sheet_grid_candidate_id":selected["sheet_grid_candidate_id"],"owner_nominal_level_m":0,"allowed_classes":["column"],"vertical_level_binding":{"mode":"span_structure_levels","lower_level_key":"foundation_top","upper_level_key":"floor_2"}}]},
+        "vertical_rules":{},"allow_isolated_draft":true,"nominal_quantization_max_residual_mm":0.5});
     let draft =
         tomoai_core::dxf_component_draft::run_draft_request(&serde_json::to_vec(&request).unwrap())
             .unwrap();
@@ -185,5 +224,11 @@ fn actual_prepared_sheets_and_shared_native_components() {
     assert!(components
         .iter()
         .all(|c| c["native_binding_verified"] == true));
+    assert!(components
+        .iter()
+        .all(|c| c["nominal_world_bounds_mm"][0][2] == -450
+            && c["nominal_world_bounds_mm"][1][2] == 3200
+            && c["nominal_level_elevation_mm"] == 0
+            && c["vertical_dimension_basis"] == "source_structural_span"));
     let _ = Value::Null;
 }
