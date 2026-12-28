@@ -2667,6 +2667,10 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_component_draft::run_draft_request,
         ),
+        Some("dxf-sheet-registration") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_sheet_registration::run_registration_request,
+        ),
         Some("dxf-semantic-inventory") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_semantic_inventory::run_inventory_request,
