@@ -87,6 +87,16 @@ fn uuid(scope: &str, tag: &str, key: &str) -> String {
         &h[20..]
     )
 }
+fn logical_product_uuid(component_id: &str) -> String {
+    // The accepted logical component ID already derives from physical source
+    // records. Receipt/cache paths, analysis hashes and native part allocation
+    // are not logical IFC identity.
+    uuid(
+        "tomoai.cad2bim-logical-product/1",
+        "component",
+        component_id,
+    )
+}
 fn frame(z: f64) -> Value {
     json!({"origin":{"x":0.,"y":0.,"z":z},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":1.,"z":0.},"normal":{"x":0.,"y":0.,"z":1.}})
 }
@@ -230,6 +240,23 @@ pub fn prepare_cad2bim_ifc_mapping(
     draft_receipt: &Path,
     checkpoint: &Path,
 ) -> Result<Cad2bimIfcMapping> {
+    prepare_mapping(draft_receipt, checkpoint, false)
+}
+
+/// Explicit factorized standard exchange with one IFC logical product per
+/// accepted component and all its original native part occurrences.
+pub fn prepare_cad2bim_ifc_factorized_mapping(
+    draft_receipt: &Path,
+    checkpoint: &Path,
+) -> Result<Cad2bimIfcMapping> {
+    prepare_mapping(draft_receipt, checkpoint, true)
+}
+
+fn prepare_mapping(
+    draft_receipt: &Path,
+    checkpoint: &Path,
+    factorized: bool,
+) -> Result<Cad2bimIfcMapping> {
     let draft = read_json(draft_receipt)?;
     if draft["schema"] != "tomoai.dxf-component-draft/1" || draft["native_geometry_written"] != true
     {
@@ -295,6 +322,7 @@ pub fn prepare_cad2bim_ifc_mapping(
     let mut profiles = Vec::new();
     let mut source_occurrences = Vec::new();
     let mut bindings = Vec::new();
+    let mut logical_products = Vec::new();
     for component in components {
         let id = required(component, "component_id")?;
         let label = required(component, "class")?;
@@ -323,59 +351,74 @@ pub fn prepare_cad2bim_ifc_mapping(
         let parts = component["native_occurrences"]
             .as_array()
             .ok_or_else(|| fault(ErrorCode::InvalidIntent, "native occurrence list missing"))?;
-        let [part] = parts.as_slice() else {
-            return Err(fault(ErrorCode::Unsupported,format!("logical component {id} has {} native parts; complete multi-body IFC product representation is not yet supported",parts.len())));
-        };
-        let source_body = required(part, "source_body_id")?;
-        let object = required(part, "object_id")?;
-        let path = part["instance_path"]
-            .as_array()
-            .filter(|p| {
-                !p.is_empty() && p.iter().all(|x| x.as_str().is_some_and(|s| !s.is_empty()))
-            })
-            .ok_or_else(|| {
-                fault(
+        if parts.is_empty() || (!factorized && parts.len() != 1) {
+            return Err(fault(ErrorCode::Unsupported,format!("logical component {id} has {} native parts; use explicit factorized logical IFC exchange",parts.len())));
+        }
+        let mut logical_body_ids = Vec::new();
+        let logical_uuid = logical_product_uuid(id);
+        for part in parts {
+            let source_body = required(part, "source_body_id")?;
+            let object = required(part, "object_id")?;
+            let path = part["instance_path"]
+                .as_array()
+                .filter(|p| {
+                    !p.is_empty() && p.iter().all(|x| x.as_str().is_some_and(|s| !s.is_empty()))
+                })
+                .ok_or_else(|| {
+                    fault(
+                        ErrorCode::InvalidIntent,
+                        "native Block occurrence path missing",
+                    )
+                })?;
+            let path_key = serde_json::to_string(&json!([path, object]))
+                .map_err(|_| fault(ErrorCode::InvalidIntent, "invalid occurrence path"))?;
+            if !used_paths.insert(path_key.clone()) {
+                return Err(fault(
+                    ErrorCode::Stale,
+                    "native occurrence assigned more than once",
+                ));
+            }
+            let key = format!("{id}:{path_key}");
+            let body_id = format!("occ-{}", uuid(scope, "occurrence", &key));
+            let storey_id = format!("storey-{}", uuid(scope, "level", group));
+            let ifc_class = class(label)?;
+            // The native exporter validates each original part geometry; no
+            // geometry is guessed from the semantic label or reconstructed from a bbox.
+            let profile = component
+                .get("ifc_geometry_profile")
+                .and_then(Value::as_str)
+                .unwrap_or("strict_default");
+            if !matches!(
+                profile,
+                "strict_default" | "cardinal_facets" | "advanced_brep"
+            ) {
+                return Err(fault(
                     ErrorCode::InvalidIntent,
-                    "native Block occurrence path missing",
-                )
-            })?;
-        let path_key = serde_json::to_string(&json!([path, object]))
-            .map_err(|_| fault(ErrorCode::InvalidIntent, "invalid occurrence path"))?;
-        if !used_paths.insert(path_key.clone()) {
-            return Err(fault(
-                ErrorCode::Stale,
-                "native occurrence assigned more than once",
-            ));
-        }
-        let key = format!("{id}:{path_key}");
-        let body_id = format!("occ-{}", uuid(scope, "occurrence", &key));
-        let storey_id = format!("storey-{}", uuid(scope, "level", group));
-        let ifc_class = class(label)?;
-        // This route carries explicit single-body components only. Existing
-        // native B-Rep export determines actual geometric profile; no geometry
-        // is guessed from the semantic label or reconstructed from a bbox.
-        let profile = component
-            .get("ifc_geometry_profile")
-            .and_then(Value::as_str)
-            .unwrap_or("strict_default");
-        if !matches!(
-            profile,
-            "strict_default" | "cardinal_facets" | "advanced_brep"
-        ) {
-            return Err(fault(
-                ErrorCode::InvalidIntent,
-                "unknown IFC geometry profile",
-            ));
-        }
-        occurrences.push(json!({"body_id":body_id,"uuid":uuid(scope,"product",&key),"name":format!("{ifc_class}-{id}"),
+                    "unknown IFC geometry profile",
+                ));
+            }
+            occurrences.push(json!({"body_id":body_id,"uuid":uuid(scope,"product",&key),"name":format!("{ifc_class}-{id}"),
             "storey_id":storey_id,"containment_uuid":uuid(scope,"containment",&key),"class":ifc_class,"material":null,"quantity":null}));
-        profiles.push(json!({"body_id":body_id,"profile":profile}));
-        source_occurrences.push(json!({"body_id":body_id,"source_body_id":source_body,"object_id":object,"instance_path":path}));
-        used_levels.insert(group);
-        bindings.push(json!({"component_id":id,"ifc_body_id":body_id,"ifc_uuid":uuid(scope,"product",&key),"ifc_class":ifc_class,
+            profiles.push(json!({"body_id":body_id,"profile":profile}));
+            source_occurrences.push(json!({"body_id":body_id,"source_body_id":source_body,"object_id":object,"instance_path":path}));
+            logical_body_ids.push(body_id.clone());
+            used_levels.insert(group);
+            let final_uuid = if factorized {
+                logical_uuid.clone()
+            } else {
+                uuid(scope, "product", &key)
+            };
+            let mut binding = json!({"component_id":id,"ifc_body_id":body_id,"ifc_uuid":final_uuid,"ifc_class":ifc_class,
           "nominal_level_group":group,"nominal_elevation_mm":level.elevation_mm,"level_basis":level.basis,
           "semantic_verified":component["semantic_verified"],"native_occurrence":part,
-          "source_segment_references":component["source_segment_references"],"vertical_dimension_basis":component["vertical_dimension_basis"]}));
+          "source_segment_references":component["source_segment_references"],"vertical_dimension_basis":component["vertical_dimension_basis"]});
+            if factorized {
+                binding["binding_kind"] = json!("native_part_of_logical_ifc_product");
+                binding["local_geometry_check_uuid"] = json!(uuid(scope, "product", &key));
+            }
+            bindings.push(binding);
+        }
+        logical_products.push(json!({"uuid":logical_uuid,"body_ids":logical_body_ids}));
     }
     for group in used_levels {
         let level = &levels[group];
@@ -389,15 +432,22 @@ pub fn prepare_cad2bim_ifc_mapping(
     {
         return Err(fault(ErrorCode::Unsupported,"accepted opening geometry needs explicit native host/cutter/fill mapping; do not omit it"));
     }
-    let manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":revision,
+    let mut manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":revision,
       "mapping":{"project":{"id":"project","uuid":uuid(scope,"project","project"),"name":"CAD2BIM reconstruction"},"spatial":spatial,"materials":[],"occurrences":occurrences},
       "profiles":profiles,"openings":[],"fills":[],"source_occurrences":source_occurrences});
-    let source_binding = json!({"schema":"tomoai.cad2bim-ifc-source-binding/1","component_draft_sha256":hash_file(draft_receipt)?,
+    if factorized {
+        manifest["logical_products"] = json!(logical_products);
+    }
+    let mut source_binding = json!({"schema":"tomoai.cad2bim-ifc-source-binding/1","component_draft_sha256":hash_file(draft_receipt)?,
         "source_collection_sha256":scope,"native_checkpoint_sha256":actual_pin,"native_revision":revision,
         "native_geometry_written":true,"ifc_export_performed":false,"measurement_verified":draft["measurement_verified"],
         "physical_registration_verified":draft["physical_registration_verified"],"ifc_material_mapping":"not declared; original native material remains in checkpoint",
         "unresolved_candidate_count":draft["unresolved_component_candidates"].as_array().map(Vec::len),
         "components":bindings});
+    if factorized {
+        source_binding["logical_products"] = manifest["logical_products"].clone();
+        source_binding["identity_basis"] = json!("stable_accepted_logical_component_id");
+    }
     Ok(Cad2bimIfcMapping {
         manifest,
         source_binding,
