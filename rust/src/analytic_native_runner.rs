@@ -213,8 +213,12 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
         profile,
         depth_mm,
         side_opening,
+        top_plane_mm,
     } = b.shape
     {
+        if let Some(p) = top_plane_mm {
+            return crate::pitched_plate::commands(&b.id, origin_mm, profile, p, depth_mm);
+        }
         if let Some(o) = side_opening {
             crate::wall_side_opening::validate(axis, profile, depth_mm, o)?;
             return Ok(vec![
@@ -369,6 +373,39 @@ fn certify_plate(
         .fold(0., f64::max);
     Ok(
         json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"inner_rings_per_cap":profile.ring_count()-1,"volume_m3":{"numerator":(profile.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"volume_basis":"nominal_outer_minus_holes_integer_profile","material_proof":"actual_closed_planar_boundary_with_each_declared_hole_ring","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
+fn certify_pitched_plate(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    profile: PlanarRegion,
+    p: crate::pitched_plate::TopPlane,
+    depth: i64,
+) -> Result<Value> {
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "pitched native plate identity/placement",
+    )?;
+    let coords = crate::pitched_plate::points(profile, p, depth)?;
+    let counts = prove_section_rings(b, &coords, &profile.ring_lengths(), true)?;
+    let residual = arr(&b["vertices"])?
+        .iter()
+        .map(|v| {
+            let point = xy(&v["position"])?;
+            Ok(coords
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] - point[i]).abs()).fold(0., f64::max))
+                .fold(f64::INFINITY, f64::min))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .fold(0., f64::max);
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"inner_rings_per_cap":profile.ring_count()-1,"top_plane_local_source_mm":p,"vertical_thickness_mm":depth,"volume_m3":{"numerator":(profile.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"material_proof":"actual_closed_native_planar_profile_vertical_extrusion_with_declared_holes"}),
     )
 }
 fn certify_side_opening(
@@ -1288,8 +1325,12 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         profile,
         depth_mm,
         side_opening,
+        top_plane_mm,
     } = expected.shape
     {
+        if let Some(p) = top_plane_mm {
+            return certify_pitched_plate(bytes, &b, expected, origin_mm, profile, p, depth_mm);
+        }
         if let Some(o) = side_opening {
             return certify_side_opening(bytes, &b, expected, origin_mm, profile, depth_mm, o);
         }

@@ -75,6 +75,8 @@ pub enum AnalyticShape {
         depth_mm: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         side_opening: Option<crate::wall_side_opening::SideOpening>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top_plane_mm: Option<crate::pitched_plate::TopPlane>,
     },
     RectPrism {
         origin_mm: V3,
@@ -426,7 +428,17 @@ impl AnalyticShape {
                 profile,
                 depth_mm,
                 side_opening,
+                top_plane_mm,
             } => {
+                if let Some(p) = top_plane_mm {
+                    if axis != 2 || side_opening.is_some() {
+                        return Err(bad(
+                            "pitched plate uses XY footprint and no wall side aperture",
+                        ));
+                    }
+                    let (lo, hi) = crate::pitched_plate::bounds(origin_mm, profile, p, depth_mm)?;
+                    return Bounds::check(lo, hi, Bounds::WORLD, label);
+                }
                 if let Some(o) = side_opening {
                     crate::wall_side_opening::validate(axis, profile, depth_mm, o)?;
                 }
@@ -581,6 +593,7 @@ impl AnalyticShape {
                 profile,
                 depth_mm,
                 side_opening,
+                top_plane_mm,
             } => Self::PlanarPlatePrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -591,6 +604,7 @@ impl AnalyticShape {
                 profile,
                 depth_mm,
                 side_opening,
+                top_plane_mm,
             },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
@@ -651,10 +665,31 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
+        profile,
+        depth_mm,
+        top_plane_mm: Some(p),
+        ..
+    } = a
+    {
+        return pitched_overlap(origin_mm, profile, depth_mm, p, x, b, y);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        profile,
+        depth_mm,
+        top_plane_mm: Some(p),
+        ..
+    } = b
+    {
+        return pitched_overlap(origin_mm, profile, depth_mm, p, y, a, x);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
         axis,
         profile,
         depth_mm,
         side_opening: Some(o),
+        ..
     } = a
     {
         return side_overlap(origin_mm, axis, profile, depth_mm, o, x, b, y);
@@ -665,6 +700,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         profile,
         depth_mm,
         side_opening: Some(o),
+        ..
     } = b
     {
         return side_overlap(origin_mm, axis, profile, depth_mm, o, y, a, x);
@@ -675,6 +711,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         profile,
         depth_mm,
         side_opening,
+        ..
     } = a
     {
         if let Some(o) = side_opening {
@@ -688,6 +725,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         profile,
         depth_mm,
         side_opening,
+        ..
     } = b
     {
         if let Some(o) = side_opening {
@@ -793,6 +831,96 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         return Ok(profile_prism::overlap(&verts(a, x)?, &verts(b, y)?));
     }
     Ok(footprint_overlap(a.footprint(x), b.footprint(y)))
+}
+
+// Pitched roof occupies an affine vertical interval over its exact XY region.
+// Adjacent slope polygons may meet at a ridge without material intersection.
+fn pitched_overlap(
+    origin: V3,
+    profile: PlanarRegion,
+    depth: i64,
+    p: crate::pitched_plate::TopPlane,
+    x: Bounds,
+    other: AnalyticShape,
+    y: Bounds,
+) -> Result<bool> {
+    use crate::pitched_plate::{ordered, Height};
+    let rings = profile.world_rings(origin);
+    let top = Height::from_points(p, origin)?;
+    let bottom = top.lower(depth);
+    let mut exact = true;
+    let (r, ot, ob) = match other {
+        AnalyticShape::PlanarPlatePrism {
+            origin_mm,
+            axis: 2,
+            profile,
+            depth_mm,
+            top_plane_mm: Some(p),
+            ..
+        } => {
+            let t = Height::from_points(p, origin_mm)?;
+            (profile.world_rings(origin_mm), t, t.lower(depth_mm))
+        }
+        AnalyticShape::PlanarPlatePrism {
+            origin_mm,
+            axis: 2,
+            profile,
+            side_opening,
+            ..
+        } => {
+            exact = side_opening.is_none();
+            (
+                profile.world_rings(origin_mm),
+                Height::constant(y.high[2]),
+                Height::constant(y.low[2]),
+            )
+        }
+        AnalyticShape::SimpleProfilePrism {
+            origin_mm,
+            axis: 2,
+            outline_mm,
+            ..
+        } => (
+            planar_region::outer_world(outline_mm.slice(), origin_mm),
+            Height::constant(y.high[2]),
+            Height::constant(y.low[2]),
+        ),
+        AnalyticShape::ProfilePrism {
+            origin_mm,
+            axis: 2,
+            outline_mm,
+            ..
+        } => (
+            planar_region::outer_world(outline_mm.slice(), origin_mm),
+            Height::constant(y.high[2]),
+            Height::constant(y.low[2]),
+        ),
+        AnalyticShape::RectPrism { .. } => (
+            planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]),
+            Height::constant(y.high[2]),
+            Height::constant(y.low[2]),
+        ),
+        _ => {
+            exact = false;
+            (
+                planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]),
+                Height::constant(y.high[2]),
+                Height::constant(y.low[2]),
+            )
+        }
+    };
+    if !planar_region::positive_overlap(&rings, &r) {
+        return Ok(false);
+    }
+    let lo = std::array::from_fn(|i| x.low[i].max(y.low[i]));
+    let hi = std::array::from_fn(|i| x.high[i].min(y.high[i]));
+    if ordered(top, ob, lo, hi, false)? || ordered(ot, bottom, lo, hi, false)? {
+        return Ok(false);
+    }
+    if exact && ordered(bottom, ot, lo, hi, true)? && ordered(ob, top, lo, hi, true)? {
+        return Ok(true);
+    }
+    Err(Fault::new(ErrorCode::Unsupported,"pitched plate mixed intersection is not certified over the shared footprint; retain separate exact slope/adjacent member boundaries"))
 }
 
 // A side aperture removes an exact rectangular through-volume. Certify fully
@@ -1528,6 +1656,7 @@ pub fn analytic_layout_schema() -> Value {
             .unwrap();
         plate["properties"]["axis"] = json!({"type":"integer","minimum":0,"maximum":2,"description":"Optional cardinal extrusion axis 0=X/YZ, 1=Y/ZX, 2=Z/XY default; legacy horizontal plate unchanged."});
         plate["properties"]["side_opening"] = crate::wall_side_opening::schema();
+        plate["properties"]["top_plane_mm"] = crate::pitched_plate::schema();
         shape
     };
     let repeat = obj(

@@ -218,5 +218,6 @@ pub mod source_schedule_resume;
 
 mod room_enclosure_family;
 
+mod pitched_plate;
 pub mod professional_floor_resume;
 mod wall_side_opening;
