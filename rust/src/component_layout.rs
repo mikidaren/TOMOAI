@@ -776,6 +776,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let window_families = crate::window_family::expand(&mut v)?;
     let door_families = crate::door_family::expand(&mut v, false)?;
     let curtain_families = crate::curtain_wall_family::expand(&mut v, false)?;
+    let railing_families = crate::railing_family::expand(&mut v, false)?;
     let stair_families = crate::stair_family::expand(&mut v)?;
     let room_families = crate::room_enclosure_family::expand(&mut v)?;
     if !v.is_object()
@@ -1257,6 +1258,9 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     if let Some(s) = curtain_families {
         plan["rectangular_curtain_wall_families"] = s;
     }
+    if let Some(s) = railing_families {
+        plan["rectangular_railing_families"] = s;
+    }
     if let Some(s) = window_families {
         plan["fixed_window_families"] = s;
     }
@@ -1567,9 +1571,10 @@ pub fn layout_schema() -> Value {
     r["properties"]["hosted_window_families"] = crate::window_family::schema();
     r["properties"]["hosted_door_families"] = crate::door_family::schema();
     r["properties"]["curtain_wall_families"] = crate::curtain_wall_family::schema();
+    r["properties"]["railing_families"] = crate::railing_family::schema();
     r["properties"]["stair_families"] = crate::stair_family::schema();
     r["properties"]["prototypes"]["minItems"] = json!(0);
-    r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"anyOf":[{"required":["hosted_window_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
+    r["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["instance_patterns"]},{"required":["hosted_window_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]},{"required":["railing_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"instances":{"minItems":1}}}},{"if":{"not":{"anyOf":[{"required":["hosted_window_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]},{"required":["railing_families"]},{"required":["stair_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1}}}}]);
     let mut override_part = obj(json!({"key":key.clone()}));
     override_part["properties"]["origin_mm"] = arr(int(-LIMIT, LIMIT), 3, 3);
     override_part["properties"]["size_mm"] = arr(int(1, LIMIT), 3, 3);

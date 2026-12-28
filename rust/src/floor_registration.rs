@@ -47,6 +47,7 @@ pub(crate) fn stage_instances_match(scope: &Value, args: &Value) -> bool {
         "wall_opening_families",
         "hosted_door_families",
         "curtain_wall_families",
+        "railing_families",
     ] {
         if let Some(families) = args[field].as_array() {
             for f in families {
@@ -135,6 +136,7 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
         "wall_opening_families",
         "hosted_door_families",
         "curtain_wall_families",
+        "railing_families",
     ] {
         if let Some(families) = proposed.get_mut(field).and_then(Value::as_array_mut) {
             for family in families {
