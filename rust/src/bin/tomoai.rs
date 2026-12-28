@@ -2673,6 +2673,10 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_level_tables::run_level_table_request,
         ),
+        Some("dxf-progressive-append") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_append_request,
+        ),
         Some("dxf-sheet-registration") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_sheet_registration::run_registration_request,

@@ -28,6 +28,8 @@ struct Request {
     allow_nominal_band_end_closure: bool,
     allow_isolated_draft: bool,
     #[serde(default)]
+    native_append_stage: bool,
+    #[serde(default)]
     scoped_registration: Option<ScopedRegistration>,
     #[serde(default)]
     nominal_quantization_max_residual_mm: f64,
@@ -1002,7 +1004,15 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         let prototype = if let Some(existing) = identical_definitions.get(&signature) {
             existing.clone()
         } else {
-            let proto = format!("shape-{}", identical_definitions.len() + 1);
+            let proto = if req.native_append_stage {
+                format!(
+                    "s{}-shape-{}",
+                    &collection_pin[..10],
+                    identical_definitions.len() + 1
+                )
+            } else {
+                format!("shape-{}", identical_definitions.len() + 1)
+            };
             let parts=local_boxes.iter().enumerate().map(|(n,b)|json!({"key":format!("material-{n}"),"role":role(&p.class).unwrap(),"rect":{"origin_mm":b[0],"size_mm":b[1]},
                 "repeats":[],"material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual nominal source outline or explicit parallel-band closure; vertical dimensions and join convention declared."})).collect::<Vec<_>>();
             prototypes

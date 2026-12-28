@@ -381,7 +381,7 @@ fn row_map(v: &Value, k: &str) -> Result<BTreeMap<String, Value>> {
     }
     Ok(out)
 }
-fn verify_append(
+pub(crate) fn verify_append(
     old: &Value,
     source: &Value,
     after: &Value,
@@ -449,6 +449,31 @@ fn append_native(
     dir: &Path,
     reuse_ids: &BTreeSet<String>,
 ) -> Result<Value> {
+    append_native_checkpoint(
+        native,
+        native_sha,
+        &old.checkpoint,
+        &old.sha,
+        old.revision,
+        source,
+        source_sha,
+        output,
+        dir,
+        reuse_ids,
+    )
+}
+pub(crate) fn append_native_checkpoint(
+    native: &Path,
+    native_sha: &str,
+    old_path: &Path,
+    old_sha: &str,
+    old_revision: u64,
+    source: &Path,
+    source_sha: &str,
+    output: &Path,
+    dir: &Path,
+    reuse_ids: &BTreeSet<String>,
+) -> Result<Value> {
     if digest_file(native, 256 * 1024 * 1024)? != native_sha {
         return Err(bad("native carrier pin differs"));
     }
@@ -464,13 +489,13 @@ fn append_native(
     let mut command = Command::new(native);
     command
         .args(["kernel", "append-document"])
-        .arg(&old.checkpoint)
+        .arg(old_path)
         .arg("--source")
         .arg(source)
         .arg("--expect-revision")
-        .arg(old.revision.to_string())
+        .arg(old_revision.to_string())
         .arg("--expect-target-sha256")
-        .arg(&old.sha)
+        .arg(old_sha)
         .arg("--expect-source-sha256")
         .arg(source_sha)
         .arg("--checkpoint-out")

@@ -204,6 +204,7 @@ pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
+pub mod dxf_progressive_append;
 pub mod dxf_reference_collection;
 pub mod dxf_semantic_inventory;
 pub mod dxf_sheet_registration;
