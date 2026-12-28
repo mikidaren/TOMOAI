@@ -182,7 +182,8 @@ fn verify_stage_occurrences(
 fn apply_correction_proof(
     dir: &Path,
     c: &ProgressiveCorrectionProof,
-    retired: &[RetiredLogicalComponent],
+    known_retired_roots: &BTreeSet<String>,
+    corrected_roots: &mut BTreeSet<String>,
     prior_pin: &mut String,
     prior_revision: &mut u64,
 ) -> Result<()> {
@@ -190,10 +191,6 @@ fn apply_correction_proof(
     let batch = read_json(&pin(dir, &c.command_batch_path, &c.command_batch_sha256)?)?;
     let successor = pin(dir, &c.after_checkpoint_path, &c.after_checkpoint_sha256)?;
     let command = rows(&batch["commands"])?;
-    let expected_roots: BTreeSet<_> = retired
-        .iter()
-        .flat_map(|r| r.actual_removed_root_ids.iter().cloned())
-        .collect();
     let declared_roots: BTreeSet<_> = c.actual_removed_root_ids.iter().cloned().collect();
     if !c.actual_prior_nonselected_geometry_verified
         || c.before_checkpoint_sha256 != *prior_pin
@@ -209,18 +206,20 @@ fn apply_correction_proof(
         || command.len() != 1
         || command[0]["type"] != "document_edit"
         || command[0]["edit"]["kind"] != "remove"
-        || expected_roots.is_empty()
-        || expected_roots != declared_roots
+        || declared_roots.is_empty()
+        || !declared_roots.is_subset(known_retired_roots)
+        || !declared_roots.is_disjoint(corrected_roots)
         || strings(&command[0]["edit"]["edit"])?
             .into_iter()
             .collect::<BTreeSet<_>>()
-            != expected_roots
+            != declared_roots
         || path(dir, Path::new(required(&receipt, "checkpoint_out")?))? != successor
     {
         return Err(err(
             "actual native single removal correction proof differs from retired logical roots",
         ));
     }
+    corrected_roots.extend(declared_roots);
     *prior_pin = c.after_checkpoint_sha256.clone();
     *prior_revision = c.native_revision;
     Ok(())
@@ -262,13 +261,12 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut logical_ids = BTreeSet::new();
     let mut exchange_ids = BTreeSet::new();
     let mut physical_registration = true;
-    let mut correction_applied = false;
+    let mut applied_corrections = 0;
+    let mut corrected_roots = BTreeSet::new();
     let mut retired_parts = BTreeSet::new();
     let mut retired_components_seen = BTreeSet::new();
     let mut retired_roots = BTreeSet::new();
-    if r.retired_components.is_empty() != r.correction_proofs.is_empty()
-        || r.correction_proofs.len() > 1
-    {
+    if r.retired_components.is_empty() != r.correction_proofs.is_empty() {
         return Err(err(
             "actual native correction and retired logical products must be supplied together",
         ));
@@ -296,17 +294,19 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             prior_pin = stage.checkpoint_sha256.clone();
             prior_revision = revision;
         } else {
-            if let Some(c) = r.correction_proofs.first() {
-                if c.before_checkpoint_sha256 == prior_pin && !correction_applied {
-                    apply_correction_proof(
-                        dir,
-                        c,
-                        &r.retired_components,
-                        &mut prior_pin,
-                        &mut prior_revision,
-                    )?;
-                    correction_applied = true;
+            while let Some(c) = r.correction_proofs.get(applied_corrections) {
+                if c.before_checkpoint_sha256 != prior_pin {
+                    break;
                 }
+                apply_correction_proof(
+                    dir,
+                    c,
+                    &retired_roots,
+                    &mut corrected_roots,
+                    &mut prior_pin,
+                    &mut prior_revision,
+                )?;
+                applied_corrections += 1;
             }
             let a = &r.append_receipts[i - 1];
             let proof_path = pin(dir, &a.path, &a.sha256)?;
@@ -475,18 +475,23 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         measurement &= b.source_binding["measurement_verified"] == true;
         stages.push(json!({"stage_id":stage.stage_id,"component_draft_sha256":stage.component_draft_sha256,"source_collection_sha256":stage.source_collection_sha256,"stage_checkpoint_sha256":stage.checkpoint_sha256,"stage_revision":revision,"actual_occurrence_count":rows(&b.manifest["source_occurrences"])?.len(),"logical_product_count":rows(&b.manifest["logical_products"])?.len(),"identity_preserved_in_append":true}));
     }
-    if let Some(c) = r.correction_proofs.first() {
-        if !correction_applied && c.before_checkpoint_sha256 == prior_pin {
+    if !r.correction_proofs.is_empty() {
+        while let Some(c) = r.correction_proofs.get(applied_corrections) {
+            if c.before_checkpoint_sha256 != prior_pin {
+                break;
+            }
             apply_correction_proof(
                 dir,
                 c,
-                &r.retired_components,
+                &retired_roots,
+                &mut corrected_roots,
                 &mut prior_pin,
                 &mut prior_revision,
             )?;
-            correction_applied = true;
+            applied_corrections += 1;
         }
-        if !correction_applied
+        if applied_corrections != r.correction_proofs.len()
+            || corrected_roots != retired_roots
             || retired_parts.is_empty()
             || retired_components_seen.len() != r.retired_components.len()
         {
