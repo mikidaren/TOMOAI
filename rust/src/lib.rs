@@ -187,6 +187,7 @@ mod cad_untitled_ink;
 mod crop_role_evidence;
 pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
+pub mod dxf_reference_collection;
 mod local_cad_region;
 pub mod local_cad_source;
 pub mod local_pdf_drawing;

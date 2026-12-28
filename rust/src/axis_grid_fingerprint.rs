@@ -28,8 +28,7 @@ fn world(row: &Value, p: &Value) -> Option<P> {
 struct Line {
     a: P,
     b: P,
-    path: Value,
-    row: usize,
+    reference: Value,
 }
 #[derive(Clone)]
 struct Axis {
@@ -44,8 +43,7 @@ struct Family {
     segment_count: usize,
 }
 fn family_data(observation: &Value) -> (Vec<Family>, usize, usize) {
-    let mut bins: Vec<(P, Vec<Line>)> = vec![];
-    let mut decoded = 0usize;
+    let mut lines = Vec::new();
     let mut skipped = 0usize;
     for (i, row) in observation["rows"]
         .as_array()
@@ -54,7 +52,6 @@ fn family_data(observation: &Value) -> (Vec<Family>, usize, usize) {
         .enumerate()
     {
         let c = &row["source_local_curve"];
-        // Only certified original straight lines participate. Circles/polylines/arcs remain available separately.
         if c["kind"] != "line" {
             skipped += 1;
             continue;
@@ -63,28 +60,30 @@ fn family_data(observation: &Value) -> (Vec<Family>, usize, usize) {
             skipped += 1;
             continue;
         };
-        let v = sub(b, a);
+        lines.push(Line{a,b,reference:json!({"row_index":i+1,"source_handle_path_hex":row["source_handle_path_hex"],"raw_start_xy":a,"raw_end_xy":b})});
+    }
+    families_from_lines(lines, skipped)
+}
+fn families_from_lines(lines: Vec<Line>, mut skipped: usize) -> (Vec<Family>, usize, usize) {
+    let mut bins: Vec<(P, Vec<Line>)> = vec![];
+    let mut decoded = 0;
+    for line in lines {
+        let v = sub(line.b, line.a);
         let l = norm(v);
-        if !l.is_finite() || l <= 0.0 {
+        if !l.is_finite() || l <= 0. {
             skipped += 1;
             continue;
         }
         let angle = v[1].atan2(v[0]).rem_euclid(PI);
         let d = [angle.cos(), angle.sin()];
-        let line = Line {
-            a,
-            b,
-            path: row["source_handle_path_hex"].clone(),
-            row: i + 1,
-        };
         decoded += 1;
-        if let Some((_, lines)) = bins
+        if let Some((_, rows)) = bins
             .iter_mut()
             .find(|(u, _)| dot(*u, d).abs() >= 0.99999999995)
         {
-            lines.push(line)
+            rows.push(line)
         } else {
-            bins.push((d, vec![line]));
+            bins.push((d, vec![line]))
         }
     }
     let mut families = vec![];
@@ -103,7 +102,10 @@ fn family_data(observation: &Value) -> (Vec<Family>, usize, usize) {
             .map(|l| norm(sub(l.b, l.a)))
             .fold(1.0, f64::max);
         let tol = (128. * f64::EPSILON * max_abs).max(1e-9 * max_len);
-        let mut offsets=lines.iter().map(|l|((dot(n,l.a)+dot(n,l.b))/2.,json!({"row_index":l.row,"source_handle_path_hex":l.path,"raw_start_xy":l.a,"raw_end_xy":l.b}))).collect::<Vec<_>>();
+        let mut offsets = lines
+            .iter()
+            .map(|l| ((dot(n, l.a) + dot(n, l.b)) / 2., l.reference.clone()))
+            .collect::<Vec<_>>();
         offsets.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut axes: Vec<Axis> = vec![];
         for (o, r) in offsets {
@@ -327,4 +329,73 @@ pub(crate) fn compare_axis_grid_fingerprints(a: &Value, b: &Value) -> Value {
     let m = matches(&af, &bf);
     let f = full(&af, &bf, &m);
     json!({"schema":"tomoai.axis-grid-fingerprint-candidates/1","state":if !f.is_empty(){"two_family_similarity_candidates"}else if !m.is_empty(){"one_family_partial_alignment_candidates"}else{"no_matching_returned_axis_family"},"source_sha256":a["source_sha256"],"source_pages_complete":[a["offset"]==0&&a["next_offset"].is_null()&&a["omitted_unsupported_leaves"]==0&&a["omitted_insert_branches"]==0,b["offset"]==0&&b["next_offset"].is_null()&&b["omitted_unsupported_leaves"]==0&&b["omitted_insert_branches"]==0],"actual_straight_line_counts":[al,bl],"nonline_or_unusable_rows":[askip,bskip],"first_families":af.iter().map(summary).collect::<Vec<_>>(),"second_families":bf.iter().map(summary).collect::<Vec<_>>(),"family_match_count":m.len(),"family_match_candidates":m.iter().take(16).map(msummary).collect::<Vec<_>>(),"two_family_candidates":f,"automatic_selection":false,"physical_axis_labels_verified":false,"physical_registration_verified":false,"physical_scale_verified":false,"advisory_only":true})
+}
+
+/** Cross-file comparison of separately native-decoded DXF straight lines, in
+ * each file's explicitly resolved nominal metres. The original provenance
+ * stays a DXF record reference, not a DWG handle path. */
+pub(crate) fn compare_normalized_dxf_axes(a: &[Value], b: &[Value]) -> Value {
+    let families = |rows: &[Value]| {
+        let lines=rows.iter().filter_map(|r|{
+           let a: P=serde_json::from_value(r["start_xy_m"].clone()).ok()?;
+           let b: P=serde_json::from_value(r["end_xy_m"].clone()).ok()?;
+           Some(Line{a,b,reference:json!({"source_record_reference":r["source_record_reference"],"raw_start_xy":a,"raw_end_xy":b})})
+       }).collect::<Vec<_>>();
+        let missing = rows.len() - lines.len();
+        families_from_lines(lines, missing)
+    };
+    let (af, al, askip) = families(a);
+    let (bf, bl, bskip) = families(b);
+    let m = matches(&af, &bf);
+    let candidates = full(&af, &bf, &m);
+    let mut out = json!({"schema":"tomoai.cross-dxf-axis-grid-candidates/1","coordinates":"native_normalized_metres_per_individually_resolved_source","actual_straight_line_counts":[al,bl],"unusable_line_counts":[askip,bskip],"first_families":af.iter().map(summary).collect::<Vec<_>>(),"second_families":bf.iter().map(summary).collect::<Vec<_>>(),"state":if !candidates.is_empty(){"two_family_similarity_candidates"}else if !m.is_empty(){"one_family_partial_alignment_candidates"}else{"no_matching_returned_axis_family"},"family_match_candidates":m.iter().take(16).map(msummary).collect::<Vec<_>>(),"two_family_candidates":candidates,"owner_confirmation_required":true,"automatic_selection":false,"physical_registration_verified":false,"measurement_verified":false});
+    fn label(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                for (old, new) in [
+                    ("raw_start_xy", "start_xy_m"),
+                    ("raw_end_xy", "end_xy_m"),
+                    (
+                        "raw_source_similarity_scale",
+                        "nominal_coordinate_similarity_scale",
+                    ),
+                    ("translation_source_units", "translation_m"),
+                    (
+                        "second_normal_translation_source_units",
+                        "second_normal_translation_m",
+                    ),
+                    (
+                        "ordered_gap_sequence_source_units",
+                        "ordered_gap_sequence_m",
+                    ),
+                    ("normal_offset_source_units", "normal_offset_m"),
+                    ("max_gap_residual_source_units", "max_gap_residual_m"),
+                ] {
+                    if let Some(x) = m.remove(old) {
+                        m.insert(new.into(), x);
+                    }
+                }
+                if let Some(scale) = m
+                    .get("nominal_coordinate_similarity_scale")
+                    .and_then(Value::as_f64)
+                {
+                    m.insert(
+                        "nominal_unit_scale_consistent".into(),
+                        json!((scale - 1.).abs() <= 1e-8),
+                    );
+                }
+                for x in m.values_mut() {
+                    label(x)
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    label(x)
+                }
+            }
+            _ => {}
+        }
+    }
+    label(&mut out);
+    out
 }
