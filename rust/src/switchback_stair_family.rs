@@ -1,0 +1,722 @@
+//! Two explicit opposing sloped stair flights and a genuine common landing.
+//! The logical stair preserves its native members and source datums. A connected
+//! walking surface is nominal geometry, never a structural/accessibility claim.
+use crate::{
+    simple_profile::{SimpleOutline, MAX_POINTS},
+    stair_plate_family::{flight_treads, mapped, Direction},
+    types::{ErrorCode, Fault, Result},
+    window_family::{native_family_instance, Bounds},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+pub const FAMILY_ID: &str = "switchback_stair_plate/1";
+const LIMIT: i64 = 1_000_000_000;
+const TOL: f64 = 1e-8;
+type P = [i64; 3];
+type Q = [i64; 2];
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Flight {
+    direction: Direction,
+    origin_xy_mm: Q,
+    rise_mm: i64,
+    riser_count: i64,
+    tread_depth_mm: i64,
+    clear_width_mm: i64,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Platform {
+    origin_xy_mm: Q,
+    size_xy_mm: Q,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SlabOpening {
+    slab_instance_key: String,
+    slab_part_key: String,
+    hole_index: usize,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Occurrence {
+    key: String,
+    group: String,
+    origin_mm: P,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upper_slab_opening: Option<SlabOpening>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Family {
+    family_id: String,
+    key: String,
+    flights: [Flight; 2],
+    platform: Platform,
+    slab_vertical_thickness_mm: i64,
+    finish_thickness_mm: i64,
+    structure_material: String,
+    finish_material: String,
+    source_basis_note: String,
+    occurrences: Vec<Occurrence>,
+}
+fn bad(s: impl Into<String>) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 16
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn dim(v: i64) -> bool {
+    (1..=LIMIT).contains(&v)
+}
+fn direction(d: Direction) -> (usize, i64) {
+    match d {
+        Direction::PositiveX => (0, 1),
+        Direction::NegativeX => (0, -1),
+        Direction::PositiveY => (1, 1),
+        Direction::NegativeY => (1, -1),
+    }
+}
+fn start3(origin: Q) -> P {
+    [origin[0], origin[1], 0]
+}
+fn rect_part(f: &Family, key: &str, mat: &str, origin: P, size: Q, depth: i64) -> Value {
+    json!({"key":key,"role":"other","material":mat,"basis":"explicit_concept_assumption","photo_region_note":f.source_basis_note,"repeats":[],"shape":{"kind":"planar_plate_prism","origin_mm":origin,"profile":{"outer_mm":[[0,0],[size[0],0],[size[0],size[1]],[0,size[1]]],"holes_mm":[]},"depth_mm":depth}})
+}
+fn flight_part(f: &Family, fl: &Flight, key: &str, mat: &str, points: &[Q]) -> Result<Value> {
+    let (axis, ring) = mapped(fl.direction, points);
+    let outline = SimpleOutline::try_from(ring).map_err(bad)?;
+    Ok(
+        json!({"key":key,"role":"other","material":mat,"basis":"explicit_concept_assumption","photo_region_note":f.source_basis_note,"repeats":[],"shape":{"kind":"simple_profile_prism","origin_mm":start3(fl.origin_xy_mm),"axis":axis,"outline_mm":outline,"depth_mm":fl.clear_width_mm}}),
+    )
+}
+pub(crate) fn schema() -> Value {
+    let obj = |p: Value| {
+        let req = p.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        json!({"type":"object","additionalProperties":false,"required":req,"properties":p})
+    };
+    let key = json!({"type":"string","pattern":"^[a-z0-9-]{1,16}$"});
+    let dim = json!({"type":"integer","minimum":1,"maximum":LIMIT});
+    let xy = json!({"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":-LIMIT,"maximum":LIMIT}});
+    let mut occurrence = obj(
+        json!({"key":key,"group":key,"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":-LIMIT,"maximum":LIMIT}}}),
+    );
+    occurrence["properties"]["upper_slab_opening"] = obj(
+        json!({"slab_instance_key":key,"slab_part_key":key,"hole_index":{"type":"integer","minimum":0}}),
+    );
+    json!({"type":"array","minItems":1,"description":"Two opposing cardinal flights and explicit common landing; origins are longitudinal start station and lower transverse edge. Separate closed native structural parts in one logical stair; optional binding to an existing upper slab hole. Do not infer direction, rise, landing or clearance from tread marks alone.","items":obj(json!({"family_id":{"const":FAMILY_ID},"key":key,"flights":{"type":"array","minItems":2,"maxItems":2,"items":obj(json!({"direction":{"enum":["positive_x","negative_x","positive_y","negative_y"]},"origin_xy_mm":xy,"rise_mm":dim,"riser_count":dim,"tread_depth_mm":dim,"clear_width_mm":dim}))},"platform":obj(json!({"origin_xy_mm":xy,"size_xy_mm":{"type":"array","minItems":2,"maxItems":2,"items":dim}})),"slab_vertical_thickness_mm":dim,"finish_thickness_mm":{"type":"integer","minimum":0,"maximum":LIMIT},"structure_material":key,"finish_material":key,"source_basis_note":{"type":"string","minLength":1,"maxLength":256},"occurrences":{"type":"array","minItems":1,"items":occurrence}}))})
+}
+pub(crate) fn catalog_entry() -> Value {
+    json!({"family_id":FAMILY_ID,"version":1,"source":"self_authored_builtin","display_name":"Opposing two-flight stair with shared platform","parameter_schema":schema()["items"],"native_compiler":"tomoai_prepare_analytic_component_layout / switchback_stair_families","native_representation":"two continuous closed sloped stair plates plus one closed common platform, optional separate finishes","regenerate_from_parameter_recipe":true,"structural_verified":false})
+}
+fn body_id(p: &str, k: &str) -> String {
+    format!("p{}-{}-{}-000-000-000", p.len(), p, k)
+}
+pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
+    let Some(raw) = v
+        .as_object_mut()
+        .and_then(|o| o.remove("switchback_stair_families"))
+    else {
+        return Ok(None);
+    };
+    let rows: Vec<Family> =
+        serde_json::from_value(raw).map_err(|e| bad(format!("switchback_stair_families: {e}")))?;
+    if rows.is_empty() || v["evidence"] != json!({"kind":"explicit_concept"}) {
+        return Err(bad("switchback stair needs explicit concept parameters"));
+    }
+    let mut protos = vec![];
+    let mut instances = vec![];
+    let mut receipts = vec![];
+    for f in rows {
+        let mat = |k: &str| {
+            key(k)
+                && v["materials"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|r| r["key"] == k))
+        };
+        if f.family_id != FAMILY_ID
+            || !key(&f.key)
+            || !mat(&f.structure_material)
+            || !mat(&f.finish_material)
+            || f.source_basis_note.trim().is_empty()
+            || f.source_basis_note.len() > 256
+            || f.occurrences.is_empty()
+            || !dim(f.slab_vertical_thickness_mm)
+            || !(0..=LIMIT).contains(&f.finish_thickness_mm)
+            || f.platform.size_xy_mm.iter().any(|n| !dim(*n))
+            || f.platform
+                .origin_xy_mm
+                .iter()
+                .any(|v| v.unsigned_abs() > LIMIT as u64)
+        {
+            return Err(bad(
+                "switchback stair identity, source basis, material or dimensions",
+            ));
+        }
+        let [a, b] = &f.flights;
+        let (axis, sign) = direction(a.direction);
+        let (other_axis, other_sign) = direction(b.direction);
+        let t = 1 - axis;
+        if axis != other_axis || sign != -other_sign {
+            return Err(bad(
+                "switchback requires two explicit opposing flight directions",
+            ));
+        }
+        let mut runs = [0; 2];
+        for (i, fl) in f.flights.iter().enumerate() {
+            if !dim(fl.rise_mm)
+                || !dim(fl.riser_count)
+                || fl.rise_mm < fl.riser_count
+                || !dim(fl.tread_depth_mm)
+                || !dim(fl.clear_width_mm)
+                || fl.riser_count > (MAX_POINTS as i64 - 4) / 2
+                || fl
+                    .origin_xy_mm
+                    .iter()
+                    .any(|v| v.unsigned_abs() > LIMIT as u64)
+            {
+                return Err(bad(
+                    "switchback flight positive riser/tread/width or source position",
+                ));
+            }
+            runs[i] = fl.riser_count * fl.tread_depth_mm;
+            if runs[i] > LIMIT {
+                return Err(bad("switchback run exceeds world domain"));
+            }
+        }
+        let mid = a.rise_mm;
+        let total = mid + b.rise_mm;
+        let slab = f.slab_vertical_thickness_mm;
+        let finish = f.finish_thickness_mm;
+        if total + slab + finish > LIMIT {
+            return Err(bad("switchback vertical envelope exceeds world domain"));
+        }
+        let platform_hi: Q =
+            std::array::from_fn(|i| f.platform.origin_xy_mm[i] + f.platform.size_xy_mm[i]);
+        let shared = if sign > 0 {
+            f.platform.origin_xy_mm[axis]
+        } else {
+            platform_hi[axis]
+        };
+        let end = a.origin_xy_mm[axis] + sign * runs[0];
+        let intervals = f
+            .flights
+            .each_ref()
+            .map(|fl| [fl.origin_xy_mm[t], fl.origin_xy_mm[t] + fl.clear_width_mm]);
+        if end != shared
+            || b.origin_xy_mm[axis] != shared
+            || intervals
+                .iter()
+                .any(|[lo, hi]| *lo < f.platform.origin_xy_mm[t] || *hi > platform_hi[t])
+            || intervals[0][0].max(intervals[1][0]) < intervals[0][1].min(intervals[1][1])
+        {
+            return Err(bad("both flights must meet same platform edge with distinct transverse spans fully supported by explicit platform"));
+        }
+        let mut parts = vec![];
+        let mut flight_receipts = vec![];
+        let mut lo = [
+            f.platform.origin_xy_mm[0],
+            f.platform.origin_xy_mm[1],
+            -finish - slab,
+        ];
+        let mut hi = [platform_hi[0], platform_hi[1], total];
+        for (i, fl) in f.flights.iter().enumerate() {
+            let base = if i == 0 { 0 } else { mid };
+            let run = runs[i];
+            let name = format!("flight-{}", i + 1);
+            let mut points = vec![[0, base - finish]];
+            let mut risers = vec![];
+            let mut stations = vec![];
+            for (j, (x, end, z, top, riser)) in flight_treads(
+                fl.riser_count,
+                fl.tread_depth_mm,
+                0,
+                base,
+                fl.rise_mm,
+                finish,
+            )
+            .into_iter()
+            .enumerate()
+            {
+                risers.push(riser);
+                points.extend([[x, z], [end, z]]);
+                stations.push(json!({"start_mm":x,"end_mm":end,"tread_elevation_mm":top}));
+                if finish > 0 {
+                    parts.push(flight_part(
+                        &f,
+                        fl,
+                        &format!("f{}-finish-{:03}", i + 1, j + 1),
+                        &f.finish_material,
+                        &[[x, z], [end, z], [end, top], [x, top]],
+                    )?);
+                }
+            }
+            points.extend([
+                [run, base + fl.rise_mm - finish - slab],
+                [0, base - finish - slab],
+            ]);
+            parts.push(flight_part(&f, fl, &name, &f.structure_material, &points)?);
+            let (_, sgn) = direction(fl.direction);
+            let finish_axis = fl.origin_xy_mm[axis] + sgn * run;
+            lo[axis] = lo[axis].min(fl.origin_xy_mm[axis].min(finish_axis));
+            hi[axis] = hi[axis].max(fl.origin_xy_mm[axis].max(finish_axis));
+            lo[t] = lo[t].min(intervals[i][0]);
+            hi[t] = hi[t].max(intervals[i][1]);
+            flight_receipts.push(json!({"part_key":name,"definition_body":body_id(&f.key,&name),"base_elevation_mm":base,"top_elevation_mm":base+fl.rise_mm,"riser_heights_mm":risers,"tread_stations":stations,"run_mm":run,"direction":fl.direction,"shared_end_plane_axis":axis,"shared_end_plane_mm":shared,"shared_width_interval_mm":intervals[i]}));
+        }
+        let p = f.platform.origin_xy_mm;
+        parts.push(rect_part(
+            &f,
+            "platform",
+            &f.structure_material,
+            [p[0], p[1], mid - finish - slab],
+            f.platform.size_xy_mm,
+            slab,
+        ));
+        if finish > 0 {
+            parts.push(rect_part(
+                &f,
+                "platform-finish",
+                &f.finish_material,
+                [p[0], p[1], mid - finish],
+                f.platform.size_xy_mm,
+                finish,
+            ));
+        }
+        let extent: P = std::array::from_fn(|i| hi[i] - lo[i]);
+        protos.push(json!({"key":f.key,"local_min_mm":lo,"extent_mm":extent,"parts":parts,"protected_voids":[]}));
+        let mut placements = vec![];
+        for o in &f.occurrences {
+            if !key(&o.key)
+                || !key(&o.group)
+                || o.origin_mm.iter().any(|v| v.unsigned_abs() > LIMIT as u64)
+            {
+                return Err(bad("switchback occurrence identity or placement"));
+            }
+            instances.push(
+                json!({"key":o.key,"prototype":f.key,"group":o.group,"origin_mm":o.origin_mm}),
+            );
+            placements.push(json!({"instance_key":o.key,"origin_mm":o.origin_mm,"lower_elevation_mm":o.origin_mm[2],"platform_elevation_mm":o.origin_mm[2]+mid,"upper_elevation_mm":o.origin_mm[2]+total,"upper_slab_opening":o.upper_slab_opening}));
+        }
+        receipts.push(json!({"family_id":FAMILY_ID,"prototype":f.key,"parameter_recipe":f,"flights":flight_receipts,"platform_body":body_id(&f.key,"platform"),"placement_datums":placements,"shared_plane_axis":axis,"shared_plane_mm":shared,"shared_platform_contact_z_mm":[mid-finish-slab,mid-finish],"logical_stair_native_primary_bodies":3,"single_topological_body":false,"source_dimensions_inferred":false,"structural_or_code_compliance_verified":false}));
+    }
+    v["prototypes"]
+        .as_array_mut()
+        .ok_or_else(|| bad("prototypes array"))?
+        .extend(protos);
+    v["instances"]
+        .as_array_mut()
+        .ok_or_else(|| bad("instances array"))?
+        .extend(instances);
+    Ok(Some(
+        json!({"schema":"tomoai.switchback-stair-plate-plan/1","families":receipts,"actual_geometry_generated":false}),
+    ))
+}
+fn arr(v: &Value) -> Result<&[Value]> {
+    v.as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| bad("native stair array"))
+}
+fn st(v: &Value) -> Result<&str> {
+    v.as_str().ok_or_else(|| bad("native stair ID"))
+}
+fn xyz(v: &Value) -> Result<[f64; 3]> {
+    Ok([
+        v["x"].as_f64().ok_or_else(|| bad("native x"))?,
+        v["y"].as_f64().ok_or_else(|| bad("native y"))?,
+        v["z"].as_f64().ok_or_else(|| bad("native z"))?,
+    ])
+}
+fn triple(v: &Value) -> Result<P> {
+    serde_json::from_value(v.clone()).map_err(|_| bad("stair source vector"))
+}
+fn graph(cp: &Value) -> Result<&Value> {
+    arr(&cp["edits"])?
+        .iter()
+        .rev()
+        .filter_map(|e| e.get("document"))
+        .find(|g| g["schema"] == "tomo.document-graph/1")
+        .ok_or_else(|| bad("native stair document graph"))
+}
+fn one<'a>(g: &'a Value, table: &str, k: &str, w: &str) -> Result<&'a Value> {
+    let mut rows = arr(&g[table])?.iter().filter(|r| r[k] == w);
+    let row = rows
+        .next()
+        .ok_or_else(|| bad(format!("native stair {table} not found")))?;
+    if rows.next().is_some() {
+        return Err(bad("native stair graph identity ambiguous"));
+    }
+    Ok(row)
+}
+fn placed_body(g: &Value, instance: &str, id: &str) -> Result<(Value, [f64; 3], Value)> {
+    let i = one(g, "instances", "name", instance)?;
+    let obj = one(g, "objects", "name", id)?;
+    let def = one(g, "definitions", "id", st(&i["definition"])?)?;
+    if !arr(&def["members"])?.iter().any(|m| *m == obj["id"]) {
+        return Err(bad("stair object not in actual occurrence definition"));
+    }
+    let raw = st(&obj["geometry"]["entity"]["archive"])?;
+    let b: Value = serde_json::from_str(raw).map_err(|_| bad("native stair body archive"))?;
+    let t = [
+        i["metre_transform"][0][3]
+            .as_f64()
+            .ok_or_else(|| bad("instance X"))?,
+        i["metre_transform"][1][3]
+            .as_f64()
+            .ok_or_else(|| bad("instance Y"))?,
+        i["metre_transform"][2][3]
+            .as_f64()
+            .ok_or_else(|| bad("instance Z"))?,
+    ];
+    let o = xyz(&b["placement"]["origin"])?;
+    let shift = std::array::from_fn(|k| o[k] + t[k]);
+    Ok((
+        b,
+        shift,
+        json!({"body_id":id,"native_object_uuid":obj["id"],"native_definition_uuid":def["id"],"native_instance_uuid":i["id"]}),
+    ))
+}
+fn loop_points(b: &Value, offset: [f64; 3], id: &str) -> Result<Vec<[f64; 3]>> {
+    let l = one(b, "loops", "id", id)?;
+    arr(&l["coedges"])?
+        .iter()
+        .map(|co| {
+            let co = one(b, "coedges", "id", st(co)?)?;
+            let e = one(b, "edges", "id", st(&co["edge"])?)?;
+            let v = one(
+                b,
+                "vertices",
+                "id",
+                st(&e[if co["orientation"] == "forward" {
+                    "start"
+                } else {
+                    "end"
+                }])?,
+            )?;
+            let p = xyz(&v["position"])?;
+            Ok(std::array::from_fn(|i| p[i] + offset[i]))
+        })
+        .collect()
+}
+fn contact_face(
+    b: &Value,
+    offset: [f64; 3],
+    axis: usize,
+    plane: i64,
+    cross: [i64; 2],
+    z: [i64; 2],
+) -> Result<Value> {
+    let t = 1 - axis;
+    let mut candidates = vec![];
+    for f in arr(&b["faces"])? {
+        if f["surface"]["kind"] != "plane" || !arr(&f["inner_loops"])?.is_empty() {
+            continue;
+        }
+        let ring = loop_points(b, offset, st(&f["outer_loop"])?)?;
+        if ring.len() < 4
+            || ring
+                .iter()
+                .any(|p| (p[axis] - plane as f64 / 1000.).abs() > TOL)
+        {
+            continue;
+        }
+        let lo: [f64; 3] =
+            std::array::from_fn(|i| ring.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min));
+        let hi: [f64; 3] =
+            std::array::from_fn(|i| ring.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max));
+        if lo[t] > cross[0] as f64 / 1000. + TOL
+            || hi[t] < cross[1] as f64 / 1000. - TOL
+            || lo[2] > z[0] as f64 / 1000. + TOL
+            || hi[2] < z[1] as f64 / 1000. - TOL
+        {
+            continue;
+        }
+        if ![lo[t], hi[t]].into_iter().all(|u| {
+            [lo[2], hi[2]].into_iter().all(|h| {
+                ring.iter()
+                    .any(|p| (p[t] - u).abs() <= TOL && (p[2] - h).abs() <= TOL)
+            })
+        }) {
+            continue;
+        }
+        candidates.push(json!({"face_id":f["id"],"actual_world_vertices_m":ring,"actual_plane_range_m":[lo[axis],hi[axis]],"actual_cross_range_m":[lo[t],hi[t]],"actual_z_range_m":[lo[2],hi[2]]}));
+    }
+    if candidates.len() != 1 {
+        return Err(bad(
+            "actual native stair-platform rectangular contact face not uniquely present",
+        ));
+    }
+    Ok(candidates.remove(0))
+}
+/// Resolve the optional source-declared existing slab body, not a new invented
+/// opening or a guessed nearest slab. The actual plan has already certified no
+/// positive material overlap; this adds exact hole/upper-level identity.
+fn slab_plan_binding(plan: &Value, occ: &Value) -> Result<Option<Value>> {
+    let a = &occ["upper_slab_opening"];
+    if a.is_null() {
+        return Ok(None);
+    }
+    let slab = st(&a["slab_instance_key"])?;
+    let part = st(&a["slab_part_key"])?;
+    let hole = a["hole_index"]
+        .as_u64()
+        .ok_or_else(|| bad("upper slab hole index"))? as usize;
+    let prot = arr(&plan["document_manifest_template"]["prototypes"])?
+        .iter()
+        .find(|p| {
+            p["instances"]
+                .as_array()
+                .is_some_and(|rr| rr.iter().any(|i| i["key"] == slab))
+        })
+        .ok_or_else(|| bad("upper slab instance absent in this isolated layout"))?;
+    let id = body_id(st(&prot["key"])?, part);
+    let w = arr(&plan["world_components"])?
+        .iter()
+        .find(|w| w["instance"] == slab && w["definition_body"] == id)
+        .ok_or_else(|| bad("upper slab part absent"))?;
+    let shape = &w["shape"];
+    if shape["kind"] != "planar_plate_prism"
+        || shape.get("top_plane_mm").is_some()
+        || shape.get("side_opening").is_some()
+        || shape.get("axis").is_some_and(|a| a != 2)
+    {
+        return Err(bad(
+            "linked upper slab must be horizontal native multi-ring plate",
+        ));
+    }
+    let origin = triple(&shape["origin_mm"])?;
+    let depth = shape["depth_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("upper slab thickness"))?;
+    if occ["upper_elevation_mm"] != origin[2] + depth {
+        return Err(bad(
+            "explicit upper slab top does not match stair upper source datum",
+        ));
+    }
+    let ring: Vec<Q> = serde_json::from_value(
+        shape["profile"]["holes_mm"]
+            .get(hole)
+            .cloned()
+            .ok_or_else(|| bad("selected actual slab hole absent"))?,
+    )
+    .map_err(|_| bad("upper slab hole ring"))?;
+    let world = ring
+        .iter()
+        .map(|q| [q[0] + origin[0], q[1] + origin[1]])
+        .collect::<Vec<_>>();
+    Ok(Some(
+        json!({"slab_instance_key":slab,"slab_body_id":id,"source_hole_index":hole,"world_hole_xy_mm":world,"slab_bottom_mm":origin[2],"slab_top_mm":origin[2]+depth}),
+    ))
+}
+pub(crate) fn verify_plan(plan: &Value) -> Result<()> {
+    if let Some(f) = plan.get("switchback_stair_families") {
+        for family in arr(&f["families"])? {
+            for o in arr(&family["placement_datums"])? {
+                slab_plan_binding(plan, o)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn actual_hole(b: &Value, offset: [f64; 3], ring: &[Q], z: i64) -> Result<Value> {
+    let mut found = vec![];
+    for f in arr(&b["faces"])? {
+        for lid in arr(&f["inner_loops"])? {
+            let pts = loop_points(b, offset, st(lid)?)?;
+            if pts.len() == ring.len()
+                && pts.iter().all(|p| (p[2] - z as f64 / 1000.).abs() <= TOL)
+                && ring.iter().all(|q| {
+                    pts.iter().any(|p| {
+                        (p[0] - q[0] as f64 / 1000.).abs() <= TOL
+                            && (p[1] - q[1] as f64 / 1000.).abs() <= TOL
+                    })
+                })
+            {
+                found.push(json!({"actual_face_id":f["id"],"actual_hole_loop_id":lid,"actual_world_vertices_m":pts}));
+            }
+        }
+    }
+    if found.len() != 1 {
+        return Err(bad(
+            "linked upper slab does not contain the selected actual hole boundary",
+        ));
+    }
+    Ok(found.remove(0))
+}
+pub(crate) fn verify_native(plan: &Value, cp: &Value) -> Result<Value> {
+    let g = graph(cp)?;
+    let mut actual = BTreeMap::<(String, String), Bounds>::new();
+    for w in arr(&plan["world_components"])? {
+        let lo = triple(&w["bounds_mm"]["min_mm"])?;
+        let hi = triple(&w["bounds_mm"]["max_mm"])?;
+        actual.insert(
+            (
+                st(&w["instance"])?.to_owned(),
+                st(&w["definition_body"])?.to_owned(),
+            ),
+            (lo.map(|v| v as f64 / 1000.), hi.map(|v| v as f64 / 1000.)),
+        );
+    }
+    let mut relations = vec![];
+    for f in arr(&plan["switchback_stair_families"]["families"])? {
+        let p = st(&f["prototype"])?;
+        let axis = f["shared_plane_axis"]
+            .as_u64()
+            .ok_or_else(|| bad("stair shared axis"))? as usize;
+        let t = 1 - axis;
+        let plane = f["shared_plane_mm"]
+            .as_i64()
+            .ok_or_else(|| bad("stair shared plane"))?;
+        let z: Q = serde_json::from_value(f["shared_platform_contact_z_mm"].clone())
+            .map_err(|_| bad("stair platform contact Z"))?;
+        for o in arr(&f["placement_datums"])? {
+            let instance = st(&o["instance_key"])?;
+            let origin = triple(&o["origin_mm"])?;
+            let mapping = native_family_instance(g, instance, p, &actual)?;
+            let (platform, platform_shift, platform_link) =
+                placed_body(g, instance, st(&f["platform_body"])?)?;
+            let mut contacts = vec![];
+            for fl in arr(&f["flights"])? {
+                let (body, shift, link) = placed_body(g, instance, st(&fl["definition_body"])?)?;
+                let span: Q = serde_json::from_value(fl["shared_width_interval_mm"].clone())
+                    .map_err(|_| bad("flight contact span"))?;
+                let cross = span.map(|q| q + origin[t]);
+                let z = z.map(|q| q + origin[2]);
+                let plane = plane + origin[axis];
+                let a = contact_face(&body, shift, axis, plane, cross, z)?;
+                let b = contact_face(&platform, platform_shift, axis, plane, cross, z)?;
+                contacts.push(json!({"flight":link,"platform":platform_link,"flight_face":a,"platform_face":b,"nominal_contact_area_mm2":(cross[1]-cross[0])*(z[1]-z[0]),"native_numeric_contact_tolerance_m":TOL,"raw_exact_contact_claimed":false}));
+            }
+            let upper = if let Some(mut r) = slab_plan_binding(plan, o)? {
+                let (b, shift, link) =
+                    placed_body(g, st(&r["slab_instance_key"])?, st(&r["slab_body_id"])?)?;
+                let ring: Vec<Q> = serde_json::from_value(r["world_hole_xy_mm"].clone())
+                    .map_err(|_| bad("actual upper ring"))?;
+                r["native_slab"] = link;
+                r["actual_bottom_rim"] = actual_hole(
+                    &b,
+                    shift,
+                    &ring,
+                    r["slab_bottom_mm"]
+                        .as_i64()
+                        .ok_or_else(|| bad("slab bottom"))?,
+                )?;
+                r["actual_top_rim"] = actual_hole(
+                    &b,
+                    shift,
+                    &ring,
+                    r["slab_top_mm"].as_i64().ok_or_else(|| bad("slab top"))?,
+                )?;
+                r["verified_no_positive_nominal_stair_slab_material_overlap"] = json!(true);
+                r["headroom_or_accessibility_verified"] = json!(false);
+                r
+            } else {
+                json!({"state":"not_source_bound_in_this_layout","headroom_or_accessibility_verified":false})
+            };
+            relations.push(json!({"logical_stair":mapping,"source_datums":o,"actual_platform_connections":contacts,"upper_slab_opening":upper,"single_topological_body":false}));
+        }
+    }
+    Ok(
+        json!({"schema":"tomoai.switchback-stair-native-proof/1","state":"three_structural_native_members_with_two_verified_platform_connections","logical_stair_count":relations.len(),"native_relations":relations,"structural_or_code_compliance_verified":false,"project_write_authorized":false}),
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(link: bool) -> Value {
+        let (flights, platform, finish) = if link {
+            (
+                json!([{"direction":"positive_x","origin_xy_mm":[0,0],"rise_mm":1500,"riser_count":8,"tread_depth_mm":275,"clear_width_mm":1100},{"direction":"negative_x","origin_xy_mm":[2200,1300],"rise_mm":1500,"riser_count":8,"tread_depth_mm":275,"clear_width_mm":1100}]),
+                json!({"origin_xy_mm":[2200,0],"size_xy_mm":[1200,2400]}),
+                0,
+            )
+        } else {
+            (
+                json!([{"direction":"negative_y","origin_xy_mm":[0,2400],"rise_mm":1440,"riser_count":8,"tread_depth_mm":300,"clear_width_mm":1200},{"direction":"positive_y","origin_xy_mm":[1500,0],"rise_mm":1360,"riser_count":7,"tread_depth_mm":300,"clear_width_mm":950}]),
+                json!({"origin_xy_mm":[0,-1250],"size_xy_mm":[2450,1250]}),
+                20,
+            )
+        };
+        let mut r = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"return-stair","evidence":{"kind":"explicit_concept"},"materials":[{"key":"concrete","rgb":[175,172,160]},{"key":"stone","rgb":[110,100,95]}],"prototypes":[],"instances":[],"switchback_stair_families":[{"family_id":FAMILY_ID,"key":"return","flights":flights,"platform":platform,"slab_vertical_thickness_mm":180,"finish_thickness_mm":finish,"structure_material":"concrete","finish_material":"stone","source_basis_note":"Generic explicit opposing flight dimensions and shared platform; no inferred source parameters.","occurrences":[{"key":"stair-a","group":"floor-a","origin_mm":[1250,375,2800]}]}]});
+        if link {
+            r["prototypes"] = json!([{"key":"upper-slab","local_min_mm":[-1000,-1000,-200],"extent_mm":[5400,4400,200],"parts":[{"key":"plate","role":"floor","material":"concrete","basis":"explicit_concept_assumption","photo_region_note":"Generic explicit upper slab with an actual stairwell opening.","repeats":[],"shape":{"kind":"planar_plate_prism","origin_mm":[-1000,-1000,-200],"profile":{"outer_mm":[[0,0],[5400,0],[5400,4400],[0,4400]],"holes_mm":[[[1000,1000],[4400,1000],[4400,3400],[1000,3400]]]},"depth_mm":200}}],"protected_voids":[]}]);
+            r["instances"] = json!([{"key":"slab-a","prototype":"upper-slab","group":"floor-b","origin_mm":[1250,375,5800]}]);
+            r["switchback_stair_families"][0]["occurrences"][0]["upper_slab_opening"] =
+                json!({"slab_instance_key":"slab-a","slab_part_key":"plate","hole_index":0});
+        }
+        r
+    }
+    #[test]
+    fn explicit_return_flights_and_shared_platform_plan() {
+        for link in [true, false] {
+            let p = crate::component_layout_analytic::prepare_analytic_component_layout(
+                &serde_json::to_vec(&fixture(link)).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                p["switchback_stair_families"]["families"][0]
+                    ["logical_stair_native_primary_bodies"],
+                3
+            );
+            assert_eq!(
+                p["world_components"].as_array().unwrap().len(),
+                if link { 4 } else { 19 }
+            );
+        }
+    }
+    #[test]
+    #[ignore = "actual pinned native CLI"]
+    fn actual_mcp_native_switchback_and_upper_slab() {
+        let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_NATIVE_CLI").unwrap());
+        let pin = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_SWITCHBACK_OUT").unwrap());
+        std::fs::create_dir(&out).unwrap();
+        for (i, link) in [true, false].into_iter().enumerate() {
+            let mut mcp = crate::mcp::LocalAgentMcp::default();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"native-switchback-proof","version":"1"}}})).unwrap(),deadline).unwrap();
+            mcp.exchange(
+                br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                deadline,
+            )
+            .unwrap();
+            let msg = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_analytic_component_layout","arguments":fixture(link)}});
+            let reply = mcp
+                .exchange(&serde_json::to_vec(&msg).unwrap(), deadline)
+                .unwrap()
+                .unwrap();
+            let env: Value = serde_json::from_slice(&reply).unwrap();
+            assert_ne!(env["result"]["isError"], true, "{env}");
+            let result=crate::reference_runner::run_agent_draft(&env["result"]["structuredContent"],&json!({"tool":"analytic_component_layout","source_evidence":{"state":"explicit_concept"}}),&native,&pin,&out.join(format!("stair-{i}"))).unwrap();
+            assert_eq!(result["state"], "isolated_native_document_verified");
+            let proof = &result["switchback_stair_family_proof"]["native_relations"][0];
+            assert_eq!(
+                proof["actual_platform_connections"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            if link {
+                assert_eq!(
+                    proof["upper_slab_opening"]
+                        ["verified_no_positive_nominal_stair_slab_material_overlap"],
+                    true
+                );
+                assert!(
+                    proof["upper_slab_opening"]["actual_top_rim"]["actual_hole_loop_id"]
+                        .is_string()
+                );
+            } else {
+                assert_eq!(
+                    proof["upper_slab_opening"]["state"],
+                    "not_source_bound_in_this_layout"
+                );
+            }
+        }
+    }
+}

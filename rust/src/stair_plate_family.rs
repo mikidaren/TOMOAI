@@ -11,7 +11,7 @@ pub const FAMILY_ID: &str = "continuous_stair_plate/1";
 const LIMIT: i64 = 1_000_000_000;
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Direction {
+pub(crate) enum Direction {
     PositiveX,
     NegativeX,
     PositiveY,
@@ -55,7 +55,7 @@ fn key(s: &str) -> bool {
 fn dim(v: i64) -> bool {
     (1..=LIMIT).contains(&v)
 }
-fn mapped(dir: Direction, points: &[[i64; 2]]) -> (usize, Vec<[i64; 2]>) {
+pub(crate) fn mapped(dir: Direction, points: &[[i64; 2]]) -> (usize, Vec<[i64; 2]>) {
     let (axis, sign) = match dir {
         Direction::PositiveY => (0, 1),
         Direction::NegativeY => (0, -1),
@@ -75,6 +75,28 @@ fn mapped(dir: Direction, points: &[[i64; 2]]) -> (usize, Vec<[i64; 2]>) {
             })
             .collect(),
     )
+}
+/// Shared exact integer tread stations. The declared rise is preserved; only
+/// individual risers distribute any integer-mm remainder deterministically.
+pub(crate) fn flight_treads(
+    count: i64,
+    depth: i64,
+    start: i64,
+    base: i64,
+    height: i64,
+    finish: i64,
+) -> Vec<(i64, i64, i64, i64, i64)> {
+    let mut prev = base;
+    (1..=count)
+        .map(|i| {
+            let top = base + height * i / count;
+            let x = start + (i - 1) * depth;
+            let end = x + depth;
+            let rise = top - prev;
+            prev = top;
+            (x, end, top - finish, top, rise)
+        })
+        .collect()
 }
 fn part(f: &Family, name: String, material: &str, points: &[[i64; 2]]) -> Result<Value> {
     let (axis, outline) = mapped(f.direction, points);
@@ -170,7 +192,6 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
         let mut points = vec![[0, -finish]];
         let mut parts = Vec::new();
         let mut risers = Vec::new();
-        let mut prev = 0;
         for (count, depth, start, base, height) in [
             (n1, d1, 0, 0, mid),
             (n2, d2, platform_end, mid, total - mid),
@@ -178,15 +199,11 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             if start != 0 {
                 points.push([start, base - finish]);
             }
-            for i in 1..=count {
-                let top = base + height * i / count;
-                let x = start + (i - 1) * depth;
-                let end = x + depth;
-                risers.push(top - prev);
-                prev = top;
-                points.extend([[x, top - finish], [end, top - finish]]);
+            for (x, end, z, top, riser) in flight_treads(count, depth, start, base, height, finish)
+            {
+                risers.push(riser);
+                points.extend([[x, z], [end, z]]);
                 if finish > 0 {
-                    let z = top - finish;
                     parts.push(part(
                         &f,
                         format!("finish-{:03}", risers.len()),

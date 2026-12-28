@@ -1334,6 +1334,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .map_err(|_| bad("strict analytic component layout JSON required"))?;
     crate::component_layout::normalize_identifiers(&mut v)?;
     let stair_plate_families = crate::stair_plate_family::expand(&mut v)?;
+    let switchback_stair_families = crate::switchback_stair_family::expand(&mut v)?;
     let wall_opening_families = crate::wall_opening_family::expand(&mut v)?;
     if !named(&v) {
         return Err(bad("named analytic layout records required"));
@@ -1608,6 +1609,10 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if let Some(f) = stair_plate_families {
         plan["stair_plate_families"] = f;
     }
+    if let Some(f) = switchback_stair_families {
+        plan["switchback_stair_families"] = f;
+    }
+    crate::switchback_stair_family::verify_plan(&plan)?;
     Ok(plan)
 }
 
@@ -1681,10 +1686,11 @@ pub fn analytic_layout_schema() -> Value {
     );
     request["properties"]["world_protected_voids"] = arr(shape, 0, 32);
     request["properties"]["stair_plate_families"] = crate::stair_plate_family::schema();
+    request["properties"]["switchback_stair_families"] = crate::switchback_stair_family::schema();
     request["properties"]["wall_opening_families"] = crate::wall_opening_family::schema();
     request["properties"]["prototypes"]["minItems"] = json!(0);
     request["properties"]["instances"]["minItems"] = json!(0);
-    request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["wall_opening_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
+    request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["switchback_stair_families"]},{"required":["wall_opening_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
     request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
     request
 }

@@ -1695,6 +1695,12 @@ fn run_agent_analytic_layout(
     let final_bytes = read_bounded(&out.join("document/master.checkpoint.json"), MAX_CP)?;
     let proof = verify_analytic_occurrences(&final_bytes, &source_bytes, candidate)?;
     let mut result = json!({"schema":"tomoai.agent-isolated-draft/1","state":"isolated_native_document_verified","candidate_sha256":digest(&serde_json::to_vec(candidate).map_err(|_|bad("analytic candidate encoding"))?),"binding":binding,"geometry":stage,"native_document":native_doc,"analytic_occurrence_proof":proof,"actual_occurrence_bounds_checked":proof["verified_world_component_count"],"protected_voids_checked":proof["verified_clear_declared_void_count"],"actual_geometry_generated":true,"project_write_authorized":false,"live_desktop_verified":false,"independent_step_readback_measured":false});
+    if candidate.get("switchback_stair_families").is_some() {
+        let cp: Value = serde_json::from_slice(&final_bytes)
+            .map_err(|_| bad("native switchback stair document JSON"))?;
+        result["switchback_stair_family_proof"] =
+            crate::switchback_stair_family::verify_native(candidate, &cp)?;
+    }
     if candidate.get("straight_wall_opening_families").is_some() {
         let cp: Value =
             serde_json::from_slice(&final_bytes).map_err(|_| bad("native wall document JSON"))?;

@@ -220,4 +220,5 @@ mod room_enclosure_family;
 
 mod pitched_plate;
 pub mod professional_floor_resume;
+mod switchback_stair_family;
 mod wall_side_opening;
