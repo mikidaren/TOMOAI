@@ -19,3 +19,45 @@ tomoai agent-compatible-dual-build --help
 ## 已执行的本机端到端验收
 
 两个独立 localhost 接收器使用不同模型 ID，真实 CLI→MCP→TOMO3D 初建、原生 PNG→监督纠正→同历史一次局部原生更新→新 PNG→监督接受：2 闭合 B-Rep 出现次数，原生 rev8→9，一次 Undo，一未选构件的完整原生记录保持，四次 localhost 回复累计报告 520 tokens；未调用远端模型。缺失监督 token 回执的负例保留初始原生模型和 PNG，停止且不发送第三次请求。这证明产品编排、双角色及真实内核联动，而非真实模型的建筑质量评估；还需实际经用户授权的双远端服务测试。
+
+## Headless Professional DWG
+
+Same embedded native workflow, no project writes:
+
+```text
+tomoai agent-professional-dwg --help
+tomoai agent-professional-dwg start < request.json
+tomoai agent-professional-dwg inspect < continued-request.json
+tomoai agent-professional-dwg continue < continued-request.json
+```
+
+The help output specifies the local operator JSON request: original goal, one
+pinned DWG, pinned native and curl carriers, selected builder/supervisor and
+explicit derived-text, image, supervision and isolated-draft grants; no raw DWG
+upload. The start request may set `pause_after_accepted_floor: true`. For a
+closed pause or eligible known unbuilt floor fault, keep the original source,
+goal, grants, model roles and budget unchanged; give a fresh sibling output
+root and the previous run's actual complete, resume-contract, schedule and
+paused/recoverable-head SHA-256 pins in `prior`. Read-only inspect uses the same
+validation as Continue, and reports remaining tokens/time/rounds and next
+floor; it never claims or writes a run or contacts a provider. Only an explicit
+`allow_continue: true` starts the next segment. An unknown provider request
+is not replayed; one continuation segment is currently supported. The terminal
+JSON and durable receipts preserve actual execution results, including
+non-completion, rather than claiming a successful whole building.
+
+
+For multiple independent tasks, `tomoai agent-professional-dwg batch --help`
+describes a ledger root and explicit case list. Each case uses the same
+single-case request and separate output root/budget. A failure is recorded
+without stopping later cases. Repeating the exact manifest reuses completed
+terminal/error records and cannot rerun an incomplete started case. The batch
+result preserves each product status, not an IFC or independent quality score.
+
+
+A batch case may also use action `prepare-dxf` and the existing
+`tomoai.dxf-reference-collection-request/1` request object. This calls the
+native read-only multi-file collection with each source's own units, role
+hint, layers and page offsets. It retains actual per-source and nominal
+alignment receipts, including unresolved files. A source-only result is
+not an editable model, measured registration, IFC export or benchmark pass.

@@ -159,7 +159,12 @@ pub fn plan_goal(input: &str) -> GoalPlan {
     let protected_intent = re!(r"(?:不要|不得|禁止|不能|避免)(?:直接)?(?:改动|改|修改|覆盖|替换|删除|调整)(?:我的|我们?的)?(?:现有|当前|原有|原)(?:方案|设计|模型|项目|工程)|(?-u:\b)(?:do not|don't|never)\s+(?:change|modify|overwrite|delete|replace|adjust)\s+(?:my\s+|the\s+)?(?:existing|current|original)\s+(?:model|design|project|scheme)(?-u:\b)").replace_all(&s, " ");
     let current_intent = re!(r"(?:便于|方便)(?:我|用户|之后|后续|以后|未来|我们|再|还|继续|能|可以|进行|自主|随时|地|的|自己|\s){0,20}(?:调整|编辑|修改|改动)|(?-u:\b)(?:for|so that|to allow)\s+(?:me|users?|us)?\s*(?:to\s+)?(?:edit|adjust|modify)(?:\s+(?:it|this|the model))?\s+later(?-u:\b)").replace_all(&protected_intent, " ");
     let source_intent = offline_pattern().replace_all(&s, " ");
-    let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s);
+    // English requests often use "build" or "construct" without the word
+    // "model". Treat these as architectural creation only in a building or
+    // drawing context, not as an arbitrary request to build something.
+    let english_architecture_build = re!(r"(?-u:\b)(?:build|construct)(?-u:\b)").is_match(&s)
+        && re!(r"(?-u:\b)(?:architectur(?:e|al)|building|structure|drawing|cad|dwg|dxf|floor|storey|story|3d|model|plans?)(?-u:\b)").is_match(&s);
+    let build=re!(r"建模|建成|做成|构建|搭建|建白[模膜]|白[模膜]|重建|复原|还原|转换|转成|转为|生成|三维|体量|做(?:一|个|出)|(?-u:\b)(?:model(?:ling|ing)?|reconstruct|rebuild|convert|create|generate|mass(?:ing)?|3d)(?-u:\b)").is_match(&s) || english_architecture_build;
     let public_media_reference =
         crate::reference_public_discovery::public_media_reference_subject(original).is_some();
     let optimization_scope = if public_media_reference {
@@ -211,7 +216,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         .replace("不要效果图", "")
         .replace("不是效果图", "");
     let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&photo_scope);
-    let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:image|drawing|picture)(?-u:\b)").is_match(&s);
+    let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:(?:attached|provided|supplied|uploaded|local|synthetic|reference|technical|architectural|structural)\s+){0,3}(?:image|drawing|picture)(?-u:\b)").is_match(&s);
 
     if source_intent.as_ref() != s && public {
         return clarify(
@@ -498,6 +503,31 @@ mod tests {
         ] {
             expect_intake(s, GoalKind::SiteMassing, GoalSource::OpenStreetMap);
         }
+    }
+    #[test]
+    fn english_architectural_creation_without_explicit_model_word() {
+        expect_clarify(
+            "Build a conceptual editable two-storey structure from this synthetic local drawing.",
+            GoalClarification::InputSource,
+        );
+        expect_clarify(
+            "Build an editable structure from the supplied reference drawing.",
+            GoalClarification::InputSource,
+        );
+        expect_intake(
+            "Construct an editable building from this DWG.",
+            GoalKind::CadReconstruction,
+            GoalSource::LocalCad,
+        );
+        assert!(matches!(
+            plan_goal("Build a sandwich"),
+            GoalPlan::Unrecognized { .. }
+        ));
+        assert!(matches!(plan_goal(""), GoalPlan::Unrecognized { .. }));
+        assert!(matches!(
+            plan_goal("Build a building and overwrite the original file"),
+            GoalPlan::Refuse { .. }
+        ));
     }
     #[test]
     fn goal_intake_clarifies_evidence_and_priorities() {

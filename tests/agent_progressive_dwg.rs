@@ -158,6 +158,156 @@ fn hash_tree(root: &Path) -> std::collections::BTreeMap<String, String> {
     walk(root, root, &mut out);
     out
 }
+#[test]
+#[ignore = "actual public CLI desktop-equivalent paused floor and cold headless continuation"]
+fn actual_headless_professional_dwg_pause_and_continue() {
+    run_fixture_with_route(
+        false, false, false, false, false, false, false, true, false, true,
+    );
+}
+#[test]
+#[ignore = "actual two distinct generic DWG sources through headless Professional batch, local roles only"]
+fn actual_headless_professional_dwg_batch() {
+    let prompt = "帮我建模";
+    run_headless_professional_dwg_batch([prompt, prompt]);
+}
+#[test]
+#[ignore = "actual English building and construction goals on two pinned generic native drawings"]
+fn actual_headless_professional_dwg_batch_english() {
+    run_headless_professional_dwg_batch([
+        "Build a conceptual editable two-storey structure from this synthetic local drawing.",
+        "Construct an editable building from this DWG.",
+    ]);
+}
+fn run_headless_professional_dwg_batch(prompts: [&'static str; 2]) {
+    let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
+    fs::create_dir(&root).unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
+    let native_sha = std::env::var("TOMOAI_FLOOR_TEST_NATIVE_SHA").unwrap();
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+    let curl_sha = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+    let sources = [
+        PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap()),
+        PathBuf::from(std::env::var_os("TOMOAI_BATCH_SECOND_GENERIC_DWG").unwrap()),
+    ];
+    let pins = [hash(&sources[0]), hash(&sources[1])];
+    assert_ne!(pins[0], pins[1]);
+    let mut cases = Vec::new();
+    let mut threads = Vec::new();
+    for (index, drawing) in sources.iter().enumerate() {
+        let prompt = prompts[index];
+        let source_pin = pins[index].clone();
+        let builder = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let builder_port = builder.local_addr().unwrap().port();
+        let supervisor = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let supervisor_port = supervisor.local_addr().unwrap().port();
+        threads.push(thread::spawn(move || {
+            for turn in 0..3 {
+                let (socket, _) = builder.accept().unwrap();
+                let req = request(&socket);
+                assert!(images(&req) > 0);
+                let f = frame(&req);
+                assert_eq!(f["cad_drawing"]["source_sha256"], source_pin);
+                assert_eq!(f["original"], prompt);
+                let decision = if turn == 0 {
+                    let levels = [("ground",0,"floor-a"),("upper",3000,"floor-b")].iter()
+                        .map(|(id,z,group)| json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption",
+                            "plan_reference":{"kind":"initial_image","image_index":1},"group":group,
+                            "registration":{"anchor_id":"nominal-datum","world_anchor_xy_mm":[0,0],"basis":"adjustable_assumption"}}))
+                        .collect::<Vec<_>>();
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
+                } else {
+                    let group = if turn == 1 {"floor-a"} else {"floor-b"};
+                    assert_eq!(f["floor_stage_context"]["group"], group);
+                    json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
+                };
+                respond(socket,decision,"batch-builder");
+            }
+        }));
+        threads.push(thread::spawn(move || {
+            for i in 0..2 {
+                let (socket, _) = supervisor.accept().unwrap();
+                let req = request(&socket);
+                assert!(images(&req)>=2);
+                let f = frame(&req);
+                assert_eq!(f["original_task"],prompt);
+                assert_eq!(f["current_document_summary"]["occurrence_count"],(i+1)*6);
+                respond(socket,json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),"batch-supervisor");
+            }
+        }));
+        let req = json!({
+            "source":{"path":drawing,"sha256":pins[index]},
+            "native":{"path":native,"sha256":native_sha},"curl":{"path":curl,"sha256":curl_sha},
+            "builder":{"provider":"local","model":"batch-builder","local_port":builder_port},
+            "supervisor":{"provider":"local","model":"batch-supervisor","local_port":supervisor_port},
+            "output_root":root.join(format!("case-{index}")),"prompt":prompt,"explicit_units":"mm",
+            "max_rounds":12,"total_token_budget":100000,"time_budget_seconds":1080,"max_output_tokens":4000,
+            "grants":{"public_text":true,"isolated_draft":true,"preview":true,"derived_text":true,"image_vision":true,"supervisor_review":true}
+        });
+        if index == 1 {
+            let mut refused = req.clone();
+            refused["output_root"] = json!(root.join("refused"));
+            refused["grants"]["public_text"] = json!(false);
+            cases.push(json!({"id":"refused","action":"start","request":refused}));
+        }
+        cases.push(json!({"id":format!("case-{index}"),"action":"start","request":req}));
+    }
+    let request = json!({"ledger_root":root.join("ledger"),"cases":cases});
+    let first = headless_cmd("batch", &request).unwrap();
+    let rows = first["cases"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1]["state"], "error");
+    assert!(!root.join("refused").exists());
+    for row in [&rows[0], &rows[2]] {
+        assert_eq!(
+            row["product_status"]["state"], "isolated_native_draft_verified",
+            "{row}"
+        );
+        assert_eq!(row["product_status"]["reported_tokens"], 650);
+        assert_eq!(row["product_status"]["occurrence_count"], 12);
+        assert_eq!(row["reused"], false);
+    }
+    let before = hash_tree(&root);
+    for t in threads {
+        t.join().unwrap();
+    }
+    let repeated = headless_cmd("batch", &request).unwrap();
+    assert_eq!(repeated["cases"].as_array().unwrap().len(), 3);
+    assert!(repeated["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["reused"] == true));
+    assert_eq!(before, hash_tree(&root));
+    assert_eq!([hash(&sources[0]), hash(&sources[1])], pins);
+    fs::write(
+        root.join("batch-proof.json"),
+        serde_json::to_vec_pretty(&first).unwrap(),
+    )
+    .unwrap();
+}
+fn headless_cmd(action: &str, value: &Value) -> std::result::Result<Value, Value> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .args(["agent-professional-dwg", action])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(value).unwrap())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).expect("headless terminal JSON");
+    if out.status.success() {
+        Ok(result)
+    } else {
+        Err(result)
+    }
+}
 fn run_fixture(
     revise_upper: bool,
     recover_cross: bool,
@@ -168,6 +318,31 @@ fn run_fixture(
     room_family: bool,
     continue_floor: bool,
     known_floor: bool,
+) {
+    run_fixture_with_route(
+        revise_upper,
+        recover_cross,
+        stair_lower,
+        stair_revision,
+        recover_grouped,
+        wall_corner,
+        room_family,
+        continue_floor,
+        known_floor,
+        false,
+    )
+}
+fn run_fixture_with_route(
+    revise_upper: bool,
+    recover_cross: bool,
+    stair_lower: bool,
+    stair_revision: bool,
+    recover_grouped: bool,
+    wall_corner: bool,
+    room_family: bool,
+    continue_floor: bool,
+    known_floor: bool,
+    headless: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -703,22 +878,44 @@ fn run_fixture(
     };
     let prior_root = root.join("run");
     let mut run_root = prior_root.clone();
-    let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
+    let mut cli_request = json!({
+        "source":{"path":drawing,"sha256":drawing_sha},
+        "native":{"path":config.native,"sha256":config.native_sha},
+        "curl":{"path":config.curl,"sha256":config.curl_sha},
+        "builder":{"provider":"local","model":"builder-fixture","local_port":builder_port},
+        "supervisor":{"provider":"local","model":"supervisor-fixture","local_port":supervisor_port},
+        "supervisor_vision_documentation":null,"output_root":run_root,"prompt":user,
+        "explicit_units":"mm","max_rounds":16,"total_token_budget":100000,
+        "time_budget_seconds":10800,"max_output_tokens":4000,
+        "grants":{"public_text":true,"isolated_draft":true,"preview":true,"derived_text":true,"image_vision":true,"supervisor_review":true},
+        "pause_after_accepted_floor":continue_floor
+    });
+    let mut run = if headless {
+        None
+    } else {
+        Some(EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap())
+    };
     if continue_floor {
-        assert!(run.floor_pause_available());
-        run.request_pause_after_floor().unwrap();
+        if let Some(worker) = &run {
+            assert!(worker.floor_pause_available());
+            worker.request_pause_after_floor().unwrap();
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(900);
-    let mut status = loop {
-        let s = run.poll();
-        if s["phase"] == "terminal" {
-            break s;
+    let mut status = if headless {
+        headless_cmd("start", &cli_request).unwrap()
+    } else {
+        loop {
+            let s = run.as_mut().unwrap().poll();
+            if s["phase"] == "terminal" {
+                break s;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "progressive fixture timeout: {s}"
+            );
+            thread::sleep(Duration::from_millis(100));
         }
-        assert!(
-            Instant::now() < deadline,
-            "progressive fixture timeout: {s}"
-        );
-        thread::sleep(Duration::from_millis(100));
     };
     if continue_floor || known_floor {
         if !known_floor {
@@ -756,15 +953,22 @@ fn run_fixture(
                 "paused-head.json"
             })),
         };
-        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
-            &config,
-            &grant,
-            &opts,
-            &root.join("continued"),
-            user,
-            &request,
-        )
-        .unwrap();
+        cli_request["prior"] = serde_json::to_value(&request).unwrap();
+        cli_request["output_root"] = json!(root.join("continued"));
+        cli_request["pause_after_accepted_floor"] = json!(false);
+        let inspection = if headless {
+            headless_cmd("inspect", &cli_request).unwrap()
+        } else {
+            EmbeddedDesktopAgentRun::inspect_floor_continuation(
+                &config,
+                &grant,
+                &opts,
+                &root.join("continued"),
+                user,
+                &request,
+            )
+            .unwrap()
+        };
         assert_eq!(inspection["eligible"], true);
         assert_eq!(inspection["next_level_index"], 1);
         assert_eq!(inspection["accepted_floor_count"], 1);
@@ -776,29 +980,38 @@ fn run_fixture(
         assert_eq!(inspection["known_failure"].is_object(), known_floor);
         assert_eq!(before, hash_tree(&prior_root));
         assert!(!root.join("continued").exists());
-        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
-            &config,
-            &grant,
-            &opts,
-            &root.join("no-grant"),
-            user,
-            &request,
-            false
-        )
-        .is_err());
+        if headless {
+            assert!(headless_cmd("continue", &cli_request).is_err());
+        } else {
+            assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+                &config,
+                &grant,
+                &opts,
+                &root.join("no-grant"),
+                user,
+                &request,
+                false
+            )
+            .is_err());
+        }
         drop(run);
         run_root = root.join("continued");
-        let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
-            &config, &grant, &opts, &run_root, user, &request, true,
-        )
-        .unwrap();
-        status = loop {
-            let s = continued.poll();
-            if s["phase"] == "terminal" {
-                break s;
+        status = if headless {
+            cli_request["allow_continue"] = json!(true);
+            headless_cmd("continue", &cli_request).unwrap()
+        } else {
+            let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
+                &config, &grant, &opts, &run_root, user, &request, true,
+            )
+            .unwrap();
+            loop {
+                let s = continued.poll();
+                if s["phase"] == "terminal" {
+                    break s;
+                }
+                assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
+                thread::sleep(Duration::from_millis(100));
             }
-            assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
-            thread::sleep(Duration::from_millis(100));
         };
         assert_eq!(
             status["state"], "isolated_native_draft_verified",
@@ -829,27 +1042,38 @@ fn run_fixture(
             request.prior_schedule_sha256
         );
         assert_eq!(before, hash_tree(&prior_root));
-        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
-            &config,
-            &grant,
-            &opts,
-            &root.join("duplicate"),
-            user,
-            &request,
-        )
-        .unwrap();
+        cli_request["output_root"] = json!(root.join("duplicate"));
+        cli_request["allow_continue"] = json!(false);
+        let inspection = if headless {
+            headless_cmd("inspect", &cli_request).unwrap()
+        } else {
+            EmbeddedDesktopAgentRun::inspect_floor_continuation(
+                &config,
+                &grant,
+                &opts,
+                &root.join("duplicate"),
+                user,
+                &request,
+            )
+            .unwrap()
+        };
         assert_eq!(inspection["eligible"], false);
         assert_eq!(inspection["reason"], "already_claimed");
-        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
-            &config,
-            &grant,
-            &opts,
-            &root.join("duplicate"),
-            user,
-            &request,
-            true
-        )
-        .is_err());
+        if headless {
+            cli_request["allow_continue"] = json!(true);
+            assert!(headless_cmd("continue", &cli_request).is_err());
+        } else {
+            assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+                &config,
+                &grant,
+                &opts,
+                &root.join("duplicate"),
+                user,
+                &request,
+                true
+            )
+            .is_err());
+        }
         let first = read(&prof.join("floor-01/round-01/floor-accumulation/stage.json"));
         let second =
             read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
