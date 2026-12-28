@@ -181,6 +181,8 @@ pub mod parametric_building_native;
 mod axis_grid_fingerprint;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cad2bim_ifc_mapping;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cad2bim_ifc_progressive_mapping;
 mod cad_axis_registration;
 mod cad_ink_roi;
 mod cad_reference_set_reader;

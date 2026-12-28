@@ -20,10 +20,10 @@ pub struct Cad2bimIfcMapping {
     pub source_binding: Value,
 }
 
-fn fault(code: ErrorCode, msg: impl Into<String>) -> Fault {
+pub(crate) fn fault(code: ErrorCode, msg: impl Into<String>) -> Fault {
     Fault::new(code, msg)
 }
-fn required<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
+pub(crate) fn required<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
     v.get(field)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
@@ -34,7 +34,7 @@ fn required<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
             )
         })
 }
-fn hash_file(path: &Path) -> Result<String> {
+pub(crate) fn hash_file(path: &Path) -> Result<String> {
     let mut input = BufReader::new(
         File::open(path)
             .map_err(|e| fault(ErrorCode::InvalidIntent, format!("cannot read input: {e}")))?,
@@ -52,7 +52,7 @@ fn hash_file(path: &Path) -> Result<String> {
     }
     Ok(hash.finalize().iter().map(|x| format!("{x:02x}")).collect())
 }
-fn read_json(path: &Path) -> Result<Value> {
+pub(crate) fn read_json(path: &Path) -> Result<Value> {
     let input = File::open(path).map_err(|e| {
         fault(
             ErrorCode::InvalidIntent,
