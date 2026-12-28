@@ -4,7 +4,10 @@ use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf};
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 fn run(source: &[u8], id: &str) -> Value {
     let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
