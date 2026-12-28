@@ -6,6 +6,7 @@ use crate::{
         fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json, required,
         Cad2bimIfcMapping,
     },
+    cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
 };
 use serde::{Deserialize, Serialize};
@@ -559,4 +560,22 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         manifest,
         source_binding: binding,
     })
+}
+
+/// Export actual source-bound openings on an immutable progressive source.
+/// The original document remains untouched; only the isolated exchange copy
+/// receives verified native cutter geometry.
+pub fn export_cad2bim_ifc_progressive(
+    receipt: &Path,
+    checkpoint: &Path,
+    native_cli: &Path,
+    pin: &str,
+    out: &Path,
+) -> Result<OpeningIfcExport> {
+    let base = prepare_cad2bim_ifc_progressive_mapping(receipt, checkpoint)?;
+    let intents = base.source_binding["accepted_opening_bindings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    export_bound(receipt, checkpoint, native_cli, pin, out, base, &intents)
 }

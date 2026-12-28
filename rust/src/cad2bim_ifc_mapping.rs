@@ -66,7 +66,7 @@ pub(crate) fn read_json(path: &Path) -> Result<Value> {
         )
     })
 }
-fn uuid(scope: &str, tag: &str, key: &str) -> String {
+pub(crate) fn uuid(scope: &str, tag: &str, key: &str) -> String {
     // Stable SHA-256-derived RFC 9562 custom UUID (v8), not a fresh random
     // identifier for every export and not a reused native definition UUID.
     let mut h = Sha256::new();
@@ -87,7 +87,7 @@ fn uuid(scope: &str, tag: &str, key: &str) -> String {
         &h[20..]
     )
 }
-fn logical_product_uuid(component_id: &str) -> String {
+pub(crate) fn logical_product_uuid(component_id: &str) -> String {
     // The accepted logical component ID already derives from physical source
     // records. Receipt/cache paths, analysis hashes and native part allocation
     // are not logical IFC identity.
@@ -97,7 +97,7 @@ fn logical_product_uuid(component_id: &str) -> String {
         component_id,
     )
 }
-fn frame(z: f64) -> Value {
+pub(crate) fn frame(z: f64) -> Value {
     json!({"origin":{"x":0.,"y":0.,"z":z},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":1.,"z":0.},"normal":{"x":0.,"y":0.,"z":1.}})
 }
 fn class(s: &str) -> Result<&'static str> {
