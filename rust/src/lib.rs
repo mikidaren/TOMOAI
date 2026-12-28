@@ -223,10 +223,10 @@ pub mod source_schedule_resume;
 
 mod room_enclosure_family;
 
+mod dxf_roof_receiving;
+pub mod dxf_source_roof;
+pub mod dxf_source_wall_hosts;
 mod pitched_plate;
 pub mod professional_floor_resume;
 mod switchback_stair_family;
 mod wall_side_opening;
-pub mod dxf_source_wall_hosts;
-pub mod dxf_source_roof;
-mod dxf_roof_receiving;

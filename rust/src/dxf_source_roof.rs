@@ -109,6 +109,11 @@ fn actual_scope<'a>(reg: &'a Value, p: &InventoryPin, structure: bool) -> Result
     Ok(rows[0])
 }
 fn pages(p: &InventoryPin, inv: &Value, native: &Path, pin: &str) -> Result<PreparedDxfPages> {
+    let (native, pin) = match (&p.source_native, &p.source_native_sha256) {
+        (Some(path), Some(sha)) => (path.as_path(), sha.as_str()),
+        (None, None) => (native, pin),
+        _ => return Err(bad("roof source carrier path and SHA must be paired")),
+    };
     PreparedDxfPages::load(
         serde_json::from_value::<PreparedDxfPagePin>(inv["prepared_pages"].clone())
             .map_err(|_| bad("roof prepared cache"))?,
@@ -676,7 +681,7 @@ pub fn run_roof_request(raw: &[u8]) -> Result<Value> {
         c["native_occurrences"] = json!(occ);
         c["native_binding_verified"] = json!(true)
     }
-    let result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-roof-binding.json","source_collection_sha256":pin,"source_inventories":[req.architecture,req.structure],"level_elevations_mm":[{"level_group":"roof-level","elevation_mm":level,"basis":"minimum_source_roof_eave_marker"}],"accepted_component_candidates":rows,"unresolved_component_candidates":[],"native_geometry_written":true,"native_checkpoint_sha256":cp_pin,"native_result":native,"source_elevation_fit_residual_mm":fit,"rounded_nominal_plane_residual_mm":rounded,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
+    let result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-roof-binding.json","source_collection_sha256":pin,"source_inventories":std::iter::once(&req.architecture).chain(req.structure.iter()).collect::<Vec<_>>(),"level_elevations_mm":[{"level_group":"roof-level","elevation_mm":level,"basis":"minimum_source_roof_eave_marker"}],"accepted_component_candidates":rows,"unresolved_component_candidates":[],"native_geometry_written":true,"native_checkpoint_sha256":cp_pin,"native_result":native,"source_elevation_fit_residual_mm":fit,"rounded_nominal_plane_residual_mm":rounded,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
     save(&req.out.join("component-draft.json"), &result)?;
     Ok(result)
 }
@@ -842,7 +847,8 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
     let (scope, title, floor) = scopes[0];
     let chart = Chart::new(scope)?;
     let table = read(&req.level_table, &req.level_table_sha256)?;
-    if table["source_sha256"] != req.structure.source_sha256
+    if table["native_sha256"] != inv["native_sha256"]
+        || table["source_sha256"] != req.structure.source_sha256
         || table["inventory_sha256"] != req.structure.inventory_sha256
     {
         return Err(bad("roof column structural table pin"));
