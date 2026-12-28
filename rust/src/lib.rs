@@ -153,6 +153,7 @@ mod simple_profile;
 mod stair_family;
 mod stair_plate_family;
 mod tier_nominal;
+mod wall_opening_family;
 pub mod window_family;
 
 pub mod agent_cad_binding;

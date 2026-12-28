@@ -209,11 +209,12 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
+        axis,
         profile,
         depth_mm,
     } = b.shape
     {
-        return plate_commands(&b.id, origin_mm, profile, depth_mm);
+        return plate_commands(&b.id, origin_mm, axis, profile, depth_mm);
     }
     let (o, d, [r, rr]) = dimensions(b.shape)?;
     let id = &b.id;
@@ -296,9 +297,12 @@ fn simple_profile_commands(
 fn plate_commands(
     id: &str,
     origin: [i64; 3],
+    axis: usize,
     profile: PlanarRegion,
     depth: i64,
 ) -> Result<Vec<Value>> {
+    let [u, v, n] = profile_prism::axes(axis)?;
+    let unit = |a| std::array::from_fn(|i| if i == a { 1. } else { 0. });
     let o = nominal_m3(origin)?;
     let d = nominal_scalar(depth)?;
     need(d > 0., "positive plate thickness")?;
@@ -316,7 +320,7 @@ fn plate_commands(
         .map(|i| ring(profile.ring(i)))
         .collect::<Result<Vec<_>>>()?;
     let mut out = vec![
-        json!({"type":"extrude_profile_options","id":id,"profile":{"frame":frame(O),"outer":outer,"holes":holes},"direction":vec(Z),"distance":d,"both_sides":false}),
+        json!({"type":"extrude_profile_options","id":id,"profile":{"frame":{"origin":vec(O),"x_axis":vec(unit(u)),"y_axis":vec(unit(v)),"normal":vec(unit(n))},"outer":outer,"holes":holes},"direction":vec(unit(n)),"distance":d,"both_sides":false}),
     ];
     if o != O {
         out.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
@@ -328,17 +332,18 @@ fn certify_plate(
     b: &Value,
     expected: &AnalyticBody,
     origin: [i64; 3],
+    axis: usize,
     profile: PlanarRegion,
     depth: i64,
 ) -> Result<Value> {
-    plate_commands(&expected.id, origin, profile, depth)?;
+    plate_commands(&expected.id, origin, axis, profile, depth)?;
     need(
         b["schema"] == "tomo.brep/2"
             && b["id"] == expected.id
             && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
         "native plate placement or identity",
     )?;
-    let coords = simple_profile::vertices([0; 3], 2, profile.all_vertices(), depth)?
+    let coords = simple_profile::vertices([0; 3], axis, profile.all_vertices(), depth)?
         .iter()
         .map(|p| nominal_m3(p.map(|x| x as i64)))
         .collect::<Result<Vec<_>>>()?;
@@ -1188,11 +1193,12 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
 
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
+        axis,
         profile,
         depth_mm,
     } = expected.shape
     {
-        return certify_plate(bytes, &b, expected, origin_mm, profile, depth_mm);
+        return certify_plate(bytes, &b, expected, origin_mm, axis, profile, depth_mm);
     }
     let (o, d, [r, rr]) = dimensions(expected.shape)?;
     need(

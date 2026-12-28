@@ -23,6 +23,12 @@ type V3 = [i64; 3];
 const AXES: [&str; 3] = ["x", "y", "z"];
 pub(crate) const ROUNDED_FOOTPRINT_METHOD:&str="exact_affine_station_and_concentric_radial_separation_for_curved_pairs_and_existing_planar_proofs";
 
+fn default_region_axis() -> usize {
+    2
+}
+fn is_default_region_axis(axis: &usize) -> bool {
+    *axis == 2
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AnalyticShape {
@@ -57,9 +63,14 @@ pub enum AnalyticShape {
         outline_mm: SimpleOutline,
         depth_mm: i64,
     },
-    /// Horizontal straight-edge plate with explicit outer and inner rings.
+    /// Straight-edge region prism; horizontal is the original default wire form.
     PlanarPlatePrism {
         origin_mm: V3,
+        #[serde(
+            default = "default_region_axis",
+            skip_serializing_if = "is_default_region_axis"
+        )]
+        axis: usize,
         profile: PlanarRegion,
         depth_mm: i64,
     },
@@ -409,10 +420,11 @@ impl AnalyticShape {
             }
             Self::PlanarPlatePrism {
                 origin_mm,
+                axis,
                 profile,
                 depth_mm,
             } => {
-                let vs = simple_profile::vertices(origin_mm, 2, profile.ring(0), depth_mm)?;
+                let vs = simple_profile::vertices(origin_mm, axis, profile.ring(0), depth_mm)?;
                 let (lo, hi) = profile_prism::bounds(&vs);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
             }
@@ -559,6 +571,7 @@ impl AnalyticShape {
             },
             Self::PlanarPlatePrism {
                 origin_mm,
+                axis,
                 profile,
                 depth_mm,
             } => Self::PlanarPlatePrism {
@@ -567,6 +580,7 @@ impl AnalyticShape {
                     add(origin_mm[1], 1)?,
                     add(origin_mm[2], 2)?,
                 ],
+                axis,
                 profile,
                 depth_mm,
             },
@@ -629,19 +643,21 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
+        axis,
         profile,
         depth_mm,
     } = a
     {
-        return plate_overlap(origin_mm, profile, depth_mm, x, b, y);
+        return plate_overlap(origin_mm, axis, profile, depth_mm, x, b, y);
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
+        axis,
         profile,
         depth_mm,
     } = b
     {
-        return plate_overlap(origin_mm, profile, depth_mm, y, a, x);
+        return plate_overlap(origin_mm, axis, profile, depth_mm, y, a, x);
     }
     // The analytic quarter-annulus control hull is fully within the exact
     // quadrant/station envelope above. A separating coordinate plane proves
@@ -743,45 +759,54 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     Ok(footprint_overlap(a.footprint(x), b.footprint(y)))
 }
 
-/// Exact positive material intersection for horizontal polygon regions; for
-/// a different analytic family first use its conservative XY projection to
-/// establish disjointness, then reuse the existing outer-profile SAT proof
-/// when no hole can hide the intersection. Never treat a hole as solid.
+/// Exact material intersection for parallel polygon regions, plus ordinary
+/// boxes. For mixed axes use actual conservative projection first, then the
+/// existing convex/concave volume proof when no hole might hide intersection.
 fn plate_overlap(
     origin: V3,
+    axis: usize,
     region: PlanarRegion,
     depth: i64,
     x: Bounds,
     other: AnalyticShape,
     y: Bounds,
 ) -> Result<bool> {
-    let rings = region.world_rings(origin);
-    let horizontal = match other {
+    let [u, v, _] = profile_prism::axes(axis)?;
+    let project_origin = |o: V3| [o[u], o[v], 0];
+    let rings = region.world_rings(project_origin(origin));
+    let projected_rect = || planar_region::rect([y.low[u], y.low[v]], [y.high[u], y.high[v]]);
+    let parallel = match other {
         AnalyticShape::PlanarPlatePrism {
-            origin_mm, profile, ..
-        } => Some(profile.world_rings(origin_mm)),
+            origin_mm,
+            axis: a,
+            profile,
+            ..
+        } if a == axis => Some(profile.world_rings(project_origin(origin_mm))),
         AnalyticShape::SimpleProfilePrism {
             origin_mm,
-            axis: 2,
+            axis: a,
             outline_mm,
             ..
-        } => Some(planar_region::outer_world(outline_mm.slice(), origin_mm)),
+        } if a == axis => Some(planar_region::outer_world(
+            outline_mm.slice(),
+            project_origin(origin_mm),
+        )),
         AnalyticShape::ProfilePrism {
             origin_mm,
-            axis: 2,
+            axis: a,
             outline_mm,
             ..
-        } => Some(planar_region::outer_world(outline_mm.slice(), origin_mm)),
-        AnalyticShape::RectPrism { .. } => Some(planar_region::rect(
-            [y.low[0], y.low[1]],
-            [y.high[0], y.high[1]],
+        } if a == axis => Some(planar_region::outer_world(
+            outline_mm.slice(),
+            project_origin(origin_mm),
         )),
+        AnalyticShape::RectPrism { .. } => Some(projected_rect()),
         _ => None,
     };
-    if let Some(r) = horizontal {
+    if let Some(r) = parallel {
         return Ok(planar_region::positive_overlap(&rings, &r));
     }
-    let projection = planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]);
+    let projection = projected_rect();
     if !planar_region::positive_overlap(&rings, &projection) {
         return Ok(false);
     }
@@ -790,7 +815,7 @@ fn plate_overlap(
     });
     let simple = AnalyticShape::SimpleProfilePrism {
         origin_mm: origin,
-        axis: 2,
+        axis,
         outline_mm: SimpleOutline::try_from(region.ring(0).to_vec()).map_err(bad)?,
         depth_mm: depth,
     };
@@ -798,10 +823,9 @@ fn plate_overlap(
     if !outer || !hole_possible {
         return Ok(outer);
     }
-    Err(Fault::new(ErrorCode::Unsupported,"mixed analytic shape crosses the plate's hole projection; no exact material intersection proof yet"))
-}
-// Return [lo,hi] XY envelope at lower and upper stations. Non-loft
-// shapes use their already conservative full constant enclosure.
+    Err(Fault::new(ErrorCode::Unsupported,"mixed analytic shape crosses the profile's hole projection; no exact material intersection proof yet"))
+} // Return [lo,hi] XY envelope at lower and upper stations. Non-loft
+  // shapes use their already conservative full constant enclosure.
 fn endpoint_xy(s: AnalyticShape, b: Bounds) -> Result<[[[i128; 2]; 2]; 2]> {
     let r = match s {
         AnalyticShape::RoundedCornerBandLoft {
@@ -1119,6 +1143,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .map_err(|_| bad("strict analytic component layout JSON required"))?;
     crate::component_layout::normalize_identifiers(&mut v)?;
     let stair_plate_families = crate::stair_plate_family::expand(&mut v)?;
+    let wall_opening_families = crate::wall_opening_family::expand(&mut v)?;
     if !named(&v) {
         return Err(bad("named analytic layout records required"));
     }
@@ -1386,6 +1411,9 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         "footprint_method":if has_rounded_band {ROUNDED_FOOTPRINT_METHOD} else {"exact_integer_positive_volume"},"native_bodies":native,"world_components":world_rows,"world_protected_voids":protected_rows,"body_provenance":source_notes,
         "document_manifest_template":{"schema":"tomoai.reference-document-assembly/1","building_key":r.building_key,"checkpoint_sha256":null,"materials":material_rows,"bindings":bindings,"prototypes":prototype_rows,"groups":group_rows},
         "survey_verified":false,"actual_geometry_generated":false,"native_document_written":false,"execution_authorized":false});
+    if let Some(f) = wall_opening_families {
+        plan["straight_wall_opening_families"] = f;
+    }
     if let Some(f) = stair_plate_families {
         plan["stair_plate_families"] = f;
     }
@@ -1429,6 +1457,13 @@ pub fn analytic_layout_schema() -> Value {
             .unwrap();
         bands["properties"]["scale_datum_mm"] = json!({"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Optional common XY homothety datum. Top center = datum + (bottom center - datum) * top_outer_radius/outer_radius exactly; omitted fixes center. Both radii scale identically."});
         bands["properties"]["quadrant"]["description"]=json!("0:+X to +Y; counterclockwise quarter turns. Same exact binary top scale for radii and optional common datum. Curved pairs require exact separating planes.");
+        let plate = shape["oneOf"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["properties"]["kind"]["const"] == "planar_plate_prism")
+            .unwrap();
+        plate["properties"]["axis"] = json!({"type":"integer","minimum":0,"maximum":2,"description":"Optional cardinal extrusion axis 0=X/YZ, 1=Y/ZX, 2=Z/XY default; legacy horizontal plate unchanged."});
         shape
     };
     let repeat = obj(
@@ -1453,9 +1488,10 @@ pub fn analytic_layout_schema() -> Value {
     );
     request["properties"]["world_protected_voids"] = arr(shape, 0, 32);
     request["properties"]["stair_plate_families"] = crate::stair_plate_family::schema();
+    request["properties"]["wall_opening_families"] = crate::wall_opening_family::schema();
     request["properties"]["prototypes"]["minItems"] = json!(0);
     request["properties"]["instances"]["minItems"] = json!(0);
-    request["allOf"] = json!([{"if":{"not":{"required":["stair_plate_families"]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
+    request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["wall_opening_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
     request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
     request
 }
