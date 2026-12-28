@@ -53,3 +53,11 @@ single-case request and separate output root/budget. A failure is recorded
 without stopping later cases. Repeating the exact manifest reuses completed
 terminal/error records and cannot rerun an incomplete started case. The batch
 result preserves each product status, not an IFC or independent quality score.
+
+
+A batch case may also use action `prepare-dxf` and the existing
+`tomoai.dxf-reference-collection-request/1` request object. This calls the
+native read-only multi-file collection with each source's own units, role
+hint, layers and page offsets. It retains actual per-source and nominal
+alignment receipts, including unresolved files. A source-only result is
+not an editable model, measured registration, IFC export or benchmark pass.

@@ -58,8 +58,8 @@ fn unknown(id: &str, reason: &str) -> Value {
 pub fn help() -> Value {
     json!({"schema":"tomoai.headless-professional-dwg-batch-help/1",
         "usage":"tomoai agent-professional-dwg batch < batch.json",
-        "request":{"ledger_root":"ABS new or existing exact batch ledger","cases":[{"id":"case-1","action":"start|inspect|continue","request":"same explicit single-case request object"}]},
-        "description":"Independent explicit cases, sequential execution, per-case budget and terminal/error status. Repeat identical manifest only reuses finished records; a started case without a valid terminal result is not replayed. Other cases continue. No automatic model fallback, project write, IFC export or evaluation score."})
+        "request":{"ledger_root":"ABS new or existing exact batch ledger","cases":[{"id":"case-1","action":"start|inspect|continue|prepare-dxf","request":"same explicit single-case request object; prepare-dxf uses dxf-reference-collection-request/1"}]},
+        "description":"Independent explicit cases, sequential execution, per-case budget and terminal/error status. Repeat identical manifest only reuses finished records; a started case without a valid terminal result is not replayed. Other cases continue. prepare-dxf is local read-only multi-source collection/nominal alignment only, not DXF modeling. No automatic model fallback, project write, IFC export or evaluation score."})
 }
 pub fn run(value: Value) -> Result<Value> {
     let manifest_sha = fingerprint(&value)?;
@@ -80,14 +80,22 @@ pub fn run(value: Value) -> Result<Value> {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
             || !ids.insert(case.id.as_str())
-            || !matches!(case.action.as_str(), "start" | "inspect" | "continue")
+            || !matches!(
+                case.action.as_str(),
+                "start" | "inspect" | "continue" | "prepare-dxf"
+            )
         {
             return Err(bad(
                 "unique batch case ID and explicit single-case action required",
             ));
         }
         if case.action != "inspect" {
-            let path = case.request["output_root"]
+            let output_field = if case.action == "prepare-dxf" {
+                "out"
+            } else {
+                "output_root"
+            };
+            let path = case.request[output_field]
                 .as_str()
                 .map(PathBuf::from)
                 .ok_or_else(|| bad("each batch build case needs independent output_root"))?;
@@ -142,7 +150,27 @@ pub fn run(value: Value) -> Result<Value> {
             continue;
         }
         let elapsed = std::time::Instant::now();
-        let mut row = match professional_dwg_cli::run(&case.action, case.request) {
+        let result = if case.action == "prepare-dxf" {
+            serde_json::to_vec(&case.request)
+                .map_err(|_| bad("DXF collection request encoding"))
+                .and_then(|raw| tomoai_core::dxf_reference_collection::run_collection_request(&raw))
+                .map(|mut status| {
+                    let all_read = status["sources"].as_array().is_some_and(|rows| {
+                        rows.iter().all(|s| s["state"] == "native_source_page_read")
+                    });
+                    status["state"] = json!(if all_read {
+                        "source_collection_prepared"
+                    } else {
+                        "source_collection_partial"
+                    });
+                    status["source_stage_only"] = json!(true);
+                    status["native_model_generated"] = json!(false);
+                    status
+                })
+        } else {
+            professional_dwg_cli::run(&case.action, case.request)
+        };
+        let mut row = match result {
             Ok(status) => {
                 json!({"case_id":case.id,"case_sha256":case_sha,"action":case.action,"state":"returned","product_state":status["state"],"product_status":status})
             }
