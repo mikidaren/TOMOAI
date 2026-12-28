@@ -839,7 +839,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 }
 
                 let actual_beam_widths = dimensions::beam_width_evidence(&dims);
-                if sel.allowed_classes.is_empty() || sel.allowed_classes.iter().any(|c| c == "beam")
+                if sel.derive_source_slab_panels
+                    || sel.allowed_classes.is_empty()
+                    || sel.allowed_classes.iter().any(|c| c == "beam")
                 {
                     let bands = crate::dxf_semantic_inventory::observed_width_beam_bands(
                         &inventory,
@@ -963,6 +965,42 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         .entry(z)
                         .or_insert_with(|| format!("level-{n}"))
                         .clone();
+                    let footprint_candidates = candidates["parallel_band_candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|r| {
+                            r["semantic_candidates"] == json!(["beam"])
+                                && r["source_span_pair_unambiguous"] == true
+                                && r["geometry_basis"] == "observed_width_parallel_source_edges"
+                        })
+                        .filter_map(|r| {
+                            map_rectangle(
+                                &r["nominal_overlap_bounds_xy_m"],
+                                &map,
+                                req.nominal_quantization_max_residual_mm,
+                            )
+                            .map(|(rect, _)| (rect, r.clone()))
+                        })
+                        .chain(
+                            candidates["connected_line_candidates"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|r| {
+                                    r["semantic_candidates"] == json!(["column"])
+                                        && r["geometry_basis"] == "closed_planar_line_loop"
+                                })
+                                .filter_map(|r| {
+                                    map_rectangle(
+                                        &r["nominal_exact_cardinal_rectangle_xy_m"],
+                                        &map,
+                                        req.nominal_quantization_max_residual_mm,
+                                    )
+                                    .map(|(rect, _)| (rect, r.clone()))
+                                }),
+                        )
+                        .collect::<Vec<_>>();
                     let (panels, unresolved) = source_slabs::derive(
                         &inventory,
                         scope,
@@ -970,6 +1008,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         &references,
                         &accepted_supports,
                         l.upper_mm,
+                        &footprint_candidates,
                     );
                     pending.extend(unresolved);
                     for panel in panels {
@@ -1221,7 +1260,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_component_candidate_id":p.candidate["source_component_candidate_id"],"logical_level_instance":p.candidate["logical_level_instance"],"nominal_level_basis":p.candidate["nominal_level_basis"],"source_id":p.source_id,"source_scope_id":p.source_scope_id,
-            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_filling_footprint_evidence":p.candidate["actual_filling_footprint_evidence"],"actual_support_component_ids":p.candidate["actual_support_component_ids"],"actual_slab_field_labels":p.candidate["actual_slab_field_labels"],"nominal_panel_area_mm2":p.candidate["nominal_panel_area_mm2"],"unverified_hidden_opening_possible":p.candidate["unverified_hidden_opening_possible"],"rough_opening_world_bounds_mm":p.rough_opening,"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
+            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_filling_footprint_evidence":p.candidate["actual_filling_footprint_evidence"],"actual_support_component_ids":p.candidate["actual_support_component_ids"],"actual_source_2d_boundary_candidate_ids":p.candidate["actual_source_2d_boundary_candidate_ids"],"actual_slab_field_labels":p.candidate["actual_slab_field_labels"],"nominal_panel_area_mm2":p.candidate["nominal_panel_area_mm2"],"unverified_hidden_opening_possible":p.candidate["unverified_hidden_opening_possible"],"rough_opening_world_bounds_mm":p.rough_opening,"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.candidate["geometry_basis"]=="schedule_and_native_opening_symbol"{"actual_source_opening_schedule_and_nominal_sill"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
