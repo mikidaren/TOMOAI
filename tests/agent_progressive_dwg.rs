@@ -158,6 +158,35 @@ fn hash_tree(root: &Path) -> std::collections::BTreeMap<String, String> {
     walk(root, root, &mut out);
     out
 }
+#[test]
+#[ignore = "actual public CLI desktop-equivalent paused floor and cold headless continuation"]
+fn actual_headless_professional_dwg_pause_and_continue() {
+    run_fixture_with_route(
+        false, false, false, false, false, false, false, true, false, true,
+    );
+}
+fn headless_cmd(action: &str, value: &Value) -> std::result::Result<Value, Value> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .args(["agent-professional-dwg", action])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(value).unwrap())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).expect("headless terminal JSON");
+    if out.status.success() {
+        Ok(result)
+    } else {
+        Err(result)
+    }
+}
 fn run_fixture(
     revise_upper: bool,
     recover_cross: bool,
@@ -168,6 +197,31 @@ fn run_fixture(
     room_family: bool,
     continue_floor: bool,
     known_floor: bool,
+) {
+    run_fixture_with_route(
+        revise_upper,
+        recover_cross,
+        stair_lower,
+        stair_revision,
+        recover_grouped,
+        wall_corner,
+        room_family,
+        continue_floor,
+        known_floor,
+        false,
+    )
+}
+fn run_fixture_with_route(
+    revise_upper: bool,
+    recover_cross: bool,
+    stair_lower: bool,
+    stair_revision: bool,
+    recover_grouped: bool,
+    wall_corner: bool,
+    room_family: bool,
+    continue_floor: bool,
+    known_floor: bool,
+    headless: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -703,22 +757,44 @@ fn run_fixture(
     };
     let prior_root = root.join("run");
     let mut run_root = prior_root.clone();
-    let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
+    let mut cli_request = json!({
+        "source":{"path":drawing,"sha256":drawing_sha},
+        "native":{"path":config.native,"sha256":config.native_sha},
+        "curl":{"path":config.curl,"sha256":config.curl_sha},
+        "builder":{"provider":"local","model":"builder-fixture","local_port":builder_port},
+        "supervisor":{"provider":"local","model":"supervisor-fixture","local_port":supervisor_port},
+        "supervisor_vision_documentation":null,"output_root":run_root,"prompt":user,
+        "explicit_units":"mm","max_rounds":16,"total_token_budget":100000,
+        "time_budget_seconds":10800,"max_output_tokens":4000,
+        "grants":{"public_text":true,"isolated_draft":true,"preview":true,"derived_text":true,"image_vision":true,"supervisor_review":true},
+        "pause_after_accepted_floor":continue_floor
+    });
+    let mut run = if headless {
+        None
+    } else {
+        Some(EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap())
+    };
     if continue_floor {
-        assert!(run.floor_pause_available());
-        run.request_pause_after_floor().unwrap();
+        if let Some(worker) = &run {
+            assert!(worker.floor_pause_available());
+            worker.request_pause_after_floor().unwrap();
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(900);
-    let mut status = loop {
-        let s = run.poll();
-        if s["phase"] == "terminal" {
-            break s;
+    let mut status = if headless {
+        headless_cmd("start", &cli_request).unwrap()
+    } else {
+        loop {
+            let s = run.as_mut().unwrap().poll();
+            if s["phase"] == "terminal" {
+                break s;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "progressive fixture timeout: {s}"
+            );
+            thread::sleep(Duration::from_millis(100));
         }
-        assert!(
-            Instant::now() < deadline,
-            "progressive fixture timeout: {s}"
-        );
-        thread::sleep(Duration::from_millis(100));
     };
     if continue_floor || known_floor {
         if !known_floor {
@@ -756,15 +832,22 @@ fn run_fixture(
                 "paused-head.json"
             })),
         };
-        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
-            &config,
-            &grant,
-            &opts,
-            &root.join("continued"),
-            user,
-            &request,
-        )
-        .unwrap();
+        cli_request["prior"] = serde_json::to_value(&request).unwrap();
+        cli_request["output_root"] = json!(root.join("continued"));
+        cli_request["pause_after_accepted_floor"] = json!(false);
+        let inspection = if headless {
+            headless_cmd("inspect", &cli_request).unwrap()
+        } else {
+            EmbeddedDesktopAgentRun::inspect_floor_continuation(
+                &config,
+                &grant,
+                &opts,
+                &root.join("continued"),
+                user,
+                &request,
+            )
+            .unwrap()
+        };
         assert_eq!(inspection["eligible"], true);
         assert_eq!(inspection["next_level_index"], 1);
         assert_eq!(inspection["accepted_floor_count"], 1);
@@ -776,29 +859,38 @@ fn run_fixture(
         assert_eq!(inspection["known_failure"].is_object(), known_floor);
         assert_eq!(before, hash_tree(&prior_root));
         assert!(!root.join("continued").exists());
-        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
-            &config,
-            &grant,
-            &opts,
-            &root.join("no-grant"),
-            user,
-            &request,
-            false
-        )
-        .is_err());
+        if headless {
+            assert!(headless_cmd("continue", &cli_request).is_err());
+        } else {
+            assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+                &config,
+                &grant,
+                &opts,
+                &root.join("no-grant"),
+                user,
+                &request,
+                false
+            )
+            .is_err());
+        }
         drop(run);
         run_root = root.join("continued");
-        let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
-            &config, &grant, &opts, &run_root, user, &request, true,
-        )
-        .unwrap();
-        status = loop {
-            let s = continued.poll();
-            if s["phase"] == "terminal" {
-                break s;
+        status = if headless {
+            cli_request["allow_continue"] = json!(true);
+            headless_cmd("continue", &cli_request).unwrap()
+        } else {
+            let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
+                &config, &grant, &opts, &run_root, user, &request, true,
+            )
+            .unwrap();
+            loop {
+                let s = continued.poll();
+                if s["phase"] == "terminal" {
+                    break s;
+                }
+                assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
+                thread::sleep(Duration::from_millis(100));
             }
-            assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
-            thread::sleep(Duration::from_millis(100));
         };
         assert_eq!(
             status["state"], "isolated_native_draft_verified",
@@ -829,27 +921,38 @@ fn run_fixture(
             request.prior_schedule_sha256
         );
         assert_eq!(before, hash_tree(&prior_root));
-        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
-            &config,
-            &grant,
-            &opts,
-            &root.join("duplicate"),
-            user,
-            &request,
-        )
-        .unwrap();
+        cli_request["output_root"] = json!(root.join("duplicate"));
+        cli_request["allow_continue"] = json!(false);
+        let inspection = if headless {
+            headless_cmd("inspect", &cli_request).unwrap()
+        } else {
+            EmbeddedDesktopAgentRun::inspect_floor_continuation(
+                &config,
+                &grant,
+                &opts,
+                &root.join("duplicate"),
+                user,
+                &request,
+            )
+            .unwrap()
+        };
         assert_eq!(inspection["eligible"], false);
         assert_eq!(inspection["reason"], "already_claimed");
-        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
-            &config,
-            &grant,
-            &opts,
-            &root.join("duplicate"),
-            user,
-            &request,
-            true
-        )
-        .is_err());
+        if headless {
+            cli_request["allow_continue"] = json!(true);
+            assert!(headless_cmd("continue", &cli_request).is_err());
+        } else {
+            assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+                &config,
+                &grant,
+                &opts,
+                &root.join("duplicate"),
+                user,
+                &request,
+                true
+            )
+            .is_err());
+        }
         let first = read(&prof.join("floor-01/round-01/floor-accumulation/stage.json"));
         let second =
             read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
