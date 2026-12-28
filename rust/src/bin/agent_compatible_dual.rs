@@ -713,8 +713,11 @@ fn run_progressive_dwg(
     }
     let prior_stage=resume.as_ref().map(|r|json!({"stage":"prior_completed_level_schedule","carried_prior_source_segment":true,"builder_receipt_sha256":r.prior_schedule_sha256,"builder_reported_tokens":r.consumed_tokens,"builder_boundary_attempts":r.prior_provider_attempts,"builder_actual_remote_model_calls":r.prior_remote_calls,"builder_mode":r.prior_mode,"builder_elapsed_ms":r.elapsed_ms,"native_geometry_generated":false}));
     let continuation=resume.as_ref().map(|r|json!({"schema":"tomoai.source-schedule-continued-segment/1","prior_complete_sha256":r.prior_complete_sha256,"prior_schedule_sha256":r.prior_schedule_sha256,"prior_contract_sha256":r.prior_contract_sha256,"prior_reported_tokens":prior_tokens,"prior_elapsed_ms":prior_elapsed_ms,"prior_provider_attempts":r.prior_provider_attempts,"remaining_tokens_at_start":o.total-prior_tokens,"remaining_time_seconds_at_start":segment_seconds,"automatic_replay_authorized":false}));
-    let floor_continuation=floor_resume.as_ref().map(|r|json!({"schema":"tomoai.professional-floor-continued-segment/1","prior_complete_sha256":r.request.prior_complete_sha256,"prior_schedule_sha256":r.request.prior_schedule_sha256,"paused_head_sha256":r.request.paused_head_sha256,"accepted_checkpoint_sha256":r.head.sha,"next_level_index":r.next_level,"prior_reported_tokens":prior_tokens,"prior_elapsed_ms":prior_elapsed_ms,"remaining_tokens_at_start":o.total-prior_tokens,"remaining_time_seconds_at_start":segment_seconds,"remaining_rounds_at_start":r.rounds_left,"prior_provider_attempts":r.complete["stage_receipts"].as_array().into_iter().flatten().map(|s|s["builder_boundary_attempts"].as_u64().unwrap_or(0)+s["supervisor_boundary_attempts"].as_u64().unwrap_or(0)).sum::<u64>(),"automatic_replay_authorized":false}));
+    let floor_continuation=floor_resume.as_ref().map(|r|json!({"schema":"tomoai.professional-floor-continued-segment/1","prior_complete_sha256":r.request.prior_complete_sha256,"prior_schedule_sha256":r.request.prior_schedule_sha256,"paused_head_sha256":r.request.paused_head_sha256,"accepted_checkpoint_sha256":r.head.sha,"next_level_index":r.next_level,"prior_reported_tokens":prior_tokens,"prior_elapsed_ms":prior_elapsed_ms,"remaining_tokens_at_start":o.total-prior_tokens,"remaining_time_seconds_at_start":segment_seconds,"remaining_rounds_at_start":r.rounds_left,"known_failure":r.known_failure,"prior_provider_attempts":r.complete["stage_receipts"].as_array().into_iter().flatten().map(|s|s["builder_boundary_attempts"].as_u64().unwrap_or(0)+s["supervisor_boundary_attempts"].as_u64().unwrap_or(0)).sum::<u64>(),"automatic_replay_authorized":false}));
     let mut paused_head_pin: Option<String> = None;
+    let mut recovery_head_pin: Option<String> = None;
+    let mut known_floor_failure = Value::Null;
+    let mut last_accepted_snapshot: Option<Value> = None;
     fs::create_dir(&o.root).map_err(|_| invalid("fresh progressive output required"))?;
     fs::create_dir(o.root.join("progress")).map_err(|_| invalid("progress directory"))?;
     let mut progress = FloorProgress {
@@ -891,6 +894,7 @@ fn run_progressive_dwg(
     let mut last_review = floor_resume.as_ref().map_or(Value::Null, |r| {
         r.complete["last_supervisor_review"].clone()
     });
+    let recovered_failure = floor_resume.as_ref().and_then(|r| r.known_failure.clone());
     let mut head: Option<FloorHead> = floor_resume.map(|r| r.head);
     progress.accepted = accepted.clone();
     let mut component_accepted = false;
@@ -990,9 +994,40 @@ fn run_progressive_dwg(
                     .map_err(|_| invalid("registered anchor"))?,
                 };
                 let mut stage_context = json!({"source_sha256":pin,"coordinate_mode":"floor_local_mm","execution_basis":level["execution_basis"],"reuse_catalog":head.as_ref().map(|h|h.reuse_catalog()).unwrap_or_else(||json!([])),"level_id":scope.level_id,"group":scope.group,"other_floor_group_keys":levels.iter().enumerate().filter(|(index,_)|*index!=i).map(|(_,l)|l["group_binding"]["group"].clone()).collect::<Vec<_>>(),"elevation_mm":scope.elevation_mm,"registration":level["registration"],"plan_reference":level["plan_reference"],"elevation_references":level["elevation_references"],"previous_stage_summary":{"accepted_groups":accepted,"native_occurrences":head.as_ref().map(|h|h.count),"last_level_id":i.checked_sub(1).map(|n|&levels[n]["level_id"]),"last_plan_reference":i.checked_sub(1).map(|n|&levels[n]["plan_reference"])},"native_namespace_instruction":"Return floor-local integer millimetre instance origins, Z=0; host registers to the common anchor/elevation. Use unique occurrence keys. Local semantic group labels are retained as receipt metadata and assigned to this host floor Group; never explicitly assign another actual scheduled floor Group. Reuse earlier exact Block definitions only by offered explicit UUID; otherwise unique building/prototype keys. Do not model pending floors."});
+                if i == start_level {
+                    if let Some(failure) = &recovered_failure {
+                        stage_context["known_previous_geometry_rejection"] = failure.clone();
+                    }
+                }
                 let pending=json!(levels.iter().skip(i+1).map(|l|json!({"level_id":l["level_id"],"elevation_mm":l["elevation_mm"],"group":l["group_binding"]["group"]})).collect::<Vec<_>>());
                 progress.current = json!({"index":i+1,"total":levels.len(),"level_id":scope.level_id,"group":scope.group,"elevation_mm":scope.elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm});
-                if stage_context["registration"]["direction_advisory"]["state"]
+                let carried_registration = if i == start_level && recovered_failure.is_some() {
+                    registration_revisions
+                        .iter()
+                        .find(|r| {
+                            r["level_id"] == scope.level_id
+                                && r["original_registration"] == stage_context["registration"]
+                                && r["prior_checkpoint_sha256"]
+                                    == json!(head.as_ref().map(|h| h.sha.clone()))
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                if let Some(correction) = carried_registration {
+                    if correction["state"] == "revised_nominal" {
+                        stage_context["registration"] = correction["registration"].clone();
+                    } else if correction["state"] == "conflict_unresolved" {
+                        stage_context["execution_basis"] = json!("adjustable_assumption");
+                        stage_context["registration"]["direction_review_required"] = json!(true);
+                        stage_context["registration"]["effective_basis"] =
+                            json!("adjustable_assumption");
+                    } else {
+                        return Err(invalid("retained registration revision state"));
+                    }
+                    stage_context["registration_revision_sha256"] =
+                        correction["receipt_sha256"].clone();
+                } else if stage_context["registration"]["direction_advisory"]["state"]
                     == "nominal_direction_conflict"
                 {
                     // Same-source two-point conflict is corrected before writing
@@ -1153,6 +1188,35 @@ fn run_progressive_dwg(
                 last_review = report["last_supervisor_review"].clone();
                 if report["supervisor_accepted"] != true || round.stage.is_none() {
                     stop = "floor_review_incomplete";
+                    if start_level == 0
+                        && continuation.is_none()
+                        && !unknown
+                        && rounds_left > 0
+                        && available(&watch, deadline, used, o.total).is_none()
+                        && report["latest_verified_native"].is_null()
+                    {
+                        if let (Some(snapshot), Some(last)) =
+                            (&last_accepted_snapshot, receipts.last())
+                        {
+                            if let Some(failure) =
+                                crate::professional_floor_resume::known_unbuilt_failure(
+                                    o.root
+                                        .parent()
+                                        .ok_or_else(|| invalid("professional owner root"))?,
+                                    last,
+                                    &round.scope.level_id,
+                                )
+                                .ok()
+                                .flatten()
+                            {
+                                known_floor_failure = failure.clone();
+                                recovery_head_pin = persist(
+                                    &o.root.join("recoverable-head.json"),
+                                    &json!({"schema":"tomoai.professional-floor-recovery/1","head":snapshot,"known_failure":failure,"next_level_index":i,"rounds_left":rounds_left,"reported_tokens":used,"schedule_sha256":schedule_pin,"resume_contract_sha256":contract_pin}),
+                                ).ok();
+                            }
+                        }
+                    }
                     break;
                 }
                 let h = round.stage.take().unwrap();
@@ -1160,6 +1224,12 @@ fn run_progressive_dwg(
                 latest = report["latest_verified_native"].clone();
                 progress.accepted = accepted.clone();
                 progress.emit("floor_accepted", Some("accepted"), false)?;
+                last_accepted_snapshot=(||->Result<Value>{
+                    let accepted_stage=receipts.last().and_then(|r|r["builder_receipt"].as_str()).and_then(|p|Path::new(p).parent().map(|p|p.join("floor-accumulation"))).ok_or_else(||invalid("accepted floor stage absent"))?;
+                    let snapshot=h.pause_snapshot(&accepted_stage)?;
+                    persist(&o.root.join(format!("accepted-head-{:02}.json",i+1)),&json!({"schema":"tomoai.professional-accepted-boundary/1","head":snapshot,"next_level_index":i+1,"rounds_left":rounds_left,"reported_tokens":used,"schedule_sha256":schedule_pin,"resume_contract_sha256":contract_pin}))?;
+                    Ok(snapshot)
+                })().map_err(|e|{if let Some(last)=receipts.last_mut(){last["durable_head_fault"]=json!(e);}}).ok();
                 head = Some(h);
                 stop = if i + 1 == levels.len() {
                     "supervisor_accepted"
@@ -1178,20 +1248,19 @@ fn run_progressive_dwg(
                         .parent()
                         .is_some_and(|p| p.join("pause-after-floor.request").is_file())
                 {
-                    let accepted_stage = receipts
-                        .last()
-                        .and_then(|r| r["builder_receipt"].as_str())
-                        .and_then(|p| Path::new(p).parent().map(|p| p.join("floor-accumulation")))
-                        .ok_or_else(|| invalid("accepted floor stage absent"))?;
-                    let snapshot = head
-                        .as_ref()
-                        .ok_or_else(|| invalid("accepted head absent"))?
-                        .pause_snapshot(&accepted_stage)?;
-                    paused_head_pin = Some(persist(
+                    let Some(snapshot) = last_accepted_snapshot.as_ref() else {
+                        stop = "floor_workflow_paused_head_unavailable";
+                        break;
+                    };
+                    paused_head_pin = persist(
                         &o.root.join("paused-head.json"),
                         &json!({"schema":"tomoai.professional-floor-pause/1","head":snapshot,"next_level_index":i+1,"rounds_left":rounds_left,"reported_tokens":used,"schedule_sha256":schedule_pin,"resume_contract_sha256":contract_pin}),
-                    )?);
-                    stop = "floor_workflow_paused";
+                    ).ok();
+                    stop = if paused_head_pin.is_some() {
+                        "floor_workflow_paused"
+                    } else {
+                        "floor_workflow_paused_head_unavailable"
+                    };
                     break;
                 }
             }
@@ -1228,7 +1297,7 @@ fn run_progressive_dwg(
     if !pending_source.is_empty() {
         confirmation_notices.push(json!({"kind":"source_alignment_confirmation","classification":"evidence_insufficient","confirmation_required":true,"source_sha256":pin,"source_axis_evidence":schedule["source_axis_evidence"],"levels":pending_source,"notice":"Selected plan identities and nominal model insertion coordinates are not verified physical registration. Confirm unresolved source anchors, relative location, scale and elevations before engineering use."}));
     }
-    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"floor_continuation":floor_continuation,"paused_head_sha256":paused_head_pin,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":confirmation_notices,"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
+    let result = json!({"schema":"tomoai.compatible-dual-run/1","state":stop,"supervisor_accepted":completed,"last_supervisor_review":last_review,"latest_verified_native":latest,"actual_geometry_generated":latest.is_object(),"stage_receipts":receipts,"reported_tokens":used,"new_segment_reported_tokens":used.saturating_sub(prior_tokens),"token_usage_complete":!unknown,"total_token_budget":o.total,"time_budget_seconds":o.seconds,"elapsed_ms":u128::from(prior_elapsed_ms)+start.elapsed().as_millis(),"new_segment_elapsed_ms":start.elapsed().as_millis(),"resume_contract_sha256":contract_pin,"source_continuation":continuation,"floor_continuation":floor_continuation,"paused_head_sha256":paused_head_pin,"recovery_head_sha256":recovery_head_pin,"known_floor_failure":known_floor_failure,"max_rounds":o.rounds,"supervisor_provider":o.supervisor.provider.name(),"supervisor_model":o.supervisor.model,"automatic_replay_authorized":false,"project_write_authorized":false,"cad_source_observation":scheduled["source_observation"],"design_confirmation_notices":confirmation_notices,"progressive_floor_workflow":{"subject":schedule["subject"],"source_registration_ready":schedule["ready_for_progressive_floor_stages"],"concept_execution_ready":schedule["concept_execution_ready"],"schedule_stop":scheduled["schedule_stop"],"schedule_receipt_sha256":schedule_pin,"planned_levels":schedule["levels"],"accepted_floors":accepted,"registration_revisions":registration_revisions,"completed":completed&&!component_accepted,"source_unchanged":source_unchanged,"cross_floor_definition_reuse_verified":accepted.iter().any(|r|r["cross_floor_definition_reuse_verified"]==true),"cross_floor_reuse_before_scoped_revision_verified":accepted.iter().any(|r|r["cross_floor_reuse_before_scoped_revision_verified"]==true),"survey_verified":false},"scope":"isolated native concept; floor-by-floor source-bound review, not measured likeness"});
     persist(&o.root.join("complete.json"), &result)?;
     Ok(result)
 }

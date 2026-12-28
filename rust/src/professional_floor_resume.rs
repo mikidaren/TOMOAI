@@ -5,7 +5,7 @@ use crate::{
     types::{ErrorCode, Fault, Result},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -28,6 +28,7 @@ pub(crate) struct ProfessionalFloorResume {
     pub rounds_left: usize,
     pub consumed: u64,
     pub elapsed_ms: u64,
+    pub known_failure: Option<Value>,
 }
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -113,6 +114,53 @@ fn ledger(root: &Path, rows: &[Value], contract: &Value) -> Result<u64> {
     }
     Ok(total)
 }
+/// Recognize only an actual, known local geometry rejection before a
+/// native draft exists. A retained native draft must not be discarded by
+/// this narrow rebuild-next-floor continuation.
+pub(crate) fn known_unbuilt_failure(
+    root: &Path,
+    stage: &Value,
+    level: &str,
+) -> Result<Option<Value>> {
+    let Some(path) = stage["builder_receipt"].as_str() else {
+        return Ok(None);
+    };
+    let Some(sha) = stage["builder_receipt_sha256"].as_str() else {
+        return Ok(None);
+    };
+    let path = Path::new(path);
+    let b = pin(root, path, sha)?;
+    if b["token_usage_complete"] != true
+        || b["all_provider_responses_admitted"] != true
+        || b["provider_streams_complete"] != true
+        || b["actual_geometry_generated"] != false
+        || !b["native_draft"].is_null()
+        || stage["native"].is_object()
+        || stage["floor_stage"].is_object()
+        || path.parent().is_some_and(|p| p.join("native").exists())
+    {
+        return Ok(None);
+    }
+    let Some(events) = b["mcp_journal"]["events"].as_array() else {
+        return Ok(None);
+    };
+    let Some(event) = events.iter().rev().find(|e| {
+        e["event"] == "tool_request_not_admitted"
+            && e["code"] == "invalid_intent"
+            && e["tool"] == "component_layout"
+            && e["message"].as_str().is_some_and(|s| {
+                s.contains("positive volume overlap") || s.contains("protected void intrusion")
+            })
+    }) else {
+        return Ok(None);
+    };
+    if b["outcome"]["state"] != "stopped" {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"schema":"tomoai.known-unbuilt-floor-failure/1","level_id":level,"builder_receipt_sha256":sha,"tool":event["tool"],"code":event["code"],"message":event["message"],"failed_arguments_sha256":event["args_sha256"],"tool_receipt_id":event["receipt_id"],"known_local_geometry_rejection":true,"prior_native_draft_available":false,"next_action":"rebuild_only_unbuilt_current_floor_using_actual_failure_feedback","source_consistency_verified":false,"automatic_replay_authorized":false}),
+    ))
+}
 pub(crate) fn load(
     req: &ProfessionalFloorResumeRequest,
     expected_contract: &Value,
@@ -138,21 +186,33 @@ pub(crate) fn load(
         &professional.join("schedule.json"),
         &req.prior_schedule_sha256,
     )?;
+    let known_recovery = complete["state"] == "floor_review_incomplete"
+        && complete["recovery_head_sha256"] == req.paused_head_sha256;
     let paused = pin(
         &root,
-        &professional.join("paused-head.json"),
+        &professional.join(if known_recovery {
+            "recoverable-head.json"
+        } else {
+            "paused-head.json"
+        }),
         &req.paused_head_sha256,
     )?;
+
     let workflow = &complete["progressive_floor_workflow"];
-    if paused["schema"] != "tomoai.professional-floor-pause/1"
+    if paused["schema"]
+        != if known_recovery {
+            "tomoai.professional-floor-recovery/1"
+        } else {
+            "tomoai.professional-floor-pause/1"
+        }
         || paused["schedule_sha256"] != req.prior_schedule_sha256
         || paused["resume_contract_sha256"] != req.prior_contract_sha256
-        || complete["state"] != "floor_workflow_paused"
+        || (!known_recovery && complete["state"] != "floor_workflow_paused")
         || complete["token_usage_complete"] != true
         || complete["automatic_replay_authorized"] != false
         || complete["project_write_authorized"] != false
         || complete["resume_contract_sha256"] != req.prior_contract_sha256
-        || complete["paused_head_sha256"] != req.paused_head_sha256
+        || (!known_recovery && complete["paused_head_sha256"] != req.paused_head_sha256)
         || !complete["floor_continuation"].is_null()
         || workflow["source_unchanged"] != true
         || workflow["schedule_receipt_sha256"] != req.prior_schedule_sha256
@@ -192,6 +252,49 @@ pub(crate) fn load(
         .as_array()
         .ok_or_else(|| bad("paused boundary receipts"))?;
     let consumed = ledger(&root, rows, &contract)?;
+    for revision in workflow["registration_revisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let row = rows
+            .iter()
+            .find(|r| {
+                r["stage"] == "floor_registration_revision"
+                    && r["builder_receipt_sha256"] == revision["receipt_sha256"]
+            })
+            .ok_or_else(|| bad("retained registration receipt absent"))?;
+        let r = pin(
+            &root,
+            Path::new(val(&row["builder_receipt"])?),
+            val(&row["builder_receipt_sha256"])?,
+        )?;
+        if r["level_id"] != revision["level_id"]
+            || r["state"] != revision["state"]
+            || r["original_registration"] != revision["original_registration"]
+            || r["registration"] != revision["registration"]
+            || r["source_sha256"] != contract["source_sha256"]
+            || r["actual_geometry_generated"] != false
+        {
+            return Err(bad("retained registration evidence differs"));
+        }
+    }
+
+    let known_failure = if known_recovery {
+        let last = rows
+            .last()
+            .ok_or_else(|| bad("known failure receipt absent"))?;
+        let level = val(&levels[next_level]["level_id"])?;
+        let failure = known_unbuilt_failure(&root, last, level)?
+            .ok_or_else(|| bad("known unbuilt typed geometry refusal not verified"))?;
+        if paused["known_failure"] != failure || complete["known_floor_failure"] != failure {
+            return Err(bad("known failed floor evidence differs"));
+        }
+        Some(failure)
+    } else {
+        None
+    };
+
     let elapsed_ms = num(&complete["elapsed_ms"])?;
     let rounds_left = num(&paused["rounds_left"])? as usize;
     if consumed != num(&complete["reported_tokens"])?
@@ -204,12 +307,13 @@ pub(crate) fn load(
         return Err(bad("paused remaining task budget differs or exhausted"));
     }
     // No floor beyond the accepted prefix has been opened.
-    if professional
-        .join(format!("floor-{:02}", next_level + 1))
-        .exists()
-        || professional
-            .join(format!("floor-{:02}-registration", next_level + 1))
+    if !known_recovery
+        && (professional
+            .join(format!("floor-{:02}", next_level + 1))
             .exists()
+            || professional
+                .join(format!("floor-{:02}-registration", next_level + 1))
+                .exists())
     {
         return Err(bad("next floor already started; no automatic replay"));
     }
@@ -223,5 +327,6 @@ pub(crate) fn load(
         rounds_left,
         consumed,
         elapsed_ms,
+        known_failure,
     })
 }

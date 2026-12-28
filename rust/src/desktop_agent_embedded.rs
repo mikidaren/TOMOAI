@@ -605,6 +605,11 @@ impl EmbeddedDesktopAgentRun {
                                     .unwrap_or(0)
                             ));
                     }
+                    if report["recovery_head_sha256"].is_string() {
+                        status["floor_continuation_available"] = json!(true);
+                        status["recovery_head_sha256"] = report["recovery_head_sha256"].clone();
+                        status["known_floor_failure"] = report["known_floor_failure"].clone();
+                    }
                     if report["state"] == "floor_workflow_paused" {
                         status["state"] = json!("paused_after_accepted_floor");
                         status["floor_continuation_available"] = json!(true);
