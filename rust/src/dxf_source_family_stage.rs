@@ -209,7 +209,11 @@ fn verify_recipe_source(
         .ok_or_else(|| bad("actual family nominal level"))?;
     if class == "stair" {
         let interval = &w["actual_structural_interval"];
-        if !arr(&scope["matching_source_structural_interval_candidates"])?.contains(interval) {
+        if !arr(&scope["matching_source_structural_interval_candidates"])?.contains(interval)
+            && !scope["selected_nominal_source_interval_candidates"]
+                .as_array()
+                .is_some_and(|rows| rows.contains(interval))
+        {
             return Err(bad(
                 "nominal stair interval not observed in actual source audit",
             ));
@@ -302,8 +306,14 @@ fn verify_recipe_source(
                 return Err(bad("recipe railing path differs from actual source"));
             }
         }
-        if w["first_floor_owner_finished_datum_mm"].as_i64() != Some(z) {
-            return Err(bad("rail nominal datum differs from declared owner datum"));
+        if w["declared_nominal_railing_datum_mm"]
+            .as_i64()
+            .or_else(|| w["first_floor_owner_finished_datum_mm"].as_i64())
+            != Some(z)
+        {
+            return Err(bad(
+                "rail nominal datum differs from declared adjustable datum",
+            ));
         }
     }
     Ok(())

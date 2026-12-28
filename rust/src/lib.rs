@@ -220,6 +220,8 @@ pub mod dxf_semantic_inventory;
 pub mod dxf_stair_railing_source;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_stage;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_family_register;
 pub mod dxf_sheet_registration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;

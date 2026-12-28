@@ -1,0 +1,594 @@
+//! Join actual source-only stair/rail observations and nominal sheet registration.
+//! A candidate is not a verified staircase or level: only explicit selections
+//! and adjustable controls can produce a native family recipe.
+use crate::{
+    dxf_stair_railing_source::{
+        registered_railing_recipe, switchback_stair_recipe, RailControls, SwitchbackControls,
+    },
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    path: PathBuf,
+    sha256: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    source_id: String,
+    scope_id: String,
+    candidate_id: String,
+    kind: String,
+    controls: Value,
+    #[serde(default)]
+    interval_key: Option<String>,
+    basis_note: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    source_reviews: Vec<Pin>,
+    registration: Pin,
+    #[serde(default)]
+    level_table: Option<Pin>,
+    #[serde(default)]
+    recipe_base: Option<Value>,
+    #[serde(default)]
+    selections: Vec<Selection>,
+    out: PathBuf,
+}
+fn read(p: &Pin) -> Result<Value> {
+    if digest_file(&p.path, 512 * 1024 * 1024)? != p.sha256 {
+        return Err(bad("source-family input pin differs"));
+    }
+    serde_json::from_slice(&fs::read(&p.path).map_err(|_| bad("source-family input read"))?)
+        .map_err(|_| bad("source-family input JSON"))
+}
+fn save(p: &Path, v: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec(v).map_err(|_| bad("source-family result JSON"))?;
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(p)
+        .and_then(|mut f| f.write_all(&bytes))
+        .map_err(|_| bad("fresh source-family output"))?;
+    Ok(crate::agent_loop::hash(&bytes))
+}
+fn rows(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+fn map_point(m: [[f64; 2]; 2], t: [f64; 2], x: f64, y: f64) -> [f64; 2] {
+    [
+        m[0][0] * x + m[0][1] * y + t[0] * 1000.,
+        m[1][0] * x + m[1][1] * y + t[1] * 1000.,
+    ]
+}
+fn map_box(m: [[f64; 2]; 2], t: [f64; 2], b: [f64; 4]) -> Vec<[f64; 2]> {
+    [b[0], b[2]]
+        .into_iter()
+        .flat_map(|x| [b[1], b[3]].into_iter().map(move |y| map_point(m, t, x, y)))
+        .collect()
+}
+fn placements(scope: &Value, mapping: &Value) -> Vec<Value> {
+    let Ok(m) = serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone()) else {
+        return Vec::new();
+    };
+    let Ok(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for c in rows(&scope["parallel_return_flight_candidates"]) {
+        let Some(axis) = c["run_axis"]
+            .as_u64()
+            .filter(|x| *x < 2)
+            .map(|x| x as usize)
+        else {
+            continue;
+        };
+        let Ok(runs) = serde_json::from_value::<[[f64; 2]; 2]>(c["run_spans_mm"].clone()) else {
+            continue;
+        };
+        let Ok(crosses) = serde_json::from_value::<[[f64; 2]; 2]>(c["cross_spans_mm"].clone())
+        else {
+            continue;
+        };
+        let boxes = (0..2)
+            .map(|i| {
+                let mut b = [0.; 4];
+                b[axis] = runs[i][0];
+                b[axis + 2] = runs[i][1];
+                b[1 - axis] = crosses[i][0];
+                b[3 - axis] = crosses[i][1];
+                map_box(m, t, b)
+            })
+            .collect::<Vec<_>>();
+        for (index, p) in rows(&c["platform_outline_candidates"]).enumerate() {
+            let Ok(b) =
+                serde_json::from_value::<[f64; 4]>(p["nominal_platform_region_xy_mm"].clone())
+            else {
+                continue;
+            };
+            out.push(json!({"return_candidate_id":c["candidate_id"],"platform_candidate_index":index,"actual_far_edge_continuous":p["actual_far_edge_continuous"],"registered_nominal_flight_plan_corners_mm":boxes,"registered_nominal_platform_corners_mm":map_box(m,t,b),"ascent_or_stair_level_binding_verified":false}));
+        }
+    }
+    for r in rows(&scope["railing_path_candidates"]).chain(rows(&scope["railing_strip_candidates"]))
+    {
+        let Ok(raw) =
+            serde_json::from_value::<Vec<[f64; 3]>>(r["nominal_source_path_xyz_mm"].clone())
+        else {
+            continue;
+        };
+        out.push(json!({"rail_candidate_id":r["candidate_id"],"registered_nominal_path_xy_mm":raw.into_iter().map(|p|map_point(m,t,p[0],p[1])).collect::<Vec<_>>(),"railing_role_and_level_binding_verified":false}));
+    }
+    out
+}
+fn row<'a>(v: &'a Value, k: &str, id: &str) -> Option<&'a Value> {
+    rows(v).find(|x| x[k].as_str() == Some(id))
+}
+fn mm(v: &Value) -> Result<i64> {
+    let z = v
+        .as_f64()
+        .ok_or_else(|| bad("actual nominal structural elevation missing"))?
+        * 1000.;
+    if !z.is_finite() || (z - z.round()).abs() > 0.5 || z.abs() > 1e9 {
+        return Err(bad("nominal source level not representable"));
+    }
+    Ok(z.round() as i64)
+}
+fn prepare_selection(s: &Selection, scope: &mut Value) -> Result<(Value, Value)> {
+    if s.basis_note.trim().is_empty() {
+        return Err(bad("explicit adjustable source-family basis required"));
+    }
+    let mapping = scope["actual_nominal_mapping"].clone();
+    if !mapping.is_object() {
+        return Err(bad("no unique actual nominal source mapping"));
+    }
+    let mut controls = s.controls.clone();
+    if !controls.is_object() {
+        return Err(bad("typed family controls required"));
+    }
+    let candidates = &scope["source_geometry_candidates"];
+    if s.kind == "stair" {
+        let c = row(
+            &candidates["parallel_return_flight_candidates"],
+            "candidate_id",
+            &s.candidate_id,
+        )
+        .ok_or_else(|| bad("actual return candidate absent"))?
+        .clone();
+        let index = controls["platform_candidate_index"]
+            .as_u64()
+            .ok_or_else(|| bad("explicit platform candidate selection required"))?;
+        let p = rows(&scope["registered_candidate_placements"])
+            .find(|x| {
+                x["return_candidate_id"] == s.candidate_id
+                    && x["platform_candidate_index"] == index
+                    && x["actual_far_edge_continuous"] == true
+            })
+            .ok_or_else(|| bad("selected source platform incomplete"))?
+            .clone();
+        let key = s
+            .interval_key
+            .as_deref()
+            .ok_or_else(|| bad("explicit nominal source interval selection required"))?;
+        let interval = row(
+            &scope["adjacent_source_interval_candidates"],
+            "interval_key",
+            key,
+        )
+        .ok_or_else(|| bad("selected source interval not present"))?
+        .clone();
+        controls["nominal_registration"] = mapping;
+        controls["lower_level_mm"] = json!(mm(&interval["lower_elevation_m"])?);
+        controls["upper_level_mm"] = json!(mm(&interval["upper_elevation_m"])?);
+        controls["source_basis_note"] = json!(s.basis_note);
+        let ctl: SwitchbackControls =
+            serde_json::from_value(controls).map_err(|_| bad("invalid switchback controls"))?;
+        let family = switchback_stair_recipe(&c, ctl)?;
+        let selected = scope["selected_nominal_source_interval_candidates"]
+            .as_array_mut()
+            .expect("initialized source interval list");
+        if !selected.contains(&interval) {
+            selected.push(interval.clone());
+        }
+        Ok((
+            family.clone(),
+            json!({"key":family["key"],"candidate_id":s.candidate_id,"scope_id":s.scope_id,"source_review_sha256":scope["source_review_sha256"],"actual_structural_interval":interval,"actual_registered_plan_corners":p,"nominal_selected_source_platform_bounds_mm":c["platform_outline_candidates"][index as usize]["nominal_platform_region_xy_mm"],"actual_source_flight_plan_bounds_mm":{"run_spans_mm":c["run_spans_mm"],"cross_spans_mm":c["cross_spans_mm"]},"ascent_verified":false,"finished_elevations_verified":false,"nominal_selection_basis":s.basis_note}),
+        ))
+    } else if s.kind == "railing" {
+        let c = rows(&candidates["railing_path_candidates"])
+            .chain(rows(&candidates["railing_strip_candidates"]))
+            .find(|x| x["candidate_id"] == s.candidate_id)
+            .ok_or_else(|| bad("actual source railing candidate absent"))?;
+        let p = rows(&scope["registered_candidate_placements"])
+            .find(|x| x["rail_candidate_id"] == s.candidate_id)
+            .ok_or_else(|| bad("actual registered rail source path absent"))?;
+        let tol = controls
+            .get("nominal_rounding_tolerance_mm")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.5);
+        controls
+            .as_object_mut()
+            .unwrap()
+            .remove("nominal_rounding_tolerance_mm");
+        let c0: RailControls =
+            serde_json::from_value(controls).map_err(|_| bad("invalid railing controls"))?;
+        let z = c0.registered_origin_mm[2];
+        let family = registered_railing_recipe(c, &mapping, c0, tol)?;
+        Ok((
+            family.clone(),
+            json!({"key":family["key"],"scope_id":s.scope_id,"candidate_id":s.candidate_id,"source_review_sha256":scope["source_review_sha256"],"actual_registered_source_path_xy_mm":p["registered_nominal_path_xy_mm"],"declared_nominal_railing_datum_mm":z,"nominal_selection_basis":s.basis_note,"finished_elevations_verified":false,"rail_role_verified":false}),
+        ))
+    } else {
+        Err(bad("source family kind must be stair or railing"))
+    }
+}
+
+pub fn run_registered_source_family_request(raw: &[u8]) -> Result<Value> {
+    let req: Request =
+        serde_json::from_slice(raw).map_err(|_| bad("invalid registered source-family request"))?;
+    if req.schema != "tomoai.dxf-source-family-registration-request/1"
+        || !req.out.is_absolute()
+        || req.out.exists()
+        || req.source_reviews.is_empty()
+    {
+        return Err(bad(
+            "fresh registered source-family output and actual source reviews required",
+        ));
+    }
+    let reg = read(&req.registration)?;
+    if reg["schema"] != "tomoai.dxf-sheet-registration/1" {
+        return Err(bad("actual sheet registration schema"));
+    }
+    let levels = req
+        .level_table
+        .as_ref()
+        .map(read)
+        .transpose()?
+        .unwrap_or(Value::Null);
+    if !levels.is_null()
+        && (levels["schema"] != "tomoai.dxf-source-level-tables/1"
+            || !rows(&reg["source_sheet_comparisons"]).any(|r| {
+                r["source_id"] == levels["source_id"]
+                    && r["source_sha256"] == levels["source_sha256"]
+            }))
+    {
+        return Err(bad("level table not bound to actual registered source"));
+    }
+    let intervals = rows(&levels["consensus_interval_rows"])
+        .filter(|r| r["state"] == "consistent_source_structural_interval")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut evidence = Vec::new();
+    let mut seen = BTreeSet::new();
+    for pin in &req.source_reviews {
+        let review = read(pin)?;
+        if review["schema"] != "tomoai.dxf-stair-railing-source-review/1"
+            || review["geometry_written"] != false
+        {
+            return Err(bad("actual source-only stair/rail review required"));
+        }
+        for scope in rows(&review["scope_results"]) {
+            let mut matches = rows(&reg["source_sheet_comparisons"]).filter(|r| {
+                r["source_id"] == review["source_id"]
+                    && r["source_sha256"] == review["source_sha256"]
+                    && r["inventory_sha256"] == review["inventory_sha256"]
+                    && r["sheet_grid_candidate_id"] == scope["scope_id"]
+            });
+            let r = matches.next();
+            if matches.next().is_some() {
+                return Err(bad("ambiguous duplicate actual scope registration"));
+            }
+            if r.is_some_and(|r| r["grid_bounds_xy_m"] != scope["region_xy_m"]) {
+                return Err(bad("actual source review scope bounds differ"));
+            }
+            if !seen.insert((
+                review["source_id"].to_string(),
+                scope["scope_id"].to_string(),
+            )) {
+                return Err(bad("duplicate source-family review scope"));
+            }
+            let mapping = r
+                .map(|row| &row["comparison"]["nominal_mapping"])
+                .unwrap_or(&Value::Null);
+            let titles = r
+                .map(|row| row["title_candidates"].clone())
+                .unwrap_or_else(|| json!([]));
+            let places = placements(scope, mapping);
+            evidence.push(json!({"source_id":review["source_id"],"source_sha256":review["source_sha256"],"source_inventory_sha256":review["inventory_sha256"],"source_review_sha256":pin.sha256,"scope_id":scope["scope_id"],"actual_nominal_mapping":mapping,"actual_source_title_candidates":titles,"nominal_registration_state":if mapping.is_object(){"actual_nominal_mapping"}else{"unknown_no_unique_mapping"},"source_geometry_candidates":scope,"registered_candidate_placements":places,"structural_and_finished_table_candidates_separate":levels["consensus_level_rows"],"adjacent_source_interval_candidates":intervals,"matching_source_structural_interval_candidates":[],"selected_nominal_source_interval_candidates":[],"source_title_interval_binding_verified":false,"finished_floor_elevation_verified":false,"level_verified":false,"measurement_verified":false}));
+        }
+    }
+    let mut recipe = req.recipe_base;
+    let mut stages = Vec::new();
+    let mut rejected = Vec::new();
+    if let Some(base) = &mut recipe {
+        if base["schema"] != "tomoai.component-layout/2"
+            || base["prototypes"].as_array().is_none_or(|x| !x.is_empty())
+            || base["instances"].as_array().is_none_or(|x| !x.is_empty())
+            || base.as_object().is_none_or(|b| {
+                b.iter().any(|(k, v)| {
+                    k.ends_with("_families") && v.as_array().is_some_and(|x| !x.is_empty())
+                })
+            })
+        {
+            return Err(bad(
+                "source-only family recipe base may not contain pre-existing geometry",
+            ));
+        }
+        let mut stairs = Vec::new();
+        let mut rails = Vec::new();
+        let mut keys = BTreeSet::new();
+        for s in &req.selections {
+            let result = evidence
+                .iter_mut()
+                .find(|e| e["source_id"] == s.source_id && e["scope_id"] == s.scope_id)
+                .ok_or_else(|| bad("selected actual source scope unresolved"))
+                .and_then(|scope| prepare_selection(s, scope));
+            match result{
+                Ok((family,w))=>{let k=family["key"].to_string();if !keys.insert(k){return Err(bad("duplicate source-family native key"));}if s.kind=="stair"{stairs.push(family);}else{rails.push(family);}stages.push(w);},
+                Err(error)=>rejected.push(json!({"source_id":s.source_id,"scope_id":s.scope_id,"candidate_id":s.candidate_id,"kind":s.kind,"reason":error.message})),
+            }
+        }
+        base["switchback_stair_families"] = json!(stairs);
+        base["railing_families"] = json!(rails);
+    } else if !req.selections.is_empty() {
+        return Err(bad("family selections require explicit recipe base"));
+    }
+    let audit = json!({"schema":"tomoai.dxf-registered-source-family-evidence/1","registration_sha256":req.registration.sha256,"level_table_sha256":req.level_table.as_ref().map(|p|&p.sha256),"source_scope_evidence":evidence,"geometry_written":false,"measurement_verified":false,"physical_registration_verified":false,"provider_calls":0});
+    fs::create_dir(&req.out).map_err(|_| bad("registered source-family output directory"))?;
+    let pin = save(&req.out.join("source-evidence.json"), &audit)?;
+    let mut recipe_pin = None;
+    let mut binding_pin = None;
+    if let Some(recipe) = recipe.filter(|_| !stages.is_empty()) {
+        let rp = save(&req.out.join("source-stage-recipe.json"), &recipe)?;
+        let binding = json!({"schema":"tomoai.dxf-registered-source-family-stage-binding/1","source_evidence_audit_sha256":pin,"source_recipe_sha256":rp,"stage_witnesses":stages,"unresolved_candidates":rejected,"assumptions":{"nominal_source_only":true,"vertical_and_role_interpretation_explicit_adjustable":true},"measurement_verified":false,"structural_verified":false,"project_write_authorized":false});
+        binding_pin = Some(save(&req.out.join("source-stage-binding.json"), &binding)?);
+        recipe_pin = Some(rp);
+    }
+    Ok(
+        json!({"schema":"tomoai.dxf-registered-source-family-result/1","source_evidence_sha256":pin,"source_scope_count":audit["source_scope_evidence"].as_array().unwrap().len(),"source_recipe_sha256":recipe_pin,"source_binding_sha256":binding_pin,"explicit_accepted_family_count":stages.len(),"unresolved_selections":rejected,"geometry_written":false,"measurement_verified":false,"provider_calls":0}),
+    )
+}
+
+/// Only an owning local host can bind real source review/registration pins.
+/// Agent tool arguments carry IDs and adjustable controls, never file paths.
+pub const TOOL: &str = "registered_source_families";
+pub struct RegisteredSourceFamilySession {
+    host_request: Value,
+    root: PathBuf,
+    audit: Value,
+    audit_sha256: String,
+    prepared: Option<PathBuf>,
+    next: u64,
+}
+impl RegisteredSourceFamilySession {
+    pub fn open(host_request: &[u8]) -> Result<Self> {
+        let request: Value =
+            serde_json::from_slice(host_request).map_err(|_| bad("host source-family context"))?;
+        if !request["recipe_base"].is_null() || rows(&request["selections"]).next().is_some() {
+            return Err(bad("host must bind source evidence before agent choices"));
+        }
+        let root = PathBuf::from(
+            request["out"]
+                .as_str()
+                .ok_or_else(|| bad("host source-family output"))?,
+        );
+        let receipt = run_registered_source_family_request(host_request)?;
+        let pin = receipt["source_evidence_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("host source-family pin"))?
+            .to_owned();
+        let audit = read(&Pin {
+            path: root.join("source-evidence.json"),
+            sha256: pin.clone(),
+        })?;
+        Ok(Self {
+            host_request: request,
+            root,
+            audit,
+            audit_sha256: pin,
+            prepared: None,
+            next: 0,
+        })
+    }
+    /// Local execution adapter must consume these exact artifacts and preserve
+    /// the source binding in the normal native family candidate. No Apply.
+    pub fn take_prepared(&mut self) -> Option<PathBuf> {
+        self.prepared.take()
+    }
+    pub(crate) fn query(&mut self, a: &Value) -> Result<Value> {
+        match a["operation"].as_str() {
+            Some("catalog") => {
+                if a.as_object().is_none_or(|o| {
+                    o.keys()
+                        .any(|k| !matches!(k.as_str(), "operation" | "offset" | "limit"))
+                }) {
+                    return Err(bad("catalog accepts only paging"));
+                }
+                let offset = a["offset"].as_u64().unwrap_or(0) as usize;
+                let limit = a["limit"].as_u64().unwrap_or(16).clamp(1, 64) as usize;
+                let scopes = self.audit["source_scope_evidence"]
+                    .as_array()
+                    .ok_or_else(|| bad("source family catalog"))?;
+                let selected=scopes.iter().skip(offset).take(limit).map(|s|{let candidates=&s["source_geometry_candidates"];json!({"source_id":s["source_id"],"scope_id":s["scope_id"],"source_review_sha256":s["source_review_sha256"],"nominal_registration_state":s["nominal_registration_state"],"title_candidates":rows(&s["actual_source_title_candidates"]).map(|t|json!({"raw_text":t["raw_text"],"source":t["source"],"native_label_receipt_sha256":t["native_label_receipt_sha256"]})).collect::<Vec<_>>(),"stair_return_candidates":rows(&candidates["parallel_return_flight_candidates"]).map(|c|json!({"candidate_id":c["candidate_id"],"observed_parameters":c["planning_parameters"],"complete_platform_candidate_indices":rows(&c["platform_outline_candidates"]).enumerate().filter_map(|(i,p)|(p["actual_far_edge_continuous"]==true).then_some(i)).collect::<Vec<_>>()})).collect::<Vec<_>>(),"railing_candidates":rows(&candidates["railing_path_candidates"]).chain(rows(&candidates["railing_strip_candidates"])).map(|c|json!({"candidate_id":c["candidate_id"],"closed":c["closed"],"point_count":c["nominal_source_path_xyz_mm"].as_array().map(Vec::len)})).collect::<Vec<_>>(),"level_verified":false})}).collect::<Vec<_>>();
+                let intervals=scopes.first().map(|s|rows(&s["adjacent_source_interval_candidates"]).map(|r|json!({"interval_key":r["interval_key"],"lower_level_key":r["lower_level_key"],"upper_level_key":r["upper_level_key"],"lower_elevation_m":r["lower_elevation_m"],"upper_elevation_m":r["upper_elevation_m"],"finished_floor_verified":false})).collect::<Vec<_>>()).unwrap_or_default();
+                Ok(
+                    json!({"schema":"tomoai.registered-source-family-catalog/1","source_evidence_sha256":self.audit_sha256,"total_scopes":scopes.len(),"offset":offset,"next_offset":if offset.saturating_add(selected.len())<scopes.len(){Some(offset+selected.len())}else{None},"scopes":selected,"actual_structural_interval_candidates":intervals,"measurement_verified":false,"geometry_written":false}),
+                )
+            }
+            Some("inspect") => {
+                if a.as_object().is_none_or(|o| {
+                    o.keys()
+                        .any(|k| !matches!(k.as_str(), "operation" | "source_id" | "scope_id"))
+                }) {
+                    return Err(bad("inspect accepts only actual source and scope IDs"));
+                }
+                let s = rows(&self.audit["source_scope_evidence"])
+                    .find(|s| s["source_id"] == a["source_id"] && s["scope_id"] == a["scope_id"])
+                    .ok_or_else(|| bad("actual source family scope not found"))?;
+                Ok(
+                    json!({"schema":"tomoai.registered-source-family-scope/1","source_evidence_sha256":self.audit_sha256,"actual_scope":s,"geometry_written":false}),
+                )
+            }
+            Some("prepare") => {
+                if a.as_object().is_none_or(|o| {
+                    o.keys()
+                        .any(|k| !matches!(k.as_str(), "operation" | "recipe_base" | "selections"))
+                }) || !a["recipe_base"].is_object()
+                    || !a["selections"].is_array()
+                {
+                    return Err(bad(
+                        "explicit source-family selections and recipe base required",
+                    ));
+                }
+                self.prepared = None;
+                self.next += 1;
+                let out = self.root.join(format!("prepared-{:06}", self.next));
+                let mut request = self.host_request.clone();
+                request["out"] = json!(out);
+                request["recipe_base"] = a["recipe_base"].clone();
+                request["selections"] = a["selections"].clone();
+                let receipt = run_registered_source_family_request(
+                    &serde_json::to_vec(&request)
+                        .map_err(|_| bad("source-family request encoding"))?,
+                )?;
+                let recipe = if let Some(sha) = receipt["source_recipe_sha256"].as_str() {
+                    self.prepared = Some(out.clone());
+                    read(&Pin {
+                        path: out.join("source-stage-recipe.json"),
+                        sha256: sha.to_owned(),
+                    })?
+                } else {
+                    Value::Null
+                };
+                Ok(
+                    json!({"schema":"tomoai.registered-source-family-recipe/1","receipt":receipt,"typed_family_recipe":recipe,"native_draft_written":false,"project_write_authorized":false}),
+                )
+            }
+            _ => Err(bad("choose catalog, inspect or prepare")),
+        }
+    }
+}
+pub fn tool_schema() -> Value {
+    let int = json!({"type":"integer"});
+    let positive = json!({"type":"integer","minimum":1});
+    let text = json!({"type":"string"});
+    let controls_stair = json!({"type":"object","additionalProperties":false,"properties":{"key":text,"group":text,"platform_candidate_index":{"type":"integer","minimum":0},"first_ascending_flight_index":{"enum":[0,1]},"source_intervals_interpreted_as_risers":{"const":true},"intermediate_level_mm":{"anyOf":[int,{"type":"null"}]},"slab_vertical_thickness_mm":positive,"finish_thickness_mm":{"type":"integer","minimum":0},"structure_material":text,"finish_material":text,"nominal_rounding_tolerance_mm":{"type":"number","minimum":0,"maximum":0.5}},"required":["key","group","platform_candidate_index","first_ascending_flight_index","source_intervals_interpreted_as_risers","slab_vertical_thickness_mm","finish_thickness_mm","structure_material","finish_material","nominal_rounding_tolerance_mm"]});
+    let controls_rail = json!({"type":"object","additionalProperties":false,"properties":{"key":text,"group":text,"source_path_interpreted_as_centerline":{"const":true},"registered_origin_mm":{"type":"array","items":int,"minItems":3,"maxItems":3,"description":"XY ignored; actual source registration supplies horizontal position. Z explicitly adjustable nominal datum."},"base_mm":int,"height_mm":positive,"max_post_spacing_mm":positive,"post_size_mm":positive,"handrail_width_mm":positive,"handrail_height_mm":positive,"post_material":text,"handrail_material":text,"edge_role":{"enum":["roof_edge","landing_edge","balcony_edge","other_edge"]},"infill":{"type":"object","description":"Existing rectangular_railing/1 infill controls; kind none/glass_panel/solid_panel/vertical_balusters."},"nominal_rounding_tolerance_mm":{"type":"number","minimum":0,"maximum":0.5}},"required":["key","group","source_path_interpreted_as_centerline","registered_origin_mm","base_mm","height_mm","max_post_spacing_mm","post_size_mm","handrail_width_mm","handrail_height_mm","post_material","handrail_material","edge_role","infill"]});
+    json!({"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"catalog"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":64}},"required":["operation"]},{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"inspect"},"source_id":text,"scope_id":text},"required":["operation","source_id","scope_id"]},{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"prepare"},"recipe_base":{"type":"object","description":"Actual analytic component-layout/2 base. Empty prototypes/instances and no pre-existing families; explicit_concept evidence, materials, building key and isolated destination."},"selections":{"type":"array","items":{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"stair"},"source_id":text,"scope_id":text,"candidate_id":text,"interval_key":text,"basis_note":text,"controls":controls_stair},"required":["kind","source_id","scope_id","candidate_id","interval_key","basis_note","controls"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"railing"},"source_id":text,"scope_id":text,"candidate_id":text,"basis_note":text,"controls":controls_rail},"required":["kind","source_id","scope_id","candidate_id","basis_note","controls"]}]}}},"required":["operation","recipe_base","selections"]}]})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::LocalAgentMcp;
+    use std::time::{Duration, Instant};
+    fn rpc(host: &mut LocalAgentMcp, id: u32, method: &str, params: Value) -> Value {
+        let q = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        let raw = host
+            .exchange(
+                &serde_json::to_vec(&q).unwrap(),
+                Instant::now() + Duration::from_secs(60),
+            )
+            .unwrap()
+            .unwrap();
+        serde_json::from_slice(&raw).unwrap()
+    }
+    fn init(host: &mut LocalAgentMcp) {
+        assert!(rpc(host,1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"actual-source-family-fixture","version":"1"}}))["result"].is_object());
+        host.exchange(
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            Instant::now() + Duration::from_secs(60),
+        )
+        .unwrap();
+    }
+    #[test]
+    #[ignore = "actual local native-derived generic source review and sheet registration required"]
+    fn actual_registered_source_family_mcp_host() {
+        let mut unbound = LocalAgentMcp::default();
+        init(&mut unbound);
+        assert!(
+            !rows(&rpc(&mut unbound, 2, "tools/list", json!({}))["result"]["tools"])
+                .any(|v| v["name"] == TOOL)
+        );
+        let pin = std::env::var_os("TOMOAI_A5_REGISTERED_GENERIC_HOST_REQUEST")
+            .expect("actual generic host request");
+        let session = RegisteredSourceFamilySession::open(&fs::read(pin).unwrap()).unwrap();
+        let mut host = LocalAgentMcp::with_registered_source_families(session);
+        init(&mut host);
+        assert!(
+            rows(&rpc(&mut host, 2, "tools/list", json!({}))["result"]["tools"])
+                .any(|v| v["name"] == TOOL && v["inputSchema"].is_object())
+        );
+        let call = |h: &mut LocalAgentMcp, id: u32, args: Value| {
+            let r = rpc(h, id, "tools/call", json!({"name":TOOL,"arguments":args}));
+            assert_eq!(r["result"]["isError"], false, "{r}");
+            r["result"]["structuredContent"].clone()
+        };
+        let cat = call(&mut host, 3, json!({"operation":"catalog","limit":8}));
+        let scope = rows(&cat["scopes"])
+            .find(|s| {
+                s["nominal_registration_state"] == "actual_nominal_mapping"
+                    && rows(&s["railing_candidates"])
+                        .any(|c| c["point_count"].as_u64().unwrap_or(0) > 2)
+            })
+            .unwrap();
+        let id = rows(&scope["railing_candidates"])
+            .find(|c| c["point_count"].as_u64().unwrap_or(0) > 2)
+            .unwrap()["candidate_id"]
+            .clone();
+        let full = call(
+            &mut host,
+            4,
+            json!({"operation":"inspect","source_id":scope["source_id"],"scope_id":scope["scope_id"]}),
+        );
+        let p = rows(&full["actual_scope"]["registered_candidate_placements"])
+            .find(|p| p["rail_candidate_id"] == id)
+            .unwrap();
+        let res = call(
+            &mut host,
+            5,
+            json!({"operation":"prepare","recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"source-family-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"steel","rgb":[100,100,100]}],"prototypes":[],"instances":[]},"selections":[{"kind":"railing","source_id":scope["source_id"],"scope_id":scope["scope_id"],"candidate_id":id,"basis_note":"Generic explicit adjustable guard centerline, no verified height or level.","controls":{"key":"guard","group":"floor","source_path_interpreted_as_centerline":true,"registered_origin_mm":[0,0,0],"base_mm":0,"height_mm":1000,"max_post_spacing_mm":1000,"post_size_mm":60,"handrail_width_mm":60,"handrail_height_mm":40,"post_material":"steel","handrail_material":"steel","edge_role":"other_edge","infill":{"kind":"none"}}}]}),
+        );
+        assert_eq!(res["receipt"]["explicit_accepted_family_count"], 1);
+        assert_eq!(res["native_draft_written"], false);
+        let rail = &res["typed_family_recipe"]["railing_families"][0];
+        let origin = &rail["occurrences"][0]["origin_mm"];
+        for (p, q) in rows(&p["registered_nominal_path_xy_mm"]).zip(rows(&rail["path_xy_mm"])) {
+            for axis in 0..2 {
+                assert!(
+                    (p[axis].as_f64().unwrap()
+                        - q[axis].as_f64().unwrap()
+                        - origin[axis].as_f64().unwrap())
+                    .abs()
+                        <= 0.5
+                );
+            }
+        }
+        let local = host.take_registered_source_family_artifacts().unwrap();
+        assert!(host.take_registered_source_family_artifacts().is_none());
+        assert_eq!(
+            digest_file(&local.join("source-stage-recipe.json"), 512 * 1024 * 1024).unwrap(),
+            res["receipt"]["source_recipe_sha256"].as_str().unwrap()
+        );
+        assert_eq!(
+            digest_file(&local.join("source-stage-binding.json"), 512 * 1024 * 1024).unwrap(),
+            res["receipt"]["source_binding_sha256"].as_str().unwrap()
+        );
+    }
+}

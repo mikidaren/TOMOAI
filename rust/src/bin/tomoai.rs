@@ -2728,6 +2728,10 @@ fn main() {
             MAX_INPUT_BYTES,
             tomoai_core::dxf_spatial_roi_candidates::run_request,
         ),
+        Some("dxf-register-source-families") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_family_register::run_registered_source_family_request,
+        ),
         Some("dxf-source-family-stage-receipt") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_source_family_stage::run_source_family_stage_receipt,
