@@ -25,7 +25,11 @@ pub use reference_observation::{
     ReferenceViewRole, ReviewedReferenceView,
 };
 
-pub const DEFAULT_PROVIDER_FRAME_BYTES: usize = 64 * 1024;
+// The complete typed family catalog now exceeds the old 64 KiB default in
+// reference-informed turns. Keep the explicit lower bound separate so opting
+// into a smaller local context budget still works.
+pub const MIN_PROVIDER_FRAME_BYTES: usize = 64 * 1024;
+pub const DEFAULT_PROVIDER_FRAME_BYTES: usize = 256 * 1024;
 pub const MAX_PROVIDER_FRAME_BYTES: usize = 1024 * 1024;
 #[path = "cad_context_compaction.rs"]
 mod cad_context_compaction;
@@ -2552,7 +2556,7 @@ pub fn run_loop(
             json!(deadline.saturating_duration_since(Instant::now()).as_secs());
         let frame_limit = h
             .provider_frame_byte_limit()
-            .clamp(DEFAULT_PROVIDER_FRAME_BYTES, MAX_PROVIDER_FRAME_BYTES);
+            .clamp(MIN_PROVIDER_FRAME_BYTES, MAX_PROVIDER_FRAME_BYTES);
         frame_value["provider_frame_byte_limit"] = json!(frame_limit);
         if let Some(target) = h.context_compaction_token_target() {
             // A conservative soft context projection, not a provider token

@@ -36,7 +36,7 @@ pub use go_catalog::{
     fetch_go_model_catalog, GoCatalogModel, GoModelCatalog, GO_MODEL_CATALOG_URL,
 };
 
-const MAX_FRAME: usize = crate::agent_loop::DEFAULT_PROVIDER_FRAME_BYTES;
+const MAX_FRAME: usize = crate::agent_loop::MIN_PROVIDER_FRAME_BYTES;
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
 const MAX_REPLY: usize = crate::agent_loop::REPLY;

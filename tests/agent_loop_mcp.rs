@@ -896,12 +896,14 @@ impl LoopHost for Harness {
                     "id":tomoai_core::reference_skill::ID,
                     "sha256":full_skill["instruction_sha256"],"instructions":full_skill["instructions"]});
                 let baseline = serde_json::to_vec(&prior).unwrap().len();
-                assert!(
-                    exact.len() * 100 < baseline * 60,
-                    "compact {} vs baseline {}",
-                    exact.len(),
-                    baseline
-                );
+                // The identical, deliberately uncompressed tool schemas are
+                // not the skill projection's savings. Keep the absolute full
+                // frame reduction and measure the actual projected skill alone.
+                let skill_baseline = serde_json::to_vec(&prior["builtinSkill"]).unwrap().len();
+                let skill_compact = serde_json::to_vec(&turn["builtinSkill"]).unwrap().len();
+                assert!(exact.len() < baseline);
+                assert!(skill_compact * 100 < skill_baseline * 60,
+                    "compact skill {skill_compact} vs baseline {skill_baseline}; full frame {} vs {baseline}",exact.len());
                 self.concept_measurement = Some((baseline, exact.len()));
             }
             if self.mode == 14 && self.calls == 2 {
