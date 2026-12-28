@@ -1,5 +1,7 @@
 //! Deterministic source-record semantic candidates for native-decoded DXF.
 //! Classification is evidence, not physical design authority or geometry creation.
+#[path = "dxf_semantic_labels.rs"]
+mod labels;
 #[path = "dxf_semantic_topology.rs"]
 mod topology;
 use crate::{
@@ -32,8 +34,13 @@ struct Request {
     unit_assumption: Option<String>,
     #[serde(default)]
     owner_nominal_level_m: Option<f64>,
+    #[serde(default = "default_native_labels")]
+    include_native_labels: bool,
     #[serde(default = "default_time")]
     time_budget_seconds: u64,
+}
+fn default_native_labels() -> bool {
+    true
 }
 fn default_time() -> u64 {
     60
@@ -331,6 +338,11 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         });
         co = cn.unwrap_or_else(|| page["curve_page"]["eligible"].as_u64().unwrap_or(co));
     }
+    let label_evidence = if req.include_native_labels {
+        labels::acquire(&req, start)?
+    } else {
+        json!({"state":"not_requested","all_label_pages_read":false})
+    };
     let mut out = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
     let mut families = BTreeMap::<String, usize>::new();
@@ -346,7 +358,18 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             .entry(r["layer"].as_str().unwrap_or("").into())
             .or_default() += 1;
         let rows = curves.get(id).map(Vec::as_slice).unwrap_or(&[]);
-        let (classes, evidence) = label_basis(r, &records);
+        let (mut classes, mut evidence) = label_basis(r, &records);
+        let mut block_basis = false;
+        if !auxiliary_layer(r["layer"].as_str().unwrap_or("")) {
+            for (class, basis) in labels::block_role_evidence(r, &records, &label_evidence) {
+                if !classes.contains(&class) {
+                    classes.push(class);
+                    block_basis = true;
+                }
+                evidence.push(basis);
+            }
+        }
+        classes.sort();
         let geometric = !rows.is_empty() && r["disposition"] == "accepted";
         let all_segments_seen = r["accepted_segments"].as_u64() == Some(rows.len() as u64);
         let state = if r["disposition"] == "omitted" {
@@ -370,7 +393,11 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         } else {
             *counts.entry(classes[0].into()).or_default() += 1;
             *families.entry(family(classes[0]).into()).or_default() += 1;
-            "single_semantic_layer_candidate"
+            if block_basis {
+                "single_semantic_block_candidate"
+            } else {
+                "single_semantic_layer_candidate"
+            }
         };
         let closed = geometric && all_segments_seen && closed_line_profile(rows);
         let source_ref = json!({"source_id":req.source_id,"source_sha256":req.source_sha256,"native_record_receipt_sha256":record_pin,"record":id,"handle":r["handle"],"layer":r["layer"],"occurrence_path":r["occurrence_path"],"entity_kind":r["kind"]});
@@ -388,7 +415,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         ));
     }
     let component_candidates = topology::group(&out);
-    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"component_candidates":component_candidates,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
+    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"component_candidates":component_candidates,"native_label_evidence":label_evidence,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
     save(&req.out.join("semantic-inventory.json"), &result)?;
     Ok(result)
 }

@@ -183,3 +183,48 @@ fn actual_public_architectural_labels() {
         assert_eq!(result["native_geometry_report_complete"], false);
     }
 }
+
+#[test]
+#[ignore = "actual native label locator carrier; no provider"]
+fn actual_native_block_occurrence_semantics() {
+    // Ordinary named repeated component block, neutral layer zero. Distinct
+    // root handles must retain separate leaf occurrences and source anchors.
+    let dxf = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\n0\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n10\n8\n0\n2\nS-BEAM-TYPE\n70\n0\n10\n0\n20\n0\n30\n0\n3\nS-BEAM-TYPE\n0\nLWPOLYLINE\n5\n11\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n3000\n20\n0\n10\n3000\n20\n300\n10\n0\n20\n300\n0\nENDBLK\n5\n12\n8\n0\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n5\n30\n8\n0\n2\nS-BEAM-TYPE\n10\n0\n20\n0\n30\n0\n0\nINSERT\n5\n40\n8\n0\n2\nS-BEAM-TYPE\n10\n0\n20\n1500\n30\n0\n0\nENDSEC\n0\nEOF\n";
+    let r = run(dxf.as_bytes(), "generic-block");
+    assert_eq!(
+        r["native_label_evidence"]["all_label_pages_read"], true,
+        "{}",
+        r["native_label_evidence"]
+    );
+    assert_eq!(r["single_candidate_record_counts_by_class"]["beam"], 2);
+    let components = r["component_candidates"]["connected_line_candidates"]
+        .as_array()
+        .unwrap();
+    assert_eq!(components.len(), 2);
+    assert_ne!(
+        components[0]["component_candidate_id"],
+        components[1]["component_candidate_id"]
+    );
+    for c in components {
+        assert_eq!(c["semantic_candidates"], json!(["beam"]));
+        assert!(c["nominal_exact_cardinal_rectangle_xy_m"].is_array());
+        let refs = c["source_segment_references"].as_array().unwrap();
+        assert_eq!(refs.len(), 4);
+        assert_eq!(refs[0]["handle"], "11");
+    }
+    let rows = r["semantic_records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["semantic_state"] == "single_semantic_block_candidate")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    for x in rows {
+        assert!(x["label_evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["basis"] == "actual_native_insert_block_name"
+                && e["block_name"] == "S-BEAM-TYPE"));
+    }
+}
