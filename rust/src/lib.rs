@@ -237,5 +237,6 @@ pub mod dxf_source_roof;
 pub mod dxf_source_wall_hosts;
 mod pitched_plate;
 pub mod professional_floor_resume;
+mod sloped_column;
 mod switchback_stair_family;
 mod wall_side_opening;

@@ -126,6 +126,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::SlopedColumnPrism { .. }
         | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             return Err(fail("profile has separate native compiler"));
@@ -157,6 +158,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::SlopedColumnPrism { .. }
         | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
@@ -207,6 +209,14 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     {
         return simple_profile_commands(&b.id, origin_mm, axis, outline_mm, depth_mm);
     }
+    if let AnalyticShape::SlopedColumnPrism {
+        origin_mm,
+        outline_mm,
+        top_plane_mm,
+    } = b.shape
+    {
+        return crate::sloped_column::commands(&b.id, origin_mm, outline_mm, top_plane_mm);
+    }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
         axis,
@@ -235,6 +245,7 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::SlopedColumnPrism { .. }
         | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
@@ -1319,6 +1330,37 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         return certify_simple_profile(bytes, &b, expected, origin_mm, axis, outline_mm, depth_mm);
     }
 
+    if let AnalyticShape::SlopedColumnPrism {
+        origin_mm,
+        outline_mm,
+        top_plane_mm,
+    } = expected.shape
+    {
+        need(
+            b["schema"] == "tomo.brep/2"
+                && b["id"] == expected.id
+                && is_frame(&b["placement"], nominal_m3(origin_mm)?, Y, Z)?,
+            "sloped column identity/placement",
+        )?;
+        let coords = crate::sloped_column::points(outline_mm, top_plane_mm)?;
+        let counts = prove_section_rings(&b, &coords, &[outline_mm.slice().len()], true)?;
+        let residual = arr(&b["vertices"])?
+            .iter()
+            .map(|v| {
+                let p = xy(&v["position"])?;
+                Ok(coords
+                    .iter()
+                    .map(|q| (0..3).map(|i| (q[i] - p[i]).abs()).fold(0., f64::max))
+                    .fold(f64::INFINITY, f64::min))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .fold(0., f64::max);
+        let (n, d) = crate::sloped_column::volume(outline_mm, top_plane_mm)?;
+        return Ok(
+            json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"volume_m3":{"numerator":n.to_string(),"denominator":d.to_string(),"times_pi":false},"volume_basis":"exact_nominal_affine_height_integral","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"material_proof":"actual_closed_native_flat_bottom_sloped_top_convex_column"}),
+        );
+    }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
         axis,
@@ -1347,6 +1389,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::SlopedColumnPrism { .. }
         | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
@@ -1366,6 +1409,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::SlopedColumnPrism { .. }
         | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
@@ -1458,6 +1502,7 @@ pub fn preflight_analytic_occurrence_placement(plan: &Value) -> Result<()> {
         .filter(|b| {
             b["shape"]["kind"] == "simple_profile_prism"
                 || b["shape"]["kind"] == "planar_plate_prism"
+                || b["shape"]["kind"] == "sloped_column_prism"
         })
         .filter_map(|b| b["id"].as_str())
         .collect::<BTreeSet<_>>();
@@ -1637,6 +1682,7 @@ pub fn verify_analytic_occurrences(
                     matches!(
                         b.shape,
                         AnalyticShape::SimpleProfilePrism { .. }
+                            | AnalyticShape::SlopedColumnPrism { .. }
                             | AnalyticShape::PlanarPlatePrism { .. }
                     )
                 })

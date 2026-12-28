@@ -78,6 +78,11 @@ pub enum AnalyticShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         top_plane_mm: Option<crate::pitched_plate::TopPlane>,
     },
+    SlopedColumnPrism {
+        origin_mm: V3,
+        outline_mm: Outline,
+        top_plane_mm: crate::pitched_plate::TopPlane,
+    },
     RectPrism {
         origin_mm: V3,
         size_mm: V3,
@@ -446,6 +451,14 @@ impl AnalyticShape {
                 let (lo, hi) = profile_prism::bounds(&vs);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
             }
+            Self::SlopedColumnPrism {
+                origin_mm,
+                outline_mm,
+                top_plane_mm,
+            } => {
+                let (lo, hi) = crate::sloped_column::bounds(origin_mm, outline_mm, top_plane_mm)?;
+                Bounds::check(lo, hi, Bounds::WORLD, label)
+            }
             Self::RectPrism { origin_mm, size_mm } => Bounds::rect(origin_mm, size_mm, label),
             Self::DiskPrism {
                 center_mm,
@@ -481,6 +494,7 @@ impl AnalyticShape {
             Self::RoundedCornerBandLoft { .. }
             | Self::ProfilePrism { .. }
             | Self::SimpleProfilePrism { .. }
+            | Self::SlopedColumnPrism { .. }
             | Self::PlanarPlatePrism { .. }
             | Self::RectangularLoft { .. } => {
                 unreachable!("profile/loft uses separate intersection proof")
@@ -606,6 +620,19 @@ impl AnalyticShape {
                 side_opening,
                 top_plane_mm,
             },
+            Self::SlopedColumnPrism {
+                origin_mm,
+                outline_mm,
+                top_plane_mm,
+            } => Self::SlopedColumnPrism {
+                origin_mm: [
+                    add(origin_mm[0], 0)?,
+                    add(origin_mm[1], 1)?,
+                    add(origin_mm[2], 2)?,
+                ],
+                outline_mm,
+                top_plane_mm,
+            },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -662,6 +689,36 @@ pub(crate) fn shapes_overlap(a: AnalyticShape, b: AnalyticShape) -> Result<bool>
 fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> Result<bool> {
     if (0..3).any(|i| x.low[i].max(y.low[i]) >= x.high[i].min(y.high[i])) {
         return Ok(false);
+    }
+    if let AnalyticShape::SlopedColumnPrism {
+        origin_mm,
+        outline_mm,
+        top_plane_mm,
+    } = a
+    {
+        return affine_overlap(
+            planar_region::outer_world(outline_mm.slice(), origin_mm),
+            crate::pitched_plate::Height::from_points(top_plane_mm, origin_mm)?,
+            crate::pitched_plate::Height::constant(origin_mm[2]),
+            x,
+            b,
+            y,
+        );
+    }
+    if let AnalyticShape::SlopedColumnPrism {
+        origin_mm,
+        outline_mm,
+        top_plane_mm,
+    } = b
+    {
+        return affine_overlap(
+            planar_region::outer_world(outline_mm.slice(), origin_mm),
+            crate::pitched_plate::Height::from_points(top_plane_mm, origin_mm)?,
+            crate::pitched_plate::Height::constant(origin_mm[2]),
+            y,
+            a,
+            x,
+        );
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
@@ -797,6 +854,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
             s,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::SlopedColumnPrism { .. }
                 | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
         )
@@ -844,12 +902,31 @@ fn pitched_overlap(
     other: AnalyticShape,
     y: Bounds,
 ) -> Result<bool> {
-    use crate::pitched_plate::{ordered, Height};
+    use crate::pitched_plate::Height;
     let rings = profile.world_rings(origin);
     let top = Height::from_points(p, origin)?;
-    let bottom = top.lower(depth);
+    affine_overlap(rings, top, top.lower(depth), x, other, y)
+}
+fn affine_overlap(
+    rings: Vec<Vec<[i64; 2]>>,
+    top: crate::pitched_plate::Height,
+    bottom: crate::pitched_plate::Height,
+    x: Bounds,
+    other: AnalyticShape,
+    y: Bounds,
+) -> Result<bool> {
+    use crate::pitched_plate::{ordered, Height};
     let mut exact = true;
     let (r, ot, ob) = match other {
+        AnalyticShape::SlopedColumnPrism {
+            origin_mm,
+            outline_mm,
+            top_plane_mm,
+        } => (
+            planar_region::outer_world(outline_mm.slice(), origin_mm),
+            Height::from_points(top_plane_mm, origin_mm)?,
+            Height::constant(origin_mm[2]),
+        ),
         AnalyticShape::PlanarPlatePrism {
             origin_mm,
             axis: 2,
@@ -1566,7 +1643,9 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     let has_simple_profile = world.iter().chain(protected.iter()).any(|p| {
         matches!(
             p.shape,
-            AnalyticShape::SimpleProfilePrism { .. } | AnalyticShape::PlanarPlatePrism { .. }
+            AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::SlopedColumnPrism { .. }
+                | AnalyticShape::PlanarPlatePrism { .. }
         )
     });
     let has_profile = world.iter().chain(protected.iter()).any(|p| {
@@ -1574,6 +1653,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
             p.shape,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::SlopedColumnPrism { .. }
                 | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
         )
@@ -1650,6 +1730,7 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
         obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
+        obj(json!({"kind":{"const":"sloped_column_prism"},"origin_mm":xyz,"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex XY footprint relative to flat bottom origin; no repeated closing vertex."},"top_plane_mm":crate::sloped_column::schema()})),
         obj(json!({"kind":{"const":"planar_plate_prism"},"origin_mm":xyz,"profile":obj(json!({"outer_mm":{"type":"array","minItems":3,"maxItems":256,"items":xy},"holes_mm":{"type":"array","maxItems":32,"items":{"type":"array","minItems":3,"maxItems":256,"items":xy}}})),"depth_mm":s})),
         obj(json!({"kind":{"const":"simple_profile_prism"},"origin_mm":xyz,"axis":int(0,2),"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":simple_profile::MAX_POINTS,"description":"Ordered simple planar closed polygon, no repeated final vertex. Axis 0/1/2 means YZ/ZX/XY. Concave allowed; nominal integer mm checked against actual native boundary."},"depth_mm":s})),
         obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed unless scale_datum_mm supplied; both radii share exact positive binary top scale. Curved pairs require exact affine station separation or same-center/same-height concentric radial proof."}})),
