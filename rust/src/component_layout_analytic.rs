@@ -1,6 +1,7 @@
 //! Planning only: exact, vertical analytic solids and protected volumes in integer mm.
 //! Contact without positive-volume intersection is permitted. No tessellation or
 //! AABB substitute for material overlap; this module does not execute native CAD.
+use crate::planar_region::{self, PlanarRegion};
 use crate::profile_prism::{self, Outline};
 use crate::simple_profile::{self, SimpleOutline};
 use crate::{
@@ -54,6 +55,12 @@ pub enum AnalyticShape {
         origin_mm: V3,
         axis: usize,
         outline_mm: SimpleOutline,
+        depth_mm: i64,
+    },
+    /// Horizontal straight-edge plate with explicit outer and inner rings.
+    PlanarPlatePrism {
+        origin_mm: V3,
+        profile: PlanarRegion,
         depth_mm: i64,
     },
     RectPrism {
@@ -400,6 +407,15 @@ impl AnalyticShape {
                 let (lo, hi) = profile_prism::bounds(&vs);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
             }
+            Self::PlanarPlatePrism {
+                origin_mm,
+                profile,
+                depth_mm,
+            } => {
+                let vs = simple_profile::vertices(origin_mm, 2, profile.ring(0), depth_mm)?;
+                let (lo, hi) = profile_prism::bounds(&vs);
+                Bounds::check(lo, hi, Bounds::WORLD, label)
+            }
             Self::RectPrism { origin_mm, size_mm } => Bounds::rect(origin_mm, size_mm, label),
             Self::DiskPrism {
                 center_mm,
@@ -435,6 +451,7 @@ impl AnalyticShape {
             Self::RoundedCornerBandLoft { .. }
             | Self::ProfilePrism { .. }
             | Self::SimpleProfilePrism { .. }
+            | Self::PlanarPlatePrism { .. }
             | Self::RectangularLoft { .. } => {
                 unreachable!("profile/loft uses separate intersection proof")
             }
@@ -540,6 +557,19 @@ impl AnalyticShape {
                 outline_mm,
                 depth_mm,
             },
+            Self::PlanarPlatePrism {
+                origin_mm,
+                profile,
+                depth_mm,
+            } => Self::PlanarPlatePrism {
+                origin_mm: [
+                    add(origin_mm[0], 0)?,
+                    add(origin_mm[1], 1)?,
+                    add(origin_mm[2], 2)?,
+                ],
+                profile,
+                depth_mm,
+            },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -596,6 +626,22 @@ pub(crate) fn shapes_overlap(a: AnalyticShape, b: AnalyticShape) -> Result<bool>
 fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> Result<bool> {
     if (0..3).any(|i| x.low[i].max(y.low[i]) >= x.high[i].min(y.high[i])) {
         return Ok(false);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        profile,
+        depth_mm,
+    } = a
+    {
+        return plate_overlap(origin_mm, profile, depth_mm, x, b, y);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        profile,
+        depth_mm,
+    } = b
+    {
+        return plate_overlap(origin_mm, profile, depth_mm, y, a, x);
     }
     // The analytic quarter-annulus control hull is fully within the exact
     // quadrant/station envelope above. A separating coordinate plane proves
@@ -661,6 +707,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
             s,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
         )
     };
@@ -696,6 +743,63 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     Ok(footprint_overlap(a.footprint(x), b.footprint(y)))
 }
 
+/// Exact positive material intersection for horizontal polygon regions; for
+/// a different analytic family first use its conservative XY projection to
+/// establish disjointness, then reuse the existing outer-profile SAT proof
+/// when no hole can hide the intersection. Never treat a hole as solid.
+fn plate_overlap(
+    origin: V3,
+    region: PlanarRegion,
+    depth: i64,
+    x: Bounds,
+    other: AnalyticShape,
+    y: Bounds,
+) -> Result<bool> {
+    let rings = region.world_rings(origin);
+    let horizontal = match other {
+        AnalyticShape::PlanarPlatePrism {
+            origin_mm, profile, ..
+        } => Some(profile.world_rings(origin_mm)),
+        AnalyticShape::SimpleProfilePrism {
+            origin_mm,
+            axis: 2,
+            outline_mm,
+            ..
+        } => Some(planar_region::outer_world(outline_mm.slice(), origin_mm)),
+        AnalyticShape::ProfilePrism {
+            origin_mm,
+            axis: 2,
+            outline_mm,
+            ..
+        } => Some(planar_region::outer_world(outline_mm.slice(), origin_mm)),
+        AnalyticShape::RectPrism { .. } => Some(planar_region::rect(
+            [y.low[0], y.low[1]],
+            [y.high[0], y.high[1]],
+        )),
+        _ => None,
+    };
+    if let Some(r) = horizontal {
+        return Ok(planar_region::positive_overlap(&rings, &r));
+    }
+    let projection = planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]);
+    if !planar_region::positive_overlap(&rings, &projection) {
+        return Ok(false);
+    }
+    let hole_possible = rings[1..].iter().any(|r| {
+        planar_region::positive_overlap(&planar_region::outer_world(r, [0, 0, 0]), &projection)
+    });
+    let simple = AnalyticShape::SimpleProfilePrism {
+        origin_mm: origin,
+        axis: 2,
+        outline_mm: SimpleOutline::try_from(region.ring(0).to_vec()).map_err(bad)?,
+        depth_mm: depth,
+    };
+    let outer = overlap_checked(simple, x, other, y)?;
+    if !outer || !hole_possible {
+        return Ok(outer);
+    }
+    Err(Fault::new(ErrorCode::Unsupported,"mixed analytic shape crosses the plate's hole projection; no exact material intersection proof yet"))
+}
 // Return [lo,hi] XY envelope at lower and upper stations. Non-loft
 // shapes use their already conservative full constant enclosure.
 fn endpoint_xy(s: AnalyticShape, b: Bounds) -> Result<[[[i128; 2]; 2]; 2]> {
@@ -1239,15 +1343,18 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if instances.len() != seeds.len() {
         return Err(bad("unused analytic prototype"));
     }
-    let has_simple_profile = world
-        .iter()
-        .chain(protected.iter())
-        .any(|p| matches!(p.shape, AnalyticShape::SimpleProfilePrism { .. }));
+    let has_simple_profile = world.iter().chain(protected.iter()).any(|p| {
+        matches!(
+            p.shape,
+            AnalyticShape::SimpleProfilePrism { .. } | AnalyticShape::PlanarPlatePrism { .. }
+        )
+    });
     let has_profile = world.iter().chain(protected.iter()).any(|p| {
         matches!(
             p.shape,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
         )
     });
@@ -1307,6 +1414,7 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
         obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
+        obj(json!({"kind":{"const":"planar_plate_prism"},"origin_mm":xyz,"profile":obj(json!({"outer_mm":{"type":"array","minItems":3,"maxItems":256,"items":xy},"holes_mm":{"type":"array","maxItems":32,"items":{"type":"array","minItems":3,"maxItems":256,"items":xy}}})),"depth_mm":s})),
         obj(json!({"kind":{"const":"simple_profile_prism"},"origin_mm":xyz,"axis":int(0,2),"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":simple_profile::MAX_POINTS,"description":"Ordered simple planar closed polygon, no repeated final vertex. Axis 0/1/2 means YZ/ZX/XY. Concave allowed; nominal integer mm checked against actual native boundary."},"depth_mm":s})),
         obj(json!({"kind":{"const":"rounded_corner_band_loft"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s,"top_inner_radius_mm":s,"top_outer_radius_mm":s,"quadrant":{"type":"integer","minimum":0,"maximum":3,"description":"0:+X to +Y; then counterclockwise quarter turns. Center fixed unless scale_datum_mm supplied; both radii share exact positive binary top scale. Curved pairs require exact affine station separation or same-center/same-height concentric radial proof."}})),
         obj(json!({"kind":{"const":"ring_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"inner_radius_mm":s,"outer_radius_mm":s}))
