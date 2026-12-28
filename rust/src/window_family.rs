@@ -325,7 +325,7 @@ pub fn catalog() -> Value {
         "native_compiler":"tomoai_prepare_component_layout / hosted_window_families",
         "native_representation":"shared_definition_members_exact_closed_primitives","placement":"wall_local_zero_translation",
         "single_wall_boolean_cut":false,"live_associative_resize_supported":false,
-        "3dm_reference_is_parameter_authority":false},crate::wall_opening_family::catalog_entry(),crate::stair_plate_family::catalog_entry(),crate::switchback_stair_family::catalog_entry(),crate::stair_family::catalog_entry()]})
+        "3dm_reference_is_parameter_authority":false},crate::door_family::catalog_entry(),crate::wall_opening_family::catalog_entry(),crate::stair_plate_family::catalog_entry(),crate::switchback_stair_family::catalog_entry(),crate::stair_family::catalog_entry()]})
 }
 pub(crate) fn schema() -> Value {
     fn object(p: Value) -> Value {
@@ -408,7 +408,7 @@ pub(crate) fn explicit_family_only(input: &str) -> bool {
         .any(|m| t.contains(m))
 }
 
-fn bounds(v: &Value) -> Result<Bounds> {
+pub(crate) fn bounds(v: &Value) -> Result<Bounds> {
     let o: V3 =
         serde_json::from_value(v["origin_mm"].clone()).map_err(|_| bad("family bound origin"))?;
     let s: V3 =
@@ -416,13 +416,13 @@ fn bounds(v: &Value) -> Result<Bounds> {
     let h = add(o, s)?;
     Ok((o.map(|x| x as f64 / 1000.), h.map(|x| x as f64 / 1000.)))
 }
-fn volume(b: Bounds) -> f64 {
+pub(crate) fn volume(b: Bounds) -> f64 {
     (0..3).map(|i| b.1[i] - b.0[i]).product()
 }
-fn inside(a: Bounds, b: Bounds) -> bool {
+pub(crate) fn inside(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a.0[i] >= b.0[i] - 1e-9 && a.1[i] <= b.1[i] + 1e-9)
 }
-fn overlap(a: Bounds, b: Bounds) -> bool {
+pub(crate) fn overlap(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a.1[i].min(b.1[i]) - a.0[i].max(b.0[i]) > 1e-9)
 }
 pub(crate) fn native_family_instance(

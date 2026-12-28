@@ -23,6 +23,7 @@ fn field(name: &str) -> bool {
             | "wall_material"
             | "frame_material"
             | "glass_material"
+            | "leaf_material"
     )
 }
 fn visit_names(v: &Value, names: &mut BTreeSet<String>) {
@@ -138,12 +139,19 @@ pub(crate) fn normalize_identifiers(v: &mut Value) -> Result<BTreeMap<String, St
             generated(&mut map, prefix, &index.to_string())?;
         }
     }
-    if let Some(families) = v["hosted_window_families"].as_array() {
-        for f in families {
-            for row in std::iter::once(f).chain(f["occurrences"].as_array().into_iter().flatten()) {
-                if let Some(k) = row["key"].as_str() {
-                    for suffix in ["-host", "-win"] {
-                        generated(&mut map, k, suffix)?;
+    for (field, suffix2) in [
+        ("hosted_window_families", "-win"),
+        ("hosted_door_families", "-door"),
+    ] {
+        if let Some(families) = v[field].as_array() {
+            for f in families {
+                for row in
+                    std::iter::once(f).chain(f["occurrences"].as_array().into_iter().flatten())
+                {
+                    if let Some(k) = row["key"].as_str() {
+                        for suffix in ["-host", suffix2] {
+                            generated(&mut map, k, suffix)?;
+                        }
                     }
                 }
             }
