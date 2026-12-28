@@ -2633,6 +2633,10 @@ fn main() {
             tomoai_core::cad_reference_request::MAX_CAD_REFERENCE_REQUEST_BYTES,
             tomoai_core::cad_reference_request::run_cad_reference_request,
         ),
+        Some("dxf-reference-collection") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_reference_collection::run_collection_request,
+        ),
         Some("cad-diagnostic") => raw_mode(32 * 1024 * 1024, |b| assess_cad_diagnostic(b, None)),
         Some("source-receipt") => raw_mode(MAX_INPUT_BYTES, |b| {
             let s = std::str::from_utf8(b)
