@@ -72,10 +72,23 @@ fn actual_native_generic_semantic_labels() {
         let x = i * 2000;
         dxf.push_str(&format!("0\nLWPOLYLINE\n5\n{:X}\n8\n{layer}\n90\n4\n70\n1\n10\n{x}\n20\n0\n10\n{}\n20\n0\n10\n{}\n20\n500\n10\n{x}\n20\n500\n",100+i,x+1000,x+1000));
     }
+    // Two real source lines across a nominal 200mm wall band; no fabricated
+    // closing edge, and a beam band independent of the single closed profile.
+    for (i, (layer, y, width)) in [("A-WALL", 4000, 200), ("S-BEAM", 6000, 300)]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, yy) in [y, y + width].into_iter().enumerate() {
+            dxf.push_str(&format!(
+                "0\nLINE\n5\n{:X}\n8\n{layer}\n10\n0\n20\n{yy}\n30\n0\n11\n4000\n21\n{yy}\n31\n0\n",
+                0x200 + i * 2 + j
+            ));
+        }
+    }
     dxf.push_str("0\nENDSEC\n0\nEOF\n");
     let result = run(dxf.as_bytes(), "generic");
-    assert_eq!(result["source_record_count"], 15);
-    assert_eq!(result["native_curve_count"], 60);
+    assert_eq!(result["source_record_count"], 19);
+    assert_eq!(result["native_curve_count"], 64);
     assert_eq!(result["native_geometry_report_complete"], true);
     assert_eq!(
         result["single_candidate_record_counts_by_class"]
@@ -101,14 +114,50 @@ fn actual_native_generic_semantic_labels() {
             assert_ne!(row["semantic_state"], "single_semantic_layer_candidate");
         } else {
             assert_eq!(row["semantic_candidates"], json!([expected]));
-            assert_eq!(row["geometry_basis"], "closed_planar_native_line_profile");
+            if row["source_record_reference"]["entity_kind"] == "LWPOLYLINE" {
+                assert_eq!(row["geometry_basis"], "closed_planar_native_line_profile");
+            } else {
+                assert_eq!(row["geometry_basis"], "native_curve_evidence_only");
+            }
             assert_ne!(
                 row["source_record_reference"]["native_record_receipt_sha256"],
                 Value::Null
             );
-            assert_eq!(row["actual_native_segments"].as_array().unwrap().len(), 4);
+            assert_eq!(
+                row["actual_native_segments"].as_array().unwrap().len(),
+                if row["source_record_reference"]["entity_kind"] == "LWPOLYLINE" {
+                    4
+                } else {
+                    1
+                }
+            );
         }
         assert_eq!(row["semantic_verified"], false);
+    }
+    let topo = &result["component_candidates"];
+    assert_eq!(topo["classified_line_segments_grouped"], 52);
+    let closed = topo["connected_line_candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["nominal_exact_cardinal_rectangle_xy_m"].is_array())
+        .count();
+    assert_eq!(closed, 12);
+    let bands = topo["parallel_band_candidates"].as_array().unwrap();
+    assert_eq!(bands.len(), 2);
+    for band in bands {
+        let g = band["nominal_transverse_gap_m"].as_f64().unwrap();
+        let expected = if band["semantic_candidates"] == json!(["wall"]) {
+            0.2
+        } else {
+            0.3
+        };
+        assert!((g - expected).abs() < 1e-12);
+        assert_eq!(
+            band["source_segment_references"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(band["boundary_ends_verified"], false);
     }
 }
 
