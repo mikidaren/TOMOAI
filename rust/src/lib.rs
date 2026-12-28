@@ -190,6 +190,7 @@ mod crop_role_evidence;
 pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
 pub mod dxf_component_draft;
+pub mod dxf_prepared_pages;
 pub mod dxf_reference_collection;
 pub mod dxf_semantic_inventory;
 mod local_cad_region;

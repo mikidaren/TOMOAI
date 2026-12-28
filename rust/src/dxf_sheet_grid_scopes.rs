@@ -1,0 +1,371 @@
+//! Actual grid intersection sheets and authored axis/title locators from a
+//! native DXF inventory. Do not align unrelated sheets just by global labels.
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetAnchorHints {
+    #[serde(default)]
+    pub source_origin_xy_m: Option<[f64; 2]>,
+    pub x_axis_labels: [String; 2],
+    pub y_axis_labels: [String; 2],
+    #[serde(default)]
+    pub nominal_position_tolerance_m: Option<f64>,
+    #[serde(default)]
+    pub x_axis_span_m: Option<f64>,
+    #[serde(default)]
+    pub y_axis_span_m: Option<f64>,
+}
+#[derive(Clone)]
+struct Axis {
+    a: usize,
+    offset: f64,
+    lo: f64,
+    hi: f64,
+    reference: Value,
+}
+pub(super) fn grid_layer(s: &str) -> bool {
+    let upper = s.to_uppercase();
+    upper
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|t| matches!(t, "GRID" | "AXIS" | "AXES" | "AXISLINE"))
+        || s.contains("轴线")
+        || s.contains("轴网")
+}
+fn point(v: &Value) -> Option<[f64; 2]> {
+    Some([v[0].as_f64()?, v[1].as_f64()?])
+}
+fn axis_source(row: &Value, segment: &Value) -> Option<Axis> {
+    let c = &segment["curve"];
+    if c["kind"] != "line" {
+        return None;
+    }
+    let a = super::xyz(&c["start"])?;
+    let b = super::xyz(&c["end"])?;
+    if a[2] != b[2] {
+        return None;
+    }
+    let dx = (a[0] - b[0]).abs();
+    let dy = (a[1] - b[1]).abs();
+    let along = if dx >= dy && dy <= 1e-8 * dx.max(1.) {
+        0
+    } else if dy > dx && dx <= 1e-8 * dy.max(1.) {
+        1
+    } else {
+        return None;
+    };
+    let lo = a[along].min(b[along]);
+    let hi = a[along].max(b[along]);
+    if hi <= lo {
+        return None;
+    }
+    let mut reference = row["source_record_reference"].clone();
+    reference["segment"] = segment["segment"].clone();
+    reference["native_curve_receipt_sha256"] = segment["native_curve_receipt_sha256"].clone();
+    Some(Axis {
+        a: along,
+        offset: (a[1 - along] + b[1 - along]) / 2.,
+        lo,
+        hi,
+        reference,
+    })
+}
+fn find(root: &mut [usize], mut n: usize) -> usize {
+    while root[n] != n {
+        root[n] = root[root[n]];
+        n = root[n]
+    }
+    n
+}
+fn join(root: &mut [usize], a: usize, b: usize) {
+    let a = find(root, a);
+    let b = find(root, b);
+    if a != b {
+        root[b] = a
+    }
+}
+fn title(s: &str, layer: &str) -> bool {
+    let u = s.to_uppercase();
+    let l = layer.to_uppercase();
+    let role = [
+        "平面",
+        "剖面",
+        "立面",
+        "布置图",
+        "配筋图",
+        "基础图",
+        "屋面图",
+    ]
+    .iter()
+    .any(|w| s.contains(w))
+        || ["FLOOR PLAN", "PLAN", "SECTION", "ELEVATION", "FOUNDATION"]
+            .iter()
+            .any(|w| u.contains(w));
+    role && (l.contains("SHEET")
+        || l.contains("SHET")
+        || l.contains("TITLE")
+        || l.contains("TEXT")
+        || l.contains("ANNO")
+        || layer.contains("文字")
+        || layer.contains("标题")
+        || s.chars().count() < 40)
+}
+fn label_text(row: &Value) -> Option<&str> {
+    let s = row["display_text"].as_str()?.trim();
+    let layer = row["effective_layer"].as_str().unwrap_or("");
+    let tag = row["attribute_tag"].as_str().unwrap_or("");
+    if !grid_layer(layer) && !grid_layer(tag) {
+        return None;
+    }
+    (s.chars().count() <= 6
+        && !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-'))
+    .then_some(s)
+}
+fn bbox_distance(p: [f64; 2], b: [f64; 4]) -> f64 {
+    let dx = (b[0] - p[0]).max(0.).max(p[0] - b[2]);
+    let dy = (b[1] - p[1]).max(0.).max(p[1] - b[3]);
+    dx.hypot(dy)
+}
+fn mapping(
+    h: &SheetAnchorHints,
+    ids: &[usize],
+    axes: &[Axis],
+    labels: &BTreeMap<String, Vec<(usize, Value, f64)>>,
+) -> Option<Value> {
+    let axis_for = |s: &str| {
+        let rows = labels.get(s)?;
+        // Opposite end label repeats of the same line are allowed; distinct
+        // parallel offsets from the same title are competing, not auto-picked.
+        let first = rows[0].0;
+        rows.iter()
+            .all(|(i, _, _)| {
+                axes[*i].a == axes[first].a && (axes[*i].offset - axes[first].offset).abs() < 1e-7
+            })
+            .then_some(first)
+    };
+    let x0 = axis_for(&h.x_axis_labels[0]);
+    let x1 = axis_for(&h.x_axis_labels[1]);
+    let y0 = axis_for(&h.y_axis_labels[0]);
+    let y1 = axis_for(&h.y_axis_labels[1]);
+    let tolerance = h.nominal_position_tolerance_m.unwrap_or(0.01);
+    if let (Some(a), Some(b), Some(c), Some(d)) = (x0, x1, y0, y1) {
+        if axes[a].a != axes[b].a || axes[c].a != axes[d].a || axes[a].a == axes[c].a {
+            return None;
+        }
+        let xa = 1 - axes[a].a;
+        let ya = 1 - axes[c].a;
+        let sx = (axes[b].offset - axes[a].offset).signum();
+        let sy = (axes[d].offset - axes[c].offset).signum();
+        if sx == 0. || sy == 0. {
+            return None;
+        }
+        let mut anchor = [0.; 2];
+        anchor[xa] = axes[a].offset;
+        anchor[ya] = axes[c].offset;
+        let supplied_gap = h
+            .source_origin_xy_m
+            .map(|p| (p[0] - anchor[0]).hypot(p[1] - anchor[1]));
+        let mut used = anchor;
+        if supplied_gap.is_some_and(|x| x <= tolerance) {
+            used = h.source_origin_xy_m?;
+        }
+        let mut linear = [[0.; 2]; 2];
+        linear[0][xa] = sx;
+        linear[1][ya] = sy;
+        return Some(
+            json!({"state":"nominal_matching_authored_axis_labels","source_anchor_xy_m":used,
+            "actual_grid_intersection_xy_m":anchor,"explicit_source_origin_residual_m":supplied_gap,
+            "matches_explicit_origin":supplied_gap.is_some_and(|x|x<=tolerance),
+            "linear_matrix":linear,"translation_m":[-sx*used[xa],-sy*used[ya]],
+            "axis_label_refs":[labels[&h.x_axis_labels[0]].iter().map(|(_,r,_)|r).collect::<Vec<_>>(),
+                labels[&h.x_axis_labels[1]].iter().map(|(_,r,_)|r).collect::<Vec<_>>(),
+                labels[&h.y_axis_labels[0]].iter().map(|(_,r,_)|r).collect::<Vec<_>>(),
+                labels[&h.y_axis_labels[1]].iter().map(|(_,r,_)|r).collect::<Vec<_>>()],
+            "physical_registration_verified":false}),
+        );
+    }
+    // Given origin alone can locate the real intersection; cannot guess signs.
+    let origin = h.source_origin_xy_m?;
+    let mut distances = [f64::INFINITY; 2];
+    for i in ids {
+        let a = &axes[*i];
+        let coord = origin[a.a];
+        if coord < a.lo - tolerance || coord > a.hi + tolerance {
+            continue;
+        }
+        distances[1 - a.a] = distances[1 - a.a].min((origin[1 - a.a] - a.offset).abs());
+    }
+    if distances.iter().all(|d| *d <= tolerance) {
+        if let (Some(xspan), Some(yspan)) = (h.x_axis_span_m, h.y_axis_span_m) {
+            let mut options = Vec::new();
+            for xa in 0..2 {
+                let ya = 1 - xa;
+                for sx in [-1., 1.] {
+                    for sy in [-1., 1.] {
+                        let x = ids.iter().any(|i| {
+                            let a = &axes[*i];
+                            a.a == ya && (a.offset - origin[xa] - sx * xspan).abs() <= tolerance
+                        });
+                        let y = ids.iter().any(|i| {
+                            let a = &axes[*i];
+                            a.a == xa && (a.offset - origin[ya] - sy * yspan).abs() <= tolerance
+                        });
+                        if x && y {
+                            let mut m = [[0.; 2]; 2];
+                            m[0][xa] = sx;
+                            m[1][ya] = sy;
+                            options.push((m, [-sx * origin[xa], -sy * origin[ya]]));
+                        }
+                    }
+                }
+            }
+            if options.len() == 1 {
+                let (m, t) = options[0];
+                return Some(
+                    json!({"state":"explicit_origin_and_axis_spans_unique_nominal_mapping","source_anchor_xy_m":origin,
+                    "axis_residuals_m":distances,"matches_explicit_origin":true,"linear_matrix":m,"translation_m":t,
+                    "orientation_basis":"unique actual grid lines matching explicitly supplied owner axis spans; label mapping remains unverified","physical_registration_verified":false}),
+                );
+            }
+        }
+        Some(
+            json!({"state":"explicit_origin_actual_grid_intersection_direction_unresolved","source_anchor_xy_m":origin,"axis_residuals_m":distances,
+            "matches_explicit_origin":true,"physical_registration_verified":false}),
+        )
+    } else {
+        None
+    }
+}
+pub(super) fn find_scopes(
+    records: &[Value],
+    label_evidence: &Value,
+    hints: Option<&SheetAnchorHints>,
+) -> Value {
+    let mut axes = Vec::new();
+    for row in records {
+        if !grid_layer(
+            row["source_record_reference"]["layer"]
+                .as_str()
+                .unwrap_or(""),
+        ) || row["all_record_segments_seen"] != true
+        {
+            continue;
+        }
+        for seg in row["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(a) = axis_source(row, seg) {
+                axes.push(a)
+            }
+        }
+    }
+    let mut horizontal = Vec::new();
+    let mut vertical = Vec::new();
+    for (i, a) in axes.iter().enumerate() {
+        if a.a == 0 {
+            horizontal.push(i)
+        } else {
+            vertical.push(i)
+        }
+    }
+    vertical.sort_by(|a, b| axes[*a].offset.total_cmp(&axes[*b].offset));
+    let mut root = (0..axes.len()).collect::<Vec<_>>();
+    let mut intersections = 0usize;
+    for i in horizontal {
+        let h = &axes[i];
+        let start = vertical.partition_point(|j| axes[*j].offset < h.lo - 1e-7);
+        let end = vertical.partition_point(|j| axes[*j].offset <= h.hi + 1e-7);
+        for j in &vertical[start..end] {
+            let v = &axes[*j];
+            if h.offset >= v.lo - 1e-7 && h.offset <= v.hi + 1e-7 {
+                join(&mut root, i, *j);
+                intersections += 1;
+            }
+        }
+    }
+    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
+    for i in 0..axes.len() {
+        groups.entry(find(&mut root, i)).or_default().push(i);
+    }
+    let mut scopes = Vec::new();
+    let mut unmatched = 0;
+    let labels = label_evidence["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let r = &l["native_row"];
+            let p = point(&r["nominal_world_anchor_metres"])?;
+            Some((l, r, p))
+        })
+        .collect::<Vec<_>>();
+    for ids in groups.values() {
+        if !ids.iter().any(|i| axes[*i].a == 0) || !ids.iter().any(|i| axes[*i].a == 1) {
+            unmatched += ids.len();
+            continue;
+        }
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for i in ids {
+            let a = &axes[*i];
+            bounds[a.a] = bounds[a.a].min(a.lo);
+            bounds[a.a + 2] = bounds[a.a + 2].max(a.hi);
+            bounds[1 - a.a] = bounds[1 - a.a].min(a.offset);
+            bounds[3 - a.a] = bounds[3 - a.a].max(a.offset);
+        }
+        let diagonal = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
+        let mut titles = Vec::new();
+        let mut located = BTreeMap::<String, Vec<(usize, Value, f64)>>::new();
+        for (l, r, p) in &labels {
+            let distance = bbox_distance(*p, bounds);
+            if distance > diagonal * 0.35 {
+                continue;
+            }
+            let text = r["display_text"].as_str().unwrap_or("");
+            if title(text, r["effective_layer"].as_str().unwrap_or("")) {
+                titles.push((distance,json!({"raw_text":text,"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"source":r["source"],"occurrence_path":r["occurrence_path"],"layer":r["effective_layer"],"distance_to_grid_bounds_m":distance})));
+            }
+            let Some(name) = label_text(r) else { continue };
+            let mut candidates = ids
+                .iter()
+                .filter_map(|i| {
+                    let a = &axes[*i];
+                    let gap = (p[1 - a.a] - a.offset).abs();
+                    let span = a.hi - a.lo;
+                    if gap > 0.05 || p[a.a] < a.lo - span * 0.2 || p[a.a] > a.hi + span * 0.2 {
+                        return None;
+                    }
+                    Some((*i, gap))
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, gap)) = candidates.first() {
+                if candidates.get(1).is_some_and(|(j, g)| {
+                    (*g - *gap).abs() < 1e-7
+                        && (axes[*i].a != axes[*j].a
+                            || (axes[*i].offset - axes[*j].offset).abs() > 1e-7)
+                }) {
+                    continue;
+                }
+                located.entry(name.to_owned()).or_default().push((*i,json!({"raw_text":name,"source":r["source"],"occurrence_path":r["occurrence_path"],"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"axis_source_reference":axes[*i].reference}),*gap));
+            }
+        }
+        titles.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let refs = ids.iter().map(|i| &axes[*i].reference).collect::<Vec<_>>();
+        let id = crate::agent_loop::hash(&serde_json::to_vec(&refs).expect("source refs"));
+        let transform = hints.and_then(|h| mapping(h, ids, &axes, &located));
+        scopes.push(json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":bounds,"native_axis_segment_count":ids.len(),"actual_axis_references":refs,
+            "title_candidates":titles.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"located_axis_labels":located.iter().map(|(label,rows)|json!({"label":label,"occurrences":rows.iter().map(|(_,v,d)|json!({"source":v,"line_distance_m":d})).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "nominal_mapping":transform,"sheet_identity_verified":false}));
+    }
+    json!({"schema":"tomoai.dxf-sheet-grid-scopes/1","input_basis":"native source axis segments and actual located source labels; grid bounds are navigation candidates, not verified sheet boundaries","axis_segments":axes.len(),"actual_orthogonal_intersections":intersections,"axis_segments_without_orthogonal_group":unmatched,"sheet_grid_candidates":scopes,"source_anchor_hints":hints,"measurement_verified":false})
+}

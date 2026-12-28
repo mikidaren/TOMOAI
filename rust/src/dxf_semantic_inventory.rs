@@ -2,6 +2,8 @@
 //! Classification is evidence, not physical design authority or geometry creation.
 #[path = "dxf_semantic_labels.rs"]
 mod labels;
+#[path = "dxf_sheet_grid_scopes.rs"]
+mod sheet_scopes;
 #[path = "dxf_semantic_topology.rs"]
 mod topology;
 use crate::{
@@ -34,6 +36,18 @@ struct Request {
     unit_assumption: Option<String>,
     #[serde(default)]
     owner_nominal_level_m: Option<f64>,
+    #[serde(default)]
+    prepared_pages: Option<crate::dxf_prepared_pages::PreparedDxfPagePin>,
+    #[serde(default)]
+    sheet_anchor_hints: Option<sheet_scopes::SheetAnchorHints>,
+    #[serde(default)]
+    scope_region_xy_m: Option<[f64; 4]>,
+    #[serde(default = "default_native_labels")]
+    build_topology: bool,
+    #[serde(default)]
+    summary_only: bool,
+    #[serde(default = "default_native_labels")]
+    retain_all_actual_segments: bool,
     #[serde(default = "default_native_labels")]
     include_native_labels: bool,
     #[serde(default = "default_time")]
@@ -85,9 +99,29 @@ fn auxiliary_layer(name: &str) -> bool {
         "CENTERLINES",
         "CENTER",
         "ANNOT",
-    ]) || ["尺寸", "文字", "标注", "轴线", "家具", "填充"]
-        .iter()
-        .any(|s| name.contains(s))
+        "REIN",
+        "REBAR",
+        "REINF",
+        "BARS",
+        "EQPM",
+        "EQUIP",
+        "PIPE",
+        "VPIPE",
+        "MEP",
+        "DETL",
+        "DETAIL",
+        "PLOT",
+        "SYMB",
+        "SHET",
+        "SHEET",
+        "TITLE",
+        "HATH",
+    ]) || [
+        "尺寸", "文字", "标注", "轴线", "家具", "填充", "钢筋", "箍筋", "纵筋", "配筋", "详图",
+        "图框", "设备", "管道", "地漏", "雨水",
+    ]
+    .iter()
+    .any(|s| name.contains(s))
 }
 fn categories(name: &str) -> Vec<&'static str> {
     if auxiliary_layer(name) {
@@ -119,7 +153,9 @@ fn categories(name: &str) -> Vec<&'static str> {
     hit("roof", &["ROOF", "ROOFS"], &["屋顶", "屋面"]);
     hit(
         "column",
-        &["COL", "COLS", "COLUMN", "COLUMNS", "PILLAR", "PILLARS"],
+        &[
+            "COL", "COLS", "COLUMN", "COLUMNS", "PILLAR", "PILLARS", "COLU",
+        ],
         &["柱"],
     );
     // Curtain wall is a specific window/enclosure subtype, not a generic wall.
@@ -141,7 +177,7 @@ fn categories(name: &str) -> Vec<&'static str> {
     hit("door", &["DOOR", "DOORS"], &["门"]);
     hit(
         "stair",
-        &["STAIR", "STAIRS", "STAIRCASE", "STAIRCASES"],
+        &["STAIR", "STAIRS", "STAIRCASE", "STAIRCASES", "STRS"],
         &["楼梯"],
     );
     hit(
@@ -226,6 +262,9 @@ fn label_basis(
         json!({"record":record["ordinal"],"layer":record["layer"],"basis":"actual_native_entity_layer","categories":own}),
     ];
     let mut chosen = own.clone();
+    if auxiliary_layer(record["layer"].as_str().unwrap_or("")) {
+        return (chosen, evidence);
+    }
     // Inherit only actual native expanded INSERT ancestor layers. Do not guess
     // a block name (native page does not expose names), nor classify root+leaf twice.
     if let Some(path) = record["occurrence_path"].as_array() {
@@ -261,6 +300,9 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         || req.time_budget_seconds == 0
         || !req.out.is_absolute()
         || req.owner_nominal_level_m.is_some_and(|x| !x.is_finite())
+        || req
+            .scope_region_xy_m
+            .is_some_and(|b| !b.iter().all(|x| x.is_finite()) || b[0] >= b[2] || b[1] >= b[3])
     {
         return Err(bad(
             "source-local native inventory and fresh output required",
@@ -276,24 +318,52 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     let mut native_complete = false;
     let mut units = Value::Null;
     let mut fault = None;
+    let prepared = req
+        .prepared_pages
+        .clone()
+        .map(|pin| {
+            crate::dxf_prepared_pages::PreparedDxfPages::load(
+                pin,
+                &req.drawing,
+                &req.source_sha256,
+                &req.native,
+                &req.native_sha256,
+                req.unit_assumption.as_deref(),
+            )
+        })
+        .transpose()?;
+    let mut prepared_iter = prepared.as_ref().map(|p| p.geometry_pages()).transpose()?;
     loop {
         let dir = req.out.join(format!("page-{:05}", pages.len() + 1));
         let started = Instant::now();
-        let page = match inspect_local_dxf_source_page(
-            &req.drawing,
-            &req.source_sha256,
-            &req.native,
-            &req.native_sha256,
-            req.unit_assumption.as_deref(),
-            ro,
-            co,
-            256,
-            &dir,
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                fault = Some(e);
-                break;
+        let page = if let Some(iter) = &mut prepared_iter {
+            let Some(item) = iter.next() else { break };
+            let (row, raw) = item?;
+            if row["record_offset"] != ro
+                || row["curve_offset"] != co
+                || raw["schema"] != "tomo.dxf-exact-inspection-page/1"
+                || raw["inspection_only"] != true
+            {
+                return Err(bad("prepared geometry page sequence differs"));
+            }
+            json!({"native_receipt_sha256":row["sha256"],"source_record_page":raw["source_record_page"],"curve_page":raw["curve_page"],"report":raw["report"],"prepared_relative_path":row["relative_path"]})
+        } else {
+            match inspect_local_dxf_source_page(
+                &req.drawing,
+                &req.source_sha256,
+                &req.native,
+                &req.native_sha256,
+                req.unit_assumption.as_deref(),
+                ro,
+                co,
+                256,
+                &dir,
+            ) {
+                Ok(p) => p,
+                Err(e) => {
+                    fault = Some(e);
+                    break;
+                }
             }
         };
         let pin = page["native_receipt_sha256"]
@@ -321,14 +391,14 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             }
             rows.push((c.clone(), pin.clone()));
         }
-        pages.push(json!({"native_receipt_sha256":pin,"source_record_page":page["source_record_page"],"curve_page":page["curve_page"],"page_result_leaf":format!("page-{:05}/source-page.json",pages.len()+1),"elapsed_ms":started.elapsed().as_millis()}));
+        pages.push(json!({"prepared_relative_path":page["prepared_relative_path"],"native_receipt_sha256":pin,"source_record_page":page["source_record_page"],"curve_page":page["curve_page"],"page_result_leaf":if prepared.is_none(){Some(format!("page-{:05}/source-page.json",pages.len()+1))}else{None},"elapsed_ms":started.elapsed().as_millis()}));
         let rn = page["source_record_page"]["next_offset"].as_u64();
         let cn = page["curve_page"]["next_offset"].as_u64();
         if rn.is_none() && cn.is_none() {
             complete = true;
             break;
         }
-        if start.elapsed() >= Duration::from_secs(req.time_budget_seconds) {
+        if prepared.is_none() && start.elapsed() >= Duration::from_secs(req.time_budget_seconds) {
             break;
         }
         ro = rn.unwrap_or_else(|| {
@@ -338,11 +408,24 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         });
         co = cn.unwrap_or_else(|| page["curve_page"]["eligible"].as_u64().unwrap_or(co));
     }
+    if let Some(p) = &prepared {
+        if records.len() != p.index["source_record_count"].as_u64().unwrap_or(u64::MAX) as usize
+            || curves.values().map(Vec::len).sum::<usize>()
+                != p.index["curve_count"].as_u64().unwrap_or(u64::MAX) as usize
+        {
+            return Err(bad("prepared geometry coverage differs"));
+        }
+    }
     let label_evidence = if req.include_native_labels {
-        labels::acquire(&req, start)?
+        if let Some(p) = &prepared {
+            labels::from_prepared(&req, p)?
+        } else {
+            labels::acquire(&req, start)?
+        }
     } else {
         json!({"state":"not_requested","all_label_pages_read":false})
     };
+    let label_lookup = labels::BlockLookup::new(&label_evidence);
     let mut out = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
     let mut families = BTreeMap::<String, usize>::new();
@@ -361,7 +444,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         let (mut classes, mut evidence) = label_basis(r, &records);
         let mut block_basis = false;
         if !auxiliary_layer(r["layer"].as_str().unwrap_or("")) {
-            for (class, basis) in labels::block_role_evidence(r, &records, &label_evidence) {
+            for (class, basis) in label_lookup.block_role_evidence(r, &records) {
                 if !classes.contains(&class) {
                     classes.push(class);
                     block_basis = true;
@@ -404,7 +487,10 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         let component_id = crate::agent_loop::hash(
             &serde_json::to_vec(&json!({"source_sha256":req.source_sha256,"record":id,"occurrence_path":r["occurrence_path"]})).map_err(|_| bad("source identity encoding"))?,
         );
-        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"actual_native_segments":rows.iter().map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
+        let retain = req.retain_all_actual_segments
+            || !classes.is_empty()
+            || sheet_scopes::grid_layer(r["layer"].as_str().unwrap_or(""));
+        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
     }
     if digest_local_drawing_source(&req.drawing, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)?
         != req.source_sha256
@@ -414,8 +500,29 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             "DXF source changed during inventory",
         ));
     }
-    let component_candidates = topology::group(&out);
-    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"component_candidates":component_candidates,"native_label_evidence":label_evidence,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
+    let sheet_grid_scopes =
+        sheet_scopes::find_scopes(&out, &label_evidence, req.sheet_anchor_hints.as_ref());
+    let component_candidates = if req.build_topology {
+        topology::group(&out, req.scope_region_xy_m)
+    } else {
+        json!({"state":"source_inventory_only","connected_line_candidates":[],"parallel_band_candidates":[]})
+    };
+    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
     save(&req.out.join("semantic-inventory.json"), &result)?;
-    Ok(result)
+    if req.summary_only {
+        let mut summary = result;
+        summary
+            .as_object_mut()
+            .expect("schema object")
+            .remove("semantic_records");
+        summary["native_label_evidence"]["labels"] = json!(null);
+        summary["semantic_inventory_leaf"] = json!("semantic-inventory.json");
+        summary["semantic_inventory_sha256"] = json!(crate::reference_runner::digest_file(
+            &req.out.join("semantic-inventory.json"),
+            512 * 1024 * 1024
+        )?);
+        Ok(summary)
+    } else {
+        Ok(result)
+    }
 }

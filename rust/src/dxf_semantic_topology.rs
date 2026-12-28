@@ -192,7 +192,7 @@ fn band_candidates(
     }
     out
 }
-pub(super) fn group(records: &[Value]) -> Value {
+pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>) -> Value {
     let mut sets = BTreeMap::<String, (Value, Vec<Edge>)>::new();
     let mut nonline_refs = 0;
     for row in records {
@@ -219,6 +219,13 @@ pub(super) fn group(records: &[Value]) -> Value {
                 nonline_refs += 1;
                 continue;
             };
+            if scope.is_some_and(|b| {
+                [start, end]
+                    .iter()
+                    .any(|p| p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3])
+            }) {
+                continue;
+            }
             if curve["kind"] != "line" || start == end {
                 nonline_refs += 1;
                 continue;

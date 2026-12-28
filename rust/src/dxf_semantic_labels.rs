@@ -105,45 +105,97 @@ fn handle_path(record: &Value, records: &BTreeMap<u64, (Value, String)>) -> Opti
         })
         .collect()
 }
-pub(super) fn block_role_evidence(
-    record: &Value,
-    records: &BTreeMap<u64, (Value, String)>,
-    labels: &Value,
-) -> Vec<(&'static str, Value)> {
-    // A label locator's source line is actual; geometry pages use ordinal.
-    // Match complete occurrence handles rather than global block names.
-    let Some(path) = handle_path(record, records) else {
-        return vec![];
-    };
-    let mut hits = Vec::new();
-    for (i, h) in path.iter().enumerate() {
-        let matches = labels["labels"]
+/// Cold-read all native label pages already prepared in one parse.
+pub(super) fn from_prepared(
+    req: &Request,
+    prepared: &crate::dxf_prepared_pages::PreparedDxfPages,
+) -> Result<Value> {
+    let mut rows = Vec::new();
+    let mut pages = Vec::new();
+    let mut offset = 0u64;
+    for item in prepared.label_pages()? {
+        let (index, page) = item?;
+        let r = page["rows"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|l| {
-                let row = &l["native_row"];
-                row["kind"] == "INSERT"
-                    && row["source"]["handle"] == *h
-                    && row["occurrence_path"].as_array().is_some_and(|p| {
-                        p.len() == i && p.iter().zip(&path[..i]).all(|(p, h)| p["handle"] == *h)
-                    })
-            })
-            .collect::<Vec<_>>();
-        if matches.len() != 1 {
-            continue;
+            .ok_or_else(|| bad("prepared label rows absent"))?;
+        let eligible = page["eligible"]
+            .as_u64()
+            .ok_or_else(|| bad("prepared labels eligible absent"))?;
+        let next = offset + r.len() as u64;
+        if page["schema"] != "tomo.dxf-label-locators/1"
+            || index["offset"] != offset
+            || page["page_offset"] != offset
+            || next > eligible
+            || page["next_offset"] != json!((next < eligible).then_some(next))
+        {
+            return Err(bad("prepared label page sequence differs"));
         }
-        let actual = matches[0];
-        let row = &actual["native_row"];
-        if row["expansion_state"] != "ordinary_insert_occurrence_expanded" {
-            continue;
+        for row in r {
+            rows.push(json!({"native_label_receipt_sha256":index["sha256"],"native_row":row}));
         }
-        let Some(name) = row["block_name"].as_str() else {
-            continue;
-        };
-        for class in categories(name) {
-            hits.push((class,json!({"basis":"actual_native_insert_block_name","block_name":name,"source":row["source"],"occurrence_path":row["occurrence_path"],"native_label_receipt_sha256":actual["native_label_receipt_sha256"],"categories":[class]})));
-        }
+        pages.push(json!({"native_label_receipt_sha256":index["sha256"],"prepared_relative_path":index["relative_path"],"page_offset":offset,"eligible":eligible,"next_offset":page["next_offset"]}));
+        offset = next;
     }
-    hits
+    if prepared.index["label_count"] != offset {
+        return Err(bad("prepared label coverage differs"));
+    }
+    let result = json!({"schema":"tomoai.dxf-native-label-evidence/1","source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"pages":pages,"all_label_pages_read":true,"labels":rows,"measurement_verified":false,"geometry_written":false});
+    save(&req.out.join("native-label-evidence.json"), &result)?;
+    Ok(result)
+}
+pub(super) struct BlockLookup<'a> {
+    by_path: BTreeMap<Vec<String>, Option<&'a Value>>,
+}
+impl<'a> BlockLookup<'a> {
+    pub(super) fn new(labels: &'a Value) -> Self {
+        let mut by_path = BTreeMap::new();
+        for l in labels["labels"].as_array().into_iter().flatten() {
+            let row = &l["native_row"];
+            if row["kind"] != "INSERT" {
+                continue;
+            }
+            let Some(handle) = row["source"]["handle"].as_str() else {
+                continue;
+            };
+            let Some(mut path) = row["occurrence_path"].as_array().and_then(|a| {
+                a.iter()
+                    .map(|v| v["handle"].as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            }) else {
+                continue;
+            };
+            path.push(handle.into());
+            by_path
+                .entry(path)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(l));
+        }
+        Self { by_path }
+    }
+    pub(super) fn block_role_evidence(
+        &self,
+        record: &Value,
+        records: &BTreeMap<u64, (Value, String)>,
+    ) -> Vec<(&'static str, Value)> {
+        let Some(path) = handle_path(record, records) else {
+            return vec![];
+        };
+        let mut hits = Vec::new();
+        for i in 1..=path.len() {
+            let Some(Some(actual)) = self.by_path.get(&path[..i]) else {
+                continue;
+            };
+            let row = &actual["native_row"];
+            if row["expansion_state"] != "ordinary_insert_occurrence_expanded" {
+                continue;
+            }
+            let Some(name) = row["block_name"].as_str() else {
+                continue;
+            };
+            for class in categories(name) {
+                hits.push((class,json!({"basis":"actual_native_insert_block_name","block_name":name,"source":row["source"],"occurrence_path":row["occurrence_path"],"native_label_receipt_sha256":actual["native_label_receipt_sha256"],"categories":[class]})));
+            }
+        }
+        hits
+    }
 }

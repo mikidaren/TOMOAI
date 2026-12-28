@@ -38,6 +38,7 @@ struct Pick {
     minimum: [i64; 3],
     maximum: [i64; 3],
     group: String,
+    level_elevation_mm: i64,
     residual_mm: f64,
     closure_assumed: bool,
 }
@@ -309,6 +310,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 minimum: [bounds[0][0], bounds[0][1], base],
                 maximum: [bounds[1][0], bounds[1][1], top],
                 group,
+                level_elevation_mm: z,
                 residual_mm: err,
                 closure_assumed: band,
             });
@@ -344,10 +346,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"nominal_world_bounds_mm":[p.minimum,p.maximum],"coordinate_roundoff_residual_mm":p.residual_mm,
-            "level_group":p.group,"vertical_dimension_basis":"explicit_adjustable_rule","semantic_verified":false}));
+            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":"explicit_adjustable_rule","semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
-        "source_inventories":inventories,"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
+        "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
         "native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
     if !prototypes.is_empty() {
         let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"dxf-concept",
