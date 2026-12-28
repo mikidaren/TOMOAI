@@ -1,0 +1,391 @@
+//! Deterministic source-record semantic candidates for native-decoded DXF.
+//! Classification is evidence, not physical design authority or geometry creation.
+use crate::{
+    local_cad_source::{
+        digest_local_drawing_source, inspect_local_dxf_source_page,
+        MAX_LOCAL_DXF_PAGED_SOURCE_BYTES,
+    },
+    types::{ErrorCode, Fault, Result},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    source_id: String,
+    drawing: PathBuf,
+    source_sha256: String,
+    native: PathBuf,
+    native_sha256: String,
+    out: PathBuf,
+    #[serde(default)]
+    unit_assumption: Option<String>,
+    #[serde(default)]
+    owner_nominal_level_m: Option<f64>,
+    #[serde(default = "default_time")]
+    time_budget_seconds: u64,
+}
+fn default_time() -> u64 {
+    60
+}
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn save(path: &Path, v: &Value) -> Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(&serde_json::to_vec(v).map_err(std::io::Error::other)?))
+        .map_err(|_| bad("semantic receipt publication"))
+}
+fn tokens(name: &str) -> Vec<String> {
+    name.to_uppercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+fn auxiliary_layer(name: &str) -> bool {
+    let t = tokens(name);
+    let has = |names: &[&str]| t.iter().any(|x| names.contains(&x.as_str()));
+    has(&[
+        "DIM",
+        "DIMS",
+        "DIMENSION",
+        "DIMENSIONS",
+        "TEXT",
+        "MTEXT",
+        "ANNO",
+        "ANNOTATION",
+        "GRID",
+        "AXIS",
+        "AXES",
+        "FURN",
+        "FURNITURE",
+        "HATCH",
+        "CENTERLINE",
+        "CENTERLINES",
+        "CENTER",
+        "ANNOT",
+    ]) || ["尺寸", "文字", "标注", "轴线", "家具", "填充"]
+        .iter()
+        .any(|s| name.contains(s))
+}
+fn categories(name: &str) -> Vec<&'static str> {
+    if auxiliary_layer(name) {
+        return vec![];
+    }
+    let t = tokens(name);
+    let has = |names: &[&str]| t.iter().any(|x| names.contains(&x.as_str()));
+    let mut out = Vec::new();
+    let mut hit = |class, words: &[&str], chinese: &[&str]| {
+        if has(words) || chinese.iter().any(|s| name.contains(s)) {
+            out.push(class)
+        }
+    };
+    hit(
+        "beam",
+        &["BEAM", "BEAMS", "BM", "GIRDER", "GIRDERS"],
+        &["梁"],
+    );
+    hit(
+        "slab",
+        &["SLAB", "SLABS", "FLOOR", "FLOORS", "FLOR"],
+        &["楼板", "板"],
+    );
+    hit(
+        "foundation",
+        &["FOUNDATION", "FOUNDATIONS", "FOOTING", "FOOTINGS", "FNDN"],
+        &["基础", "承台"],
+    );
+    hit("roof", &["ROOF", "ROOFS"], &["屋顶", "屋面"]);
+    hit(
+        "column",
+        &["COL", "COLS", "COLUMN", "COLUMNS", "PILLAR", "PILLARS"],
+        &["柱"],
+    );
+    // Curtain wall is a specific window/enclosure subtype, not a generic wall.
+    let curtain = has(&["CURTAIN", "CURTAINWALL", "CWALL"]) || name.contains("幕墙");
+    if curtain {
+        hit(
+            "curtain_wall",
+            &["CURTAIN", "CURTAINWALL", "CWALL"],
+            &["幕墙"],
+        )
+    } else {
+        hit("wall", &["WALL", "WALLS"], &["墙"]);
+        hit(
+            "window",
+            &["WINDOW", "WINDOWS", "WIND", "GLAZING", "GLAZ"],
+            &["窗"],
+        );
+    }
+    hit("door", &["DOOR", "DOORS"], &["门"]);
+    hit(
+        "stair",
+        &["STAIR", "STAIRS", "STAIRCASE", "STAIRCASES"],
+        &["楼梯"],
+    );
+    hit(
+        "railing",
+        &[
+            "RAIL",
+            "RAILS",
+            "RAILING",
+            "RAILINGS",
+            "BALUSTRADE",
+            "HANDRAIL",
+            "HANDRAILS",
+        ],
+        &["栏杆", "扶手"],
+    );
+    out.sort();
+    out.dedup();
+    out
+}
+fn family(c: &str) -> &str {
+    match c {
+        "foundation" | "roof" | "slab" => "slab_foundation_roof",
+        "curtain_wall" | "window" => "window_curtain_wall",
+        "stair_flight" => "stair",
+        x => x,
+    }
+}
+fn xyz(v: &Value) -> Option<[f64; 3]> {
+    let p = [v["x"].as_f64()?, v["y"].as_f64()?, v["z"].as_f64()?];
+    p.iter().all(|x| x.is_finite()).then_some(p)
+}
+fn closed_line_profile(rows: &[(Value, String)]) -> bool {
+    // Native source path segments only; don't infer a gap or fabricated join.
+    if rows.len() < 3 {
+        return false;
+    }
+    let mut edges = Vec::new();
+    for (v, _) in rows {
+        if v["curve"]["kind"] != "line" {
+            return false;
+        }
+        let (Some(a), Some(b)) = (xyz(&v["curve"]["start"]), xyz(&v["curve"]["end"])) else {
+            return false;
+        };
+        if a == b || a[2] != b[2] {
+            return false;
+        }
+        edges.push((a, b));
+    }
+    if edges
+        .iter()
+        .any(|(a, b)| a[2] != edges[0].0[2] || b[2] != edges[0].0[2])
+    {
+        return false;
+    }
+    let first = edges[0].0;
+    let mut last = edges[0].1;
+    let mut used = vec![false; edges.len()];
+    used[0] = true;
+    for _ in 1..edges.len() {
+        if last == first {
+            return false;
+        }
+        let Some((i, (a, b))) = edges
+            .iter()
+            .enumerate()
+            .find(|(i, (a, b))| !used[*i] && (*a == last || *b == last))
+        else {
+            return false;
+        };
+        used[i] = true;
+        last = if *a == last { *b } else { *a };
+    }
+    last == first
+}
+fn label_basis(
+    record: &Value,
+    records: &BTreeMap<u64, (Value, String)>,
+) -> (Vec<&'static str>, Vec<Value>) {
+    let own = categories(record["layer"].as_str().unwrap_or(""));
+    let mut evidence = vec![
+        json!({"record":record["ordinal"],"layer":record["layer"],"basis":"actual_native_entity_layer","categories":own}),
+    ];
+    let mut chosen = own.clone();
+    // Inherit only actual native expanded INSERT ancestor layers. Do not guess
+    // a block name (native page does not expose names), nor classify root+leaf twice.
+    if let Some(path) = record["occurrence_path"].as_array() {
+        for id in path {
+            let Some((parent, _)) = id.as_u64().and_then(|i| records.get(&i)) else {
+                continue;
+            };
+            if parent["kind"] != "INSERT" {
+                continue;
+            }
+            let c = categories(parent["layer"].as_str().unwrap_or(""));
+            if c.is_empty() {
+                continue;
+            }
+            evidence.push(json!({"record":parent["ordinal"],"layer":parent["layer"],"basis":"actual_native_insert_occurrence_ancestor_layer","categories":c}));
+            for x in c {
+                if !chosen.contains(&x) {
+                    chosen.push(x)
+                }
+            }
+        }
+    }
+    chosen.sort();
+    (chosen, evidence)
+}
+pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
+    let v = crate::request::strict_json_bounded(raw, 1024 * 1024)
+        .map_err(|_| bad("invalid semantic request"))?;
+    let req: Request =
+        serde_json::from_value(v).map_err(|_| bad("invalid semantic request fields"))?;
+    if req.schema != "tomoai.dxf-semantic-inventory-request/1"
+        || req.source_id.trim().is_empty()
+        || req.time_budget_seconds == 0
+        || !req.out.is_absolute()
+        || req.owner_nominal_level_m.is_some_and(|x| !x.is_finite())
+    {
+        return Err(bad(
+            "source-local native inventory and fresh output required",
+        ));
+    }
+    fs::create_dir(&req.out).map_err(|_| bad("fresh semantic inventory output required"))?;
+    let start = Instant::now();
+    let mut records = BTreeMap::<u64, (Value, String)>::new();
+    let mut curves = BTreeMap::<u64, Vec<(Value, String)>>::new();
+    let mut pages = Vec::new();
+    let (mut ro, mut co) = (0, 0);
+    let mut complete = false;
+    let mut native_complete = false;
+    let mut units = Value::Null;
+    let mut fault = None;
+    loop {
+        let dir = req.out.join(format!("page-{:05}", pages.len() + 1));
+        let started = Instant::now();
+        let page = match inspect_local_dxf_source_page(
+            &req.drawing,
+            &req.source_sha256,
+            &req.native,
+            &req.native_sha256,
+            req.unit_assumption.as_deref(),
+            ro,
+            co,
+            256,
+            &dir,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                fault = Some(e);
+                break;
+            }
+        };
+        let pin = page["native_receipt_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("page pin missing"))?
+            .to_owned();
+        let report = &page["report"];
+        units = json!({"source_insunits":report["source_insunits"],"resolved_units":report["resolved_units"],"metres_per_source_unit":report["metres_per_source_unit"],"unit_assumption":req.unit_assumption});
+        native_complete = report["complete"] == true;
+        for record in report["source_records"].as_array().into_iter().flatten() {
+            let id = record["ordinal"]
+                .as_u64()
+                .ok_or_else(|| bad("source record ordinal"))?;
+            if records.insert(id, (record.clone(), pin.clone())).is_some() {
+                return Err(bad("duplicate source record page"));
+            }
+        }
+        for c in report["curves"].as_array().into_iter().flatten() {
+            let id = c["source_record"]
+                .as_u64()
+                .ok_or_else(|| bad("curve source record"))?;
+            let rows = curves.entry(id).or_default();
+            if rows.iter().any(|(old, _)| old["segment"] == c["segment"]) {
+                return Err(bad("duplicate source segment page"));
+            }
+            rows.push((c.clone(), pin.clone()));
+        }
+        pages.push(json!({"native_receipt_sha256":pin,"source_record_page":page["source_record_page"],"curve_page":page["curve_page"],"page_result_leaf":format!("page-{:05}/source-page.json",pages.len()+1),"elapsed_ms":started.elapsed().as_millis()}));
+        let rn = page["source_record_page"]["next_offset"].as_u64();
+        let cn = page["curve_page"]["next_offset"].as_u64();
+        if rn.is_none() && cn.is_none() {
+            complete = true;
+            break;
+        }
+        if start.elapsed() >= Duration::from_secs(req.time_budget_seconds) {
+            break;
+        }
+        ro = rn.unwrap_or_else(|| {
+            page["source_record_page"]["eligible"]
+                .as_u64()
+                .unwrap_or(ro)
+        });
+        co = cn.unwrap_or_else(|| page["curve_page"]["eligible"].as_u64().unwrap_or(co));
+    }
+    let mut out = Vec::new();
+    let mut counts = BTreeMap::<String, usize>::new();
+    let mut families = BTreeMap::<String, usize>::new();
+    let mut ambiguous = 0;
+    let mut unknown = 0;
+    let mut auxiliary = 0;
+    let mut pending_segments = 0;
+    let mut nongeometry = 0;
+    let mut omitted = 0;
+    let mut layer_counts = BTreeMap::<String, usize>::new();
+    for (id, (r, record_pin)) in &records {
+        *layer_counts
+            .entry(r["layer"].as_str().unwrap_or("").into())
+            .or_default() += 1;
+        let rows = curves.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let (classes, evidence) = label_basis(r, &records);
+        let geometric = !rows.is_empty() && r["disposition"] == "accepted";
+        let all_segments_seen = r["accepted_segments"].as_u64() == Some(rows.len() as u64);
+        let state = if r["disposition"] == "omitted" {
+            omitted += 1;
+            "native_unadmitted_record"
+        } else if !all_segments_seen && r["accepted_segments"].as_u64().unwrap_or(0) > 0 {
+            pending_segments += 1;
+            "native_segments_pending_page"
+        } else if !geometric {
+            nongeometry += 1;
+            "context_record_no_own_geometry"
+        } else if classes.len() > 1 {
+            ambiguous += 1;
+            "ambiguous_semantic_candidates"
+        } else if classes.is_empty() && auxiliary_layer(r["layer"].as_str().unwrap_or("")) {
+            auxiliary += 1;
+            "known_auxiliary_layer_context"
+        } else if classes.is_empty() {
+            unknown += 1;
+            "unclassified_geometry"
+        } else {
+            *counts.entry(classes[0].into()).or_default() += 1;
+            *families.entry(family(classes[0]).into()).or_default() += 1;
+            "single_semantic_layer_candidate"
+        };
+        let closed = geometric && all_segments_seen && closed_line_profile(rows);
+        let source_ref = json!({"source_id":req.source_id,"source_sha256":req.source_sha256,"native_record_receipt_sha256":record_pin,"record":id,"handle":r["handle"],"layer":r["layer"],"occurrence_path":r["occurrence_path"],"entity_kind":r["kind"]});
+        let component_id = crate::agent_loop::hash(
+            &serde_json::to_vec(&json!({"source_sha256":req.source_sha256,"record":id,"occurrence_path":r["occurrence_path"]})).map_err(|_| bad("source identity encoding"))?,
+        );
+        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"actual_native_segments":rows.iter().map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
+    }
+    if digest_local_drawing_source(&req.drawing, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)?
+        != req.source_sha256
+    {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "DXF source changed during inventory",
+        ));
+    }
+    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"semantic_records":out,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
+    save(&req.out.join("semantic-inventory.json"), &result)?;
+    Ok(result)
+}
