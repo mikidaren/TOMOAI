@@ -2663,6 +2663,18 @@ fn main() {
             tomoai_core::cad_reference_request::MAX_CAD_REFERENCE_REQUEST_BYTES,
             tomoai_core::cad_reference_request::run_cad_reference_request,
         ),
+        Some("dxf-component-draft") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_component_draft::run_draft_request,
+        ),
+        Some("dxf-sheet-registration") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_sheet_registration::run_registration_request,
+        ),
+        Some("dxf-semantic-inventory") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_semantic_inventory::run_inventory_request,
+        ),
         Some("dxf-reference-collection") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_reference_collection::run_collection_request,

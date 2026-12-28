@@ -880,8 +880,8 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     };
     let nested = derive_module_repeat(&r, photo_declared)?;
     expand_instance_patterns(&mut r)?;
-    if !(1..=16).contains(&r.prototypes.len())
-        || !(1..=128).contains(&r.instances.len())
+    if !(1..=CAP).contains(&r.prototypes.len())
+        || !(1..=CAP).contains(&r.instances.len())
         || !(1..=32).contains(&r.materials.len())
     {
         return Err(bad("prototype, instance or material count out of bounds"));
@@ -1350,7 +1350,7 @@ fn expand_instance_patterns(r: &mut Request) -> Result<()> {
     let Some(patterns) = r.instance_patterns.as_ref() else {
         return Ok(());
     };
-    if !(1..=32).contains(&patterns.len()) || r.instances.len() > 128 {
+    if !(1..=32).contains(&patterns.len()) || r.instances.len() > CAP {
         return Err(bad("instance pattern count budget"));
     }
     let mut total = r.instances.len();
@@ -1367,8 +1367,8 @@ fn expand_instance_patterns(r: &mut Request) -> Result<()> {
         check_translation(p.origin_mm, "instance pattern origin")?;
         total = total
             .checked_add(usize::from(p.count))
-            .filter(|n| *n <= 128)
-            .ok_or_else(|| bad("expanded instance count exceeds 128"))?;
+            .filter(|n| *n <= CAP)
+            .ok_or_else(|| bad("expanded instance count exceeds placed component capacity"))?;
     }
     let mut seen = BTreeSet::<String>::new();
     for i in &r.instances {
@@ -1546,7 +1546,7 @@ pub fn layout_schema() -> Value {
     let concept = obj(json!({"kind":{"const":"explicit_concept"}}));
     let leaf = obj(json!({"instance":key.clone(),"part":key.clone(),"repeat_index":int(0,1023)}));
     let mut r = obj(
-        json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,16),"instances":arr(placed,1,128)}),
+        json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,CAP),"instances":arr(placed,1,CAP)}),
     );
     r["properties"]["instances"]["minItems"] = json!(0);
     r["properties"]["instance_patterns"] = arr(
@@ -1580,7 +1580,7 @@ pub fn layout_schema() -> Value {
     r["properties"]["prototype_variants"] = arr(variant, 1, 15);
     r["properties"]["room_enclosure_families"] = crate::room_enclosure_family::schema();
     r["properties"]["prototype_variants"]["description"]=json!("Explicit concept only. Clone an original full placed prototype (not another variant); new independent Block key and explicit extent. Each named part override changes only supplied origin_mm, size_mm, repeats, material or note; all other fields inherited literally. Optional local_min_mm/protected_voids replace the base values. No scaling, guessed dimensions or live linkage. Total full+variant prototypes <=16; normal expanded geometry/ID budgets apply.");
-    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=128 expanded instances, <=1024 placed parts and voids each.");
+    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=1024 expanded instances subject to actual native document command capacity; <=1024 placed parts and voids each.");
     r["properties"]["module_repeat"] = obj(
         json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),
     );

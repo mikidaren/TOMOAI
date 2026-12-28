@@ -1,0 +1,369 @@
+//! Per-sheet cross-file nominal axis registration from immutable native-derived
+//! inventories. Missing axis labels stay missing; no whole-sheet mirroring guess.
+use crate::{
+    dxf_prepared_pages::{PreparedDxfPagePin, PreparedDxfPages},
+    types::{ErrorCode, Fault, Result},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryPin {
+    pub source_id: String,
+    pub drawing: PathBuf,
+    pub source_sha256: String,
+    pub inventory: PathBuf,
+    pub inventory_sha256: String,
+    pub unit_assumption: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    native: PathBuf,
+    native_sha256: String,
+    out: PathBuf,
+    reference_source_id: String,
+    reference_scope_id: Option<String>,
+    sources: Vec<InventoryPin>,
+    axis_match_tolerance_mm: f64,
+}
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) -> Result<Value> {
+    let actual = crate::reference_runner::digest_file(&p.inventory, 512 * 1024 * 1024)?;
+    if actual != p.inventory_sha256 {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "source semantic inventory pin differs",
+        ));
+    }
+    let raw = fs::read(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
+    let v: Value =
+        serde_json::from_slice(&raw).map_err(|_| bad("source semantic inventory JSON"))?;
+    if v["schema"] != "tomoai.dxf-semantic-inventory/1"
+        || v["source_id"] != p.source_id
+        || v["source_sha256"] != p.source_sha256
+        || v["native_sha256"] != native_sha
+        || v["all_native_pages_read"] != true
+    {
+        return Err(bad("source inventory identity or coverage differs"));
+    }
+    let prepared: PreparedDxfPagePin = serde_json::from_value(v["prepared_pages"].clone())
+        .map_err(|_| bad("complete prepared native source evidence required"))?;
+    let index = PreparedDxfPages::load(
+        prepared,
+        &p.drawing,
+        &p.source_sha256,
+        native,
+        native_sha,
+        p.unit_assumption.as_deref(),
+    )?;
+    if v["source_record_count"] != index.index["source_record_count"]
+        || v["native_curve_count"] != index.index["curve_count"]
+    {
+        return Err(bad(
+            "source inventory counts differ from pinned native cache",
+        ));
+    }
+    Ok(v)
+}
+#[derive(Clone, Debug)]
+struct Offset {
+    value: f64,
+    reference: Value,
+}
+fn xyz(v: &Value) -> Option<[f64; 3]> {
+    Some([v["x"].as_f64()?, v["y"].as_f64()?, v["z"].as_f64()?])
+}
+fn scope_offsets(scope: &Value, records: &BTreeMap<u64, &Value>) -> Result<[Vec<Offset>; 2]> {
+    let mut offsets = [Vec::<Offset>::new(), Vec::new()];
+    for r in scope["actual_axis_references"]
+        .as_array()
+        .ok_or_else(|| bad("axis refs missing"))?
+    {
+        let row = records
+            .get(
+                &r["record"]
+                    .as_u64()
+                    .ok_or_else(|| bad("axis source record"))?,
+            )
+            .ok_or_else(|| bad("axis record missing"))?;
+        let segment = row["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|s| s["segment"] == r["segment"])
+            .ok_or_else(|| bad("axis actual segment absent"))?;
+        if segment["native_curve_receipt_sha256"] != r["native_curve_receipt_sha256"]
+            || row["source_record_reference"]["native_record_receipt_sha256"]
+                != r["native_record_receipt_sha256"]
+        {
+            return Err(bad("actual axis receipt differs"));
+        }
+        let c = &segment["curve"];
+        if c["kind"] != "line" {
+            return Err(bad("grid axis is not exact source line"));
+        }
+        let (Some(a), Some(b)) = (xyz(&c["start"]), xyz(&c["end"])) else {
+            return Err(bad("axis line points"));
+        };
+        let k = if (a[0] - b[0]).abs() < (a[1] - b[1]).abs() {
+            0
+        } else {
+            1
+        };
+        let value = (a[k] + b[k]) * 0.5;
+        offsets[k].push(Offset {
+            value,
+            reference: r.clone(),
+        });
+    }
+    for rows in &mut offsets {
+        rows.sort_by(|a, b| a.value.total_cmp(&b.value));
+        rows.dedup_by(|a, b| (a.value - b.value).abs() < 1e-7)
+    }
+    Ok(offsets)
+}
+fn records(v: &Value) -> Result<BTreeMap<u64, &Value>> {
+    v["semantic_records"]
+        .as_array()
+        .ok_or_else(|| bad("inventory source records absent"))?
+        .iter()
+        .map(|r| {
+            Ok((
+                r["source_record_reference"]["record"]
+                    .as_u64()
+                    .ok_or_else(|| bad("inventory ordinal"))?,
+                r,
+            ))
+        })
+        .collect()
+}
+fn world_offsets(
+    raw: &[Vec<Offset>; 2],
+    matrix: [[f64; 2]; 2],
+    translation: [f64; 2],
+) -> Result<[Vec<Offset>; 2]> {
+    let mut result = [vec![], vec![]];
+    for w in 0..2 {
+        let source_axis = if matrix[w][0].abs() == 1. && matrix[w][1] == 0. {
+            0
+        } else if matrix[w][1].abs() == 1. && matrix[w][0] == 0. {
+            1
+        } else {
+            return Err(bad("ordinary cardinal scope mapping required"));
+        };
+        for r in &raw[source_axis] {
+            result[w].push(Offset {
+                value: matrix[w][source_axis] * r.value + translation[w],
+                reference: r.reference.clone(),
+            })
+        }
+        result[w].sort_by(|a, b| a.value.total_cmp(&b.value));
+    }
+    Ok(result)
+}
+#[derive(Clone)]
+struct OffsetMatch {
+    translation: f64,
+    matched: Vec<(usize, usize, f64)>,
+    max_error: f64,
+}
+fn matches_at(reference: &[Offset], target: &[Offset], sign: f64, t: f64, tol: f64) -> OffsetMatch {
+    let mut target_rows = target
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (i, x.value * sign + t))
+        .collect::<Vec<_>>();
+    target_rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut i = 0;
+    let mut j = 0;
+    let mut rows = Vec::new();
+    let mut max_error: f64 = 0.;
+    while i < reference.len() && j < target_rows.len() {
+        let e = target_rows[j].1 - reference[i].value;
+        if e.abs() <= tol {
+            rows.push((i, target_rows[j].0, e));
+            max_error = max_error.max(e.abs());
+            i += 1;
+            j += 1
+        } else if e < 0. {
+            j += 1
+        } else {
+            i += 1
+        }
+    }
+    OffsetMatch {
+        translation: t,
+        matched: rows,
+        max_error,
+    }
+}
+fn best_axis(reference: &[Offset], target: &[Offset], sign: f64, tol: f64) -> Vec<OffsetMatch> {
+    let mut candidates = Vec::new();
+    let mut best = 0usize;
+    for r in reference {
+        for t in target {
+            let m = matches_at(reference, target, sign, r.value - sign * t.value, tol);
+            let n = m.matched.len();
+            if n < best || n < 3 {
+                continue;
+            }
+            if n > best {
+                best = n;
+                candidates.clear()
+            }
+            if let Some(old) = candidates
+                .iter_mut()
+                .find(|x: &&mut OffsetMatch| (x.translation - m.translation).abs() <= tol)
+            {
+                if m.max_error < old.max_error {
+                    *old = m
+                }
+            } else {
+                candidates.push(m);
+            }
+        }
+    }
+    candidates
+}
+fn compare(reference: &[Vec<Offset>; 2], target: &[Vec<Offset>; 2], tol: f64) -> Value {
+    let mut possible = Vec::<(i32, Vec<OffsetMatch>, [[f64; 2]; 2], [usize; 2])>::new();
+    let mut best = 0usize;
+    for swap in 0..2 {
+        for sx in [-1., 1.] {
+            for sy in [-1., 1.] {
+                let ax = swap;
+                let ay = 1 - swap;
+                let xs = best_axis(&reference[0], &target[ax], sx, tol);
+                let ys = best_axis(&reference[1], &target[ay], sy, tol);
+                for x in &xs {
+                    for y in &ys {
+                        // At least three distinct axes on each side, and majority of the
+                        // smaller available family. Partial source sheets remain possible.
+                        if x.matched.len() * 2 < reference[0].len().min(target[ax].len())
+                            || y.matched.len() * 2 < reference[1].len().min(target[ay].len())
+                        {
+                            continue;
+                        }
+                        let score = x.matched.len() + y.matched.len();
+                        if score < best {
+                            continue;
+                        }
+                        if score > best {
+                            best = score;
+                            possible.clear()
+                        }
+                        let mut m = [[0.; 2]; 2];
+                        m[0][ax] = sx;
+                        m[1][ay] = sy;
+                        let det = if (m[0][0] * m[1][1] - m[0][1] * m[1][0]) > 0. {
+                            1
+                        } else {
+                            -1
+                        };
+                        possible.push((det, vec![x.clone(), y.clone()], m, [ax, ay]));
+                    }
+                }
+            }
+        }
+    }
+    let selected = if possible.len() == 1 && possible[0].0 == 1 {
+        let (_, rows, m, axes) = &possible[0];
+        let refs=(0..2).map(|a|rows[a].matched.iter().map(|(r,t,e)|json!({"reference_axis":reference[a][*r].reference,"target_axis":target[axes[a]][*t].reference,"normal_residual_m":e})).collect::<Vec<_>>()).collect::<Vec<_>>();
+        json!({"state":"unique_nominal_sheet_axis_signature_alignment","linear_matrix":m,"translation_m":[rows[0].translation,rows[1].translation],"matched_distinct_axes":[rows[0].matched.len(),rows[1].matched.len()],"max_normal_residual_m":rows[0].max_error.max(rows[1].max_error),"actual_axis_matches":refs,"measurement_verified":false,"physical_registration_verified":false})
+    } else {
+        Value::Null
+    };
+    json!({"nominal_mapping":selected,"best_distinct_axis_match_count":best,"best_alignment_count":possible.len(),
+        "ambiguous_or_reflected":possible.len()!=1||possible.first().is_some_and(|x|x.0!=1),"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]})
+}
+pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
+    let req: Request = serde_json::from_value(
+        crate::request::strict_json_bounded(raw, 1024 * 1024)
+            .map_err(|_| bad("sheet registration JSON"))?,
+    )
+    .map_err(|_| bad("sheet registration fields"))?;
+    if req.schema != "tomoai.dxf-sheet-registration-request/1"
+        || !req.out.is_absolute()
+        || !req.axis_match_tolerance_mm.is_finite()
+        || req.axis_match_tolerance_mm <= 0.
+        || req.sources.is_empty()
+    {
+        return Err(bad("pinned source sheet registration request required"));
+    }
+    fs::create_dir(&req.out).map_err(|_| bad("fresh source registration output"))?;
+    let reference_pin = req
+        .sources
+        .iter()
+        .find(|p| p.source_id == req.reference_source_id)
+        .ok_or_else(|| bad("reference source inventory absent"))?;
+    let reference_inventory = load_inventory(reference_pin, &req.native, &req.native_sha256)?;
+    let reference_scopes = reference_inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+        .as_array()
+        .ok_or_else(|| bad("reference sheets missing"))?;
+    let eligible = reference_scopes
+        .iter()
+        .filter(|s| {
+            s["nominal_mapping"]["linear_matrix"].is_array()
+                && req.reference_scope_id.as_ref().map_or(
+                    s["nominal_mapping"]["matches_explicit_origin"] == true,
+                    |id| s["sheet_grid_candidate_id"] == *id,
+                )
+        })
+        .collect::<Vec<_>>();
+    if eligible.len() != 1 {
+        return Err(bad(
+            "exactly one actual owner-bound reference sheet required",
+        ));
+    }
+    let reference_scope = eligible[0];
+    let m: [[f64; 2]; 2] =
+        serde_json::from_value(reference_scope["nominal_mapping"]["linear_matrix"].clone())
+            .map_err(|_| bad("reference mapping matrix"))?;
+    let t: [f64; 2] =
+        serde_json::from_value(reference_scope["nominal_mapping"]["translation_m"].clone())
+            .map_err(|_| bad("reference mapping offset"))?;
+    let world = world_offsets(
+        &scope_offsets(reference_scope, &records(&reference_inventory)?)?,
+        m,
+        t,
+    )?;
+    let mut results = Vec::new();
+    let tol = req.axis_match_tolerance_mm * 0.001;
+    for source in &req.sources {
+        let inventory = if source.source_id == reference_pin.source_id {
+            &reference_inventory
+        } else {
+            &load_inventory(source, &req.native, &req.native_sha256)?
+        };
+        let rows = records(inventory)?;
+        for scope in inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let raw = scope_offsets(scope, &rows)?;
+            let c = compare(&world, &raw, tol);
+            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
+                "grid_bounds_xy_m":scope["grid_bounds_xy_m"],"title_candidates":scope["title_candidates"],"comparison":c,"role_verified":false,"level_verified":false}));
+        }
+    }
+    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_source_sha256":reference_pin.source_sha256,"reference_inventory_sha256":reference_pin.inventory_sha256,
+        "reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":reference_scope["nominal_mapping"],"axis_match_tolerance_mm":req.axis_match_tolerance_mm,
+        "source_sheet_comparisons":results,"unique_nominal_mapping_count":results.iter().filter(|r|r["comparison"]["nominal_mapping"].is_object()).count(),
+        "scope":"nominal alignment candidates per actual source sheet; no inferred role or level identity","measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
+    fs::write(
+        req.out.join("sheet-registration.json"),
+        serde_json::to_vec(&result).map_err(|_| bad("registration encoding"))?,
+    )
+    .map_err(|_| bad("registration receipt publication"))?;
+    Ok(result)
+}

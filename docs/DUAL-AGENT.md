@@ -61,3 +61,49 @@ native read-only multi-file collection with each source's own units, role
 hint, layers and page offsets. It retains actual per-source and nominal
 alignment receipts, including unresolved files. A source-only result is
 not an editable model, measured registration, IFC export or benchmark pass.
+
+### Scope-aware local DXF component preparation
+
+The local owner can prepare native record/curve and label pages once with
+`dxf_prepared_pages::prepare_local_dxf_source_pages`. Its pinned index and each
+actual native page are rechecked by the consumer; older carriers can still use
+the paged source inspection. The prepared page path and carrier pin belong to
+the local host, not a provider/model argument.
+
+Three local JSON-on-stdin actions are available:
+
+- `dxf-semantic-inventory` with schema `tomoai.dxf-semantic-inventory-request/1`:
+  source ID, local drawing/source SHA, local native carrier/SHA, fresh output,
+  optional unit and nominal level, and optional `prepared_pages`
+  (`root`, `index_sha256`, `native_sha256`). The result includes actual record
+  candidates, known auxiliary and omitted records, source topology groups,
+  drawn closed-centerline candidates when available, and grid/title/navigation
+  scopes. Use `build_topology:false`, `summary_only:true`, and
+  `retain_all_actual_segments:false` for a compact whole-source index.
+- `dxf-sheet-registration` with schema `tomoai.dxf-sheet-registration-request/1`:
+  pinned full inventories, source pins, an actual owner-bound reference sheet,
+  a nominal axis-match tolerance and fresh output. Actual local axis signatures
+  can match a full or partial grid independently for each sheet. An ambiguous
+  location, reflection, or missing role remains unresolved; alignment does not
+  itself establish the floor or physical registration.
+- `dxf-component-draft` with schema `tomoai.dxf-component-draft-request/1`:
+  same actual local native carrier, fresh isolated output, explicit adjustable
+  vertical rules, and explicit isolated-draft authorization. A simple collection
+  can be used directly; multiple drawing sheets use `scoped_registration` with
+  an actual pinned registration receipt, inventory pins and selected source
+  scope IDs, nominal levels, and optional permitted classes. Localized actual
+  beam/slab text may contribute a nominal vertical dimension candidate. Closed
+  outlines and explicitly accepted parallel bands can become exact native
+  material parts. Identical full local geometry shares a native definition;
+  each logical component retains its own source evidence and actual body
+  occurrence list. An explicit nominal material join may trim a lower-priority
+  rectangular member while preserving its logical identity and source envelope.
+
+These are local preparation and isolated native material draft actions, not
+survey certification, automatic IFC semantic validation or project Apply.
+Complex openings, symbol relationships, nonrectangular geometry not admitted
+by the current route, and missing data remain visible unresolved candidates.
+Raw source bytes and prior output directories are not replaced. The direct
+orthogonal layout uses the actual native document command and placed-part
+capacity rather than independent small prototype/instance ceilings; a larger
+multi-floor job can be staged separately.
