@@ -212,8 +212,15 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
         axis,
         profile,
         depth_mm,
+        side_opening,
     } = b.shape
     {
+        if let Some(o) = side_opening {
+            crate::wall_side_opening::validate(axis, profile, depth_mm, o)?;
+            return Ok(vec![
+                json!({"type":"extrude_orthogonal_prism_mm","id":b.id,"origin_mm":origin_mm,"outline_mm":profile.ring(0),"height_mm":depth_mm}),
+            ]);
+        }
         return plate_commands(&b.id, origin_mm, axis, profile, depth_mm);
     }
     let (o, d, [r, rr]) = dimensions(b.shape)?;
@@ -362,6 +369,90 @@ fn certify_plate(
         .fold(0., f64::max);
     Ok(
         json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"inner_rings_per_cap":profile.ring_count()-1,"volume_m3":{"numerator":(profile.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"volume_basis":"nominal_outer_minus_holes_integer_profile","material_proof":"actual_closed_planar_boundary_with_each_declared_hole_ring","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
+fn certify_side_opening(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    profile: PlanarRegion,
+    h: i64,
+    o: crate::wall_side_opening::SideOpening,
+) -> Result<Value> {
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "native side wall identity and placement",
+    )?;
+    let n = profile.ring(0).len();
+    let counts = [2 * n + 8, 3 * n + 12, n + 6, n + 8, 6 * n + 24];
+    let t = topo(b, counts)?;
+    let to_coords = |ring: &str| -> Result<Vec<V3>> {
+        arr(&lookup(&t.l, ring)?["coedges"])?
+            .iter()
+            .map(|id| {
+                let co = lookup(&t.c, st(id)?)?;
+                let e = lookup(&t.e, st(&co["edge"])?)?;
+                need(
+                    e["curve"]["kind"] == "line" && co["pcurve"]["kind"] == "line",
+                    "side wall needs straight native rims",
+                )?;
+                xy(&lookup(&t.v, ends(e, co)?[0])?["position"])
+            })
+            .collect()
+    };
+    let matches = |a: &[V3], p: &[[i64; 3]]| -> bool {
+        a.len() == p.len()
+            && (0..a.len()).any(|i| {
+                [false, true].into_iter().any(|rev| {
+                    (0..a.len()).all(|k| {
+                        let j = if rev {
+                            (i + a.len() - k) % a.len()
+                        } else {
+                            (i + k) % a.len()
+                        };
+                        (0..3).all(|d| {
+                            (a[k][d] - p[j][d] as f64 / 1000.).abs() <= NOMINAL_ENDPOINT_TOLERANCE_M
+                        })
+                    })
+                })
+            })
+    };
+    let mut wanted = crate::wall_side_opening::expected_rings(profile, h, o)?;
+    let mut rims = vec![];
+    for f in t.f.values() {
+        need(
+            f["surface"]["kind"] == "plane",
+            "native side wall face not planar",
+        )?;
+        let outer = to_coords(st(&f["outer_loop"])?)?;
+        let holes = arr(&f["inner_loops"])?;
+        let ih = holes
+            .iter()
+            .map(|id| to_coords(st(id)?))
+            .collect::<Result<Vec<_>>>()?;
+        let idx = wanted
+            .iter()
+            .position(|(p, h)| {
+                matches(&outer, p)
+                    && h.len() == ih.len()
+                    && h.iter().zip(&ih).all(|(p, a)| matches(a, p))
+            })
+            .ok_or_else(|| fail("native side wall differs from expected footprint/reveal rings"))?;
+        wanted.remove(idx);
+        if !holes.is_empty() {
+            rims.push(json!({"face_id":f["id"],"loop_id":holes[0],"actual_vertices_m":ih[0]}));
+        }
+    }
+    need(
+        wanted.is_empty() && rims.len() == 2,
+        "native side wall requires both complete rough aperture rims",
+    )?;
+    let sub = o.size_mm.iter().map(|&v| v as i128).product::<i128>();
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"volume_m3":{"numerator":(profile.twice_area()*h as i128-2*sub).to_string(),"denominator":"2000000000","times_pi":false},"side_opening":{"local_rough_origin_mm":o.origin_mm,"local_rough_size_mm":o.size_mm,"through_axis":o.through_axis,"actual_outer_wall_rims":rims,"logical_fill_inferred":false},"material_proof":"actual_single_closed_wall_with_two_rims_and_four_reveal_faces"}),
     )
 }
 fn certify_simple_profile(
@@ -1196,8 +1287,12 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         axis,
         profile,
         depth_mm,
+        side_opening,
     } = expected.shape
     {
+        if let Some(o) = side_opening {
+            return certify_side_opening(bytes, &b, expected, origin_mm, profile, depth_mm, o);
+        }
         return certify_plate(bytes, &b, expected, origin_mm, axis, profile, depth_mm);
     }
     let (o, d, [r, rr]) = dimensions(expected.shape)?;
@@ -1544,8 +1639,21 @@ pub fn verify_analytic_occurrences(
             }
             let mat = lookup(&materials, st(&obj["material"])?)?;
             world.push(shape);
-            rows.push(json!({"instance":iname,"definition_body":bid,"group":group,
-                "material":st(&mat["name"])?,"translation_mm":delta,"shape":shape}));
+            let mut row = json!({"instance":iname,"definition_body":bid,"group":group,
+                "material":st(&mat["name"])?,"translation_mm":delta,"shape":shape});
+            if let AnalyticShape::PlanarPlatePrism {
+                origin_mm,
+                side_opening: Some(o),
+                ..
+            } = shape
+            {
+                let cert = certificates
+                    .iter()
+                    .find(|p| p["id"] == bid)
+                    .ok_or_else(|| fail("side aperture source certificate"))?;
+                row["native_wall_opening_relation"] = json!({"native_body_id":bid,"native_object_uuid":obj["id"],"native_definition_uuid":def["id"],"native_instance_uuid":instance["id"],"world_rough_opening_mm":{"origin_mm":std::array::from_fn::<_,3,_>(|k|origin_mm[k]+o.origin_mm[k]),"size_mm":o.size_mm},"actual_local_aperture":cert["side_opening"],"fill_inferred":false});
+            }
+            rows.push(row);
         }
     }
     need(
@@ -1716,6 +1824,15 @@ pub fn run_analytic_native(
         "absolute pinned native binary and new output required",
     )?;
     let batches = analytic_command_batches(bodies)?;
+    let mut stock_bodies = bodies.to_vec();
+    let mut side_indices = Vec::new();
+    for (i, b) in stock_bodies.iter_mut().enumerate() {
+        if let AnalyticShape::PlanarPlatePrism { side_opening, .. } = &mut b.shape {
+            if side_opening.take().is_some() {
+                side_indices.push(i);
+            }
+        }
+    }
     fs::create_dir(out).map_err(|_| unknown("fresh output directory required"))?;
     let mut previous = None;
     let mut previous_proofs = BTreeMap::<String, String>::new();
@@ -1724,7 +1841,7 @@ pub fn run_analytic_native(
     let mut actual = Vec::new();
     let mut final_sha = String::new();
     for (i, (end, commands)) in batches.iter().enumerate() {
-        let last = i + 1 == batches.len();
+        let last = i + 1 == batches.len() && side_indices.is_empty();
         let batch = out.join(if batches.len() == 1 {
             "analytic.batch.json".into()
         } else {
@@ -1799,7 +1916,7 @@ pub fn run_analytic_native(
             cp["revision"] == revision && cp["cursor"] == revision,
             "cold native history marker mismatch",
         )?;
-        actual = verify_analytic_checkpoint(&bytes, &bodies[..*end])?;
+        actual = verify_analytic_checkpoint(&bytes, &stock_bodies[..*end])?;
         let mut current = BTreeMap::new();
         for proof in &actual {
             current.insert(
@@ -1817,6 +1934,121 @@ pub fn run_analytic_native(
         stage_receipts.push(json!({"stage":i,"base_revision":base,"revision":revision,"native_command_count":commands.len(),"body_count":end,"prior_archives_unchanged":previous_proofs.len(),"checkpoint_sha256":final_sha,"checkpoint_bytes":bytes.len(),"checkpoint_file":checkpoint.file_name().and_then(|s|s.to_str())}));
         previous_proofs = current;
         previous = Some(checkpoint);
+    }
+    // Native side cuts are bound only after reading actual canonical stock.
+    // Each stage preserves all untargeted earlier archives and one root per wall.
+    for (i, chunk) in side_indices
+        .chunks(MAX_NATIVE_COMMANDS_PER_BATCH)
+        .enumerate()
+    {
+        use std::ffi::OsStr;
+        let prior = previous
+            .as_ref()
+            .ok_or_else(|| fail("native side wall stock missing"))?;
+        let stock = read_bounded(prior, CP_MAX)?;
+        let state = strict_json_bounded_depth(&stock, CP_MAX, 32)
+            .map_err(|_| fail("native stock checkpoint"))?;
+        let mut archives = BTreeMap::new();
+        for index in arr(&state["current"])? {
+            let row =
+                &state["snapshots"][index.as_u64().ok_or_else(|| fail("stock index"))? as usize];
+            let raw = st(&row["archive"])?;
+            let b: Value = serde_json::from_str(raw).map_err(|_| fail("stock archive"))?;
+            archives.insert(st(&b["id"])?.to_owned(), b);
+        }
+        let mut commands = Vec::new();
+        let mut changed = BTreeSet::new();
+        for &k in chunk {
+            let b = &bodies[k];
+            let AnalyticShape::PlanarPlatePrism {
+                profile,
+                depth_mm,
+                side_opening: Some(o),
+                ..
+            } = b.shape
+            else {
+                return Err(fail("missing side aperture"));
+            };
+            commands.push(crate::wall_side_opening::bind(
+                archives
+                    .get(&b.id)
+                    .ok_or_else(|| fail("missing actual side wall stock"))?,
+                profile,
+                depth_mm,
+                o,
+            )?);
+            stock_bodies[k] = b.clone();
+            changed.insert(b.id.clone());
+        }
+        let batch = out.join(format!("side-cut-{i:03}.batch.json"));
+        let last = (i + 1) * MAX_NATIVE_COMMANDS_PER_BATCH >= side_indices.len();
+        let cp = out.join(if last {
+            "master.checkpoint.json".into()
+        } else {
+            format!("side-cut-{i:03}.checkpoint.json")
+        });
+        let mut f = fresh(&batch)?;
+        writeln!(f,"{}",json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":commands})).map_err(|_|fail("write side cut batch"))?;
+        f.sync_all().map_err(|_| fail("sync side cut batch"))?;
+        drop(f);
+        need(bin_sha(native)? == pin, "native carrier pin changed")?;
+        let stdout = crate::agent_cad_binding::native_stdout_with_timeout(
+            native,
+            out,
+            &[
+                OsStr::new("kernel"),
+                OsStr::new("apply"),
+                OsStr::new("--commands"),
+                batch.as_os_str(),
+                OsStr::new("--checkpoint-in"),
+                prior.as_os_str(),
+                OsStr::new("--checkpoint-out"),
+                cp.as_os_str(),
+            ],
+            65536,
+            Duration::from_secs(120 * ((commands.len() + 255) / 256) as u64),
+        )?;
+        let mut log = fresh(&out.join(format!("side-cut-{i:03}.receipt.json")))?;
+        log.write_all(&stdout)
+            .map_err(|_| fail("side cut receipt"))?;
+        let report = strict_json_bounded_depth(&stdout, 65536, 16)
+            .map_err(|_| fail("native side cut receipt"))?;
+        let base = revision;
+        revision += commands.len() as u64;
+        need(
+            report["ok"] == true
+                && report["base_revision"] == base
+                && report["revision"] == revision
+                && report["body_count"] == bodies.len(),
+            "native side cut receipt mismatch",
+        )?;
+        let raw = read_bounded(&cp, CP_MAX)?;
+        let state =
+            strict_json_bounded_depth(&raw, CP_MAX, 32).map_err(|_| fail("side cut checkpoint"))?;
+        need(
+            state["revision"] == revision && state["cursor"] == revision,
+            "side cut history drift",
+        )?;
+        actual = verify_analytic_checkpoint(&raw, &stock_bodies)?;
+        let current = actual
+            .iter()
+            .map(|p| {
+                Ok((
+                    st(&p["id"])?.to_owned(),
+                    st(&p["archive_sha256"])?.to_owned(),
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        need(
+            previous_proofs
+                .iter()
+                .all(|(id, sha)| changed.contains(id) || current.get(id) == Some(sha)),
+            "unselected native stock changed by side aperture",
+        )?;
+        final_sha = hash(&raw);
+        stage_receipts.push(json!({"stage":batches.len()+i,"kind":"actual_side_opening","base_revision":base,"revision":revision,"native_command_count":commands.len(),"body_count":bodies.len(),"prior_archives_unchanged":bodies.len()-changed.len(),"checkpoint_sha256":final_sha,"checkpoint_bytes":raw.len(),"checkpoint_file":cp.file_name().and_then(|s|s.to_str()),"native_bound_commands":commands}));
+        previous_proofs = current;
+        previous = Some(cp);
     }
     Ok(
         json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":final_sha,"native_revision":revision,"actual_solids":actual,"native_stage_receipts":stage_receipts,"actual_geometry_generated":true,"project_write_authorized":false,"verification_scope":"isolated_native_body_archives","model_calls":0}),

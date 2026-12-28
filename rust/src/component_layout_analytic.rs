@@ -73,6 +73,8 @@ pub enum AnalyticShape {
         axis: usize,
         profile: PlanarRegion,
         depth_mm: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side_opening: Option<crate::wall_side_opening::SideOpening>,
     },
     RectPrism {
         origin_mm: V3,
@@ -423,7 +425,11 @@ impl AnalyticShape {
                 axis,
                 profile,
                 depth_mm,
+                side_opening,
             } => {
+                if let Some(o) = side_opening {
+                    crate::wall_side_opening::validate(axis, profile, depth_mm, o)?;
+                }
                 let vs = simple_profile::vertices(origin_mm, axis, profile.ring(0), depth_mm)?;
                 let (lo, hi) = profile_prism::bounds(&vs);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
@@ -574,6 +580,7 @@ impl AnalyticShape {
                 axis,
                 profile,
                 depth_mm,
+                side_opening,
             } => Self::PlanarPlatePrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -583,6 +590,7 @@ impl AnalyticShape {
                 axis,
                 profile,
                 depth_mm,
+                side_opening,
             },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
@@ -646,8 +654,32 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         axis,
         profile,
         depth_mm,
+        side_opening: Some(o),
     } = a
     {
+        return side_overlap(origin_mm, axis, profile, depth_mm, o, x, b, y);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        axis,
+        profile,
+        depth_mm,
+        side_opening: Some(o),
+    } = b
+    {
+        return side_overlap(origin_mm, axis, profile, depth_mm, o, y, a, x);
+    }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        axis,
+        profile,
+        depth_mm,
+        side_opening,
+    } = a
+    {
+        if let Some(o) = side_opening {
+            return side_overlap(origin_mm, axis, profile, depth_mm, o, x, b, y);
+        }
         return plate_overlap(origin_mm, axis, profile, depth_mm, x, b, y);
     }
     if let AnalyticShape::PlanarPlatePrism {
@@ -655,8 +687,12 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         axis,
         profile,
         depth_mm,
+        side_opening,
     } = b
     {
+        if let Some(o) = side_opening {
+            return side_overlap(origin_mm, axis, profile, depth_mm, o, y, a, x);
+        }
         return plate_overlap(origin_mm, axis, profile, depth_mm, y, a, x);
     }
     // The analytic quarter-annulus control hull is fully within the exact
@@ -757,6 +793,33 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         return Ok(profile_prism::overlap(&verts(a, x)?, &verts(b, y)?));
     }
     Ok(footprint_overlap(a.footprint(x), b.footprint(y)))
+}
+
+// A side aperture removes an exact rectangular through-volume. Certify fully
+// contained fills; otherwise use the stock proof if the overlap misses the hole.
+// Never label an ambiguous mixed intersection as a collision-free result.
+fn side_overlap(
+    origin: V3,
+    axis: usize,
+    profile: PlanarRegion,
+    depth: i64,
+    o: crate::wall_side_opening::SideOpening,
+    x: Bounds,
+    other: AnalyticShape,
+    y: Bounds,
+) -> Result<bool> {
+    let lo: V3 = std::array::from_fn(|i| origin[i] + o.origin_mm[i]);
+    let hi: V3 = std::array::from_fn(|i| lo[i] + o.size_mm[i]);
+    let il: V3 = std::array::from_fn(|i| x.low[i].max(y.low[i]));
+    let ih: V3 = std::array::from_fn(|i| x.high[i].min(y.high[i]));
+    if (0..3).all(|i| lo[i] <= il[i] && hi[i] >= ih[i]) {
+        return Ok(false);
+    }
+    let overlap = plate_overlap(origin, axis, profile, depth, x, other, y)?;
+    if !overlap || (0..3).any(|i| lo[i].max(il[i]) >= hi[i].min(ih[i])) {
+        return Ok(overlap);
+    }
+    Err(Fault::new(ErrorCode::Unsupported,"mixed material intersection crosses a side aperture; use separate exact fill members inside the opening"))
 }
 
 /// Exact material intersection for parallel polygon regions, plus ordinary
@@ -1464,6 +1527,7 @@ pub fn analytic_layout_schema() -> Value {
             .find(|v| v["properties"]["kind"]["const"] == "planar_plate_prism")
             .unwrap();
         plate["properties"]["axis"] = json!({"type":"integer","minimum":0,"maximum":2,"description":"Optional cardinal extrusion axis 0=X/YZ, 1=Y/ZX, 2=Z/XY default; legacy horizontal plate unchanged."});
+        plate["properties"]["side_opening"] = crate::wall_side_opening::schema();
         shape
     };
     let repeat = obj(

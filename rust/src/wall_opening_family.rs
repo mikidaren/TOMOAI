@@ -491,7 +491,10 @@ mod tests {
         let out =
             std::path::PathBuf::from(std::env::var_os("TOMOAI_WALL_OPENINGS_NATIVE_OUT").unwrap());
         std::fs::create_dir(&out).unwrap();
-        for (i, r) in [straight(), irregular()].into_iter().enumerate() {
+        let mut side = irregular();
+        side["prototypes"][0]["parts"][0]["shape"]["side_opening"] =
+            json!({"through_axis":1,"origin_mm":[2000,0,900],"size_mm":[1300,240,1200]});
+        for (i, r) in [straight(), irregular(), side].into_iter().enumerate() {
             let mut mcp = crate::mcp::LocalAgentMcp::default();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"native-wall-opening-proof","version":"1"}}})).unwrap(),deadline).unwrap();
@@ -524,12 +527,30 @@ mod tests {
                     result["geometry"]["actual_solids"][0]["inner_rings_per_cap"],
                     1
                 );
-            } else {
+            } else if i == 1 {
                 assert!(result.get("straight_wall_opening_family_proof").is_none());
                 assert_eq!(
                     result["geometry"]["actual_solids"][0]["inner_rings_per_cap"],
                     0
                 );
+            } else {
+                let proof = &result["geometry"]["actual_solids"][0];
+                assert_eq!(proof["faces"], 12);
+                assert_eq!(
+                    proof["side_opening"]["actual_outer_wall_rims"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                assert_eq!(proof["volume_m3"]["numerator"], "13305600000");
+                let rel = &result["analytic_occurrence_proof"]["actual_world_components"][0]
+                    ["native_wall_opening_relation"];
+                assert_eq!(
+                    rel["world_rough_opening_mm"]["origin_mm"],
+                    json!([-300, 8150, 7100])
+                );
+                assert!(rel["native_object_uuid"].is_string());
             }
         }
     }
