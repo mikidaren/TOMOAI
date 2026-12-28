@@ -695,7 +695,16 @@ struct ColumnRequest {
     native_sha256: String,
     out: PathBuf,
     owner_nominal_level_mm: i64,
+    #[serde(default)]
+    receiving_beam_drafts: Vec<ReceivingBeamPin>,
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReceivingBeamPin {
+    path: PathBuf,
+    sha256: String,
+}
+
 fn ordinal(s: &str) -> Option<u32> {
     let prefix = s.split("层板面").next()?;
     let number: String = prefix.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -731,6 +740,77 @@ fn point_on_or_in(r: &[Q], p: Q) -> bool {
             cross(*a, *b, p) == 0
                 && (0..2).all(|i| a[i].min(b[i]) <= p[i] && p[i] <= a[i].max(b[i]))
         })
+}
+fn receiving_beams(
+    req: &ColumnRequest,
+    reg: &Value,
+    inv: &Value,
+) -> Result<Vec<([[i64; 3]; 2], i64, Value)>> {
+    let mut out = Vec::new();
+    for pin in &req.receiving_beam_drafts {
+        let draft = read(&pin.path, &pin.sha256)?;
+        let cp = pin
+            .path
+            .parent()
+            .ok_or_else(|| bad("roof beam owner"))?
+            .join("native/document/master.checkpoint.json");
+        if draft["native_geometry_written"] != true
+            || draft["native_result"]["native_document"]["native_graph_verified"] != true
+            || digest_file(&cp, 128 * 1024 * 1024)? != st(&draft["native_checkpoint_sha256"])?
+        {
+            return Err(bad("actual receiving beam native pin"));
+        }
+        for beam in arr(&draft["accepted_component_candidates"]).filter(|c| {
+            c["class"] == "beam"
+                && c["source_id"] == req.structure.source_id
+                && c["native_part_count"] == 1
+                && c["native_binding_verified"] == true
+        }) {
+            let Some(bounds) = beam["actual_material_boxes_mm"]
+                .as_array()
+                .filter(|b| b.len() == 1)
+                .and_then(|b| serde_json::from_value::<[[i64; 3]; 2]>(b[0].clone()).ok())
+            else {
+                continue;
+            };
+            if !arr(&beam["source_segment_references"])
+                .all(|r| r["source_sha256"] == req.structure.source_sha256)
+            {
+                continue;
+            }
+            let Some(scope) = arr(&reg["source_sheet_comparisons"]).find(|r| {
+                r["source_id"] == req.structure.source_id
+                    && r["inventory_sha256"] == req.structure.inventory_sha256
+                    && r["sheet_grid_candidate_id"] == beam["source_scope_id"]
+                    && !r["comparison"]["nominal_mapping"].is_null()
+            }) else {
+                continue;
+            };
+            let chart = Chart::new(scope)?;
+            for label in arr(&inv["native_label_evidence"]["labels"]) {
+                let r = &label["native_row"];
+                let Some(top) = crate::dxf_roof_receiving::explicit_upstand_top_mm(
+                    r["display_text"].as_str().unwrap_or(""),
+                ) else {
+                    continue;
+                };
+                let Some(p) = label_xy(&r["nominal_world_anchor_metres"]) else {
+                    continue;
+                };
+                if !chart.inside(p) {
+                    continue;
+                }
+                let p = chart.world(p);
+                if !(0..2).all(|i| bounds[0][i] <= p[i] && p[i] <= bounds[1][i])
+                    || top != bounds[1][2]
+                {
+                    continue;
+                }
+                out.push((bounds,top,json!({"basis":"actual_local_explicit_upstand_top_and_cold_native_receiving_beam","source_label":label,"actual_beam_component_id":beam["component_id"],"actual_beam_native_occurrences":beam["native_occurrences"],"actual_beam_draft_sha256":pin.sha256,"native_material_bounds_mm":bounds,"source_chart_anchor_mm":p})));
+            }
+        }
+    }
+    Ok(out)
 }
 pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
     let req: ColumnRequest = serde_json::from_slice(raw).map_err(|_| bad("roof column request"))?;
@@ -805,6 +885,7 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
         let z = q.map(|p| (p[2] + o[2]) as f64);
         planes.push((r, basis, z, w.clone()));
     }
+    let receiving = receiving_beams(&req, &reg, &inv)?;
     let candidates =
         crate::dxf_semantic_inventory::scoped_component_candidates(&inv, chart.bounds, 0.0005)?;
     let mut rows = vec![];
@@ -861,10 +942,32 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
             pending.push(json!({"candidate":c,"reason":"roof_top_not_covered_by_unique_actual_source_plane"}));
             continue;
         }
-        let z = elevations
+        let valid: Vec<_> = receiving
             .iter()
-            .map(|v| v.round() as i64)
-            .collect::<Vec<_>>();
+            .filter(|(b, top, _)| {
+                crate::dxf_roof_receiving::receiving_upstand([lo, hi], &elevations, *b, *top)
+            })
+            .collect();
+        let tops: BTreeSet<_> = valid.iter().map(|(_, t, _)| *t).collect();
+        if tops.len() > 1 {
+            pending.push(json!({"candidate":c,"reason":"conflicting_actual_receiving_upstand_beam_tops","actual_receiving_beams":valid}));
+            continue;
+        }
+        let receiving_top = tops.first().copied();
+        let z = if let Some(top) = receiving_top {
+            vec![top; 4]
+        } else {
+            elevations
+                .iter()
+                .map(|v| v.round() as i64)
+                .collect::<Vec<_>>()
+        };
+        let receiving_basis = if receiving_top.is_some() {
+            "actual_source_upstand_receiving_beam_top"
+        } else {
+            "nominal_source_roof_slab_top_upstand_unverified"
+        };
+
         if z.iter().any(|v| *v <= lower) {
             continue;
         }
@@ -900,13 +1003,13 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
         );
         protos.push(json!({"key":k,"extent_mm":[x,y,top_z-lower],"parts":[{"key":"column","role":"pilotis","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual source closed column cross-section and source lower structure datum; nominal roof receiving top from native source slope at corners.","repeats":[],"shape":{"kind":"simple_profile_prism","origin_mm":[0,0,0],"axis":axis,"outline_mm":ring,"depth_mm":if axis==1{y}else{x}}}],"protected_voids":[]}));
         instances.push(json!({"key":k,"prototype":k,"group":"roof-column-level","origin_mm":[lo[0],lo[1],lower]}));
-        rows.push(json!({"component_id":id,"class":"column","source_id":req.structure.source_id,"source_scope_id":scope["sheet_grid_candidate_id"],"source_segment_references":c["source_segment_references"],"geometry_basis":"actual_source_column_closed_cross_section_and_source_roof_plane_at_corners","source_component_candidate_id":c["component_candidate_id"],"native_instance_key":k,"native_prototype_key":k,"nominal_world_bounds_mm":[[lo[0],lo[1],lower],[hi[0],hi[1],top_z]],"actual_material_boxes_mm":[],"native_part_count":1,"ifc_geometry_profile":"planar_facets","level_group":"roof-column-level","nominal_level_elevation_mm":req.owner_nominal_level_mm,"vertical_dimension_basis":"actual_structural_source_lower_datum_to_nominal_source_roof_receiving_top","actual_lower_structural_datum":row,"actual_roof_corner_heights_mm":elevations,"nominal_roof_corner_heights_mm":z,"roof_receiving_joint_assumption":"column_to_source_roof_slab_top_receiving_overlap_not_load_certified","actual_source_roof_planes":source_planes,"semantic_verified":false}));
+        rows.push(json!({"component_id":id,"class":"column","source_id":req.structure.source_id,"source_scope_id":scope["sheet_grid_candidate_id"],"source_segment_references":c["source_segment_references"],"geometry_basis":"actual_source_column_closed_cross_section_and_source_roof_plane_at_corners","source_component_candidate_id":c["component_candidate_id"],"native_instance_key":k,"native_prototype_key":k,"nominal_world_bounds_mm":[[lo[0],lo[1],lower],[hi[0],hi[1],top_z]],"actual_material_boxes_mm":[],"native_part_count":1,"ifc_geometry_profile":"planar_facets","level_group":"roof-column-level","nominal_level_elevation_mm":req.owner_nominal_level_mm,"vertical_dimension_basis":receiving_basis,"actual_receiving_upstand_evidence":valid,"actual_lower_structural_datum":row,"actual_roof_corner_heights_mm":elevations,"nominal_roof_corner_heights_mm":elevations.iter().map(|v|v.round() as i64).collect::<Vec<_>>(),"nominal_receiving_corner_heights_mm":z,"roof_receiving_joint_assumption":if receiving_top.is_some(){"column_to_actual_source_receiving_upstand_beam_top_not_load_certified"}else{"column_to_source_roof_slab_top_receiving_overlap_not_load_certified"},"actual_source_roof_planes":source_planes,"semantic_verified":false}));
     }
     fs::create_dir(&req.out).map_err(|_| bad("fresh roof columns output"))?;
     let col = req.out.join("source-roof-column-binding.json");
     save(
         &col,
-        &json!({"structure":req.structure,"registration_sha256":req.registration_sha256,"level_table_sha256":req.level_table_sha256,"roof_draft_sha256":req.roof_draft_sha256,"actual_scope_title":title,"actual_source_candidates":candidates,"nominal_columns":rows,"pending":pending}),
+        &json!({"structure":req.structure,"registration_sha256":req.registration_sha256,"level_table_sha256":req.level_table_sha256,"roof_draft_sha256":req.roof_draft_sha256,"receiving_beam_drafts":req.receiving_beam_drafts,"actual_scope_title":title,"actual_source_candidates":candidates,"nominal_columns":rows,"pending":pending}),
     )?;
     let pin = digest_file(&col, 128 * 1024 * 1024)?;
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-roof-column-binding.json","source_collection_sha256":pin,"source_inventories":[req.structure],"level_elevations_mm":[{"level_group":"roof-column-level","elevation_mm":req.owner_nominal_level_mm,"basis":"explicit_owner_nominal_level"}],"accepted_component_candidates":rows,"unresolved_component_candidates":pending,"native_geometry_written":false,"measurement_verified":false,"physical_registration_verified":false,"provider_calls":0});

@@ -69,8 +69,8 @@ fn drawing() -> String {
     s
 }
 fn structure_drawing() -> String {
-    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4\n");
-    for l in ["GRID", "G-SHET-NAME", "COLU", "S-LEVEL"] {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n5\n");
+    for l in ["GRID", "G-SHET-NAME", "COLU", "S-LEVEL", "S-BEAM"] {
         s.push_str(&format!("0\nLAYER\n2\n{l}\n70\n0\n62\n7\n6\nCONTINUOUS\n"))
     }
     s.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
@@ -119,6 +119,25 @@ fn structure_drawing() -> String {
             line(&mut s, &mut id, "COLU", r[i], r[(i + 1) % 4]);
         }
     }
+    let beam = [[20700, 1900], [21100, 1900], [21100, 2500], [20700, 2500]];
+    for i in 0..4 {
+        line(&mut s, &mut id, "S-BEAM", beam[i], beam[(i + 1) % 4]);
+    }
+    label(
+        &mut s,
+        &mut id,
+        "S-BEAM",
+        [20800, 2100],
+        "UPSTAND BEAM TOP ELEVATION +4.000m",
+    );
+    label(&mut s, &mut id, "S-BEAM", [20800, 2200], "B1 400x800");
+    label(
+        &mut s,
+        &mut id,
+        "S-BEAM",
+        [24300, 5100],
+        "WHEN ROOF BEAM IS UPSTAND, COLUMN SHOULD EXTEND TO BEAM TOP",
+    );
     for (p, t) in [
         ([32000, 8000], "STRUCTURAL LEVEL TABLE"),
         ([32000, 7000], "LEVEL"),
@@ -238,7 +257,28 @@ fn actual_generic_roof_marker_to_native_planar_products() {
         .any(|r| r["level_key"] == "floor_1" && r["nominal_elevation_m"] == 0.));
     let lt = td.join("level-tables.json");
     let rf = root.join("draft/component-draft.json");
-    let cr = json!({"schema":"tomoai.dxf-roof-column-draft-request/1","structure":sp,"registration":path,"registration_sha256":hash(&path),"level_table":lt,"level_table_sha256":hash(&lt),"roof_draft":rf,"roof_draft_sha256":hash(&rf),"native":native,"native_sha256":native_sha,"out":root.join("columns"),"owner_nominal_level_mm":0});
+    let bs = reg["source_sheet_comparisons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source_id"] == "structure")
+        .unwrap()["sheet_grid_candidate_id"]
+        .clone();
+    let beam_dir = root.join("beam-draft");
+    let br = json!({"schema":"tomoai.dxf-component-draft-request/1","native":native,"native_sha256":native_sha,"out":beam_dir,"sources":[],"scoped_registration":{"registration":path,"registration_sha256":hash(&path),"inventories":[src,sp],"selections":[{"source_id":"structure","sheet_grid_candidate_id":bs,"owner_nominal_level_m":0,"allowed_classes":["beam"]}]},"vertical_rules":{"beam":{"base_offset_mm":3200,"height_mm":800}},"allow_isolated_draft":true,"nominal_quantization_max_residual_mm":0.5});
+    let beam =
+        tomoai_core::dxf_component_draft::run_draft_request(&serde_json::to_vec(&br).unwrap())
+            .unwrap();
+    assert_eq!(beam["native_geometry_written"], true);
+    assert_eq!(
+        beam["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let bp = beam_dir.join("component-draft.json");
+    let cr = json!({"schema":"tomoai.dxf-roof-column-draft-request/1","structure":sp,"registration":path,"registration_sha256":hash(&path),"level_table":lt,"level_table_sha256":hash(&lt),"roof_draft":rf,"roof_draft_sha256":hash(&rf),"native":native,"native_sha256":native_sha,"out":root.join("columns"),"owner_nominal_level_mm":0,"receiving_beam_drafts":[{"path":bp,"sha256":hash(&bp)}]});
     let cols =
         tomoai_core::dxf_source_roof::run_roof_columns_request(&serde_json::to_vec(&cr).unwrap())
             .unwrap();
@@ -260,6 +300,32 @@ fn actual_generic_roof_marker_to_native_planar_products() {
             .unwrap()
             .iter()
             .any(|v| v != &c["actual_roof_corner_heights_mm"][0])));
+    let colrows = cols["accepted_component_candidates"].as_array().unwrap();
+    let up = colrows
+        .iter()
+        .find(|c| c["vertical_dimension_basis"] == "actual_source_upstand_receiving_beam_top")
+        .unwrap();
+    assert_eq!(
+        up["nominal_receiving_corner_heights_mm"],
+        json!([4000, 4000, 4000, 4000])
+    );
+    assert_eq!(
+        up["actual_receiving_upstand_evidence"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let other = colrows
+        .iter()
+        .find(|c| {
+            c["vertical_dimension_basis"] == "nominal_source_roof_slab_top_upstand_unverified"
+        })
+        .unwrap();
+    assert_ne!(
+        other["nominal_receiving_corner_heights_mm"],
+        json!([4000, 4000, 4000, 4000])
+    );
     assert_eq!(hash(&structure), structure_sha);
     println!("actual generic roof source proof {}", root.display());
 }
