@@ -2,6 +2,8 @@
 //! candidates. The ordinary native component-layout compiler remains geometry authority.
 #[path = "dxf_vertical_dimensions.rs"]
 mod dimensions;
+#[path = "dxf_orthogonal_profile.rs"]
+mod orthogonal;
 use crate::{
     component_layout::prepare_component_layout,
     types::{ErrorCode, Fault, Result},
@@ -140,6 +142,7 @@ struct Pick {
     class: String,
     minimum: [i64; 3],
     maximum: [i64; 3],
+    gross_parts: Vec<SolidBox>,
     group: String,
     level_elevation_mm: i64,
     residual_mm: f64,
@@ -248,11 +251,11 @@ fn map_rectangle(rect: &Value, source: &Value, quantize: f64) -> Option<([[i64; 
     }
     Some(([min, max], residual))
 }
-fn map_closed_ring_rectangle(
+fn map_closed_ring_profile(
     ring: &Value,
     source: &Value,
     quantize: f64,
-) -> Option<([[i64; 2]; 2], f64)> {
+) -> Option<(Vec<orthogonal::Rect>, f64)> {
     let points = ring.as_array()?;
     if points.len() < 4 {
         return None;
@@ -293,32 +296,9 @@ fn map_closed_ring_rectangle(
         }
         world.push(w);
     }
-    let lo: [i64; 2] = std::array::from_fn(|a| world.iter().map(|p| p[a]).min().unwrap());
-    let hi: [i64; 2] = std::array::from_fn(|a| world.iter().map(|p| p[a]).max().unwrap());
-    if lo[0] >= hi[0] || lo[1] >= hi[1] {
-        return None;
-    }
-    let mut sides = [0i64; 4];
-    for (a, b) in world.iter().zip(world.iter().cycle().skip(1)) {
-        if a == b {
-            return None;
-        }
-        let i = if a[0] == b[0] && a[0] == lo[0] {
-            0
-        } else if a[0] == b[0] && a[0] == hi[0] {
-            1
-        } else if a[1] == b[1] && a[1] == lo[1] {
-            2
-        } else if a[1] == b[1] && a[1] == hi[1] {
-            3
-        } else {
-            return None;
-        };
-        sides[i] += (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
-    }
-    (sides == [hi[1] - lo[1], hi[1] - lo[1], hi[0] - lo[0], hi[0] - lo[0]])
-        .then_some(([lo, hi], residual))
+    Some((orthogonal::partition(world)?, residual))
 }
+
 type SolidBox = [[i64; 3]; 2];
 fn box_overlap(a: SolidBox, b: SolidBox) -> bool {
     (0..3).all(|i| a[0][i].max(b[0][i]) < a[1][i].min(b[1][i]))
@@ -365,7 +345,9 @@ fn receiving_priority(class: &str) -> u8 {
     }
 }
 fn overlap(a: &Pick, b: &Pick) -> bool {
-    (0..3).all(|i| a.minimum[i].max(b.minimum[i]) < a.maximum[i].min(b.maximum[i]))
+    a.gross_parts
+        .iter()
+        .any(|x| b.gross_parts.iter().any(|y| box_overlap(*x, *y)))
 }
 fn source_ref_key(v: &Value) -> String {
     json!([
@@ -480,14 +462,15 @@ fn collect_picks(
         } else {
             &row["nominal_exact_cardinal_rectangle_xy_m"]
         };
-        let Some((bounds, err)) =
-            map_rectangle(rect, registration, req.nominal_quantization_max_residual_mm).or_else(
-                || {
+        let Some((footprints, err)) =
+            map_rectangle(rect, registration, req.nominal_quantization_max_residual_mm)
+                .map(|(r, e)| (vec![r], e))
+                .or_else(|| {
                     if !band
                         && (row["geometry_basis"] == "closed_planar_line_loop"
                             || row["geometry_basis"] == "closed_drawn_centerline_profile")
                     {
-                        map_closed_ring_rectangle(
+                        map_closed_ring_profile(
                             &row["nominal_outline_xyz_m"],
                             registration,
                             req.nominal_quantization_max_residual_mm,
@@ -495,8 +478,7 @@ fn collect_picks(
                     } else {
                         None
                     }
-                },
-            )
+                })
         else {
             pending.push(unresolved(
                 row,
@@ -504,6 +486,10 @@ fn collect_picks(
             ));
             continue;
         };
+        let bounds = [
+            std::array::from_fn(|k| footprints.iter().map(|r| r[0][k]).min().unwrap()),
+            std::array::from_fn(|k| footprints.iter().map(|r| r[1][k]).max().unwrap()),
+        ];
         let Some((z, group)) = z_mm.zip(group.clone()) else {
             pending.push(unresolved(
                 row,
@@ -554,6 +540,10 @@ fn collect_picks(
             pending.push(unresolved(row, "source_vertical_interval_not_positive"));
             continue;
         }
+        let gross_parts = footprints
+            .iter()
+            .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], top]])
+            .collect();
         if band {
             covered.extend(refs.iter().map(source_ref_key));
         }
@@ -563,6 +553,7 @@ fn collect_picks(
             class: class.into(),
             minimum: [bounds[0][0], bounds[0][1], base],
             maximum: [bounds[1][0], bounds[1][1], top],
+            gross_parts,
             group,
             level_elevation_mm: z,
             residual_mm: err,
@@ -808,7 +799,14 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         sorted.sort_by_key(|i| {
             (
                 receiving_priority(&picked[*i].class),
-                std::cmp::Reverse(box_volume([picked[*i].minimum, picked[*i].maximum])),
+                std::cmp::Reverse(
+                    picked[*i]
+                        .gross_parts
+                        .iter()
+                        .copied()
+                        .map(box_volume)
+                        .sum::<i128>(),
+                ),
                 picked[*i].candidate["component_candidate_id"]
                     .as_str()
                     .unwrap_or("")
@@ -817,7 +815,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         });
         let mut occupied = Vec::<SolidBox>::new();
         for i in sorted {
-            let mut parts = vec![[picked[i].minimum, picked[i].maximum]];
+            let mut parts = picked[i].gross_parts.clone();
             for existing in &occupied {
                 if parts.is_empty() {
                     break;
@@ -848,7 +846,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         }
         for (i, p) in picked.iter().enumerate() {
             if !conflicts.contains(&i) {
-                parts_by_pick[i] = vec![[p.minimum, p.maximum]]
+                parts_by_pick[i] = p.gross_parts.clone()
             }
         }
     }
@@ -895,7 +893,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"nominal_band_end_closure_assumed":p.closure_assumed,
-            "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(box_volume([p.minimum,p.maximum])-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
+            "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
