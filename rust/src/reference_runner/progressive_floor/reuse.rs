@@ -105,6 +105,9 @@ pub(super) fn catalog_rows(
         || recipe["hosted_door_families"]
             .as_array()
             .is_some_and(|r| !r.is_empty())
+        || recipe["curtain_wall_families"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
         || recipe["hosted_window_families"]
             .as_array()
             .is_some_and(|r| !r.is_empty())

@@ -1337,6 +1337,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     let switchback_stair_families = crate::switchback_stair_family::expand(&mut v)?;
     let wall_opening_families = crate::wall_opening_family::expand(&mut v)?;
     let door_families = crate::door_family::expand(&mut v, true)?;
+    let curtain_families = crate::curtain_wall_family::expand(&mut v, true)?;
     if !named(&v) {
         return Err(bad("named analytic layout records required"));
     }
@@ -1610,6 +1611,9 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
     if let Some(f) = door_families {
         plan["single_leaf_door_families"] = f;
     }
+    if let Some(f) = curtain_families {
+        plan["rectangular_curtain_wall_families"] = f;
+    }
     if let Some(f) = stair_plate_families {
         plan["stair_plate_families"] = f;
     }
@@ -1693,9 +1697,10 @@ pub fn analytic_layout_schema() -> Value {
     request["properties"]["switchback_stair_families"] = crate::switchback_stair_family::schema();
     request["properties"]["wall_opening_families"] = crate::wall_opening_family::schema();
     request["properties"]["hosted_door_families"] = crate::door_family::schema();
+    request["properties"]["curtain_wall_families"] = crate::curtain_wall_family::schema();
     request["properties"]["prototypes"]["minItems"] = json!(0);
     request["properties"]["instances"]["minItems"] = json!(0);
-    request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["switchback_stair_families"]},{"required":["wall_opening_families"]},{"required":["hosted_door_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
+    request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["switchback_stair_families"]},{"required":["wall_opening_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
     request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
     request
 }

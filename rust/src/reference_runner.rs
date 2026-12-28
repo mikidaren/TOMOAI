@@ -1542,7 +1542,8 @@ pub(crate) fn run_agent_draft(
                 return Err(bad("actual placed component overlap"));
             }
             if (candidate.get("fixed_window_families").is_some()
-                || candidate.get("single_leaf_door_families").is_some())
+                || candidate.get("single_leaf_door_families").is_some()
+                || candidate.get("rectangular_curtain_wall_families").is_some())
                 && family_actual
                     .insert((instance.to_owned(), id.to_owned()), (a, b))
                     .is_some()
@@ -1614,6 +1615,13 @@ pub(crate) fn run_agent_draft(
                 serde_json::from_slice(&raw).map_err(|_| bad("native door document JSON"))?;
             result["single_leaf_door_family_proof"] =
                 crate::door_family::verify_native(candidate, &family_actual, &cp)?;
+        }
+        if candidate.get("rectangular_curtain_wall_families").is_some() {
+            let raw = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            let cp: Value = serde_json::from_slice(&raw)
+                .map_err(|_| bad("native curtain wall document JSON"))?;
+            result["rectangular_curtain_wall_family_proof"] =
+                crate::curtain_wall_family::verify_native(candidate, &family_actual, &cp)?;
         }
         if let Some(scope) = candidate.get("spatial_scope_receipt") {
             result["nominal_spatial_scope"] = scope.clone();
@@ -1720,6 +1728,12 @@ fn run_agent_analytic_layout(
             serde_json::from_slice(&final_bytes).map_err(|_| bad("native door document JSON"))?;
         result["single_leaf_door_family_proof"] =
             crate::door_family::verify_analytic_native(candidate, &cp)?;
+    }
+    if candidate.get("rectangular_curtain_wall_families").is_some() {
+        let cp: Value = serde_json::from_slice(&final_bytes)
+            .map_err(|_| bad("native curtain wall document JSON"))?;
+        result["rectangular_curtain_wall_family_proof"] =
+            crate::curtain_wall_family::verify_analytic_native(candidate, &cp)?;
     }
     if let Some(n) = source.get("reported_envelope") {
         // All placed analytic shapes have been independently matched exactly to the same compiled plan.

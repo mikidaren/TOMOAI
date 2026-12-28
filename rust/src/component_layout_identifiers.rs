@@ -24,6 +24,7 @@ fn field(name: &str) -> bool {
             | "frame_material"
             | "glass_material"
             | "leaf_material"
+            | "spandrel_material"
     )
 }
 fn visit_names(v: &Value, names: &mut BTreeSet<String>) {
