@@ -9,7 +9,6 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs,
-    path::Path,
     time::{Duration, Instant},
 };
 
