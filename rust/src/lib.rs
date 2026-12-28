@@ -189,12 +189,20 @@ mod cad_untitled_ink;
 mod crop_role_evidence;
 pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_case_input;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
 pub mod dxf_reference_collection;
 pub mod dxf_semantic_inventory;
 pub mod dxf_sheet_registration;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_spatial_roi_candidates;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod explicit_ifc_export;
 mod local_cad_region;
 pub mod local_cad_source;
 pub mod local_pdf_drawing;

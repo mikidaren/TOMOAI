@@ -1,0 +1,246 @@
+use crate::{
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn rx(s: &str) -> Regex {
+    Regex::new(s).expect("static owner instruction grammar")
+}
+fn metres(raw: &str, unit: &str) -> Option<f64> {
+    let value = raw.parse::<f64>().ok()?;
+    let scale = match unit.to_ascii_lowercase().as_str() {
+        "毫米" | "mm" | "millimeters" | "millimetres" => 0.001,
+        "厘米" | "cm" | "centimeters" | "centimetres" => 0.01,
+        "米" | "m" | "meters" | "metres" => 1.,
+        _ => return None,
+    };
+    let m = value * scale;
+    m.is_finite().then_some(m)
+}
+fn evidence(c: &regex::Captures<'_>) -> Value {
+    let m = c.get(0).unwrap();
+    json!({"raw_text":m.as_str(),"byte_range":[m.start(),m.end()]})
+}
+fn parse_instruction(text: &str) -> Value {
+    let num = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)";
+    let unit =
+        r"(毫米|厘米|米|mm|cm|m|millimeters|millimetres|centimeters|centimetres|meters|metres)";
+    let unit_re = rx(&format!(
+        r"(?i)(?:图纸单位\s*(?:为|是|[:：])\s*|drawing units?\s*(?:are|is|:|=)\s*){unit}"
+    ));
+    let mut units = BTreeSet::new();
+    let mut unit_refs = Vec::new();
+    for c in unit_re.captures_iter(text) {
+        if let Some(m) = metres("1", &c[1]) {
+            units.insert(if m == 0.001 {
+                "mm"
+            } else if m == 0.01 {
+                "cm"
+            } else {
+                "m"
+            });
+            unit_refs.push(evidence(&c));
+        }
+    }
+    let chosen_unit = (units.len() == 1).then(|| *units.iter().next().unwrap());
+    let origin_re = rx(&format!(
+        r"(?i)(?:在\s*建筑\s*DXF\s*中(?:的)?坐标\s*(?:为|[:：])|architectural\s+DXF\s+(?:source\s+)?(?:origin|coordinates?)\s*(?:are|is|:|=))\s*[（(]\s*({num})\s*[,，]\s*({num})\s*[）)]\s*{unit}"
+    ));
+    let origins:Vec<_>=origin_re.captures_iter(text).filter_map(|c|Some(json!({
+        "source_origin_xy_m":[metres(&c[1],&c[3])?,metres(&c[2],&c[3])?],"source_role":"architectural","evidence":evidence(&c)
+    }))).collect();
+    let axis_re = rx(
+        r"(?i)(?:正\s*([XY])\s*由\s*([\p{L}\p{N}_.-]+)\s*轴\s*指向\s*([\p{L}\p{N}_.-]+)\s*轴|positive\s+([XY])\s+(?:from|runs\s+from)\s+(?:axis\s+)?([\p{L}\p{N}_.-]+)\s+to\s+(?:axis\s+)?([\p{L}\p{N}_.-]+))",
+    );
+    let nearby_span = rx(&format!(
+        r"(?i)^\s*[,，;；]?\s*(?:两轴间距|(?:axis\s+)?(?:spacing|span)\s*[:=]?)\s*({num})\s*{unit}"
+    ));
+    let direct_pair = rx(&format!(
+        r"(?i)([\p{{L}}\p{{N}}_.-]+?)\s*(?:轴)?\s*至\s*([\p{{L}}\p{{N}}_.-]+?)\s*轴间距\s*({num})\s*{unit}"
+    ));
+    let pairs:Vec<_>=direct_pair.captures_iter(text).filter_map(|c|Some(json!({"from":&c[1],"to":&c[2],"span_m":metres(&c[3],&c[4])?,"evidence":evidence(&c)}))).collect();
+    let mut directions = Vec::new();
+    for c in axis_re.captures_iter(text) {
+        let i = if c.get(1).is_some() { 1 } else { 4 };
+        let axis = c[i].to_ascii_lowercase();
+        let from = c[i + 1].trim_end_matches('.');
+        let to = c[i + 2].trim_end_matches('.');
+        let end = c.get(0).unwrap().end();
+        let direct = nearby_span.captures(&text[end..]).and_then(|s| {
+            let hit = s.get(0)?;
+            Some((
+                metres(&s[1], &s[2])?,
+                json!({"raw_text":hit.as_str(),"byte_range":[end+hit.start(),end+hit.end()]}),
+            ))
+        });
+        let direct = direct.or_else(|| {
+            let candidates: Vec<_> = pairs
+                .iter()
+                .filter(|p| p["from"] == from && p["to"] == to)
+                .collect();
+            if candidates.len() != 1 {
+                return None;
+            }
+            Some((
+                candidates[0]["span_m"].as_f64()?,
+                candidates[0]["evidence"].clone(),
+            ))
+        });
+        directions.push(
+            json!({"axis":axis,"labels":[from,to],"span_m":direct.as_ref().map(|x|x.0),
+            "span_evidence":direct.map(|x|x.1),"evidence":evidence(&c)}),
+        );
+    }
+    let mut hints = json!({});
+    if origins.len() == 1 {
+        hints["source_origin_xy_m"] = origins[0]["source_origin_xy_m"].clone();
+    }
+    for axis in ["x", "y"] {
+        let matches: Vec<_> = directions.iter().filter(|d| d["axis"] == axis).collect();
+        if matches.len() == 1 {
+            hints[format!("{axis}_axis_labels")] = matches[0]["labels"].clone();
+            if !matches[0]["span_m"].is_null() {
+                hints[format!("{axis}_axis_span_m")] = matches[0]["span_m"].clone();
+            }
+        }
+    }
+    let floor = r"(?:首层|[一二三四五六七八九十百地下负0-9]+层|闷顶层|屋面层)";
+    let singles = rx(&format!(
+        r"({floor})\s*完成面标高\s*(?:为|[:：])\s*({num})\s*{unit}"
+    ));
+    let english = rx(&format!(
+        r"(?i)([\p{{L}}\p{{N}} _-]+?)\s+finished\s+(?:floor\s+)?elevation\s*(?:is|:|=)\s*({num})\s*{unit}"
+    ));
+    let lists = rx(&format!(
+        r"({floor}(?:[、,，]\s*{floor})+)\s*完成面标高\s*依次为\s*({num}(?:[、,，]\s*{num})+)\s*{unit}"
+    ));
+    let mut levels = Vec::<Value>::new();
+    let mut add_level = |label: &str, raw: &str, u: &str, e: Value| {
+        if let Some(z) = metres(raw, u) {
+            if !levels
+                .iter()
+                .any(|l| l["label"] == label && l["elevation_m"] == z)
+            {
+                levels.push(json!({"label":label,"elevation_m":z,"evidence":e,"basis":"owner_finished_floor_instruction"}));
+            }
+        }
+    };
+    for c in singles
+        .captures_iter(text)
+        .chain(english.captures_iter(text))
+    {
+        add_level(c[1].trim(), &c[2], &c[3], evidence(&c));
+    }
+    for c in lists.captures_iter(text) {
+        let labels: Vec<_> = c[1].split(['、', ',', '，']).map(str::trim).collect();
+        let nums: Vec<_> = c[2].split(['、', ',', '，']).map(str::trim).collect();
+        if labels.len() == nums.len() {
+            for (l, n) in labels.into_iter().zip(nums) {
+                add_level(l, n, &c[3], evidence(&c));
+            }
+        }
+    }
+    json!({"instruction_unit_assumption":chosen_unit,"unit_evidence":unit_refs,
+      "source_origin_candidates":origins,"axis_direction_candidates":directions,"explicit_axis_pair_spans":pairs,
+      "sheet_anchor_hints":hints,"finished_level_elevations":levels,
+      "physical_registration_verified":false,"measurement_verified":false,
+      "vertical_rules_inferred":false,"unparsed_instruction_preserved":true})
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    case_root: PathBuf,
+    out: PathBuf,
+}
+fn source_role(p: &Path) -> Option<&'static str> {
+    match p.file_stem()?.to_str()?.to_ascii_lowercase().as_str() {
+        "architecture" | "architectural" | "arch" | "建筑" => Some("architectural"),
+        "structure" | "structural" | "struct" | "结构" => Some("structural"),
+        _ => None,
+    }
+}
+pub fn run_case_request(value: Value) -> Result<Value> {
+    let req: Request =
+        serde_json::from_value(value).map_err(|_| bad("case preparation request fields"))?;
+    if !req.case_root.is_absolute()
+        || !req.out.is_absolute()
+        || req.out.exists()
+        || !req.case_root.is_dir()
+    {
+        return Err(bad(
+            "absolute existing case directory and fresh output required",
+        ));
+    }
+    let input = req.case_root.join("input");
+    let input = if input.is_dir() {
+        input
+    } else {
+        req.case_root.clone()
+    };
+    let instruction = req.case_root.join("instruction.md");
+    let instruction_bytes =
+        fs::read(&instruction).map_err(|_| bad("owner instruction.md unreadable"))?;
+    let text = std::str::from_utf8(&instruction_bytes)
+        .map_err(|_| bad("owner instruction must be UTF-8"))?;
+    let owner = parse_instruction(text);
+    let instruction_sha = digest_file(&instruction, u64::MAX)?;
+    let mut paths = Vec::new();
+    for item in fs::read_dir(&input).map_err(|_| bad("case input directory unreadable"))? {
+        let item = item.map_err(|_| bad("case input entry unreadable"))?;
+        let p = item.path();
+        if item
+            .file_type()
+            .map_err(|_| bad("case input type unreadable"))?
+            .is_file()
+            && p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("dxf"))
+        {
+            paths.push(p);
+        }
+    }
+    paths.sort();
+    let mut sources = Vec::new();
+    let mut unmatched = Vec::new();
+    for p in paths {
+        let pin = digest_file(&p, u64::MAX)?;
+        if let Some(role) = source_role(&p) {
+            let mut source = json!({"id":role,"role":role,"path":p,"sha256":pin});
+            if !owner["instruction_unit_assumption"].is_null() {
+                source["unit_assumption"] = owner["instruction_unit_assumption"].clone();
+            }
+            sources.push(source);
+        } else {
+            unmatched.push(json!({"path":p,"sha256":pin,"role":"unknown"}));
+        }
+    }
+    let complete = ["architectural", "structural"]
+        .iter()
+        .all(|role| sources.iter().filter(|s| s["role"] == *role).count() == 1)
+        && unmatched.is_empty();
+    fs::create_dir(&req.out).map_err(|_| bad("fresh case output unavailable"))?;
+    fs::write(req.out.join("instruction.md"), &instruction_bytes)
+        .map_err(|_| bad("owner instruction copy failed"))?;
+    let result = json!({"schema":"tomoai.cad2bim-prepared-case/1",
+      "state":if complete{"case_inputs_prepared"}else{"case_inputs_unresolved"},
+      "sources":sources,"unmatched_sources":unmatched,"instruction_sha256":instruction_sha,
+      "instruction_leaf":"instruction.md","owner_hints":owner,
+      "source_stage_only":true,"native_model_generated":false,"ifc_export_performed":false,
+      "provider_calls":0,"independent_evaluation_performed":false});
+    let data = serde_json::to_vec_pretty(&result).map_err(|_| bad("case result encoding"))?;
+    fs::write(req.out.join("case-inputs.json"), data)
+        .map_err(|_| bad("case result publication"))?;
+    Ok(result)
+}
