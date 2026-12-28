@@ -474,6 +474,184 @@ fn interval_group(rows: &[Label]) -> Vec<Value> {
     }
     tables
 }
+// Explicit structural schedule with independent text-anchor shifts. A complete
+// ordered table and its declared heights must agree, rather than joining nearby
+// arbitrary numbers. Datum qualifiers are preserved separately from finished levels.
+fn ordered_number(t: &str) -> Option<(f64, Option<&str>)> {
+    let t = t.trim();
+    if let Some(n) = number(t) {
+        return Some((n, None));
+    }
+    let (a, b) = t.split_once('\u{ff08}').or_else(|| t.split_once('('))?;
+    let q = b
+        .strip_suffix('\u{ff09}')
+        .or_else(|| b.strip_suffix(')'))?
+        .trim();
+    if ![
+        "\u{57fa}\u{9876}",
+        "\u{57fa}\u{7840}\u{9876}",
+        "foundation top",
+    ]
+    .contains(&q.to_lowercase().as_str())
+    {
+        return None;
+    }
+    Some((number(a)?, Some(q)))
+}
+fn ordered_level_key(t: &str) -> Option<String> {
+    if t.contains("\u{673a}\u{623f}")
+        && (t.contains("\u{5c4b}\u{9762}") || t.contains("\u{5c4b}\u{9876}"))
+    {
+        return Some("machine_room_roof".into());
+    }
+    level_key(t)
+}
+fn ordered_structural_title(t: &str) -> bool {
+    let lower = t.to_lowercase();
+    (t.contains("\u{7ed3}\u{6784}")
+        && t.contains("\u{6807}\u{9ad8}")
+        && t.contains("\u{5c42}\u{9ad8}"))
+        || (lower.contains("structural") && lower.contains("elevation") && lower.contains("height"))
+}
+fn ordered_median(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    Some(v[v.len() / 2])
+}
+fn ordered_group(rows: &[Label]) -> Vec<Value> {
+    let mut tables = Vec::new();
+    for floor in rows.iter().filter(|l| floor_header(&l.text)) {
+        for elev in rows
+            .iter()
+            .filter(|l| elev_header(&l.text) && header_unit(&l.text).is_some())
+        {
+            let dx = elev.point[0] - floor.point[0];
+            let dy = elev.point[1] - floor.point[1];
+            let span = dx.hypot(dy);
+            if span <= 1e-7 {
+                continue;
+            }
+            let u = [dx / span, dy / span];
+            let p = |l: &Label| project(l.point, floor.point, u);
+            let unit = header_unit(&elev.text).unwrap();
+            for height in rows
+                .iter()
+                .filter(|l| height_header(&l.text) && header_unit(&l.text) == Some(unit))
+            {
+                let [hx, hy] = p(height);
+                if hy.abs() > span * 0.05 || hx <= span || hx > span * 4. {
+                    continue;
+                }
+                let titles = rows
+                    .iter()
+                    .filter(|r| {
+                        let [x, y] = p(r);
+                        ordered_structural_title(&r.text)
+                            && x >= -span * 2.
+                            && x <= hx + span
+                            && y.abs() <= span * 2.
+                    })
+                    .collect::<Vec<_>>();
+                let [title] = titles.as_slice() else {
+                    continue;
+                };
+                let next = rows
+                    .iter()
+                    .map(p)
+                    .filter(|q| q[1].abs() <= span * 0.05 && q[0] > hx + span * 0.05)
+                    .map(|q| q[0])
+                    .min_by(f64::total_cmp);
+                let right = next.map_or(hx + (hx - span) / 2., |x| (x + hx) / 2.);
+                for sign in [-1., 1.] {
+                    let mut a = Vec::new();
+                    let mut b = Vec::new();
+                    let mut c = Vec::new();
+                    for row in rows {
+                        let [x, y] = p(row);
+                        let y = y * sign;
+                        if y <= span * 0.1 || y > span * 20. {
+                            continue;
+                        }
+                        if x > -span * 0.45 && x < span / 2. {
+                            if let Some(k) = ordered_level_key(&row.text) {
+                                a.push((y, k, row));
+                            }
+                        } else if x >= span / 2. && x < (hx + span) / 2. {
+                            if let Some((n, q)) = ordered_number(&row.text) {
+                                b.push((y, n * unit, q, row));
+                            }
+                        } else if x >= (hx + span) / 2. && x < right {
+                            if let Some(n) = number(&row.text) {
+                                c.push((y, n * unit, row));
+                            }
+                        }
+                    }
+                    a.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    b.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    c.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    let n = a.len();
+                    if n < 3 || b.len() != n || c.len() != n - 1 {
+                        continue;
+                    }
+                    if a.iter().map(|x| &x.1).collect::<BTreeSet<_>>().len() != n {
+                        continue;
+                    }
+                    let spacings = a
+                        .windows(2)
+                        .map(|v| v[1].0 - v[0].0)
+                        .chain(b.windows(2).map(|v| v[1].0 - v[0].0))
+                        .chain(c.windows(2).map(|v| v[1].0 - v[0].0))
+                        .collect::<Vec<_>>();
+                    let Some(pitch) = ordered_median(spacings.clone()) else {
+                        continue;
+                    };
+                    if pitch <= 0. || spacings.iter().any(|v| (v - pitch).abs() > pitch * 0.12) {
+                        continue;
+                    }
+                    let shifts = a.iter().zip(&b).map(|(x, y)| y.0 - x.0).collect::<Vec<_>>();
+                    let Some(shift) = ordered_median(shifts.clone()) else {
+                        continue;
+                    };
+                    if shift.abs() > pitch * 0.48
+                        || shifts.iter().any(|v| (v - shift).abs() > pitch * 0.12)
+                        || b.iter()
+                            .zip(&c)
+                            .any(|(x, y)| (x.0 - y.0).abs() > pitch * 0.12)
+                    {
+                        continue;
+                    }
+                    if b.windows(2)
+                        .zip(&c)
+                        .any(|(v, h)| v[1].1 <= v[0].1 || ((v[1].1 - v[0].1) - h.1).abs() > 1e-6)
+                    {
+                        continue;
+                    }
+                    let mut intervals = Vec::new();
+                    let mut endpoint_rows = Vec::new();
+                    for i in 0..n - 1 {
+                        let key = &a[i].1;
+                        let lower = &b[i];
+                        let upper = &b[i + 1];
+                        let h = &c[i];
+                        let lower_key = format!("interval_{key}_lower");
+                        let upper_key = format!("interval_{key}_upper");
+                        intervals.push(json!({"interval_key":key,"raw_level_label":a[i].2.text,"ordinal_reference":a[i].2.source,"lower_level_key":lower_key,"upper_level_key":upper_key,"lower_elevation_m":lower.1,"upper_elevation_m":upper.1,"nominal_span_m":upper.1-lower.1,"lower_datum_reference":lower.3.source,"upper_datum_reference":upper.3.source,"lower_datum_qualifier":lower.2,"upper_datum_qualifier":upper.2,"height_column_evidence":{"state":"agrees_with_adjacent_datums","height_header_reference":height.source,"height_label_reference":h.2.source,"raw_height_text":h.2.text,"declared_height_header_unit_to_metres":unit,"declared_raw_height_m":h.1,"adjacent_structural_datum_difference_m":upper.1-lower.1,"automatic_unit_reinterpretation":false},"measurement_verified":false}));
+                        for (key, datum, role, ordinal) in [
+                            (&lower_key, lower, "interval_lower", &a[i]),
+                            (&upper_key, upper, "interval_upper", &a[i + 1]),
+                        ] {
+                            endpoint_rows.push(json!({"level_key":key,"raw_level_label":ordinal.2.text,"elevation_m":datum.1,"datum_qualifier":datum.2,"datum_role":role,"level_label_reference":ordinal.2.source,"elevation_label_reference":datum.3.source,"measurement_verified":false}));
+                        }
+                    }
+                    tables.push(json!({"table_role":"structural_elevation","table_layout":"ordered_columns_with_independent_text_anchors","source_unit_to_metres":unit,"floor_header_reference":floor.source,"elevation_header_reference":elev.source,"height_header_reference":height.source,"structural_title_reference":title.source,"row_pitch_m":pitch,"column_anchor_shift_m":shift,"rows":endpoint_rows,"interval_rows":intervals,"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
+                }
+            }
+        }
+    }
+    tables
+}
 pub fn source_level_tables(inventory: &Value) -> Value {
     let mut grouped = BTreeMap::<String, Vec<Label>>::new();
     for l in inventory["native_label_evidence"]["labels"]
@@ -494,16 +672,6 @@ pub fn source_level_tables(inventory: &Value) -> Value {
             continue;
         }
         let layer = r["effective_layer"].as_str().unwrap_or("");
-        if r["occurrence_path"]
-            .as_array()
-            .is_some_and(|a| a.is_empty())
-            && !layer.contains("层高")
-            && !layer.contains("标高")
-            && !layer.to_lowercase().contains("level")
-            && !layer.to_lowercase().contains("elev")
-        {
-            continue;
-        }
         let key = if r["occurrence_path"]
             .as_array()
             .is_some_and(|a| !a.is_empty())
@@ -518,8 +686,26 @@ pub fn source_level_tables(inventory: &Value) -> Value {
     let tables = grouped
         .values()
         .flat_map(|rows| {
-            let mut t = parse_group(rows);
-            t.extend(interval_group(rows));
+            let legacy = rows.first().is_some_and(|r| {
+                let layer = r.source["effective_layer"].as_str().unwrap_or("");
+                r.source["occurrence_path"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                    || layer.contains("\u{5c42}\u{9ad8}")
+                    || layer.contains("\u{6807}\u{9ad8}")
+                    || layer.to_lowercase().contains("level")
+                    || layer.to_lowercase().contains("elev")
+            });
+            let mut t = if legacy {
+                let mut t = parse_group(rows);
+                t.extend(interval_group(rows));
+                t
+            } else {
+                Vec::new()
+            };
+            if t.is_empty() {
+                t.extend(ordered_group(rows));
+            }
             t
         })
         .collect::<Vec<_>>();
