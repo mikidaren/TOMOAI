@@ -216,6 +216,8 @@ pub mod dxf_reconstruct_case;
 pub mod dxf_reference_collection;
 mod dxf_reference_title_association;
 pub mod dxf_semantic_inventory;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_stair_railing_source;
 pub mod dxf_sheet_registration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;

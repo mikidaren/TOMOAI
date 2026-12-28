@@ -2728,6 +2728,10 @@ fn main() {
             MAX_INPUT_BYTES,
             tomoai_core::dxf_spatial_roi_candidates::run_request,
         ),
+        Some("dxf-stair-railing-source") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_stair_railing_source::run_source_request,
+        ),
         Some("dxf-semantic-inventory") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_semantic_inventory::run_inventory_request,
