@@ -188,6 +188,8 @@ mod crop_role_evidence;
 pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
 pub mod dxf_reference_collection;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cad2bim_ifc_mapping;
 mod local_cad_region;
 pub mod local_cad_source;
 pub mod local_pdf_drawing;
