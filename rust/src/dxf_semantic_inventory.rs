@@ -503,7 +503,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     let sheet_grid_scopes =
         sheet_scopes::find_scopes(&out, &label_evidence, req.sheet_anchor_hints.as_ref());
     let component_candidates = if req.build_topology {
-        topology::group(&out, req.scope_region_xy_m)
+        topology::group(&out, req.scope_region_xy_m, 0.)
     } else {
         json!({"state":"source_inventory_only","connected_line_candidates":[],"parallel_band_candidates":[]})
     };
@@ -525,4 +525,22 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     } else {
         Ok(result)
     }
+}
+
+/// Group actual retained source curves inside a selected verified inventory scope.
+pub(crate) fn scoped_component_candidates(
+    inventory: &Value,
+    bounds: [f64; 4],
+    axis_tolerance_m: f64,
+) -> Result<Value> {
+    if !bounds.iter().all(|x| x.is_finite()) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+        return Err(bad("invalid actual scope bounds"));
+    }
+    Ok(topology::group(
+        inventory["semantic_records"]
+            .as_array()
+            .ok_or_else(|| bad("retained source records missing"))?,
+        Some(bounds),
+        axis_tolerance_m,
+    ))
 }

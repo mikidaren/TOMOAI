@@ -23,6 +23,29 @@ struct Request {
     #[serde(default)]
     allow_nominal_band_end_closure: bool,
     allow_isolated_draft: bool,
+    #[serde(default)]
+    scoped_registration: Option<ScopedRegistration>,
+    #[serde(default)]
+    nominal_quantization_max_residual_mm: f64,
+    #[serde(default)]
+    join_overlapping_material: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopedRegistration {
+    registration: PathBuf,
+    registration_sha256: String,
+    inventories: Vec<crate::dxf_sheet_registration::InventoryPin>,
+    selections: Vec<ScopeSelection>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ScopeSelection {
+    source_id: String,
+    sheet_grid_candidate_id: String,
+    owner_nominal_level_m: f64,
+    #[serde(default)]
+    allowed_classes: Vec<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +64,7 @@ struct Pick {
     level_elevation_mm: i64,
     residual_mm: f64,
     closure_assumed: bool,
+    source_scope_id: Option<String>,
 }
 fn bad(s: impl Into<String>) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -81,7 +105,7 @@ fn mm_with_operand_scale(n: f64, operand_scale_m: f64) -> Option<(i64, f64)> {
         && error <= 64. * f64::EPSILON * (operand_scale_m * 1000.).max(v.abs()).max(1.))
     .then_some((rounded as i64, error))
 }
-fn map_rectangle(rect: &Value, source: &Value) -> Option<([[i64; 2]; 2], f64)> {
+fn map_rectangle(rect: &Value, source: &Value, quantize: f64) -> Option<([[i64; 2]; 2], f64)> {
     let lo = point(&rect[0])?;
     let hi = point(&rect[1])?;
     let matrix = source["nominal_transform_to_reference_m"]["linear_matrix"].as_array();
@@ -108,7 +132,18 @@ fn map_rectangle(rect: &Value, source: &Value) -> Option<([[i64; 2]; 2], f64)> {
                 let ax = linear[axis][0] * x;
                 let ay = linear[axis][1] * y;
                 let t = translation[axis];
-                let (v, e) = mm_with_operand_scale(ax + ay + t, ax.abs() + ay.abs() + t.abs())?;
+                let n = ax + ay + t;
+                let (v, e) =
+                    mm_with_operand_scale(n, ax.abs() + ay.abs() + t.abs()).or_else(|| {
+                        let q = n * 1000.;
+                        let round = q.round();
+                        let err = (q - round).abs();
+                        (q.is_finite()
+                            && round.abs() <= 1_000_000_000.
+                            && err <= quantize
+                            && quantize <= 0.5)
+                            .then_some((round as i64, err))
+                    })?;
                 p[axis] = v;
                 residual = residual.max(e);
                 min[axis] = min[axis].min(v);
@@ -131,6 +166,122 @@ fn map_rectangle(rect: &Value, source: &Value) -> Option<([[i64; 2]; 2], f64)> {
     }
     Some(([min, max], residual))
 }
+fn map_closed_ring_rectangle(
+    ring: &Value,
+    source: &Value,
+    quantize: f64,
+) -> Option<([[i64; 2]; 2], f64)> {
+    let points = ring.as_array()?;
+    if points.len() < 4 {
+        return None;
+    }
+    let matrix: [[f64; 2]; 2] = if source["registration_state"] == "nominal_reference_source" {
+        [[1., 0.], [0., 1.]]
+    } else if source["registration_state"] == "nominal_automatic_candidate" {
+        serde_json::from_value(source["nominal_transform_to_reference_m"]["linear_matrix"].clone())
+            .ok()?
+    } else {
+        return None;
+    };
+    let t: [f64; 2] = if source["registration_state"] == "nominal_reference_source" {
+        [0., 0.]
+    } else {
+        serde_json::from_value(source["nominal_transform_to_reference_m"]["translation_m"].clone())
+            .ok()?
+    };
+    let mut world = Vec::new();
+    let mut residual: f64 = 0.;
+    for v in points {
+        let p = point(v)?;
+        let mut w = [0; 2];
+        for a in 0..2 {
+            let x = matrix[a][0] * p[0];
+            let y = matrix[a][1] * p[1];
+            let z = t[a];
+            let n = x + y + z;
+            let (q, e) = mm_with_operand_scale(n, x.abs() + y.abs() + z.abs()).or_else(|| {
+                let d = n * 1000.;
+                let r = d.round();
+                let err = (d - r).abs();
+                (d.is_finite() && r.abs() <= 1_000_000_000. && err <= quantize && quantize <= 0.5)
+                    .then_some((r as i64, err))
+            })?;
+            w[a] = q;
+            residual = residual.max(e);
+        }
+        world.push(w);
+    }
+    let lo: [i64; 2] = std::array::from_fn(|a| world.iter().map(|p| p[a]).min().unwrap());
+    let hi: [i64; 2] = std::array::from_fn(|a| world.iter().map(|p| p[a]).max().unwrap());
+    if lo[0] >= hi[0] || lo[1] >= hi[1] {
+        return None;
+    }
+    let mut sides = [0i64; 4];
+    for (a, b) in world.iter().zip(world.iter().cycle().skip(1)) {
+        if a == b {
+            return None;
+        }
+        let i = if a[0] == b[0] && a[0] == lo[0] {
+            0
+        } else if a[0] == b[0] && a[0] == hi[0] {
+            1
+        } else if a[1] == b[1] && a[1] == lo[1] {
+            2
+        } else if a[1] == b[1] && a[1] == hi[1] {
+            3
+        } else {
+            return None;
+        };
+        sides[i] += (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
+    }
+    (sides == [hi[1] - lo[1], hi[1] - lo[1], hi[0] - lo[0], hi[0] - lo[0]])
+        .then_some(([lo, hi], residual))
+}
+type SolidBox = [[i64; 3]; 2];
+fn box_overlap(a: SolidBox, b: SolidBox) -> bool {
+    (0..3).all(|i| a[0][i].max(b[0][i]) < a[1][i].min(b[1][i]))
+}
+fn box_volume(a: SolidBox) -> i128 {
+    (0..3).map(|i| i128::from(a[1][i] - a[0][i])).product()
+}
+fn subtract_box(a: SolidBox, b: SolidBox) -> Vec<SolidBox> {
+    if !box_overlap(a, b) {
+        return vec![a];
+    }
+    let lo: [i64; 3] = std::array::from_fn(|i| a[0][i].max(b[0][i]));
+    let hi: [i64; 3] = std::array::from_fn(|i| a[1][i].min(b[1][i]));
+    let mut pieces = Vec::new();
+    let mut inner = a;
+    for axis in 0..3 {
+        if inner[0][axis] < lo[axis] {
+            let mut part = inner;
+            part[1][axis] = lo[axis];
+            pieces.push(part);
+            inner[0][axis] = lo[axis];
+        }
+        if inner[1][axis] > hi[axis] {
+            let mut part = inner;
+            part[0][axis] = hi[axis];
+            pieces.push(part);
+            inner[1][axis] = hi[axis];
+        }
+    }
+    debug_assert_eq!(
+        pieces.iter().copied().map(box_volume).sum::<i128>() + box_volume([lo, hi]),
+        box_volume(a)
+    );
+    pieces
+}
+fn receiving_priority(class: &str) -> u8 {
+    match class {
+        "column" => 0,
+        "beam" => 1,
+        "foundation" => 2,
+        "slab" | "roof" => 3,
+        "wall" => 4,
+        _ => 5,
+    }
+}
 fn overlap(a: &Pick, b: &Pick) -> bool {
     (0..3).all(|i| a.minimum[i].max(b.minimum[i]) < a.maximum[i].min(b.maximum[i]))
 }
@@ -146,6 +297,160 @@ fn source_ref_key(v: &Value) -> String {
 fn unresolved(row: &Value, reason: &str) -> Value {
     json!({"component_candidate_id":row["component_candidate_id"],"semantic_candidates":row["semantic_candidates"],"reason":reason})
 }
+fn collect_picks(
+    req: &Request,
+    inventory: &Value,
+    candidates: &Value,
+    registration: &Value,
+    id: &str,
+    z: f64,
+    allowed_classes: &[String],
+    scope_id: Option<&str>,
+    group_by_z: &mut BTreeMap<i64, String>,
+    picked: &mut Vec<Pick>,
+    pending: &mut Vec<Value>,
+) {
+    let z_mm = mm(z).map(|(n, _)| n);
+    let group = z_mm.map(|z| {
+        let n = group_by_z.len() + 1;
+        group_by_z
+            .entry(z)
+            .or_insert_with(|| format!("level-{n}"))
+            .clone()
+    });
+
+    let bands = candidates["parallel_band_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let mut incidence = BTreeMap::<String, usize>::new();
+    for band in &bands {
+        for r in band["source_segment_references"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            *incidence.entry(source_ref_key(r)).or_default() += 1;
+        }
+    }
+    let mut covered = BTreeSet::new();
+    for (row, band) in bands.iter().map(|r| (*r, true)).chain(
+        candidates["connected_line_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| (r, false)),
+    ) {
+        let refs = row["source_segment_references"]
+            .as_array()
+            .expect("trusted candidate refs");
+        if !band && refs.iter().all(|r| covered.contains(&source_ref_key(r))) {
+            continue;
+        }
+        let classes = row["semantic_candidates"]
+            .as_array()
+            .expect("trusted semantic candidates");
+        let Some(class) = classes
+            .first()
+            .and_then(Value::as_str)
+            .filter(|_| classes.len() == 1)
+        else {
+            pending.push(unresolved(row, "ambiguous_class"));
+            continue;
+        };
+        if !allowed_classes.is_empty() && !allowed_classes.iter().any(|c| c == class) {
+            continue;
+        }
+        if role(class).is_none() {
+            pending.push(unresolved(
+                row,
+                "class_requires_additional_symbol_opening_or_vertical_topology",
+            ));
+            continue;
+        }
+        let Some(rule) = req.vertical_rules.get(class).filter(|r| r.height_mm > 0) else {
+            pending.push(unresolved(
+                row,
+                "vertical_dimension_requires_adjustable_rule",
+            ));
+            continue;
+        };
+        if !inventory["all_native_pages_read"]
+            .as_bool()
+            .unwrap_or(false)
+        {
+            pending.push(unresolved(row, "source_inventory_incomplete"));
+            continue;
+        }
+        if band
+            && (!req.allow_nominal_band_end_closure
+                || refs.iter().any(|r| incidence[&source_ref_key(r)] != 1))
+        {
+            pending.push(unresolved(
+                row,
+                "parallel_band_competing_or_end_closure_not_assumed",
+            ));
+            continue;
+        }
+        let rect = if band {
+            &row["nominal_overlap_bounds_xy_m"]
+        } else {
+            &row["nominal_exact_cardinal_rectangle_xy_m"]
+        };
+        let Some((bounds, err)) =
+            map_rectangle(rect, registration, req.nominal_quantization_max_residual_mm).or_else(
+                || {
+                    if !band && row["geometry_basis"] == "closed_planar_line_loop" {
+                        map_closed_ring_rectangle(
+                            &row["nominal_outline_xyz_m"],
+                            registration,
+                            req.nominal_quantization_max_residual_mm,
+                        )
+                    } else {
+                        None
+                    }
+                },
+            )
+        else {
+            pending.push(unresolved(
+                row,
+                "open_nonrectangular_or_unregistered_profile",
+            ));
+            continue;
+        };
+        let Some((z, group)) = z_mm.zip(group.clone()) else {
+            pending.push(unresolved(
+                row,
+                "nominal_level_requires_general_coordinate_support",
+            ));
+            continue;
+        };
+        let (Some(base), Some(top)) = (
+            z.checked_add(rule.base_offset_mm),
+            z.checked_add(rule.base_offset_mm)
+                .and_then(|x| x.checked_add(rule.height_mm)),
+        ) else {
+            pending.push(unresolved(row, "vertical_rule_out_of_range"));
+            continue;
+        };
+        if band {
+            covered.extend(refs.iter().map(source_ref_key));
+        }
+        picked.push(Pick {
+            candidate: row.clone(),
+            source_id: id.into(),
+            class: class.into(),
+            minimum: [bounds[0][0], bounds[0][1], base],
+            maximum: [bounds[1][0], bounds[1][1], top],
+            group,
+            level_elevation_mm: z,
+            residual_mm: err,
+            closure_assumed: band,
+            source_scope_id: scope_id.map(str::to_owned),
+        });
+    }
+}
 pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let v = crate::request::strict_json_bounded(raw, 1024 * 1024)
         .map_err(|_| bad("DXF draft request JSON"))?;
@@ -153,183 +458,204 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     if req.schema != "tomoai.dxf-component-draft-request/1"
         || !req.allow_isolated_draft
         || !req.out.is_absolute()
-        || req.sources.is_empty()
+        || (req.sources.is_empty() && req.scoped_registration.is_none())
+        || !req.nominal_quantization_max_residual_mm.is_finite()
+        || req.nominal_quantization_max_residual_mm < 0.
+        || req.nominal_quantization_max_residual_mm > 0.5
     {
         return Err(bad("explicit new isolated DXF concept required"));
     }
     fs::create_dir(&req.out).map_err(|_| bad("fresh isolated DXF output required"))?;
-    let collection_request = json!({"schema":"tomoai.dxf-reference-collection-request/1","native":req.native,
-        "native_sha256":req.native_sha256,"out":req.out.join("collection"),"sources":req.sources});
-    let collection = crate::dxf_reference_collection::run_collection_request(
-        &serde_json::to_vec(&collection_request).map_err(|_| bad("collection request"))?,
-    )?;
-    let collection_pin = crate::reference_runner::digest_file(
-        &req.out.join("collection/collection.json"),
-        128 * 1024 * 1024,
-    )?;
     let mut inventories = Vec::new();
     let mut picked = Vec::<Pick>::new();
     let mut pending = Vec::new();
     let mut group_by_z = BTreeMap::<i64, String>::new();
-    for (i, source) in req.sources.iter().enumerate() {
-        let id = source["id"].as_str().ok_or_else(|| bad("source id"))?;
-        let registration = collection["sources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|r| r["id"] == source["id"])
-            .ok_or_else(|| bad("actual source registration missing"))?;
-        let path = req.out.join(format!("source-{:03}", i + 1));
-        let r = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":id,"drawing":source["path"],"source_sha256":source["sha256"],
+    if let Some(selected) = &req.scoped_registration {
+        if crate::reference_runner::digest_file(&selected.registration, 128 * 1024 * 1024)?
+            != selected.registration_sha256
+        {
+            return Err(bad("actual sheet registration receipt pin differs"));
+        }
+        let registration: Value = serde_json::from_slice(
+            &fs::read(&selected.registration).map_err(|_| bad("actual registration read"))?,
+        )
+        .map_err(|_| bad("actual registration JSON"))?;
+        if registration["schema"] != "tomoai.dxf-sheet-registration/1" {
+            return Err(bad("actual sheet registration schema"));
+        }
+        fs::create_dir(req.out.join("collection"))
+            .map_err(|_| bad("new scoped collection output"))?;
+        let mut bound_scopes = Vec::new();
+        for source in &selected.inventories {
+            let inventory = crate::dxf_sheet_registration::load_inventory(
+                source,
+                &req.native,
+                &req.native_sha256,
+            )?;
+            inventories.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"all_native_pages_read":inventory["all_native_pages_read"]}));
+            for sel in selected
+                .selections
+                .iter()
+                .filter(|s| s.source_id == source.source_id)
+            {
+                let bound = registration["source_sheet_comparisons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|r| {
+                        r["source_id"] == source.source_id
+                            && r["source_sha256"] == source.source_sha256
+                            && r["inventory_sha256"] == source.inventory_sha256
+                            && r["sheet_grid_candidate_id"] == sel.sheet_grid_candidate_id
+                    })
+                    .ok_or_else(|| bad("selected actual sheet registration absent"))?;
+                let scope = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|s| s["sheet_grid_candidate_id"] == sel.sheet_grid_candidate_id)
+                    .ok_or_else(|| bad("selected actual inventory sheet absent"))?;
+                let mapping = &bound["comparison"]["nominal_mapping"];
+                if !mapping.is_object() {
+                    pending.push(json!({"source_id":source.source_id,"sheet_grid_candidate_id":sel.sheet_grid_candidate_id,"reason":"nominal_sheet_alignment_unresolved"}));
+                    continue;
+                }
+                let bounds: [f64; 4] = serde_json::from_value(scope["grid_bounds_xy_m"].clone())
+                    .map_err(|_| bad("actual source grid bounds"))?;
+                let candidates = crate::dxf_semantic_inventory::scoped_component_candidates(
+                    &inventory,
+                    bounds,
+                    req.nominal_quantization_max_residual_mm * 0.001,
+                )?;
+                let path = req.out.join(format!(
+                    "scope-{:03}-candidate.json",
+                    bound_scopes.len() + 1
+                ));
+                save(&path, &candidates)?;
+                let map = json!({"registration_state":"nominal_automatic_candidate","nominal_transform_to_reference_m":mapping});
+                collect_picks(
+                    &req,
+                    &inventory,
+                    &candidates,
+                    &map,
+                    &source.source_id,
+                    sel.owner_nominal_level_m,
+                    &sel.allowed_classes,
+                    Some(&sel.sheet_grid_candidate_id),
+                    &mut group_by_z,
+                    &mut picked,
+                    &mut pending,
+                );
+                bound_scopes.push(json!({"source_id":source.source_id,"scope":sel,"actual_scope_candidate":scope,"nominal_mapping":mapping,"component_candidates_sha256":crate::reference_runner::digest_file(&path,128*1024*1024)?}));
+            }
+        }
+        save(
+            &req.out.join("collection/collection.json"),
+            &json!({"schema":"tomoai.dxf-sheet-scoped-source-collection/1","registration_sha256":selected.registration_sha256,"selected_actual_scopes":bound_scopes,"source_inventories":inventories,"physical_registration_verified":false}),
+        )?;
+    } else {
+        let collection_request = json!({"schema":"tomoai.dxf-reference-collection-request/1","native":req.native,
+        "native_sha256":req.native_sha256,"out":req.out.join("collection"),"sources":req.sources});
+        let collection = crate::dxf_reference_collection::run_collection_request(
+            &serde_json::to_vec(&collection_request).map_err(|_| bad("collection request"))?,
+        )?;
+        for (i, source) in req.sources.iter().enumerate() {
+            let id = source["id"].as_str().ok_or_else(|| bad("source id"))?;
+            let registration = collection["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["id"] == source["id"])
+                .ok_or_else(|| bad("actual source registration missing"))?;
+            let path = req.out.join(format!("source-{:03}", i + 1));
+            let r = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":id,"drawing":source["path"],"source_sha256":source["sha256"],
             "native":req.native,"native_sha256":req.native_sha256,"out":path,"unit_assumption":source["unit_assumption"],
             "owner_nominal_level_m":source["owner_nominal_level_m"]});
-        let inventory = crate::dxf_semantic_inventory::run_inventory_request(
-            &serde_json::to_vec(&r).map_err(|_| bad("inventory request"))?,
-        )?;
-        let inventory_pin = crate::reference_runner::digest_file(
-            &path.join("semantic-inventory.json"),
-            128 * 1024 * 1024,
-        )?;
-        inventories.push(json!({"source_id":id,"source_sha256":source["sha256"],"inventory_sha256":inventory_pin,
+            let inventory = crate::dxf_semantic_inventory::run_inventory_request(
+                &serde_json::to_vec(&r).map_err(|_| bad("inventory request"))?,
+            )?;
+            let inventory_pin = crate::reference_runner::digest_file(
+                &path.join("semantic-inventory.json"),
+                128 * 1024 * 1024,
+            )?;
+            inventories.push(json!({"source_id":id,"source_sha256":source["sha256"],"inventory_sha256":inventory_pin,
             "inventory_relative_leaf":format!("source-{:03}/semantic-inventory.json",i+1),"all_native_pages_read":inventory["all_native_pages_read"]}));
-        let z = source["owner_nominal_level_m"].as_f64().unwrap_or(0.);
-        let z_mm = mm(z).map(|(n, _)| n);
-        let group = z_mm.map(|z| {
-            let n = group_by_z.len() + 1;
-            group_by_z
-                .entry(z)
-                .or_insert_with(|| format!("level-{n}"))
-                .clone()
-        });
-        let candidates = &inventory["component_candidates"];
-        let bands = candidates["parallel_band_candidates"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let mut incidence = BTreeMap::<String, usize>::new();
-        for band in &bands {
-            for r in band["source_segment_references"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                *incidence.entry(source_ref_key(r)).or_default() += 1;
-            }
-        }
-        let mut covered = BTreeSet::new();
-        for (row, band) in bands.iter().map(|r| (*r, true)).chain(
-            candidates["connected_line_candidates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|r| (r, false)),
-        ) {
-            let refs = row["source_segment_references"]
-                .as_array()
-                .expect("trusted candidate refs");
-            if !band && refs.iter().all(|r| covered.contains(&source_ref_key(r))) {
-                continue;
-            }
-            let classes = row["semantic_candidates"]
-                .as_array()
-                .expect("trusted semantic candidates");
-            let Some(class) = classes
-                .first()
-                .and_then(Value::as_str)
-                .filter(|_| classes.len() == 1)
-            else {
-                pending.push(unresolved(row, "ambiguous_class"));
-                continue;
-            };
-            if role(class).is_none() {
-                pending.push(unresolved(
-                    row,
-                    "class_requires_additional_symbol_opening_or_vertical_topology",
-                ));
-                continue;
-            }
-            let Some(rule) = req.vertical_rules.get(class).filter(|r| r.height_mm > 0) else {
-                pending.push(unresolved(
-                    row,
-                    "vertical_dimension_requires_adjustable_rule",
-                ));
-                continue;
-            };
-            if !inventory["all_native_pages_read"]
-                .as_bool()
-                .unwrap_or(false)
-            {
-                pending.push(unresolved(row, "source_inventory_incomplete"));
-                continue;
-            }
-            if band
-                && (!req.allow_nominal_band_end_closure
-                    || refs.iter().any(|r| incidence[&source_ref_key(r)] != 1))
-            {
-                pending.push(unresolved(
-                    row,
-                    "parallel_band_competing_or_end_closure_not_assumed",
-                ));
-                continue;
-            }
-            let rect = if band {
-                &row["nominal_overlap_bounds_xy_m"]
-            } else {
-                &row["nominal_exact_cardinal_rectangle_xy_m"]
-            };
-            let Some((bounds, err)) = map_rectangle(rect, registration) else {
-                pending.push(unresolved(
-                    row,
-                    "open_nonrectangular_or_unregistered_profile",
-                ));
-                continue;
-            };
-            let Some((z, group)) = z_mm.zip(group.clone()) else {
-                pending.push(unresolved(
-                    row,
-                    "nominal_level_requires_general_coordinate_support",
-                ));
-                continue;
-            };
-            let (Some(base), Some(top)) = (
-                z.checked_add(rule.base_offset_mm),
-                z.checked_add(rule.base_offset_mm)
-                    .and_then(|x| x.checked_add(rule.height_mm)),
-            ) else {
-                pending.push(unresolved(row, "vertical_rule_out_of_range"));
-                continue;
-            };
-            if band {
-                covered.extend(refs.iter().map(source_ref_key));
-            }
-            picked.push(Pick {
-                candidate: row.clone(),
-                source_id: id.into(),
-                class: class.into(),
-                minimum: [bounds[0][0], bounds[0][1], base],
-                maximum: [bounds[1][0], bounds[1][1], top],
-                group,
-                level_elevation_mm: z,
-                residual_mm: err,
-                closure_assumed: band,
-            });
+            collect_picks(
+                &req,
+                &inventory,
+                &inventory["component_candidates"],
+                registration,
+                id,
+                source["owner_nominal_level_m"].as_f64().unwrap_or(0.),
+                &[],
+                None,
+                &mut group_by_z,
+                &mut picked,
+                &mut pending,
+            );
         }
     }
+    let collection_pin = crate::reference_runner::digest_file(
+        &req.out.join("collection/collection.json"),
+        128 * 1024 * 1024,
+    )?;
     // Native layout material may not double-occupy space. Retain actual
     // conflicting candidates for ordinary design resolution; don't invent cuts.
     let mut conflicts = BTreeSet::new();
-    for i in 0..picked.len() {
-        for j in i + 1..picked.len() {
-            if overlap(&picked[i], &picked[j]) {
-                conflicts.insert(i);
-                conflicts.insert(j);
+    let mut parts_by_pick = vec![Vec::<SolidBox>::new(); picked.len()];
+    if req.join_overlapping_material {
+        let mut sorted = (0..picked.len()).collect::<Vec<_>>();
+        sorted.sort_by_key(|i| {
+            (
+                receiving_priority(&picked[*i].class),
+                std::cmp::Reverse(box_volume([picked[*i].minimum, picked[*i].maximum])),
+                picked[*i].candidate["component_candidate_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
+            )
+        });
+        let mut occupied = Vec::<SolidBox>::new();
+        for i in sorted {
+            let mut parts = vec![[picked[i].minimum, picked[i].maximum]];
+            for existing in &occupied {
+                if parts.is_empty() {
+                    break;
+                }
+                parts = parts
+                    .into_iter()
+                    .flat_map(|p| subtract_box(p, *existing))
+                    .collect();
+            }
+            if parts.is_empty() {
+                pending.push(unresolved(
+                    &picked[i].candidate,
+                    "source_material_already_covered_by_received_component",
+                ));
+            } else {
+                occupied.extend(parts.iter().copied());
+                parts_by_pick[i] = parts;
+            }
+        }
+    } else {
+        for i in 0..picked.len() {
+            for j in i + 1..picked.len() {
+                if overlap(&picked[i], &picked[j]) {
+                    conflicts.insert(i);
+                    conflicts.insert(j);
+                }
+            }
+        }
+        for (i, p) in picked.iter().enumerate() {
+            if !conflicts.contains(&i) {
+                parts_by_pick[i] = vec![[p.minimum, p.maximum]]
             }
         }
     }
     let mut prototypes = Vec::new();
     let mut instances = Vec::new();
     let mut semantic = Vec::new();
+    let mut identical_definitions = BTreeMap::<String, String>::new();
     for (i, p) in picked.iter().enumerate() {
         if conflicts.contains(&i) {
             pending.push(unresolved(
@@ -338,26 +664,78 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             ));
             continue;
         }
+        let world_parts = &parts_by_pick[i];
+        if world_parts.is_empty() {
+            continue;
+        }
         let key = format!("component-{}", i + 1);
         let size: [i64; 3] = std::array::from_fn(|a| p.maximum[a] - p.minimum[a]);
-        prototypes.push(json!({"key":key,"extent_mm":size,"parts":[{"key":"material","role":role(&p.class).unwrap(),"rect":{"origin_mm":[0,0,0],"size_mm":size},
-            "repeats":[],"material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Source horizontal outline or explicit nominal parallel band; vertical dimension is adjustable."}],"protected_voids":[]}));
-        instances.push(json!({"key":key,"prototype":key,"group":p.group,"origin_mm":p.minimum}));
-        semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,
+        let mut local_boxes = world_parts
+            .iter()
+            .map(|b| {
+                let origin: [i64; 3] = std::array::from_fn(|a| b[0][a] - p.minimum[a]);
+                let part_size: [i64; 3] = std::array::from_fn(|a| b[1][a] - b[0][a]);
+                [origin, part_size]
+            })
+            .collect::<Vec<_>>();
+        local_boxes.sort();
+        let signature = json!([p.class, size, local_boxes]).to_string();
+        let prototype = if let Some(existing) = identical_definitions.get(&signature) {
+            existing.clone()
+        } else {
+            let proto = format!("shape-{}", identical_definitions.len() + 1);
+            let parts=local_boxes.iter().enumerate().map(|(n,b)|json!({"key":format!("material-{n}"),"role":role(&p.class).unwrap(),"rect":{"origin_mm":b[0],"size_mm":b[1]},
+                "repeats":[],"material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual nominal source outline or explicit parallel-band closure; vertical dimensions and join convention declared."})).collect::<Vec<_>>();
+            prototypes
+                .push(json!({"key":proto,"extent_mm":size,"parts":parts,"protected_voids":[]}));
+            identical_definitions.insert(signature, proto.clone());
+            proto
+        };
+        instances
+            .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
+        semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"nominal_band_end_closure_assumed":p.closure_assumed,
-            "native_instance_key":key,"nominal_world_bounds_mm":[p.minimum,p.maximum],"coordinate_roundoff_residual_mm":p.residual_mm,
+            "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(box_volume([p.minimum,p.maximum])-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":"explicit_adjustable_rule","semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
-        "native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
+        "planned_unique_definitions":prototypes.len(),"planned_logical_instances":instances.len(),"planned_native_material_parts":semantic.iter().map(|c|c["native_part_count"].as_u64().unwrap_or(0)).sum::<u64>(),"native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
     if !prototypes.is_empty() {
-        let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"dxf-concept",
+        let namespace = crate::agent_loop::hash(
+            &serde_json::to_vec(
+                &semantic
+                    .iter()
+                    .map(|s| {
+                        json!([
+                            s["component_id"],
+                            s["level_group"],
+                            s["nominal_world_bounds_mm"]
+                        ])
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(|_| bad("source namespace encoding"))?,
+        );
+        let layout = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("dxf-{}",&namespace[..10]),
             "evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal","rgb":[210,210,210]}],"prototypes":prototypes,"instances":instances});
-        let plan = prepare_component_layout(
-            &serde_json::to_vec(&layout).map_err(|_| bad("layout JSON"))?,
-        )?;
         save(&req.out.join("source-bound-layout.json"), &layout)?;
+        save(
+            &req.out.join("source-component-plan-candidate.json"),
+            &result,
+        )?;
+        let plan = match prepare_component_layout(
+            &serde_json::to_vec(&layout).map_err(|_| bad("layout JSON"))?,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                result["state"] = json!("native_build_not_started");
+                result["fault"] =
+                    serde_json::to_value(e).map_err(|_| bad("layout fault encoding"))?;
+                save(&req.out.join("component-draft.json"), &result)?;
+                return Ok(result);
+            }
+        };
         let binding = json!({"kind":"host_source_bound_dxf_nominal_component_draft","source_evidence":{"inventory_receipts":inventories,"source_collection_sha256":collection_pin,"components":semantic,"registration_nominal":true}});
         let native = crate::reference_runner::run_agent_draft(
             &plan,
@@ -369,7 +747,11 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         let checkpoint = req.out.join("native/document/master.checkpoint.json");
         let checkpoint_pin = crate::reference_runner::digest_file(&checkpoint, 128 * 1024 * 1024)?;
         if native["native_document"]["native_checkpoint_sha256"] != checkpoint_pin
-            || native["actual_occurrence_bounds_checked"] != semantic.len()
+            || native["actual_occurrence_bounds_checked"]
+                != semantic
+                    .iter()
+                    .map(|c| c["native_part_count"].as_u64().unwrap_or(0))
+                    .sum::<u64>()
             || native["native_document"]["native_graph_verified"] != true
         {
             return Err(bad("actual native component geometry binding differs"));
@@ -406,29 +788,33 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 .ok_or_else(|| bad("native definition binding missing"))?;
             let members = definition["members"]
                 .as_array()
-                .filter(|m| m.len() == 1)
-                .ok_or_else(|| bad("native source component member count"))?;
-            let object = graph["objects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|o| o["id"] == members[0])
-                .ok_or_else(|| bad("actual body object absent"))?;
-            let entity = &object["geometry"]["entity"];
-            if entity["kind"] != "body" {
-                return Err(bad("native source component is not body"));
-            }
-            let archive: Value = serde_json::from_str(
-                entity["archive"]
-                    .as_str()
-                    .ok_or_else(|| bad("native archive missing"))?,
-            )
-            .map_err(|_| bad("native archive JSON"))?;
-            if archive["schema"] != "tomo.brep/2" {
-                return Err(bad("native closed body archive missing"));
+                .filter(|m| m.len() as u64 == component["native_part_count"].as_u64().unwrap_or(0))
+                .ok_or_else(|| bad("actual native logical component member count"))?;
+            let mut occurrences = Vec::new();
+            for member in members {
+                let object = graph["objects"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|o| o["id"] == *member)
+                    .ok_or_else(|| bad("actual body object absent"))?;
+                let entity = &object["geometry"]["entity"];
+                if entity["kind"] != "body" {
+                    return Err(bad("native source component is not body"));
+                }
+                let archive: Value = serde_json::from_str(
+                    entity["archive"]
+                        .as_str()
+                        .ok_or_else(|| bad("native archive missing"))?,
+                )
+                .map_err(|_| bad("native archive JSON"))?;
+                if archive["schema"] != "tomo.brep/2" {
+                    return Err(bad("native closed body archive missing"));
+                }
+                occurrences.push(json!({"source_body_id":archive["id"],"object_id":object["id"],"instance_path":[instance["id"]],"definition_id":definition["id"],"metre_transform":instance["metre_transform"],"logical_part_role":"material_part"}));
             }
             let mut c = component.clone();
-            c["native_occurrences"] = json!([{"source_body_id":archive["id"],"object_id":object["id"],"instance_path":[instance["id"]],"definition_id":definition["id"],"metre_transform":instance["metre_transform"]}]);
+            c["native_occurrences"] = json!(occurrences);
             c["native_binding_verified"] = json!(true);
             bound.push(c);
         }

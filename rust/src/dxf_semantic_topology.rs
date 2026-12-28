@@ -106,14 +106,19 @@ struct AxisLine {
     lo: f64,
     hi: f64,
     z: f64,
+    deviation_m: f64,
 }
-fn axis_line(e: &Edge, i: usize) -> Option<AxisLine> {
+fn axis_line(e: &Edge, i: usize, tolerance: f64) -> Option<AxisLine> {
     if e.start[2] != e.end[2] {
         return None;
     }
-    let axis = if e.start[0] == e.end[0] {
+    let axis = if (e.start[0] - e.end[0]).abs() <= tolerance
+        && (e.start[1] - e.end[1]).abs() > (e.start[0] - e.end[0]).abs()
+    {
         1
-    } else if e.start[1] == e.end[1] {
+    } else if (e.start[1] - e.end[1]).abs() <= tolerance
+        && (e.start[0] - e.end[0]).abs() > (e.start[1] - e.end[1]).abs()
+    {
         0
     } else {
         return None;
@@ -123,16 +128,18 @@ fn axis_line(e: &Edge, i: usize) -> Option<AxisLine> {
     (hi > lo).then_some(AxisLine {
         edge: i,
         axis,
-        offset: e.start[1 - axis],
+        offset: (e.start[1 - axis] + e.end[1 - axis]) * 0.5,
         lo,
         hi,
         z: e.start[2],
+        deviation_m: (e.start[1 - axis] - e.end[1 - axis]).abs(),
     })
 }
 fn band_candidates(
     edges: &[Edge],
     rectangular_edges: &BTreeSet<usize>,
     role: &Value,
+    tolerance: f64,
 ) -> Vec<Value> {
     // Nearest positive transverse gap on either side, only where actual spans
     // overlap and form a slender band. This creates a review candidate, not a
@@ -144,7 +151,7 @@ fn band_candidates(
         .iter()
         .enumerate()
         .filter(|(i, _)| !rectangular_edges.contains(i))
-        .filter_map(|(i, e)| axis_line(e, i))
+        .filter_map(|(i, e)| axis_line(e, i, tolerance))
         .collect::<Vec<_>>();
     lines.sort_by(|a, b| {
         a.axis
@@ -185,14 +192,14 @@ fn band_candidates(
             bounds[1][1 - a.axis] = b.offset;
             out.push(json!({"component_candidate_id":id(&refs,role),"semantic_candidates":role,
                 "source_segment_references":refs,"geometry_basis":"nearest_parallel_overlapping_source_edges",
-                "nominal_overlap_bounds_xy_m":bounds,"nominal_transverse_gap_m":d,"nominal_source_z_m":a.z,
+                "nominal_overlap_bounds_xy_m":bounds,"nominal_transverse_gap_m":d,"nominal_axis_deviation_m":a.deviation_m.max(b.deviation_m),"nominal_source_z_m":a.z,
                 "boundary_ends_verified":false,"opening_relationship_verified":false,
                 "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}));
         }
     }
     out
 }
-pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>) -> Value {
+pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m: f64) -> Value {
     let mut sets = BTreeMap::<String, (Value, Vec<Edge>)>::new();
     let mut nonline_refs = 0;
     for row in records {
@@ -284,7 +291,12 @@ pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>) -> Value {
                 "nominal_exact_cardinal_rectangle_xy_m":rect,
                 "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}));
         }
-        bands.extend(band_candidates(&edges, &rectangular_edges, &role));
+        bands.extend(band_candidates(
+            &edges,
+            &rectangular_edges,
+            &role,
+            axis_tolerance_m,
+        ));
     }
     json!({"schema":"tomoai.dxf-source-component-candidates/1","grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
 }

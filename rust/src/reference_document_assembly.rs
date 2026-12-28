@@ -165,8 +165,8 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
         || r.materials.len() > 32
         || r.bindings.is_empty()
         || r.bindings.len() > 2048
-        || r.prototypes.len() > 32
-        || r.groups.len() > 128
+        || r.prototypes.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
+        || r.groups.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
     {
         return Err(bad(
             "checkpoint identity, empty or out of scope document assembly",
