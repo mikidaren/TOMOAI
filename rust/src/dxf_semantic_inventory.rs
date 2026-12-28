@@ -2,6 +2,8 @@
 //! Classification is evidence, not physical design authority or geometry creation.
 #[path = "dxf_semantic_labels.rs"]
 mod labels;
+#[path = "dxf_opening_schedule.rs"]
+mod openings;
 #[path = "dxf_sheet_grid_scopes.rs"]
 mod sheet_scopes;
 #[path = "dxf_semantic_topology.rs"]
@@ -193,6 +195,11 @@ fn categories(name: &str) -> Vec<&'static str> {
         ],
         &["栏杆", "扶手"],
     );
+    if name.to_ascii_uppercase().contains("D&W")
+        || name.to_ascii_uppercase().contains("DOOR-WINDOW")
+    {
+        out.extend(["door", "window"]);
+    }
     out.sort();
     out.dedup();
     out
@@ -437,6 +444,7 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     let mut omitted = 0;
     let mut wide_candidates = 0;
     let mut layer_counts = BTreeMap::<String, usize>::new();
+    let schedule_layers = openings::schedule_layers(&label_evidence);
     for (id, (r, record_pin)) in &records {
         *layer_counts
             .entry(r["layer"].as_str().unwrap_or("").into())
@@ -489,13 +497,14 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             }
         };
         let closed = geometric && all_segments_seen && closed_line_profile(rows);
-        let source_ref = json!({"source_id":req.source_id,"source_sha256":req.source_sha256,"native_record_receipt_sha256":record_pin,"record":id,"handle":r["handle"],"layer":r["layer"],"occurrence_path":r["occurrence_path"],"entity_kind":r["kind"]});
+        let source_ref = json!({"source_id":req.source_id,"source_sha256":req.source_sha256,"native_record_receipt_sha256":record_pin,"record":id,"handle":r["handle"],"physical_source_line":r["line"],"layer":r["layer"],"occurrence_path":r["occurrence_path"],"entity_kind":r["kind"]});
         let component_id = crate::agent_loop::hash(
             &serde_json::to_vec(&json!({"source_sha256":req.source_sha256,"record":id,"occurrence_path":r["occurrence_path"]})).map_err(|_| bad("source identity encoding"))?,
         );
         let retain = req.retain_all_actual_segments
             || !classes.is_empty()
-            || sheet_scopes::grid_layer(r["layer"].as_str().unwrap_or(""));
+            || sheet_scopes::grid_layer(r["layer"].as_str().unwrap_or(""))
+            || schedule_layers.contains(r["layer"].as_str().unwrap_or(""));
         out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"wide_polyline_evidence":r["wide_polyline_evidence"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
     }
     if digest_local_drawing_source(&req.drawing, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)?
@@ -561,4 +570,12 @@ pub(crate) fn observed_width_beam_bands(
         .as_array()
         .map(|r| topology::observed_width_beam_bands(r, scope, tolerance, widths))
         .unwrap_or_default()
+}
+
+pub(crate) fn source_opening_candidates(
+    inventory: &Value,
+    scope: [f64; 4],
+    tolerance: f64,
+) -> Value {
+    openings::opening_candidates(inventory, scope, tolerance.max(1e-8))
 }

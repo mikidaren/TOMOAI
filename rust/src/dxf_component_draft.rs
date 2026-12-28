@@ -170,6 +170,8 @@ fn role(class: &str) -> Option<&'static str> {
         "slab" | "foundation" => Some("floor"),
         "roof" => Some("roof"),
         "wall" => Some("wall"),
+        "window" | "curtain_wall" => Some("glazing"),
+        "door" => Some("other"),
         _ => None,
     }
 }
@@ -340,8 +342,9 @@ fn receiving_priority(class: &str) -> u8 {
         "beam" => 1,
         "foundation" => 2,
         "slab" | "roof" => 3,
-        "wall" => 4,
-        _ => 5,
+        "door" | "window" | "curtain_wall" => 4,
+        "wall" => 5,
+        _ => 6,
     }
 }
 fn overlap(a: &Pick, b: &Pick) -> bool {
@@ -436,6 +439,14 @@ fn collect_picks(
             ));
             continue;
         }
+        let opening = row["geometry_basis"] == "schedule_and_native_opening_symbol";
+        if matches!(class, "door" | "window" | "curtain_wall") && !opening {
+            pending.push(unresolved(
+                row,
+                "opening_requires_actual_schedule_symbol_or_host_evidence",
+            ));
+            continue;
+        }
         let rule = rules_override
             .get(class)
             .or_else(|| req.vertical_rules.get(class))
@@ -499,10 +510,14 @@ fn collect_picks(
             continue;
         };
         let observed = dimensions::choose(class, bounds, dimensions);
-        let height = observed
-            .as_ref()
-            .map(|(h, _)| *h)
-            .or(rule.map(|r| r.height_mm));
+        let height = if opening {
+            row["opening_height_mm"].as_i64()
+        } else {
+            observed
+                .as_ref()
+                .map(|(h, _)| *h)
+                .or(rule.map(|r| r.height_mm))
+        };
         let full_span = levels.is_some_and(|l| {
             l.mode == "span_structure_levels" || l.mode == "owner_bottom_to_structure_top"
         });
@@ -514,7 +529,15 @@ fn collect_picks(
             continue;
         }
         let nominal_base = z.checked_add(rule.map_or(0, |r| r.base_offset_mm));
-        let (base, top) = if let Some(l) = levels {
+        let (base, top) = if opening {
+            let base = row["opening_sill_offset_mm"]
+                .as_i64()
+                .and_then(|offset| z.checked_add(offset));
+            (
+                base,
+                base.and_then(|b| height.and_then(|h| b.checked_add(h))),
+            )
+        } else if let Some(l) = levels {
             match l.mode.as_str() {
                 "span_structure_levels" => (l.lower_mm, Some(l.upper_mm)),
                 "top_structure_level" => (
@@ -560,8 +583,8 @@ fn collect_picks(
             residual_mm: err,
             closure_assumed: band,
             source_scope_id: scope_id.map(str::to_owned),
-            vertical_dimension_evidence: observed.map(|(_, e)| e),
-            vertical_datum_evidence: levels.map(|l| l.evidence.clone()),
+            vertical_dimension_evidence: if opening{Some(json!({"basis":"actual_opening_schedule_and_instance","source_schedule":row["opening_schedule"],"actual_instance_label":row["actual_instance_label"],"opening_vertical_evidence":row["opening_vertical_evidence"]}))} else {observed.map(|(_, e)| e)},
+            vertical_datum_evidence: if opening{None}else{levels.map(|l| l.evidence.clone())},
         });
     }
 }
@@ -718,6 +741,36 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         target.extend(bands);
                         candidates["beam_pairing_basis"]=json!("actual observed structural section widths; compatible parallel source edge overlaps incl authored layer boundaries; unresolved alternatives retained as connected source candidates");
                     }
+                }
+                if sel.allowed_classes.is_empty()
+                    || sel
+                        .allowed_classes
+                        .iter()
+                        .any(|c| matches!(c.as_str(), "door" | "window" | "curtain_wall"))
+                {
+                    let openings = crate::dxf_semantic_inventory::source_opening_candidates(
+                        &inventory,
+                        bounds,
+                        req.nominal_quantization_max_residual_mm * 0.001,
+                    );
+                    let selected_openings = openings["accepted_candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    candidates["connected_line_candidates"]
+                        .as_array_mut()
+                        .expect("source connected candidates")
+                        .extend(selected_openings);
+                    pending.extend(
+                        openings["unresolved_candidates"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .cloned(),
+                    );
+                    candidates["opening_source_evidence"] = openings;
                 }
                 save(&path, &candidates)?;
                 let levels = sel
@@ -911,9 +964,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
         semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
-            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"nominal_band_end_closure_assumed":p.closure_assumed,
+            "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
-            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
+            "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.candidate["geometry_basis"]=="schedule_and_native_opening_symbol"{"actual_source_opening_schedule_and_nominal_sill"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
