@@ -126,7 +126,7 @@ fn run_fixture(automatic: bool) {
         let mut catalog_receipt = Value::Null;
         let mut chosen_row_index = 0usize;
         let mut frame_sizes = Vec::new();
-        for turn in 0..7 {
+        for turn in 0..8 {
             let (mut stream, _) = loop {
                 match listener.accept() {
                     Ok(pair) => break pair,
@@ -323,6 +323,16 @@ fn run_fixture(automatic: bool) {
                         "data:image/png;base64,{}",
                         base64(&fs::read(&transport).unwrap())
                     );
+                    assert_eq!(
+                        request["messages"][1]["content"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|p| p["type"] == "image_url")
+                            .count(),
+                        1,
+                        "source-only selected crop replaces repetitive overview"
+                    );
                     assert!(request["messages"][1]["content"]
                         .as_array()
                         .unwrap()
@@ -377,7 +387,7 @@ fn run_fixture(automatic: bool) {
                     fs::write(shared.join("reference-set-roi-axis-proof.json"),serde_json::to_vec(&json!({"source_sha256":manifest["source_sha256"],"selected_sheet_id":chosen["sheet_id"],"visual_receipt_id":visual_receipt,"source_curve_receipt_ids":r["source_receipt_ids"],"actual_axis_candidate_state":r["state"],"axis_grid_fingerprint":r["axis_grid_fingerprint"],"measurement_verified":false,"automatic_selection":false,"unknown_allowed":true})).unwrap()).unwrap();
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"recall_observation","receipt_id":catalog_receipt,"row_indexes":[chosen_row_index]}})
                 }
-                _ => {
+                6 => {
                     let o = observations
                         .iter()
                         .find(|o| o["result"]["schema"] == "tomoai.cad-recalled-observation/1")
@@ -409,6 +419,33 @@ fn run_fixture(automatic: bool) {
                         catalog["result"]["original_observation_sha256"]
                     );
                     fs::write(shared.join("reference-set-frame-profile.json"),serde_json::to_vec(&json!({"actual_text_frame_bytes":frame_sizes,"budget_fixture":100000,"exact_old_catalog_row_recalled":true,"original_catalog_sha256":r["original_observation_sha256"],"selected_sheet_id":chosen["sheet_id"],"actual_source_sha256":manifest["source_sha256"],"billed_tokens_estimated":false})).unwrap()).unwrap();
+                    // The original overview remains truly recallable even after
+                    // its redundant attachment was replaced by a regional crop.
+                    json!({"type":"call","tool":"cad_region","arguments":{"kind":"reference_set_sheet","sheet_id":frame["cad_drawing"]["reference_set"]["overview_sheet_id"]}})
+                }
+                _ => {
+                    let content = request["messages"][1]["content"].as_array().unwrap();
+                    let attachments = content
+                        .iter()
+                        .filter_map(|p| p["image_url"]["url"].as_str())
+                        .collect::<Vec<_>>();
+                    assert_eq!(attachments.len(), 1);
+                    let original = shared.join("projections/overview.png");
+                    let recalled = shared.join("projections/query-004.png");
+                    assert_eq!(fs::read(&original).unwrap(), fs::read(&recalled).unwrap());
+                    let transport = shared.join("projections/query-004.transport.png");
+                    let transport = if transport.is_file() {
+                        transport
+                    } else {
+                        recalled
+                    };
+                    assert_eq!(
+                        attachments[0],
+                        format!(
+                            "data:image/png;base64,{}",
+                            base64(&fs::read(transport).unwrap())
+                        )
+                    );
                     let reference = json!({"kind":"cad_region","receipt_id":visual_receipt});
                     json!({"type":"level_schedule","subject":"building","subject_references":[reference],"levels":[{"level_id":"fixture-level","elevation_mm":0,"elevation_basis":"adjustable_assumption","plan_reference":reference}]})
                 }
@@ -430,7 +467,15 @@ fn run_fixture(automatic: bool) {
     );
     fixture_finished.store(true, std::sync::atomic::Ordering::Release);
     server.join().unwrap();
-    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 7);
+    assert_eq!(result["provider_report"]["provider_boundary_attempts"], 8);
+    let receipts = result["provider_report"]["provider_http_receipts"]
+        .as_array()
+        .unwrap();
+    assert!(receipts.iter().all(|r| r["request_image_count"] == 1));
+    assert_eq!(
+        receipts[2]["initial_overview_omitted_current_crop_retained"],
+        true
+    );
     assert_eq!(
         result["provider_report"]["all_provider_responses_admitted"],
         true
@@ -453,9 +498,9 @@ fn run_fixture(automatic: bool) {
             n.starts_with("query-") && n.ends_with(".json")
         })
         .count();
-    // One copied visual receipt plus two explicitly requested native ROI pages.
-    // Neither metadata catalogue nor optional axis comparison reparses source.
-    assert_eq!(real_queries, 3);
+    // Two copied visuals (selected crop and recalled overview), plus two
+    // explicitly requested native ROI pages. Metadata/axis recall reparses none.
+    assert_eq!(real_queries, 4);
     assert!(!fs::read_dir(root.join("projections"))
         .unwrap()
         .filter_map(|e| e.ok())

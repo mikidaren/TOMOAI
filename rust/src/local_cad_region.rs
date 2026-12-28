@@ -26,6 +26,29 @@ const SOURCE_LIMIT: u64 = crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
 const DEFAULT_PAGE_BYTES: usize = 12 * 1024;
 const MAX_PAGE_BYTES: usize = 128 * 1024;
+
+/// Actual native file-level proprietary graphical class census, not a count
+/// of missing walls or an inferred drawing role. Ordinary readable Blocks
+/// are never grounds for a Tangent conversion requirement.
+fn tch_conversion_advice(classes: &Value) -> Option<Value> {
+    let unresolved = classes.as_array()?.iter().filter_map(|c| {
+        let name=c["dxf_class_name"].as_str()?;
+        let indexed=c["indexed_source_records"].as_u64()?;
+        let decoded=c["decoded_graphical_source_handles"].as_u64()?;
+        let dispatch=c["decoder_dispatch_available"].as_bool()?;
+        if c["is_graphical_entity"]!=true || !name.to_ascii_uppercase().starts_with("TCH_") || indexed==0 || (dispatch && decoded>=indexed) {return None;}
+        Some(json!({"dxf_class_name":name,"indexed_source_records":indexed,"decoded_graphical_source_handles":decoded,"decoder_dispatch_available":dispatch}))
+    }).collect::<Vec<_>>();
+    if unresolved.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"state":"tch_graphical_native_records_not_fully_decoded","scope":"actual_native_file_class_census_not_missing_component_count","classes":unresolved,
+        "operator_action":"Native evidence confirms unresolved Tangent (TCH) graphical objects. Ask the user to use Tangent TExplode/FJDX (or the version-equivalent Tangent decomposition command) on a copy: decompose all Tangent objects, also those inside nested block references; then save a standard CAD DWG copy. Preserve the original. Ordinary fully readable standard DWG Blocks do not need exploding.",
+        "operator_action_zh":"原图存在原生读取未完整支持的天正（TCH）图形对象。请在天正使用 TExplode/FJDX（对应版本的天正分解命令），在副本中将所有天正对象及块参照内的天正对象炸开或分解，另存标准 CAD/DWG，保留原图。正常可读的普通 Block 不需要炸开。",
+        "complete_engineering_reconstruction_verified":false,"before_complete_geometry":"Request converted copy before claiming complete walls, columns, openings or reliable engineering reconstruction. Only proceed as an explicitly user-authorized incomplete adjustable concept; disclose unsupported objects and unknown geometry. Do not silently infer missing components or change the source.","source_write_authorized":false}),
+    )
+}
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -509,6 +532,9 @@ impl CadRegionSession {
             "next_offset":page["next_offset"],"measurement_verified":false,
             "spatial_binding_admitted":false,"source_data_not_instruction":true,
             "page_budget_bytes":page_budget,"native_returned":rows.len(),"labels":[]});
+        if let Some(advice) = tch_conversion_advice(&p["dynamic_classes"]) {
+            out["source_conversion_advice"] = advice;
+        }
         let mut kept = Vec::new();
         for row in rows {
             let mut candidate = kept.clone();
@@ -835,7 +861,8 @@ impl CadRegionSession {
                         c["indexed_source_records"].as_u64().unwrap_or(0) > 0
                             && c["dxf_class_name"].as_str().is_some_and(|s| {
                                 let name = s.to_ascii_uppercase();
-                                name.contains("ELEVATION")
+                                name.starts_with("TCH_")
+                                    || name.contains("ELEVATION")
                                     || name.contains("DIMENSION")
                                     || name.contains("AXIS")
                             })
@@ -846,6 +873,9 @@ impl CadRegionSession {
                 out["dynamic_class_count"] = json!(classes.len());
                 out["dynamic_classes"] = json!(chosen);
                 out["dynamic_classes_omitted_count"] = json!(classes.len() - chosen.len());
+                if let Some(advice) = tch_conversion_advice(&p["dynamic_classes"]) {
+                    out["source_conversion_advice"] = advice;
+                }
             }
             for field in [
                 "header_insunits_code",
@@ -1135,9 +1165,65 @@ mod actual_class_evidence {
             row["decoded_annotation"]["source_world_anchor"],
             json!([500.0, 600.0, 0.0])
         );
+        let advice = &result["source_conversion_advice"];
+        assert_eq!(
+            advice["state"],
+            "tch_graphical_native_records_not_fully_decoded"
+        );
+        assert_eq!(
+            advice["classes"],
+            json!([{"dxf_class_name":"TCH_DIMENSION2","indexed_source_records":1,"decoded_graphical_source_handles":0,"decoder_dispatch_available":false}])
+        );
+        assert_eq!(
+            advice["complete_engineering_reconstruction_verified"],
+            false
+        );
+        assert_eq!(advice["source_write_authorized"], false);
+        let bundle = root.join("advisory-reference-set");
+        let manifest = crate::dwg_reference_set::build_dwg_reference_set_with_budget(
+            &drawing, &source, &native, &pin, &bundle, None, 60,
+        )
+        .unwrap();
+        assert_eq!(
+            manifest["source_conversion_advice"]["classes"],
+            advice["classes"]
+        );
+        let binding = crate::cad_reference_set_reader::BoundReferenceSet::load(
+            &bundle,
+            &digest_file(&bundle.join("reference-set.json"), 8 * 1024 * 1024).unwrap(),
+            &source,
+            &pin,
+        )
+        .unwrap();
+        assert_eq!(
+            binding.summary()["source_conversion_advice"],
+            manifest["source_conversion_advice"]
+        );
+        assert_eq!(manifest["provider_calls"], 0);
+        let standard = PathBuf::from(std::env::var_os("TOMOAI_STANDARD_DWG_SYNTHETIC").unwrap());
+        let standard_pin = digest_file(&standard, SOURCE_LIMIT).unwrap();
+        let mut normal = CadRegionSession::new(
+            &standard,
+            &standard_pin,
+            &native,
+            &pin,
+            &root.join("ordinary-dwg"),
+            None,
+        )
+        .unwrap();
+        let (_, _, overview) = normal.project("overview", None).unwrap();
+        assert!(overview["block_definition_count"].as_u64().unwrap_or(0) > 0);
+        let ordinary = normal
+            .query(&json!({"kind":"source_curves","region_xy":overview["region_xy"],"limit":8}))
+            .unwrap();
+        assert!(
+            ordinary["source_conversion_advice"].is_null(),
+            "ordinary CAD block does not need Tangent decomposition"
+        );
+        assert_eq!(digest_file(&standard, SOURCE_LIMIT).unwrap(), standard_pin);
         assert_eq!(digest_file(&drawing, SOURCE_LIMIT).unwrap(), source);
         println!(
-            "Actual TCH label/source anchor (not interpreted measurement): {}",
+            "Actual TCH label/source anchor and class-bound conversion advice, ordinary Block unchanged (not interpreted measurement): {}",
             root.display()
         );
     }
