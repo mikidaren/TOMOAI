@@ -228,3 +228,4 @@ pub mod professional_floor_resume;
 mod switchback_stair_family;
 mod wall_side_opening;
 pub mod dxf_source_wall_hosts;
+pub mod dxf_source_roof;
