@@ -509,7 +509,12 @@ fn collect_picks(
             ));
             continue;
         };
-        let observed = dimensions::choose(class, bounds, dimensions);
+        let observed = dimensions::choose(
+            class,
+            bounds,
+            dimensions,
+            row["component_candidate_id"].as_str().unwrap_or(""),
+        );
         let height = if opening {
             row["opening_height_mm"].as_i64()
         } else {
@@ -772,6 +777,28 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     );
                     candidates["opening_source_evidence"] = openings;
                 }
+                let beam_rects = candidates["parallel_band_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["semantic_candidates"] == json!(["beam"]))
+                    .filter_map(|r| {
+                        Some((
+                            r["component_candidate_id"].as_str()?.to_owned(),
+                            map_rectangle(
+                                &r["nominal_overlap_bounds_xy_m"],
+                                &map,
+                                req.nominal_quantization_max_residual_mm,
+                            )?
+                            .0,
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                dimensions::bind_oriented_beam_annotations(&mut dims, &beam_rects);
+                candidates["oriented_beam_annotation_binding_count"] = json!(beam_rects
+                    .iter()
+                    .filter(|(id, rect)| dimensions::choose("beam", *rect, &dims, id).is_some())
+                    .count());
                 save(&path, &candidates)?;
                 let levels = sel
                     .vertical_level_binding

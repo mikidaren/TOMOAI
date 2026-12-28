@@ -9,6 +9,9 @@ pub(super) struct Dimension {
     height_mm: i64,
     anchor_world_mm: [f64; 2],
     evidence: Value,
+    world_axis: Option<usize>,
+    in_place_annotation: bool,
+    assigned_beam: Option<String>,
 }
 pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> Vec<Dimension> {
     let Some(bounds) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok()
@@ -70,7 +73,26 @@ pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> V
             (m[0][0] * a[0] + m[0][1] * a[1] + t[0]) * 1000.,
             (m[1][0] * a[0] + m[1][1] * a[1] + t[1]) * 1000.,
         ];
-        out.push(Dimension{class,width_mm:width,height_mm:height,anchor_world_mm:p,evidence:json!({"basis":"actual_native_source_dimension_text_candidate","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"native_label_receipt_sha256":row["native_label_receipt_sha256"],"raw_text":text,"layer":layer,"source":actual["source"],"occurrence_path":actual["occurrence_path"],"world_anchor_nominal_mm":p,"width_mm":width,"height_mm":height})});
+        let world_axis = serde_json::from_value::<[f64; 3]>(
+            actual["direction_evidence"]["world_text_or_baseline_direction"].clone(),
+        )
+        .ok()
+        .and_then(|d| {
+            let v = [
+                m[0][0] * d[0] + m[0][1] * d[1],
+                m[1][0] * d[0] + m[1][1] * d[1],
+            ];
+            if v[0].abs() > 0.999999 && v[1].abs() < 1e-6 {
+                Some(0)
+            } else if v[1].abs() > 0.999999 && v[0].abs() < 1e-6 {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        let in_place_annotation =
+            layer.contains("原位") || upper.contains("IN-PLACE") || upper.contains("IN_PLACE");
+        out.push(Dimension{class,width_mm:width,height_mm:height,anchor_world_mm:p,world_axis,in_place_annotation,assigned_beam:None,evidence:json!({"basis":"actual_native_source_dimension_text_candidate","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"native_label_receipt_sha256":row["native_label_receipt_sha256"],"raw_text":text,"layer":layer,"source":actual["source"],"occurrence_path":actual["occurrence_path"],"world_anchor_nominal_mm":p,"width_mm":width,"height_mm":height,"actual_source_text_direction":actual["direction_evidence"],"nominal_registered_axis":world_axis,"in_place_annotation":in_place_annotation})});
     }
     out
 }
@@ -78,12 +100,27 @@ pub(super) fn choose(
     class: &str,
     rect: [[i64; 2]; 2],
     candidates: &[Dimension],
+    candidate_id: &str,
 ) -> Option<(i64, Value)> {
     let width = (rect[1][0] - rect[0][0]).min(rect[1][1] - rect[0][1]);
     let mut matches = candidates
         .iter()
         .filter_map(|d| {
             if d.class != class || d.width_mm.is_some_and(|w| (w - width).abs() > 1) {
+                return None;
+            }
+            if class == "beam" && d.world_axis.is_some() {
+                if d.assigned_beam.as_deref() != Some(candidate_id) {
+                    return None;
+                }
+                return Some((
+                    d,
+                    d.evidence["nominal_association_distance_mm"]
+                        .as_f64()
+                        .unwrap_or(0.),
+                ));
+            }
+            if d.class != class {
                 return None;
             }
             let dx = (rect[0][0] as f64 - d.anchor_world_mm[0])
@@ -103,13 +140,19 @@ pub(super) fn choose(
             (distance <= limit).then_some((d, distance))
         })
         .collect::<Vec<_>>();
-    matches.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let (d, dist) = *matches.first()?;
     if matches
         .iter()
-        .skip(1)
-        .any(|(other, distance)| other.height_mm != d.height_mm && (*distance - dist).abs() <= 50.)
+        .any(|(d, _)| d.in_place_annotation && d.assigned_beam.is_some())
     {
+        matches.retain(|(d, _)| d.in_place_annotation && d.assigned_beam.is_some());
+    }
+    matches.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (d, dist) = *matches.first()?;
+    if matches.iter().skip(1).any(|(other, distance)| {
+        other.height_mm != d.height_mm
+            && (d.in_place_annotation && other.in_place_annotation && d.assigned_beam.is_some()
+                || (*distance - dist).abs() <= 50.)
+    }) {
         return None;
     }
     let mut evidence = d.evidence.clone();
@@ -130,4 +173,66 @@ pub(super) fn beam_width_evidence(
         }
     }
     by_width.into_iter().map(|(w,v)|(w,json!({"width_mm":w,"actual_label_count":v.len(),"representative_actual_label":v[0],"localized_to_this_member_verified":false}))).collect()
+}
+
+/// Bind each authored oriented structural section label to at most one actual
+/// matching-width span. The local observed row spacing permits off-axis annotation
+/// without treating every nearby perpendicular beam as a match.
+pub(super) fn bind_oriented_beam_annotations(
+    labels: &mut [Dimension],
+    beams: &[(String, [[i64; 2]; 2])],
+) {
+    for d in labels
+        .iter_mut()
+        .filter(|d| d.class == "beam" && d.world_axis.is_some())
+    {
+        let axis = d.world_axis.unwrap();
+        let cross = 1 - axis;
+        let Some(width) = d.width_mm else {
+            continue;
+        };
+        let mut candidates = Vec::new();
+        for (id, rect) in beams {
+            if (rect[1][cross] - rect[0][cross] - width).abs() > 1
+                || rect[1][axis] - rect[0][axis] <= width
+            {
+                continue;
+            }
+            let along = (rect[0][axis] as f64 - d.anchor_world_mm[axis])
+                .max(0.)
+                .max(d.anchor_world_mm[axis] - rect[1][axis] as f64);
+            if along > width as f64 {
+                continue;
+            }
+            let across = (rect[0][cross] as f64 - d.anchor_world_mm[cross])
+                .max(0.)
+                .max(d.anchor_world_mm[cross] - rect[1][cross] as f64);
+            let centre = (rect[0][cross] + rect[1][cross]) as f64 * 0.5;
+            candidates.push((across + 2. * along, across, along, centre, id));
+        }
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((cost, across, along, centre, id)) = candidates.first().copied() else {
+            continue;
+        };
+        if candidates.get(1).is_some_and(|c| c.0 - cost <= 1.) {
+            continue;
+        }
+        let pitch = candidates
+            .iter()
+            .map(|c| (c.3 - centre).abs())
+            .filter(|p| *p > 1.)
+            .min_by(f64::total_cmp);
+        let allowed = (2. * width as f64).max(pitch.map_or(0., |p| p * 0.5));
+        if across > allowed {
+            continue;
+        }
+        d.assigned_beam = Some(id.clone());
+        d.evidence["nominal_association_distance_mm"] = json!(across.hypot(along));
+        d.evidence["nominal_transverse_distance_mm"] = json!(across);
+        d.evidence["nominal_longitudinal_distance_mm"] = json!(along);
+        d.evidence["actual_competing_beam_count"] = json!(candidates.len().saturating_sub(1));
+        d.evidence["nominal_adjacent_compatible_beam_pitch_mm"] = json!(pitch);
+        d.evidence["association_basis"] =
+            json!("actual_text_baseline_axis_width_and_unique_local_source_span");
+    }
 }
