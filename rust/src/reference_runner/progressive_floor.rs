@@ -622,6 +622,38 @@ pub(crate) fn stage_current_floor(
     } else {
         actual_material_bounds(g, source_count)?
     };
+    let mut room_families = candidate["room_enclosure_families"]["families"].clone();
+    let mut room_parameter_revision = Value::Null;
+    if !analytic && room_families.is_array() {
+        if let Some((path, pin, _, _)) = successor {
+            let r: Value = serde_json::from_slice(&read_bounded(
+                &path
+                    .parent()
+                    .ok_or_else(|| bad("room successor directory"))?
+                    .join("result.json"),
+                8 * 1024 * 1024,
+            )?)
+            .map_err(|_| bad("room successor receipt"))?;
+            if r["schema"] == "tomoai.grouped-member-revision-result/1"
+                && r["successor_checkpoint_sha256"] == pin
+                && r["room_families_after"].is_array()
+            {
+                room_families = r["room_families_after"].clone();
+                room_parameter_revision = r["room_parameter_transition"].clone();
+                for v in r["world_proof"]["updated_room_entry_world"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    let b = bound(v)?;
+                    voids.push(AnalyticShape::RectPrism {
+                        origin_mm: b[0],
+                        size_mm: std::array::from_fn(|k| b[1][k] - b[0][k]),
+                    });
+                }
+            }
+        }
+    }
     let cross_level_occurrences = boxes
         .iter()
         .filter(|q| {
@@ -764,7 +796,7 @@ pub(crate) fn stage_current_floor(
         count,
         true,
     )?;
-    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"analytic_current_floor":analytic.then(||json!({"verified_occurrence_count":current_analytic_material_count,"member_examples":analytic_level_members,"member_examples_omitted":current_analytic_material_count.saturating_sub(16),"nominal_only":true,"local_revision_supported":successor.is_none()&&candidate["stair_plate_families"]["families"].is_array()})),"grouped_successor_verified":successor.is_some()&&!analytic,"stair_family_regeneration":regenerated_stair,"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"derived_definition_variants":derived_variants,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
+    let receipt = json!({"schema":"tomoai.progressive-floor-stage/1","level_id":scope.level_id,"group":scope.group,"group_id":groups[0]["id"],"elevation_mm":scope.elevation_mm,"next_elevation_mm":scope.next_elevation_mm,"anchor_id":scope.anchor_id,"world_anchor_xy_mm":scope.world_anchor_xy_mm,"source_floor_checkpoint_sha256":source_sha,"previous_checkpoint_sha256":old.map(|h|h.sha.clone()),"native_checkpoint_sha256":sha,"native_revision":revision,"native_occurrences":count,"floor_occurrences":source_count,"nominal_cross_level_occurrences":cross_level_occurrences,"current_floor_cross_level_review":cross_level_review,"analytic_current_floor":analytic.then(||json!({"verified_occurrence_count":current_analytic_material_count,"member_examples":analytic_level_members,"member_examples_omitted":current_analytic_material_count.saturating_sub(16),"nominal_only":true,"local_revision_supported":successor.is_none()&&candidate["stair_plate_families"]["families"].is_array()})),"grouped_successor_verified":successor.is_some()&&!analytic,"stair_family_regeneration":regenerated_stair,"level_interval_is_ownership_not_clipping":true,"same_history_append_verified":old.is_some(),"previous_floor_geometry_and_graph_preserved":old.is_some(),"nominal_cross_floor_overlap_checked":old.is_some(),"survey_verified":false,"structural_verified":false,"project_write_authorized":false,"native_append_receipt":append_receipt,"reused_definition_ids":reuse_ids,"wall_endpoint_junctions":result["binding"]["source_evidence"]["wall_endpoint_junctions"],"room_enclosure_families":room_families,"room_parameter_revision":room_parameter_revision,"derived_definition_variants":derived_variants,"cross_floor_definition_reuse_verified":!reuse_ids.is_empty(),"preview":preview});
     json_new(&dir.join("stage.json"), &receipt)?;
     Ok(FloorHead {
         checkpoint,
@@ -972,7 +1004,7 @@ impl FloorHead {
     /// Only bounded architectural summary may enter independent model review;
     /// the full native append receipt (including local paths) remains on host.
     pub(crate) fn review_summary(&self) -> Value {
-        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_cross_level_review":self.receipt["current_floor_cross_level_review"],"analytic_current_floor":self.receipt["analytic_current_floor"],"stair_family_regeneration":self.receipt["stair_family_regeneration"],"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
+        json!({"level_id":self.receipt["level_id"],"group":self.receipt["group"],"group_id":self.receipt["group_id"],"elevation_mm":self.receipt["elevation_mm"],"anchor_id":self.receipt["anchor_id"],"world_anchor_xy_mm":self.receipt["world_anchor_xy_mm"],"floor_occurrences":self.receipt["floor_occurrences"],"native_occurrences":self.count,"native_revision":self.revision,"checkpoint_sha256":self.sha,"same_history_append_verified":self.receipt["same_history_append_verified"],"previous_floor_geometry_and_graph_preserved":self.receipt["previous_floor_geometry_and_graph_preserved"],"nominal_cross_level_occurrences":self.receipt["nominal_cross_level_occurrences"],"current_floor_cross_level_review":self.receipt["current_floor_cross_level_review"],"analytic_current_floor":self.receipt["analytic_current_floor"],"stair_family_regeneration":self.receipt["stair_family_regeneration"],"room_enclosure_families":self.receipt["room_enclosure_families"].as_array().map(|rows|rows.iter().map(|r|json!({"prototype":r["prototype"],"space_annotation":r["space_annotation"],"wall_thickness_mm":r["parameter_recipe"]["thickness_mm"],"entry":r["parameter_recipe"]["entry"],"entrance_clear_volume_mm":r["entrance_clear_volume_mm"]})).collect::<Vec<_>>()),"current_floor_scoped_reduction":self.receipt.get("scoped_revision").map(|r|json!({"scope":r["scope"],"choice":r["choice"],"base_revision":r["base_revision"],"revision":r["revision"],"affected_instance_count":r["affected_instance_ids"].as_array().map(Vec::len),"material_subset_only":true,"earlier_floor_and_definition_preserved":true})),"survey_verified":false})
     }
     pub(crate) fn supervisor_candidate(
         &self,

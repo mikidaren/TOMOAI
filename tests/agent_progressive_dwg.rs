@@ -87,22 +87,22 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false, false, false);
+    run_fixture(false, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false, false, false);
+    run_fixture(true, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false, false, false);
+    run_fixture(false, true, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true, false, false);
+    run_fixture(false, false, true, false, false, false, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
@@ -111,12 +111,22 @@ fn analytic_lower(group: &str) -> Value {
 #[test]
 #[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
 fn actual_professional_stair_family_auto_revision() {
-    run_fixture(false, false, false, true, false);
+    run_fixture(false, false, false, true, false, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native supervisor rejection and correction, loopback only"]
 fn actual_grouped_supervisor_rejection_recovery() {
-    run_fixture(false, false, false, false, true);
+    run_fixture(false, false, false, false, true, false, false);
+}
+#[test]
+#[ignore = "actual two-floor native closed wall corner normalization and repeated Block"]
+fn actual_wall_endpoint_junction_native_floor_reuse() {
+    run_fixture(false, false, false, false, false, true, false);
+}
+#[test]
+#[ignore = "actual room semantics to native walls and same-history typed room parameter edit"]
+fn actual_room_enclosure_parameters_professional() {
+    run_fixture(false, false, false, false, false, false, true);
 }
 fn run_fixture(
     revise_upper: bool,
@@ -124,6 +134,8 @@ fn run_fixture(
     stair_lower: bool,
     stair_revision: bool,
     recover_grouped: bool,
+    wall_corner: bool,
+    room_family: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -144,7 +156,8 @@ fn run_fixture(
             + usize::from(revise_upper)
             + usize::from(recover_cross)
             + usize::from(stair_revision)
-            + 2 * usize::from(recover_grouped))
+            + 2 * usize::from(recover_grouped)
+            + usize::from(room_family))
         {
             let turn = if wire_turn > 2 {
                 wire_turn - 1
@@ -162,6 +175,22 @@ fn run_fixture(
                 respond(
                     socket,
                     json!({"type":"call","tool":"cad_region","arguments":{"kind":"visual","region_xy":roi}}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if room_family && turn == 6 {
+                let offered = f["room_parameter_controls"]
+                    .as_array()
+                    .expect("room parameter controls on real local frame");
+                assert_eq!(offered.len(), 1);
+                assert_eq!(
+                    offered[0]["space_annotation"]["occupancy_is_semantic_only"],
+                    true
+                );
+                respond(
+                    socket,
+                    json!({"type":"revise_room_parameters","prototype":"room-bay","changes":{"thickness_mm":150,"entry_width_mm":1000}}),
                     "builder-fixture",
                 );
                 continue;
@@ -323,6 +352,13 @@ fn run_fixture(
                             continue;
                         }
                         let mut proposal = layout(group, 0);
+                        if wall_corner {
+                            let proto = &mut proposal["prototypes"][0];
+                            proto["parts"][2]["rect"]["origin_mm"] = json!([0, 0, 100]);
+                            proto["parts"][2]["rect"]["size_mm"] = json!([2000, 100, 2900]);
+                            proto["protected_voids"][0]["origin_mm"] = json!([100, 100, 100]);
+                            proto["protected_voids"][0]["size_mm"] = json!([1800, 1100, 2900]);
+                        }
                         if stair_revision {
                             let proto = &mut proposal["prototypes"][0];
                             let parts = proto["parts"].as_array_mut().unwrap();
@@ -402,6 +438,15 @@ fn run_fixture(
                             );
                             continue;
                         }
+                        if room_family {
+                            let proposal = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"room-upper","evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":"independent","extent_mm":[300,300,3000],"parts":[{"key":"column","role":"pilotis","rect":{"origin_mm":[0,0,0],"size_mm":[300,300,3000]},"repeats":[],"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Separate concept column"}],"protected_voids":[]}],"instances":[{"key":"room-main","prototype":"room-bay","group":group,"origin_mm":[0,0,0]},{"key":"independent-col","prototype":"independent","group":group,"origin_mm":[5000,0,0]}],"room_enclosure_families":[{"key":"room-bay","space_role":"room","clear_size_mm":[3000,2400],"base_mm":0,"height_mm":3000,"thickness_mm":100,"material":"white","entry":{"edge":"south","offset_mm":700,"width_mm":800,"height_mm":2100},"basis_note":"Explicit generic adjustable net room, not measured"}]});
+                            respond(
+                                socket,
+                                json!({"type":"call","tool":"component_layout","arguments":proposal,"finish_if_prepared":true}),
+                                "builder-fixture",
+                            );
+                            continue;
+                        }
                         if recover_cross || recover_grouped {
                             respond(
                                 socket,
@@ -427,7 +472,8 @@ fn run_fixture(
         for i in 0..(2
             + usize::from(revise_upper)
             + usize::from(stair_revision)
-            + usize::from(recover_grouped))
+            + usize::from(recover_grouped)
+            + usize::from(room_family))
         {
             let (socket, _) = supervisor.accept().unwrap();
             let req = request(&socket);
@@ -445,7 +491,9 @@ fn run_fixture(
             let summary = &f["current_document_summary"];
             assert_eq!(
                 summary["occurrence_count"],
-                if stair_revision {
+                if room_family {
+                    [6, 13, 13][i]
+                } else if stair_revision {
                     [8, 24, 23][i]
                 } else if stair_lower {
                     16 + i * 4
@@ -453,7 +501,7 @@ fn run_fixture(
                     (i.min(1) + 1) * 6
                 }
             );
-            if i == 2 && !stair_revision && !recover_grouped {
+            if i == 2 && !stair_revision && !recover_grouped && !room_family {
                 assert_eq!(
                     summary["floor_stage_scope"]["stage"]["current_floor_scoped_reduction"]
                         ["choice"]["new_size_mm"],
@@ -499,6 +547,24 @@ fn run_fixture(
                 respond(
                     socket,
                     json!({"decision":"revise","deviations":["Adjust the selected staircase to narrower clear width and five lower risers"],"local_corrections":["Only change the current stair-plate family width to 1000 mm, riser counts 5 and 6, tread depths 360 and 300 mm; preserve total rise, landing, walls and earlier accepted floor."],"user_question":null}),
+                    "supervisor-fixture",
+                );
+                continue;
+            }
+            if room_family && i == 1 {
+                assert_eq!(
+                    summary["floor_stage_scope"]["stage"]["room_enclosure_families"][0]
+                        ["space_annotation"]["occupancy_is_semantic_only"],
+                    true
+                );
+                assert_eq!(
+                    summary["floor_stage_scope"]["stage"]["room_enclosure_families"][0]["entry"]
+                        ["width_mm"],
+                    800
+                );
+                respond(
+                    socket,
+                    json!({"decision":"revise","deviations":["Widen entry and increase nominal exterior wall thickness while keeping room net boundary."],"local_corrections":["Use room-bay typed parameters: thickness 150 mm, entry clear width 1000 mm. Preserve all earlier floor geometry and independent column."],"user_question":null}),
                     "supervisor-fixture",
                 );
                 continue;
@@ -587,7 +653,9 @@ fn run_fixture(
     assert_eq!(status["append_eligible"], true);
     assert_eq!(
         status["occurrence_count"],
-        if stair_revision {
+        if room_family {
+            13
+        } else if stair_revision {
             23
         } else if stair_lower {
             20
@@ -599,7 +667,7 @@ fn run_fixture(
         status["reported_tokens"],
         if recover_grouped {
             1560
-        } else if revise_upper || stair_revision {
+        } else if revise_upper || stair_revision || room_family {
             1430
         } else if recover_cross {
             1300
@@ -612,7 +680,7 @@ fn run_fixture(
         status["provider_boundary_attempts"],
         if recover_grouped {
             12
-        } else if revise_upper || stair_revision {
+        } else if revise_upper || stair_revision || room_family {
             11
         } else if recover_cross {
             10
@@ -678,6 +746,64 @@ fn run_fixture(
         build_thread.join().unwrap();
         review_thread.join().unwrap();
         return;
+    }
+    if room_family {
+        let previous =
+            read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
+        let revised =
+            read(&run_root.join("professional/floor-02/round-02/floor-accumulation/stage.json"));
+        let receipt = read(&run_root.join("professional/floor-02/round-02/native/result.json"));
+        assert_eq!(
+            receipt["room_parameter_transition"]["net_space_preserved"],
+            true
+        );
+        assert_eq!(
+            receipt["room_parameter_transition"]["after"]["parameter_recipe"]["thickness_mm"],
+            150
+        );
+        assert_eq!(
+            receipt["room_parameter_transition"]["after"]["parameter_recipe"]["entry"]["width_mm"],
+            1000
+        );
+        assert_eq!(
+            receipt["world_proof"]["updated_room_entry_world"][0]["size_mm"],
+            json!([1000, 150, 2100])
+        );
+        assert_eq!(
+            previous["room_enclosure_families"][0]["space_annotation"],
+            revised["room_enclosure_families"][0]["space_annotation"]
+        );
+        assert_eq!(revised["previous_floor_geometry_and_graph_preserved"], true);
+        assert_eq!(
+            revised["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(receipt["native_undo_steps"], 1);
+        assert!(proof["design_confirmation_notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "room_parameter_confirmation"));
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
+    if wall_corner {
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["union_preserved_exactly"],
+            true
+        );
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["after"]["origin_mm"],
+            json!([0, 100, 100])
+        );
+        assert_eq!(
+            first["wall_endpoint_junctions"]["changes"][0]["removed_duplicate_volume_mm3"],
+            "29000000"
+        );
+        assert!(proof["progressive_floor_workflow"]["accepted_floors"][0]
+            ["wall_endpoint_junctions"]
+            .is_object());
     }
     if recover_grouped {
         let original =
