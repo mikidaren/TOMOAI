@@ -1,0 +1,181 @@
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+fn hash(p: &Path) -> String {
+    Sha256::digest(fs::read(p).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+fn line(s: &mut String, id: &mut u32, l: &str, a: [i64; 2], b: [i64; 2]) {
+    s.push_str(&format!(
+        "0\nLINE\n5\n{:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+        *id, a[0], a[1], b[0], b[1]
+    ));
+    *id += 1
+}
+fn text(s: &mut String, id: &mut u32, l: &str, a: [i64; 2], t: &str) {
+    s.push_str(&format!(
+        "0\nTEXT\n5\n{:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n40\n100\n1\n{t}\n",
+        *id, a[0], a[1]
+    ));
+    *id += 1
+}
+fn rect(s: &mut String, id: &mut u32, l: &str, lo: [i64; 2], hi: [i64; 2]) {
+    let v = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+    for i in 0..4 {
+        line(s, id, l, v[i], v[(i + 1) % 4]);
+    }
+}
+fn drawing() -> String {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n5\n");
+    for l in ["GRID", "G-SHET-NAME", "A-WALL", "A-DOOR", "TABLE"] {
+        s.push_str(&format!("0\nLAYER\n2\n{l}\n70\n0\n62\n7\n6\nCONTINUOUS\n"))
+    }
+    s.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n20\n8\n0\n2\nDOOR_A\n70\n0\n10\n0\n20\n0\n30\n0\n3\nDOOR_A\n");
+    let mut id = 100;
+    rect(&mut s, &mut id, "A-DOOR", [0, 80], [900, 120]);
+    text(&mut s, &mut id, "A-DOOR", [250, 150], "D1");
+    s.push_str("0\nENDBLK\n5\n21\n8\n0\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+    for (x, l) in [(0, "1"), (3000, "2"), (8000, "3")] {
+        line(&mut s, &mut id, "GRID", [x, -1000], [x, 11000]);
+        text(&mut s, &mut id, "GRID", [x, -1300], l);
+    }
+    for (y, l) in [(0, "A"), (4000, "B"), (10000, "C")] {
+        line(&mut s, &mut id, "GRID", [-1000, y], [9000, y]);
+        text(&mut s, &mut id, "GRID", [-1300, y], l);
+    }
+    text(
+        &mut s,
+        &mut id,
+        "G-SHET-NAME",
+        [3000, -1800],
+        "FIRST FLOOR PLAN",
+    );
+    rect(&mut s, &mut id, "A-WALL", [500, 1000], [1800, 1200]);
+    rect(&mut s, &mut id, "A-WALL", [2700, 1000], [4500, 1200]);
+    s.push_str(&format!("0\nINSERT\n5\n{id:X}\n8\nA-DOOR\n2\nDOOR_A\n10\n1800\n20\n1000\n30\n0\n41\n1\n42\n1\n43\n1\n50\n0\n"));
+    id += 1;
+    // A distinct true schedule with named header columns and real merged-cell boundaries.
+    for (a, t) in [
+        ([11000, 7000], "TYPE"),
+        ([12000, 7000], "MARK"),
+        ([13000, 7000], "OPENING SIZE"),
+        ([13500, 7000], "(mm)"),
+        ([11000, 6300], "DOOR"),
+        ([12000, 6300], "D1"),
+        ([13000, 6300], "900x2100"),
+    ] {
+        text(&mut s, &mut id, "TABLE", a, t)
+    }
+    for y in [6700, 6000] {
+        line(&mut s, &mut id, "TABLE", [10700, y], [14300, y]);
+    }
+    s.push_str("0\nENDSEC\n0\nEOF\n");
+    s
+}
+#[test]
+#[ignore = "actual pinned native source + wall aperture native correction/append, no provider"]
+fn actual_generic_source_wall_aperture_and_retirement() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+    let native_sha = hash(&native);
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-generic-wall-host-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let source = root.join("wall.dxf");
+    fs::write(&source, drawing()).unwrap();
+    let sha = hash(&source);
+    let prepared = tomoai_core::dxf_prepared_pages::prepare_local_dxf_source_pages(
+        &source,
+        &sha,
+        &native,
+        &native_sha,
+        Some("mm"),
+        &root.join("cache"),
+    )
+    .unwrap();
+    let dir = root.join("inventory");
+    let req = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":"architecture","drawing":source,"source_sha256":sha,"native":native,"native_sha256":native_sha,"out":dir,"unit_assumption":"mm","prepared_pages":prepared["prepared"],"build_topology":false,"retain_all_actual_segments":false,"sheet_anchor_hints":{"source_origin_xy_m":[0,0],"x_axis_labels":["1","3"],"y_axis_labels":["A","C"],"x_axis_span_m":8,"y_axis_span_m":10}});
+    let inv = tomoai_core::dxf_semantic_inventory::run_inventory_request(
+        &serde_json::to_vec(&req).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(inv["all_native_pages_read"], true);
+    let inventory = dir.join("semantic-inventory.json");
+    let src = json!({"source_id":"architecture","drawing":source,"source_sha256":sha,"inventory":inventory,"inventory_sha256":hash(&inventory),"unit_assumption":"mm"});
+    let reg_dir = root.join("registration");
+    let r = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":native,"native_sha256":native_sha,"out":reg_dir,"reference_source_id":"architecture","sources":[src],"axis_match_tolerance_mm":1});
+    let reg = tomoai_core::dxf_sheet_registration::run_registration_request(
+        &serde_json::to_vec(&r).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reg["unique_nominal_mapping_count"], 1);
+    let scope = &reg["source_sheet_comparisons"][0]["sheet_grid_candidate_id"];
+    let reg_path = reg_dir.join("sheet-registration.json");
+    let d = root.join("initial");
+    let req = json!({"schema":"tomoai.dxf-component-draft-request/1","native":native,"native_sha256":native_sha,"out":d,"sources":[],"scoped_registration":{"registration":reg_path,"registration_sha256":hash(&reg_path),"inventories":[src],"selections":[{"source_id":"architecture","sheet_grid_candidate_id":scope,"owner_nominal_level_m":0,"allowed_classes":["wall","door"]}]},"vertical_rules":{"wall":{"base_offset_mm":0,"height_mm":3000},"door":{"base_offset_mm":0,"height_mm":2100}},"allow_isolated_draft":true,"nominal_quantization_max_residual_mm":0.5,"join_overlapping_material":true});
+    let initial =
+        tomoai_core::dxf_component_draft::run_draft_request(&serde_json::to_vec(&req).unwrap())
+            .unwrap();
+    assert_eq!(initial["native_geometry_written"], true);
+    let rows = initial["accepted_component_candidates"].as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        3,
+        "actual source candidates at {}",
+        root.display()
+    );
+    let door = rows.iter().find(|r| r["class"] == "door").unwrap();
+    assert_eq!(
+        door["actual_opening_footprint_basis"],
+        "actual_source_wall_jamb_pair"
+    );
+    let stage = |d: &Path| {
+        let receipt = d.join("component-draft.json");
+        let cp = d.join("native/document/master.checkpoint.json");
+        json!({"component_draft_path":receipt,"component_draft_sha256":hash(&receipt),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)})
+    };
+    let prior_dir = root.join("prior");
+    let p=tomoai_core::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":prior_dir,"stages":[stage(&d)]})).unwrap()).unwrap();
+    assert_eq!(p["logical_component_count"], 3);
+    let prior = prior_dir.join("progressive-component-draft.json");
+    let h = root.join("host");
+    let result=tomoai_core::dxf_source_wall_hosts::run_wall_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","native":native,"native_sha256":native_sha,"out":h,"prior_receipt":prior,"prior_receipt_sha256":hash(&prior)})).unwrap()).unwrap();
+    assert_eq!(result["native_geometry_written"], true);
+    assert_eq!(
+        result["accepted_opening_bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        result["wall_replacement_lineage"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        result["accepted_component_candidates"][0]["native_part_count"],
+        1
+    );
+    let final_dir = root.join("successor");
+    let next=tomoai_core::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":final_dir,"prior":{"receipt_path":prior,"receipt_sha256":hash(&prior)},"stages":[stage(&h)]})).unwrap()).unwrap();
+    assert_eq!(next["logical_component_count"], 2);
+    assert_eq!(next["actual_native_occurrence_count"], 2);
+    assert_eq!(next["retired_components"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        next["correction_proofs"][0]["actual_prior_nonselected_geometry_verified"],
+        true
+    );
+    assert_eq!(hash(&source), sha);
+    let _: Value = next;
+    println!("actual generic source wall host proof {}", root.display());
+}
