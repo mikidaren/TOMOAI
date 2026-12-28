@@ -87,22 +87,24 @@ fn read(p: &Path) -> Value {
 #[test]
 #[ignore = "actual pinned DWG/native append/curl and local role protocol only"]
 fn actual_literal_dwg_two_floor_professional() {
-    run_fixture(false, false, false, false, false, false, false);
+    run_fixture(
+        false, false, false, false, false, false, false, false, false,
+    );
 }
 #[test]
 #[ignore = "actual pinned DWG/native append/curl plus real scoped floor Agent and independent rereview"]
 fn actual_shared_floor_supervisor_scoped_revision() {
-    run_fixture(true, false, false, false, false, false, false);
+    run_fixture(true, false, false, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual native cross-floor conflict and grouped correction"]
 fn actual_cross_floor_conflict_local_recovery() {
-    run_fixture(false, true, false, false, false, false, false);
+    run_fixture(false, true, false, false, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two native floor groups with a continuous stair plate and ordinary walls, local roles only"]
 fn actual_professional_continuous_stair_and_floor() {
-    run_fixture(false, false, true, false, false, false, false);
+    run_fixture(false, false, true, false, false, false, false, false, false);
 }
 fn analytic_lower(group: &str) -> Value {
     let part = |key: &str, role: &str, origin: [i64; 3], outline: Value, depth: i64| json!({"key":key,"role":role,"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Adjustable synthetic mixed assembly","shape":{"kind":"simple_profile_prism","axis":2,"outline_mm":outline,"origin_mm":origin,"depth_mm":depth},"repeats":[]});
@@ -111,22 +113,50 @@ fn analytic_lower(group: &str) -> Value {
 #[test]
 #[ignore = "actual previous accepted floor, independent supervisor and typed native stair family regeneration"]
 fn actual_professional_stair_family_auto_revision() {
-    run_fixture(false, false, false, true, false, false, false);
+    run_fixture(false, false, false, true, false, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native supervisor rejection and correction, loopback only"]
 fn actual_grouped_supervisor_rejection_recovery() {
-    run_fixture(false, false, false, false, true, false, false);
+    run_fixture(false, false, false, false, true, false, false, false, false);
 }
 #[test]
 #[ignore = "actual two-floor native closed wall corner normalization and repeated Block"]
 fn actual_wall_endpoint_junction_native_floor_reuse() {
-    run_fixture(false, false, false, false, false, true, false);
+    run_fixture(false, false, false, false, false, true, false, false, false);
 }
 #[test]
 #[ignore = "actual room semantics to native walls and same-history typed room parameter edit"]
 fn actual_room_enclosure_parameters_professional() {
-    run_fixture(false, false, false, false, false, false, true);
+    run_fixture(false, false, false, false, false, false, true, false, false);
+}
+#[test]
+#[ignore = "actual clean accepted floor pause and cold continued native Professional task"]
+fn actual_professional_floor_pause_and_continue() {
+    run_fixture(false, false, false, false, false, false, false, true, false);
+}
+#[test]
+#[ignore = "actual failed unbuilt floor with known valid provider responses, cold continuation"]
+fn actual_professional_known_unbuilt_floor_recovery() {
+    run_fixture(false, false, false, false, false, false, false, false, true);
+}
+fn hash_tree(root: &Path) -> std::collections::BTreeMap<String, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.insert(
+                    p.strip_prefix(root).unwrap().to_string_lossy().into_owned(),
+                    hash(&p),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
 }
 fn run_fixture(
     revise_upper: bool,
@@ -136,6 +166,8 @@ fn run_fixture(
     recover_grouped: bool,
     wall_corner: bool,
     room_family: bool,
+    continue_floor: bool,
+    known_floor: bool,
 ) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
@@ -157,9 +189,10 @@ fn run_fixture(
             + usize::from(recover_cross)
             + usize::from(stair_revision)
             + 2 * usize::from(recover_grouped)
-            + usize::from(room_family))
+            + usize::from(room_family)
+            + 3 * usize::from(known_floor))
         {
-            let turn = if wire_turn > 2 {
+            let mut turn = if wire_turn > 2 {
                 wire_turn - 1
             } else {
                 wire_turn
@@ -167,6 +200,37 @@ fn run_fixture(
             let (socket, _) = builder.accept().unwrap();
             let req = request(&socket);
             let f = frame(&req);
+            let resumed = known_floor && turn >= 7;
+            if known_floor && turn == 6 {
+                assert!(f["observations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["message"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("positive volume overlap"))));
+                respond(
+                    socket,
+                    json!({"type":"stop","reason":"need_user_choice"}),
+                    "builder-fixture",
+                );
+                continue;
+            }
+            if resumed {
+                assert_eq!(
+                    f["floor_stage_context"]["known_previous_geometry_rejection"]
+                        ["known_local_geometry_rejection"],
+                    true
+                );
+                assert!(
+                    f["floor_stage_context"]["known_previous_geometry_rejection"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("positive volume overlap")
+                );
+                turn = if turn == 7 { 4 } else { 5 };
+            }
+
             if wire_turn == 2 {
                 let b: [f64; 4] =
                     serde_json::from_value(f["cad_drawing"]["presentation_bounds_xy"].clone())
@@ -438,6 +502,17 @@ fn run_fixture(
                             );
                             continue;
                         }
+                        if known_floor && !resumed {
+                            let mut bad_layout = layout(group, 0);
+                            bad_layout["prototypes"][0]["parts"][2]["rect"]["origin_mm"] =
+                                json!([50, 0, 100]);
+                            respond(
+                                socket,
+                                json!({"type":"call","tool":"component_layout","arguments":bad_layout,"finish_if_prepared":true}),
+                                "builder-fixture",
+                            );
+                            continue;
+                        }
                         if room_family {
                             let proposal = json!({"schema":"tomoai.component-layout/1","destination":"new_isolated_checkpoint","units":"mm","building_key":"room-upper","evidence":{"kind":"explicit_concept"},"materials":[{"key":"white","rgb":[220,220,220]}],"prototypes":[{"key":"independent","extent_mm":[300,300,3000],"parts":[{"key":"column","role":"pilotis","rect":{"origin_mm":[0,0,0],"size_mm":[300,300,3000]},"repeats":[],"material":"white","basis":"explicit_concept_assumption","photo_region_note":"Separate concept column"}],"protected_voids":[]}],"instances":[{"key":"room-main","prototype":"room-bay","group":group,"origin_mm":[0,0,0]},{"key":"independent-col","prototype":"independent","group":group,"origin_mm":[5000,0,0]}],"room_enclosure_families":[{"key":"room-bay","space_role":"room","clear_size_mm":[3000,2400],"base_mm":0,"height_mm":3000,"thickness_mm":100,"material":"white","entry":{"edge":"south","offset_mm":700,"width_mm":800,"height_mm":2100},"basis_note":"Explicit generic adjustable net room, not measured"}]});
                             respond(
@@ -626,10 +701,15 @@ fn run_fixture(
         }],
         allow_image_vision: true,
     };
-    let run_root = root.join("run");
+    let prior_root = root.join("run");
+    let mut run_root = prior_root.clone();
     let mut run = EmbeddedDesktopAgentRun::start(&config, &grant, &opts, &run_root, user).unwrap();
+    if continue_floor {
+        assert!(run.floor_pause_available());
+        run.request_pause_after_floor().unwrap();
+    }
     let deadline = Instant::now() + Duration::from_secs(900);
-    let status = loop {
+    let mut status = loop {
         let s = run.poll();
         if s["phase"] == "terminal" {
             break s;
@@ -640,6 +720,162 @@ fn run_fixture(
         );
         thread::sleep(Duration::from_millis(100));
     };
+    if continue_floor || known_floor {
+        if !known_floor {
+            assert_eq!(status["state"], "paused_after_accepted_floor", "{status}");
+            assert_eq!(status["floor_continuation_available"], true);
+        } else {
+            assert_eq!(status["floor_continuation_available"], true, "{status}");
+            assert_eq!(
+                status["known_floor_failure"]["known_local_geometry_rejection"],
+                true
+            );
+        }
+        assert_eq!(status["append_eligible"], false);
+        let prof = prior_root.join("professional");
+        if known_floor {
+            assert!(prof.join("accepted-head-01.json").is_file());
+            assert!(!prof.join("floor-02/round-01/native").exists());
+        } else {
+            assert!(!prof.join("floor-02").exists());
+        }
+        let original = read(&prof.join("complete.json"));
+        assert_eq!(
+            original["reported_tokens"],
+            if known_floor { 1170 } else { 650 }
+        );
+        let before = hash_tree(&prior_root);
+        let request = tomoai_core::professional_floor_resume::ProfessionalFloorResumeRequest {
+            prior_root: prior_root.clone(),
+            prior_complete_sha256: hash(&prof.join("complete.json")),
+            prior_contract_sha256: hash(&prof.join("resume-contract.json")),
+            prior_schedule_sha256: hash(&prof.join("schedule.json")),
+            paused_head_sha256: hash(&prof.join(if known_floor {
+                "recoverable-head.json"
+            } else {
+                "paused-head.json"
+            })),
+        };
+        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
+            &config,
+            &grant,
+            &opts,
+            &root.join("continued"),
+            user,
+            &request,
+        )
+        .unwrap();
+        assert_eq!(inspection["eligible"], true);
+        assert_eq!(inspection["next_level_index"], 1);
+        assert_eq!(inspection["accepted_floor_count"], 1);
+        assert_eq!(
+            inspection["prior_reported_tokens"],
+            original["reported_tokens"]
+        );
+        assert_eq!(inspection["token_usage_complete"], true);
+        assert_eq!(inspection["known_failure"].is_object(), known_floor);
+        assert_eq!(before, hash_tree(&prior_root));
+        assert!(!root.join("continued").exists());
+        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+            &config,
+            &grant,
+            &opts,
+            &root.join("no-grant"),
+            user,
+            &request,
+            false
+        )
+        .is_err());
+        drop(run);
+        run_root = root.join("continued");
+        let mut continued = EmbeddedDesktopAgentRun::start_floor_continued(
+            &config, &grant, &opts, &run_root, user, &request, true,
+        )
+        .unwrap();
+        status = loop {
+            let s = continued.poll();
+            if s["phase"] == "terminal" {
+                break s;
+            }
+            assert!(Instant::now() < deadline, "continued fixture timeout: {s}");
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(
+            status["state"], "isolated_native_draft_verified",
+            "{status}"
+        );
+        assert_eq!(
+            status["new_segment_reported_tokens"],
+            if known_floor { 390 } else { 520 }
+        );
+        assert_eq!(
+            status["prior_provider_boundary_attempts"],
+            if known_floor { 9 } else { 5 }
+        );
+        assert_eq!(
+            status["new_segment_provider_boundary_attempts"],
+            if known_floor { 3 } else { 4 }
+        );
+        assert_eq!(
+            status["reported_tokens"],
+            if known_floor { 1560 } else { 1170 }
+        );
+        if known_floor {
+            assert!(!run_root.join("professional/floor-02-registration").exists());
+        }
+        assert!(!run_root.join("professional/schedule").exists());
+        assert_eq!(
+            hash(&run_root.join("professional/schedule.json")),
+            request.prior_schedule_sha256
+        );
+        assert_eq!(before, hash_tree(&prior_root));
+        let inspection = EmbeddedDesktopAgentRun::inspect_floor_continuation(
+            &config,
+            &grant,
+            &opts,
+            &root.join("duplicate"),
+            user,
+            &request,
+        )
+        .unwrap();
+        assert_eq!(inspection["eligible"], false);
+        assert_eq!(inspection["reason"], "already_claimed");
+        assert!(EmbeddedDesktopAgentRun::start_floor_continued(
+            &config,
+            &grant,
+            &opts,
+            &root.join("duplicate"),
+            user,
+            &request,
+            true
+        )
+        .is_err());
+        let first = read(&prof.join("floor-01/round-01/floor-accumulation/stage.json"));
+        let second =
+            read(&run_root.join("professional/floor-02/round-01/floor-accumulation/stage.json"));
+        assert_eq!(
+            second["previous_checkpoint_sha256"],
+            first["native_checkpoint_sha256"]
+        );
+        assert_eq!(second["previous_floor_geometry_and_graph_preserved"], true);
+        assert_eq!(second["cross_floor_definition_reuse_verified"], true);
+        assert_eq!(
+            status["progressive_floor_workflow"]["accepted_floors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(hash(&drawing), drawing_sha);
+        std::fs::write(
+            root.join("status.json"),
+            serde_json::to_vec_pretty(&status).unwrap(),
+        )
+        .unwrap();
+        build_thread.join().unwrap();
+        review_thread.join().unwrap();
+        return;
+    }
     fs::write(
         root.join("status.json"),
         serde_json::to_vec_pretty(&status).unwrap(),

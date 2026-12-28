@@ -3,7 +3,7 @@
 use super::*;
 use crate::reference_runner::component_split::read_current_floor_rect_bounds;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct DeclaredUse {
     role: String,
     note: Option<String>,

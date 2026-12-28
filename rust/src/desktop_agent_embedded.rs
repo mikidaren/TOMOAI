@@ -124,6 +124,7 @@ pub struct EmbeddedDesktopAgentRun {
     phase: Arc<AtomicU8>,
     deadline_reached: Arc<AtomicBool>,
     source: Option<DesktopSourceContext>,
+    supports_floor_pause: bool,
 }
 pub const MAX_DESKTOP_TASK_SECONDS: u64 = 10800;
 pub use crate::agent_provider::compatible::MAX_PROFESSIONAL_ROUNDS;
@@ -206,7 +207,7 @@ impl EmbeddedDesktopAgentRun {
         root: &Path,
         prompt: &str,
     ) -> Result<Self> {
-        Self::start_internal(c, g, o, root, prompt, None, vec![])
+        Self::start_internal(c, g, o, root, prompt, None, None, vec![])
     }
     /// A new explicitly authorized segment of one completed source-only task.
     /// The host must identify its own immutable prior run and current grants.
@@ -277,7 +278,95 @@ impl EmbeddedDesktopAgentRun {
             return Err(bad("prior source run must belong to the same host owner"));
         }
         let resume = crate::source_schedule_resume::load_source_schedule_resume(prior)?;
-        Self::start_internal(c, g, o, root, prompt, Some(resume), vec![])
+        Self::start_internal(c, g, o, root, prompt, Some(resume), None, vec![])
+    }
+    /// Continue an owner-selected completed clean accepted-floor pause. It
+    /// carries the same source/roles/contract and starts only the next floor.
+    pub fn start_floor_continued(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
+        allow_continue: bool,
+    ) -> Result<Self> {
+        if !allow_continue {
+            return Err(bad("explicit floor continuation required"));
+        }
+        let contract = Self::floor_continuation_contract(c, g, o, root, prompt, prior)?;
+        let resume = crate::professional_floor_resume::load(prior, &contract)?;
+        Self::start_internal(c, g, o, root, prompt, None, Some(resume), vec![])
+    }
+    /// Read-only eligibility from the same cold loader used to continue.
+    /// Does not claim the prior boundary or authorize a provider request.
+    pub fn inspect_floor_continuation(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
+    ) -> Result<Value> {
+        let contract = Self::floor_continuation_contract(c, g, o, root, prompt, prior)?;
+        crate::professional_floor_resume::inspect(prior, &contract)
+    }
+    fn floor_continuation_contract(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        o: &DesktopAgentOptions,
+        root: &Path,
+        prompt: &str,
+        prior: &crate::professional_floor_resume::ProfessionalFloorResumeRequest,
+    ) -> Result<Value> {
+        let DesktopAgentMode::Professional(p) = &o.mode else {
+            return Err(bad("floor continuation requires Professional mode"));
+        };
+        let [attachment] = o.attachments.as_slice() else {
+            return Err(bad("same single local source required"));
+        };
+        let DesktopAttachmentKind::DwgReference(opts) = &attachment.kind else {
+            return Err(bad("floor continuation requires DWG"));
+        };
+        if !g.public_text
+            || !g.isolated_draft
+            || !g.preview
+            || g.public_research
+            || g.researched_concept
+            || !o.allow_image_vision
+            || !opts.allow_derived_text
+            || !p.allow_supervisor_review
+        {
+            return Err(bad(
+                "explicit floor continuation and same source grants required",
+            ));
+        }
+        let owner = fs::canonicalize(
+            root.parent()
+                .ok_or_else(|| bad("floor continuation owner absent"))?,
+        )
+        .map_err(|_| bad("floor continuation owner unavailable"))?;
+        let prior_root =
+            fs::canonicalize(&prior.prior_root).map_err(|_| bad("paused run unavailable"))?;
+        if prior_root.parent() != Some(owner.as_path()) {
+            return Err(bad("paused run must belong to the same owner"));
+        }
+        if digest_file(
+            &attachment.path,
+            crate::local_cad_source::MAX_LOCAL_DWG_SOURCE_BYTES,
+        )? != attachment.sha256
+            || digest_file(&c.native, 256 * 1024 * 1024)? != c.native_sha
+            || digest_file(&c.curl, 64 * 1024 * 1024)? != c.curl_sha
+        {
+            return Err(bad("floor continuation source or carrier pin differs"));
+        }
+        Ok(source_resume_contract(
+            c,
+            p,
+            &attachment.sha256,
+            prompt,
+            opts.explicit_units.as_deref(),
+        ))
     }
     /// Explicit per-run official Go catalogue selection. No model fallback.
     pub fn start_with_go_catalog(
@@ -307,7 +396,7 @@ impl EmbeddedDesktopAgentRun {
                 ));
             }
         }
-        Self::start_internal(c, g, o, root, prompt, None, roles)
+        Self::start_internal(c, g, o, root, prompt, None, None, roles)
     }
     fn start_internal(
         c: &DesktopEmbeddedConfig,
@@ -316,6 +405,7 @@ impl EmbeddedDesktopAgentRun {
         root: &Path,
         prompt: &str,
         resume: Option<crate::source_schedule_resume::SourceScheduleResume>,
+        floor_resume: Option<crate::professional_floor_resume::ProfessionalFloorResume>,
         roles: Vec<GoCatalogModel>,
     ) -> Result<Self> {
         let _catalog = GoCatalogScope::enter(&roles);
@@ -439,6 +529,16 @@ impl EmbeddedDesktopAgentRun {
                 ));
             write_new(&claim,&json!({"schema":"tomoai.source-continuation-claim/1","prior_complete_sha256":r.prior_complete_sha256,"new_run_leaf":root.file_name().and_then(|n|n.to_str()),"automatic_replay_authorized":false})).map_err(|_|bad("prior source continuation already claimed or owner ledger unavailable"))?;
         }
+        if let Some(r) = floor_resume.as_ref() {
+            let claim = root
+                .parent()
+                .ok_or_else(|| bad("floor continuation owner unavailable"))?
+                .join(format!(
+                    ".floor-continuation-{}.json",
+                    r.request.prior_complete_sha256
+                ));
+            write_new(&claim,&json!({"schema":"tomoai.floor-continuation-claim/1","prior_complete_sha256":r.request.prior_complete_sha256,"new_run_leaf":root.file_name().and_then(|n|n.to_str()),"automatic_replay_authorized":false})).map_err(|_|bad("prior floor continuation already claimed or owner ledger unavailable"))?;
+        }
         write_new(
             &root.join("started.json"),
             &json!({"state":"started_unknown_no_replay","project_write_authorized":false,"orchestration":"embedded_tomoai_core"}),
@@ -488,6 +588,10 @@ impl EmbeddedDesktopAgentRun {
                     )
                 })
         });
+        let supports_floor_pause = professional.is_some()
+            && selected_cad.as_ref().is_some_and(|(_, _, _, dxf)| !*dxf)
+            && floor_resume.is_none()
+            && resume.is_none();
         let phase = Arc::new(AtomicU8::new(0));
         let worker_phase = Arc::clone(&phase);
         let (tx, rx) = mpsc::channel();
@@ -512,11 +616,40 @@ impl EmbeddedDesktopAgentRun {
                             professional_resume_contract
                                 .ok_or_else(|| bad("source resume contract absent"))?,
                             resume,
+                            floor_resume,
                         )?
                     } else {
                         crate::agent_compatible_cli::run_dual(&args, prompt.as_bytes())?
                     };
                     let mut status = project_professional(&report, &work)?;
+                    if report["floor_continuation"].is_object() {
+                        status["floor_continuation"] = report["floor_continuation"].clone();
+                        status["new_segment_reported_tokens"] =
+                            report["new_segment_reported_tokens"].clone();
+                        status["new_segment_elapsed_ms"] = report["new_segment_elapsed_ms"].clone();
+                        status["prior_provider_boundary_attempts"] =
+                            report["floor_continuation"]["prior_provider_attempts"].clone();
+                        status["new_segment_provider_boundary_attempts"] = json!(status
+                            ["provider_boundary_attempts"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            .saturating_sub(
+                                report["floor_continuation"]["prior_provider_attempts"]
+                                    .as_u64()
+                                    .unwrap_or(0)
+                            ));
+                    }
+                    if report["recovery_head_sha256"].is_string() {
+                        status["floor_continuation_available"] = json!(true);
+                        status["recovery_head_sha256"] = report["recovery_head_sha256"].clone();
+                        status["known_floor_failure"] = report["known_floor_failure"].clone();
+                    }
+                    if report["state"] == "floor_workflow_paused" {
+                        status["state"] = json!("paused_after_accepted_floor");
+                        status["floor_continuation_available"] = json!(true);
+                        status["paused_head_sha256"] = report["paused_head_sha256"].clone();
+                        status["append_eligible"] = json!(false);
+                    }
                     if report["source_continuation"].is_object() {
                         status["source_continuation"] = report["source_continuation"].clone();
                         status["new_segment_reported_tokens"] =
@@ -791,6 +924,7 @@ impl EmbeddedDesktopAgentRun {
             phase,
             deadline_reached,
             source: o.source_context.clone(),
+            supports_floor_pause,
         })
     }
     /// Current-document planning only. The native owner constructed the
@@ -911,7 +1045,26 @@ impl EmbeddedDesktopAgentRun {
             phase,
             deadline_reached,
             source: Some(source.clone()),
+            supports_floor_pause: false,
         })
+    }
+    /// Request pause at the next clean accepted-floor boundary. This never
+    /// cancels or interrupts an already started model request.
+    pub fn floor_pause_available(&self) -> bool {
+        self.supports_floor_pause && self.terminal.is_none() && !self.cancel.is_cancelled()
+    }
+    pub fn request_pause_after_floor(&self) -> Result<()> {
+        if !self.floor_pause_available() {
+            return Err(bad("active Professional DWG floor pause required"));
+        }
+        let path = self.root.join("pause-after-floor.request");
+        if path.is_file() {
+            return Ok(());
+        }
+        write_new(
+            &path,
+            &json!({"state":"pause_after_next_accepted_floor","automatic_replay_authorized":false}),
+        )
     }
     pub fn cancel(&mut self) -> Result<()> {
         if self.terminal.is_some() || self.cancel.is_cancelled() {
