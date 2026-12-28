@@ -135,6 +135,10 @@ struct ScopeSelection {
     #[serde(default)]
     vertical_level_binding: Option<LevelBinding>,
     #[serde(default)]
+    logical_level_instance: Option<String>,
+    #[serde(default)]
+    nominal_level_basis: Option<String>,
+    #[serde(default)]
     derive_source_slab_panels: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -677,9 +681,12 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 )
                 .map_err(|_| bad("source level table JSON"))?;
                 if table["schema"] != "tomoai.dxf-source-level-tables/1"
-                    || table["native_sha256"] != req.native_sha256
                     || !selected.inventories.iter().any(|i| {
                         table["source_id"] == i.source_id
+                            && table["native_sha256"]
+                                == i.source_native_sha256
+                                    .as_deref()
+                                    .unwrap_or(&req.native_sha256)
                             && table["source_sha256"] == i.source_sha256
                             && table["inventory_sha256"] == i.inventory_sha256
                     })
@@ -901,7 +908,6 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     .iter()
                     .filter(|(id, rect)| dimensions::choose("beam", *rect, &dims, id).is_some())
                     .count());
-                save(&path, &candidates)?;
                 let levels = sel
                     .vertical_level_binding
                     .as_ref()
@@ -919,6 +925,31 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         )
                     })
                     .transpose()?;
+                let basis = sel
+                    .nominal_level_basis
+                    .as_deref()
+                    .unwrap_or("owner_nominal_level_or_adjustable_zero_datum");
+                match basis {
+                    "owner_finished_floor"
+                    | "explicit_adjustable_nominal"
+                    | "owner_nominal_level_or_adjustable_zero_datum" => {}
+                    "source_structural_interval_lower" | "source_structural_interval_upper" => {
+                        let actual = levels.as_ref().and_then(|l| {
+                            if basis == "source_structural_interval_lower" {
+                                l.lower_mm
+                            } else {
+                                Some(l.upper_mm)
+                            }
+                        });
+                        if actual.is_none()
+                            || actual != mm(sel.owner_nominal_level_m).map(|(n, _)| n)
+                        {
+                            return Err(bad("nominal source group differs from selected actual structural datum"));
+                        }
+                    }
+                    _ => return Err(bad("unknown nominal level source basis")),
+                }
+                let picked_before = picked.len();
                 if sel.derive_source_slab_panels {
                     let l = levels
                         .as_ref()
@@ -975,6 +1006,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         });
                     }
                 }
+                save(&path, &candidates)?;
                 collect_picks(
                     &req,
                     &inventory,
@@ -991,6 +1023,29 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     &mut picked,
                     &mut pending,
                 );
+                for p in &mut picked[picked_before..] {
+                    let r = &mut p.candidate;
+                    r["nominal_level_basis"] = json!(basis);
+                    if let Some(level_instance) = &sel.logical_level_instance {
+                        let l=levels.as_ref().ok_or_else(|| bad("repeated source logical level needs actual structural level binding"))?;
+                        if level_instance.is_empty() {
+                            return Err(bad("empty explicit source level instance"));
+                        }
+                        let original = r["component_candidate_id"].clone();
+                        r["source_component_candidate_id"] = original.clone();
+                        r["logical_level_instance"] = json!(level_instance);
+                        r["component_candidate_id"] = json!(crate::agent_loop::hash(
+                            &serde_json::to_vec(&json!([
+                                original,
+                                level_instance,
+                                l.evidence["lower"]["level_key"],
+                                l.evidence["upper"]["level_key"],
+                                l.mode
+                            ]))
+                            .unwrap()
+                        ));
+                    }
+                }
                 bound_scopes.push(json!({"source_id":source.source_id,"scope":sel,"actual_scope_candidate":scope,"nominal_mapping":mapping,"component_candidates_sha256":crate::reference_runner::digest_file(&path,128*1024*1024)?}));
             }
         }
@@ -1165,13 +1220,31 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         };
         instances
             .push(json!({"key":key,"prototype":prototype,"group":p.group,"origin_mm":p.minimum}));
-        semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_id":p.source_id,"source_scope_id":p.source_scope_id,
+        semantic.push(json!({"component_id":p.candidate["component_candidate_id"],"class":p.class,"source_component_candidate_id":p.candidate["source_component_candidate_id"],"logical_level_instance":p.candidate["logical_level_instance"],"nominal_level_basis":p.candidate["nominal_level_basis"],"source_id":p.source_id,"source_scope_id":p.source_scope_id,
             "source_segment_references":p.candidate["source_segment_references"],"geometry_basis":p.candidate["geometry_basis"],"wide_outline_interpretation":p.candidate["wide_outline_interpretation"],"source_width_evidence":p.candidate["source_width_evidence"],"actual_opening_footprint_basis":p.candidate["actual_opening_footprint_basis"],"actual_filling_footprint_evidence":p.candidate["actual_filling_footprint_evidence"],"actual_support_component_ids":p.candidate["actual_support_component_ids"],"actual_slab_field_labels":p.candidate["actual_slab_field_labels"],"nominal_panel_area_mm2":p.candidate["nominal_panel_area_mm2"],"unverified_hidden_opening_possible":p.candidate["unverified_hidden_opening_possible"],"rough_opening_world_bounds_mm":p.rough_opening,"actual_wall_jamb_references":p.candidate["actual_wall_jamb_references"],"source_host_relationship_verified":p.candidate["source_host_relationship_verified"],"nominal_band_end_closure_assumed":p.closure_assumed,
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.candidate["geometry_basis"]=="schedule_and_native_opening_symbol"{"actual_source_opening_schedule_and_nominal_sill"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
     }
+    let level_elevations_mm = group_by_z
+        .iter()
+        .map(|(z, g)| {
+            let bases = semantic
+                .iter()
+                .filter(|r| r["nominal_level_elevation_mm"] == *z)
+                .filter_map(|r| r["nominal_level_basis"].as_str())
+                .collect::<BTreeSet<_>>();
+            let basis = if bases.len() == 1 {
+                *bases.iter().next().unwrap()
+            } else if bases.is_empty() {
+                "owner_nominal_level_or_adjustable_zero_datum"
+            } else {
+                "mixed_explicit_source_and_owner_nominal_basis"
+            };
+            json!({"level_group":g,"elevation_mm":z,"basis":basis})
+        })
+        .collect::<Vec<_>>();
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
-        "source_inventories":inventories,"level_elevations_mm":group_by_z.iter().map(|(z,g)|json!({"level_group":g,"elevation_mm":z,"basis":"owner_nominal_level_or_adjustable_zero_datum"})).collect::<Vec<_>>(),"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
+        "source_inventories":inventories,"level_elevations_mm":level_elevations_mm,"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
         "planned_unique_definitions":prototypes.len(),"planned_logical_instances":instances.len(),"planned_native_material_parts":semantic.iter().map(|c|c["native_part_count"].as_u64().unwrap_or(0)).sum::<u64>(),"native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
     if !prototypes.is_empty() {
         let namespace = crate::agent_loop::hash(
