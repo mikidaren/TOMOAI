@@ -216,7 +216,7 @@ pub fn plan_goal(input: &str) -> GoalPlan {
         .replace("不要效果图", "")
         .replace("不是效果图", "");
     let photo=re!(r"照片|效果图|参考图|(?-u:\b)(?:photos?|photographs?|reference\s+images?|renderings?|pictures?)(?-u:\b)").is_match(&photo_scope);
-    let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:image|drawing|picture)(?-u:\b)").is_match(&s);
+    let generic_drawing=re!(r"这张图|这份图|这套图|按图|照图|看图|(?-u:\b)(?:this|the)\s+(?:(?:attached|provided|supplied|uploaded|local|synthetic|reference|technical|architectural|structural)\s+){0,3}(?:image|drawing|picture)(?-u:\b)").is_match(&s);
 
     if source_intent.as_ref() != s && public {
         return clarify(
@@ -508,6 +508,10 @@ mod tests {
     fn english_architectural_creation_without_explicit_model_word() {
         expect_clarify(
             "Build a conceptual editable two-storey structure from this synthetic local drawing.",
+            GoalClarification::InputSource,
+        );
+        expect_clarify(
+            "Build an editable structure from the supplied reference drawing.",
             GoalClarification::InputSource,
         );
         expect_intake(
