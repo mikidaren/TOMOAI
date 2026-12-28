@@ -168,6 +168,18 @@ fn actual_headless_professional_dwg_pause_and_continue() {
 #[test]
 #[ignore = "actual two distinct generic DWG sources through headless Professional batch, local roles only"]
 fn actual_headless_professional_dwg_batch() {
+    let prompt = "帮我建模";
+    run_headless_professional_dwg_batch([prompt, prompt]);
+}
+#[test]
+#[ignore = "actual English building and construction goals on two pinned generic native drawings"]
+fn actual_headless_professional_dwg_batch_english() {
+    run_headless_professional_dwg_batch([
+        "Build a conceptual editable two-storey structure from this synthetic local drawing.",
+        "Construct an editable building from this DWG.",
+    ]);
+}
+fn run_headless_professional_dwg_batch(prompts: [&'static str; 2]) {
     let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
     fs::create_dir(&root).unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
@@ -182,8 +194,8 @@ fn actual_headless_professional_dwg_batch() {
     assert_ne!(pins[0], pins[1]);
     let mut cases = Vec::new();
     let mut threads = Vec::new();
-    let prompt = "帮我建模";
     for (index, drawing) in sources.iter().enumerate() {
+        let prompt = prompts[index];
         let source_pin = pins[index].clone();
         let builder = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let builder_port = builder.local_addr().unwrap().port();
