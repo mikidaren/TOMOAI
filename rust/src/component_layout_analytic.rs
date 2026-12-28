@@ -78,6 +78,14 @@ pub enum AnalyticShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         top_plane_mm: Option<crate::pitched_plate::TopPlane>,
     },
+    /// Cardinal profile chart extruded along its signed normal to a source plane.
+    ProfileToPlanePrism {
+        origin_mm: V3,
+        axis: usize,
+        direction: i8,
+        profile: PlanarRegion,
+        target_plane_mm: crate::pitched_plate::TopPlane,
+    },
     SlopedColumnPrism {
         origin_mm: V3,
         outline_mm: Outline,
@@ -456,6 +464,22 @@ impl AnalyticShape {
                 let (lo, hi) = profile_prism::bounds(&vs);
                 Bounds::check(lo, hi, Bounds::WORLD, label)
             }
+            Self::ProfileToPlanePrism {
+                origin_mm,
+                axis,
+                direction,
+                profile,
+                target_plane_mm,
+            } => {
+                let (lo, hi) = crate::profile_to_plane::bounds(
+                    origin_mm,
+                    axis,
+                    direction,
+                    profile,
+                    target_plane_mm,
+                )?;
+                Bounds::check(lo, hi, Bounds::WORLD, label)
+            }
             Self::SlopedColumnPrism {
                 origin_mm,
                 outline_mm,
@@ -500,6 +524,7 @@ impl AnalyticShape {
             Self::RoundedCornerBandLoft { .. }
             | Self::ProfilePrism { .. }
             | Self::SimpleProfilePrism { .. }
+            | Self::ProfileToPlanePrism { .. }
             | Self::SlopedColumnPrism { .. }
             | Self::PlanarPlatePrism { .. }
             | Self::RectangularLoft { .. } => {
@@ -626,6 +651,23 @@ impl AnalyticShape {
                 side_opening,
                 top_plane_mm,
             },
+            Self::ProfileToPlanePrism {
+                origin_mm,
+                axis,
+                direction,
+                profile,
+                target_plane_mm,
+            } => Self::ProfileToPlanePrism {
+                origin_mm: [
+                    add(origin_mm[0], 0)?,
+                    add(origin_mm[1], 1)?,
+                    add(origin_mm[2], 2)?,
+                ],
+                axis,
+                direction,
+                profile,
+                target_plane_mm,
+            },
             Self::SlopedColumnPrism {
                 origin_mm,
                 outline_mm,
@@ -698,6 +740,35 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     if (0..3).any(|i| x.low[i].max(y.low[i]) >= x.high[i].min(y.high[i])) {
         return Ok(false);
     }
+    for (s, sb, o, ob) in [(a, x, b, y), (b, y, a, x)] {
+        if let AnalyticShape::ProfileToPlanePrism {
+            origin_mm,
+            axis,
+            direction,
+            profile,
+            target_plane_mm,
+        } = s
+        {
+            let (top, bottom) = crate::profile_to_plane::interval(
+                origin_mm,
+                axis,
+                direction,
+                profile,
+                target_plane_mm,
+            )?;
+            let chart_origin =
+                crate::profile_to_plane::chart(origin_mm, profile_prism::axes(axis)?);
+            return affine_overlap(
+                axis,
+                profile.world_rings(chart_origin),
+                top,
+                bottom,
+                sb,
+                o,
+                ob,
+            );
+        }
+    }
     if let AnalyticShape::SlopedColumnPrism {
         origin_mm,
         outline_mm,
@@ -706,6 +777,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     } = a
     {
         return affine_overlap(
+            2,
             planar_region::outer_world(outline_mm.slice(), origin_mm),
             crate::pitched_plate::Height::from_points(top_plane_mm, origin_mm)?,
             crate::pitched_plate::Height::constant(origin_mm[2]),
@@ -722,6 +794,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
     } = b
     {
         return affine_overlap(
+            2,
             planar_region::outer_world(outline_mm.slice(), origin_mm),
             crate::pitched_plate::Height::from_points(top_plane_mm, origin_mm)?,
             crate::pitched_plate::Height::constant(origin_mm[2]),
@@ -864,6 +937,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
             s,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::ProfileToPlanePrism { .. }
                 | AnalyticShape::SlopedColumnPrism { .. }
                 | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
@@ -915,9 +989,10 @@ fn pitched_overlap(
     use crate::pitched_plate::Height;
     let rings = profile.world_rings(origin);
     let top = Height::from_points(p, origin)?;
-    affine_overlap(rings, top, top.lower(depth), x, other, y)
+    affine_overlap(2, rings, top, top.lower(depth), x, other, y)
 }
 fn affine_overlap(
+    axis: usize,
     rings: Vec<Vec<[i64; 2]>>,
     top: crate::pitched_plate::Height,
     bottom: crate::pitched_plate::Height,
@@ -926,14 +1001,35 @@ fn affine_overlap(
     y: Bounds,
 ) -> Result<bool> {
     use crate::pitched_plate::{ordered, Height};
+    let axes = profile_prism::axes(axis)?;
+    let chart = |v| crate::profile_to_plane::chart(v, axes);
+    let yl = chart(y.low);
+    let yh = chart(y.high);
     let mut exact = true;
     let (r, ot, ob) = match other {
+        AnalyticShape::ProfileToPlanePrism {
+            origin_mm,
+            axis: other_axis,
+            direction,
+            profile,
+            target_plane_mm,
+        } if other_axis == axis => {
+            let (t, b) = crate::profile_to_plane::interval(
+                origin_mm,
+                axis,
+                direction,
+                profile,
+                target_plane_mm,
+            )?;
+            (profile.world_rings(chart(origin_mm)), t, b)
+        }
+
         AnalyticShape::SlopedColumnPrism {
             origin_mm,
             outline_mm,
             top_plane_mm,
             ..
-        } => (
+        } if axis == 2 => (
             planar_region::outer_world(outline_mm.slice(), origin_mm),
             Height::from_points(top_plane_mm, origin_mm)?,
             Height::constant(origin_mm[2]),
@@ -945,63 +1041,66 @@ fn affine_overlap(
             depth_mm,
             top_plane_mm: Some(p),
             ..
-        } => {
+        } if axis == 2 => {
             let t = Height::from_points(p, origin_mm)?;
             (profile.world_rings(origin_mm), t, t.lower(depth_mm))
         }
         AnalyticShape::PlanarPlatePrism {
             origin_mm,
-            axis: 2,
+            axis: other_axis,
             profile,
             side_opening,
+            top_plane_mm: None,
             ..
-        } => {
+        } if other_axis == axis => {
             exact = side_opening.is_none();
             (
-                profile.world_rings(origin_mm),
-                Height::constant(y.high[2]),
-                Height::constant(y.low[2]),
+                profile.world_rings(chart(origin_mm)),
+                Height::constant(yh[2]),
+                Height::constant(yl[2]),
             )
         }
         AnalyticShape::SimpleProfilePrism {
             origin_mm,
-            axis: 2,
+            axis: other_axis,
             outline_mm,
             ..
-        } => (
-            planar_region::outer_world(outline_mm.slice(), origin_mm),
-            Height::constant(y.high[2]),
-            Height::constant(y.low[2]),
+        } if other_axis == axis => (
+            planar_region::outer_world(outline_mm.slice(), chart(origin_mm)),
+            Height::constant(yh[2]),
+            Height::constant(yl[2]),
         ),
         AnalyticShape::ProfilePrism {
             origin_mm,
-            axis: 2,
+            axis: other_axis,
             outline_mm,
             ..
-        } => (
-            planar_region::outer_world(outline_mm.slice(), origin_mm),
-            Height::constant(y.high[2]),
-            Height::constant(y.low[2]),
+        } if other_axis == axis => (
+            planar_region::outer_world(outline_mm.slice(), chart(origin_mm)),
+            Height::constant(yh[2]),
+            Height::constant(yl[2]),
         ),
         AnalyticShape::RectPrism { .. } => (
-            planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]),
-            Height::constant(y.high[2]),
-            Height::constant(y.low[2]),
+            planar_region::rect([yl[0], yl[1]], [yh[0], yh[1]]),
+            Height::constant(yh[2]),
+            Height::constant(yl[2]),
         ),
         _ => {
             exact = false;
             (
-                planar_region::rect([y.low[0], y.low[1]], [y.high[0], y.high[1]]),
-                Height::constant(y.high[2]),
-                Height::constant(y.low[2]),
+                planar_region::rect([yl[0], yl[1]], [yh[0], yh[1]]),
+                Height::constant(yh[2]),
+                Height::constant(yl[2]),
             )
         }
     };
     if !planar_region::positive_overlap(&rings, &r) {
         return Ok(false);
     }
-    let lo = std::array::from_fn(|i| x.low[i].max(y.low[i]));
-    let hi = std::array::from_fn(|i| x.high[i].min(y.high[i]));
+    let xl = chart(x.low);
+    let xh = chart(x.high);
+    let lo = std::array::from_fn(|i| xl[i].max(yl[i]));
+    let hi = std::array::from_fn(|i| xh[i].min(yh[i]));
     if ordered(top, ob, lo, hi, false)? || ordered(ot, bottom, lo, hi, false)? {
         return Ok(false);
     }
@@ -1655,6 +1754,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         matches!(
             p.shape,
             AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::ProfileToPlanePrism { .. }
                 | AnalyticShape::SlopedColumnPrism { .. }
                 | AnalyticShape::PlanarPlatePrism { .. }
         )
@@ -1664,6 +1764,7 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
             p.shape,
             AnalyticShape::ProfilePrism { .. }
                 | AnalyticShape::SimpleProfilePrism { .. }
+                | AnalyticShape::ProfileToPlanePrism { .. }
                 | AnalyticShape::SlopedColumnPrism { .. }
                 | AnalyticShape::PlanarPlatePrism { .. }
                 | AnalyticShape::RectangularLoft { .. }
@@ -1741,6 +1842,7 @@ pub fn analytic_layout_schema() -> Value {
         obj(json!({"kind":{"const":"disk_prism"},"center_mm":xy,"base_mm":c,"height_mm":s,"radius_mm":s})),
         obj(json!({"kind":{"const":"rectangular_loft"},"origin_mm":xyz,"bottom_size_mm":arr(s.clone(),2,2),"top_offset_mm":{"type":"array","items":c,"minItems":2,"maxItems":2,"description":"Top rectangle minimum XY corner relative to bottom minimum XY, signed."},"top_size_mm":arr(s.clone(),2,2),"height_mm":s})),
         obj(json!({"kind":{"const":"profile_prism"},"origin_mm":xyz,"axis":{"type":"integer","minimum":0,"maximum":2,"description":"Positive extrusion axis: 0=X with YZ outline, 1=Y with ZX outline, 2=Z with XY outline."},"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex 2D vertices, relative to origin_mm, no repeated closing point. Coordinates follow the named cyclic axes."},"depth_mm":s})),
+        obj(json!({"kind":{"const":"profile_to_plane_prism"},"origin_mm":xyz,"axis":int(0,2),"direction":{"type":"integer","enum":[-1,1],"description":"Signed ray direction along profile axis; 0=X/YZ,1=Y/ZX,2=Z/XY."},"profile":obj(json!({"outer_mm":{"type":"array","minItems":3,"maxItems":256,"items":xy},"holes_mm":{"type":"array","maxItems":32,"items":{"type":"array","minItems":3,"maxItems":256,"items":xy}}})),"target_plane_mm":{"type":"array","minItems":3,"maxItems":3,"items":xyz,"description":"Three non-collinear source points in local XYZ mm relative to origin. Explicitly requires native extrude_profile_to_plane carrier; no fallback/snap."}})),
         obj(json!({"kind":{"const":"sloped_column_prism"},"origin_mm":xyz,"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":16,"description":"Ordered strictly convex XY footprint relative to flat bottom origin; no repeated closing vertex."},"top_plane_mm":crate::sloped_column::schema()})),
         obj(json!({"kind":{"const":"planar_plate_prism"},"origin_mm":xyz,"profile":obj(json!({"outer_mm":{"type":"array","minItems":3,"maxItems":256,"items":xy},"holes_mm":{"type":"array","maxItems":32,"items":{"type":"array","minItems":3,"maxItems":256,"items":xy}}})),"depth_mm":s})),
         obj(json!({"kind":{"const":"simple_profile_prism"},"origin_mm":xyz,"axis":int(0,2),"outline_mm":{"type":"array","items":xy,"minItems":3,"maxItems":simple_profile::MAX_POINTS,"description":"Ordered simple planar closed polygon, no repeated final vertex. Axis 0/1/2 means YZ/ZX/XY. Concave allowed; nominal integer mm checked against actual native boundary."},"depth_mm":s})),

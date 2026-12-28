@@ -131,13 +131,7 @@ pub(crate) fn commands(
     let v = outline.slice();
     let ring=(0..v.len()).map(|i|json!({"kind":"line","start":v[i].map(|x|x as f64/1000.),"end":v[(i+1)%v.len()].map(|x|x as f64/1000.)})).collect::<Vec<_>>();
     if mode == ConstructionMode::NativeProfileToPlane {
-        let mut out = vec![
-            json!({"type":"extrude_profile_to_plane","id":id,"profile":{"frame":{"origin":xyz([0.;3]),"x_axis":xyz([1.,0.,0.]),"y_axis":xyz([0.,1.,0.]),"normal":xyz([0.,0.,1.])},"outer":ring,"holes":[]},"direction":xyz([0.,0.,1.]),"target_points":p.map(|q|xyz(q.map(|v|v as f64/1000.)))}),
-        ];
-        if origin != [0; 3] {
-            out.push(json!({"type":"move","body":id,"world_displacement":xyz(origin.map(|v|v as f64/1000.))}));
-        }
-        return Ok(out);
+        return crate::profile_to_plane::native_commands(id, origin, 2, 1, &[outline.slice()], p);
     }
     let h = Height::from_points(p, [0; 3])?;
     let sx = h.a as f64 / h.d as f64;
