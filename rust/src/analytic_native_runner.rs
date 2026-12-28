@@ -213,9 +213,16 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
         origin_mm,
         outline_mm,
         top_plane_mm,
+        construction_mode,
     } = b.shape
     {
-        return crate::sloped_column::commands(&b.id, origin_mm, outline_mm, top_plane_mm);
+        return crate::sloped_column::commands(
+            &b.id,
+            origin_mm,
+            outline_mm,
+            top_plane_mm,
+            construction_mode,
+        );
     }
     if let AnalyticShape::PlanarPlatePrism {
         origin_mm,
@@ -1334,6 +1341,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         origin_mm,
         outline_mm,
         top_plane_mm,
+        construction_mode,
     } = expected.shape
     {
         need(
@@ -1358,7 +1366,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
             .fold(0., f64::max);
         let (n, d) = crate::sloped_column::volume(outline_mm, top_plane_mm)?;
         return Ok(
-            json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"volume_m3":{"numerator":n.to_string(),"denominator":d.to_string(),"times_pi":false},"volume_basis":"exact_nominal_affine_height_integral","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"material_proof":"actual_closed_native_flat_bottom_sloped_top_convex_column"}),
+            json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"volume_m3":{"numerator":n.to_string(),"denominator":d.to_string(),"times_pi":false},"volume_basis":"exact_nominal_affine_height_integral","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"construction_mode":construction_mode,"material_proof":"actual_closed_native_flat_bottom_sloped_top_convex_column"}),
         );
     }
     if let AnalyticShape::PlanarPlatePrism {
@@ -1958,12 +1966,20 @@ pub fn run_analytic_native(
         if let Some(prior) = &previous {
             command.arg("--checkpoint-in").arg(prior);
         }
+        let requires_plane = commands
+            .iter()
+            .any(|c| c["type"] == "extrude_profile_to_plane");
+        let stderr_path = out.join(format!("native-{i:03}.stderr.txt"));
         let mut child = command
             .arg("--checkpoint-out")
             .arg(&checkpoint)
             .stdin(Stdio::null())
             .stdout(Stdio::from(fresh(&log)?))
-            .stderr(Stdio::null())
+            .stderr(if requires_plane {
+                Stdio::from(fresh(&stderr_path)?)
+            } else {
+                Stdio::null()
+            })
             .spawn()
             .map_err(|_| unknown("native subprocess unavailable"))?;
         let until =
@@ -1981,6 +1997,10 @@ pub fn run_analytic_native(
                 }
             }
         };
+        if !status.success() && requires_plane {
+            return Err(Fault::new(ErrorCode::Unsupported,
+                format!("native profile-to-plane stage {i} refused; requires a compatible extrude_profile_to_plane carrier and valid native geometry; local receipt/stderr retained; no fallback executed")));
+        }
         need(
             status.success(),
             &format!("native analytic stage {i} refused; local receipt retained"),

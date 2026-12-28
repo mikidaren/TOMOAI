@@ -82,6 +82,11 @@ pub enum AnalyticShape {
         origin_mm: V3,
         outline_mm: Outline,
         top_plane_mm: crate::pitched_plate::TopPlane,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::sloped_column::ConstructionMode::is_strict"
+        )]
+        construction_mode: crate::sloped_column::ConstructionMode,
     },
     RectPrism {
         origin_mm: V3,
@@ -455,6 +460,7 @@ impl AnalyticShape {
                 origin_mm,
                 outline_mm,
                 top_plane_mm,
+                ..
             } => {
                 let (lo, hi) = crate::sloped_column::bounds(origin_mm, outline_mm, top_plane_mm)?;
                 Bounds::check(lo, hi, Bounds::WORLD, label)
@@ -624,6 +630,7 @@ impl AnalyticShape {
                 origin_mm,
                 outline_mm,
                 top_plane_mm,
+                construction_mode,
             } => Self::SlopedColumnPrism {
                 origin_mm: [
                     add(origin_mm[0], 0)?,
@@ -632,6 +639,7 @@ impl AnalyticShape {
                 ],
                 outline_mm,
                 top_plane_mm,
+                construction_mode,
             },
             Self::RectPrism { origin_mm, size_mm } => Self::RectPrism {
                 origin_mm: [
@@ -694,6 +702,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         origin_mm,
         outline_mm,
         top_plane_mm,
+        ..
     } = a
     {
         return affine_overlap(
@@ -709,6 +718,7 @@ fn overlap_checked(a: AnalyticShape, x: Bounds, b: AnalyticShape, y: Bounds) -> 
         origin_mm,
         outline_mm,
         top_plane_mm,
+        ..
     } = b
     {
         return affine_overlap(
@@ -922,6 +932,7 @@ fn affine_overlap(
             origin_mm,
             outline_mm,
             top_plane_mm,
+            ..
         } => (
             planar_region::outer_world(outline_mm.slice(), origin_mm),
             Height::from_points(top_plane_mm, origin_mm)?,
@@ -1755,6 +1766,14 @@ pub fn analytic_layout_schema() -> Value {
         plate["properties"]["axis"] = json!({"type":"integer","minimum":0,"maximum":2,"description":"Optional cardinal extrusion axis 0=X/YZ, 1=Y/ZX, 2=Z/XY default; legacy horizontal plate unchanged."});
         plate["properties"]["side_opening"] = crate::wall_side_opening::schema();
         plate["properties"]["top_plane_mm"] = crate::pitched_plate::schema();
+        let column = shape["oneOf"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["properties"]["kind"]["const"] == "sloped_column_prism")
+            .unwrap();
+        column["properties"]["construction_mode"] = crate::sloped_column::mode_schema();
+
         shape
     };
     let repeat = obj(

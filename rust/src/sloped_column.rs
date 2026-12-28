@@ -3,12 +3,30 @@ use crate::{
     profile_prism::Outline,
     types::{ErrorCode, Fault, Result},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
 
+/// Explicit construction contract. Existing carriers retain strict stock split
+/// by default. The new mode requires a carrier supporting the new native command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConstructionMode {
+    #[default]
+    StrictStockSplit,
+    NativeProfileToPlane,
+}
+impl ConstructionMode {
+    pub(crate) fn is_strict(&self) -> bool {
+        *self == Self::StrictStockSplit
+    }
+}
+pub(crate) fn mode_schema() -> Value {
+    json!({"type":"string","enum":["strict_stock_split","native_profile_to_plane"],"description":"Optional, default strict_stock_split. Native_profile_to_plane requires a native carrier explicitly supporting extrude_profile_to_plane; the declared nominal source dimensions are preserved with native model-tolerance charts. No automatic fallback or snapping."})
+}
 pub(crate) fn schema() -> Value {
     let mut s = crate::pitched_plate::schema();
     s["description"] = json!("Three actual non-collinear local [x,y,z] mm points define the sloping top relative to the flat bottom origin. All footprint corners must be above the bottom; one affine plane only.");
@@ -99,6 +117,7 @@ pub(crate) fn commands(
     origin: [i64; 3],
     outline: Outline,
     p: TopPlane,
+    mode: ConstructionMode,
 ) -> Result<Vec<Value>> {
     let (_, hi) = bounds([0; 3], outline, p)?;
     bounds(origin, outline, p)?;
@@ -111,6 +130,15 @@ pub(crate) fn commands(
     let upper = format!("slope-upper:{}", &key[..32]);
     let v = outline.slice();
     let ring=(0..v.len()).map(|i|json!({"kind":"line","start":v[i].map(|x|x as f64/1000.),"end":v[(i+1)%v.len()].map(|x|x as f64/1000.)})).collect::<Vec<_>>();
+    if mode == ConstructionMode::NativeProfileToPlane {
+        let mut out = vec![
+            json!({"type":"extrude_profile_to_plane","id":id,"profile":{"frame":{"origin":xyz([0.;3]),"x_axis":xyz([1.,0.,0.]),"y_axis":xyz([0.,1.,0.]),"normal":xyz([0.,0.,1.])},"outer":ring,"holes":[]},"direction":xyz([0.,0.,1.]),"target_points":p.map(|q|xyz(q.map(|v|v as f64/1000.)))}),
+        ];
+        if origin != [0; 3] {
+            out.push(json!({"type":"move","body":id,"world_displacement":xyz(origin.map(|v|v as f64/1000.))}));
+        }
+        return Ok(out);
+    }
     let h = Height::from_points(p, [0; 3])?;
     let sx = h.a as f64 / h.d as f64;
     let sy = h.b as f64 / h.d as f64;
@@ -153,6 +181,20 @@ mod tests {
     #[test]
     #[ignore = "actual pinned native CLI"]
     fn actual_mcp_sloped_columns() {
+        actual(request());
+    }
+    #[test]
+    #[ignore = "actual pinned profile-to-plane native CLI"]
+    fn actual_mcp_sloped_columns_native_plane() {
+        let mut r = request();
+        let shapes = r["prototypes"][0]["parts"].as_array_mut().unwrap();
+        for p in shapes.iter_mut() {
+            p["shape"]["construction_mode"] = json!("native_profile_to_plane");
+        }
+        shapes[1]["shape"]["outline_mm"][2][0] = json!(800);
+        actual(r);
+    }
+    fn actual(request: Value) {
         let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_NATIVE_CLI").unwrap());
         let pin = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
         let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_SLOPED_COLUMN_OUT").unwrap());
@@ -164,7 +206,7 @@ mod tests {
             deadline,
         )
         .unwrap();
-        let reply=mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_analytic_component_layout","arguments":request()}})).unwrap(),deadline).unwrap().unwrap();
+        let reply=mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_analytic_component_layout","arguments":request}})).unwrap(),deadline).unwrap().unwrap();
         let env: Value = serde_json::from_slice(&reply).unwrap();
         assert_ne!(env["result"]["isError"], true, "{env}");
         let result=crate::reference_runner::run_agent_draft(&env["result"]["structuredContent"],&json!({"tool":"analytic_component_layout","source_evidence":{"state":"explicit_concept"}}),&native,&pin,&out).unwrap();
