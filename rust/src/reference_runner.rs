@@ -1541,7 +1541,10 @@ pub(crate) fn run_agent_draft(
             }) {
                 return Err(bad("actual placed component overlap"));
             }
-            if candidate.get("fixed_window_families").is_some()
+            if (candidate.get("fixed_window_families").is_some()
+                || candidate.get("single_leaf_door_families").is_some()
+                || candidate.get("rectangular_curtain_wall_families").is_some()
+                || candidate.get("rectangular_railing_families").is_some())
                 && family_actual
                     .insert((instance.to_owned(), id.to_owned()), (a, b))
                     .is_some()
@@ -1606,6 +1609,27 @@ pub(crate) fn run_agent_draft(
                 serde_json::from_slice(&raw).map_err(|_| bad("native family document JSON"))?;
             result["fixed_window_family_proof"] =
                 crate::window_family::verify_native(candidate, &family_actual, &cp)?;
+        }
+        if candidate.get("single_leaf_door_families").is_some() {
+            let raw = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            let cp: Value =
+                serde_json::from_slice(&raw).map_err(|_| bad("native door document JSON"))?;
+            result["single_leaf_door_family_proof"] =
+                crate::door_family::verify_native(candidate, &family_actual, &cp)?;
+        }
+        if candidate.get("rectangular_curtain_wall_families").is_some() {
+            let raw = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            let cp: Value = serde_json::from_slice(&raw)
+                .map_err(|_| bad("native curtain wall document JSON"))?;
+            result["rectangular_curtain_wall_family_proof"] =
+                crate::curtain_wall_family::verify_native(candidate, &family_actual, &cp)?;
+        }
+        if candidate.get("rectangular_railing_families").is_some() {
+            let raw = read_bounded(&dir.join("document/master.checkpoint.json"), MAX_CP)?;
+            let cp: Value =
+                serde_json::from_slice(&raw).map_err(|_| bad("native railing document JSON"))?;
+            result["rectangular_railing_family_proof"] =
+                crate::railing_family::verify_native(candidate, &family_actual, &cp)?;
         }
         if let Some(scope) = candidate.get("spatial_scope_receipt") {
             result["nominal_spatial_scope"] = scope.clone();
@@ -1695,6 +1719,36 @@ fn run_agent_analytic_layout(
     let final_bytes = read_bounded(&out.join("document/master.checkpoint.json"), MAX_CP)?;
     let proof = verify_analytic_occurrences(&final_bytes, &source_bytes, candidate)?;
     let mut result = json!({"schema":"tomoai.agent-isolated-draft/1","state":"isolated_native_document_verified","candidate_sha256":digest(&serde_json::to_vec(candidate).map_err(|_|bad("analytic candidate encoding"))?),"binding":binding,"geometry":stage,"native_document":native_doc,"analytic_occurrence_proof":proof,"actual_occurrence_bounds_checked":proof["verified_world_component_count"],"protected_voids_checked":proof["verified_clear_declared_void_count"],"actual_geometry_generated":true,"project_write_authorized":false,"live_desktop_verified":false,"independent_step_readback_measured":false});
+    if candidate.get("switchback_stair_families").is_some() {
+        let cp: Value = serde_json::from_slice(&final_bytes)
+            .map_err(|_| bad("native switchback stair document JSON"))?;
+        result["switchback_stair_family_proof"] =
+            crate::switchback_stair_family::verify_native(candidate, &cp)?;
+    }
+    if candidate.get("straight_wall_opening_families").is_some() {
+        let cp: Value =
+            serde_json::from_slice(&final_bytes).map_err(|_| bad("native wall document JSON"))?;
+        result["straight_wall_opening_family_proof"] =
+            crate::wall_opening_family::verify_native(candidate, &cp)?;
+    }
+    if candidate.get("single_leaf_door_families").is_some() {
+        let cp: Value =
+            serde_json::from_slice(&final_bytes).map_err(|_| bad("native door document JSON"))?;
+        result["single_leaf_door_family_proof"] =
+            crate::door_family::verify_analytic_native(candidate, &cp)?;
+    }
+    if candidate.get("rectangular_curtain_wall_families").is_some() {
+        let cp: Value = serde_json::from_slice(&final_bytes)
+            .map_err(|_| bad("native curtain wall document JSON"))?;
+        result["rectangular_curtain_wall_family_proof"] =
+            crate::curtain_wall_family::verify_analytic_native(candidate, &cp)?;
+    }
+    if candidate.get("rectangular_railing_families").is_some() {
+        let cp: Value = serde_json::from_slice(&final_bytes)
+            .map_err(|_| bad("native railing document JSON"))?;
+        result["rectangular_railing_family_proof"] =
+            crate::railing_family::verify_analytic_native(candidate, &cp)?;
+    }
     if let Some(n) = source.get("reported_envelope") {
         // All placed analytic shapes have been independently matched exactly to the same compiled plan.
         result["reported_nominal_span_mm"] = n["nominal_span_mm"].clone();

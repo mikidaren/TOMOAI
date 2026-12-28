@@ -145,13 +145,19 @@ pub mod desktop_session;
 pub mod analytic_native_runner;
 pub mod component_layout;
 pub mod component_layout_analytic;
+mod curtain_wall_family;
+mod door_family;
+pub mod planar_region;
 mod profile_prism;
+mod railing_family;
 mod raw_rect_loft;
+mod rectangular_panel_grid;
 pub mod reference_building_plan;
 mod simple_profile;
 mod stair_family;
 mod stair_plate_family;
 mod tier_nominal;
+mod wall_opening_family;
 pub mod window_family;
 
 pub mod agent_cad_binding;
@@ -216,4 +222,7 @@ pub mod source_schedule_resume;
 
 mod room_enclosure_family;
 
+mod pitched_plate;
 pub mod professional_floor_resume;
+mod switchback_stair_family;
+mod wall_side_opening;

@@ -41,14 +41,23 @@ pub(crate) fn stage_instances_match(scope: &Value, args: &Value) -> bool {
     if !rows.iter().all(correct) {
         return false;
     }
-    if let Some(families) = args["stair_plate_families"].as_array() {
-        for f in families {
-            let Some(rows) = f["occurrences"].as_array() else {
-                return false;
-            };
-            found += rows.len();
-            if !rows.iter().all(correct) {
-                return false;
+    for field in [
+        "stair_plate_families",
+        "switchback_stair_families",
+        "wall_opening_families",
+        "hosted_door_families",
+        "curtain_wall_families",
+        "railing_families",
+    ] {
+        if let Some(families) = args[field].as_array() {
+            for f in families {
+                let Some(rows) = f["occurrences"].as_array() else {
+                    return false;
+                };
+                found += rows.len();
+                if !rows.iter().all(correct) {
+                    return false;
+                }
             }
         }
     }
@@ -121,15 +130,21 @@ pub(crate) fn translate(scope: &Value, args: &mut Value) -> Result<Value> {
         .as_array_mut()
         .ok_or_else(|| invalid("floor-stage instances array required"))?;
     register_rows(instances, scope, anchor, elevation, &mut mappings)?;
-    if let Some(families) = proposed
-        .get_mut("stair_plate_families")
-        .and_then(Value::as_array_mut)
-    {
-        for family in families {
-            let occurrences = family["occurrences"]
-                .as_array_mut()
-                .ok_or_else(|| invalid("stair family occurrences required"))?;
-            register_rows(occurrences, scope, anchor, elevation, &mut mappings)?;
+    for field in [
+        "stair_plate_families",
+        "switchback_stair_families",
+        "wall_opening_families",
+        "hosted_door_families",
+        "curtain_wall_families",
+        "railing_families",
+    ] {
+        if let Some(families) = proposed.get_mut(field).and_then(Value::as_array_mut) {
+            for family in families {
+                let occurrences = family["occurrences"]
+                    .as_array_mut()
+                    .ok_or_else(|| invalid("stair family occurrences required"))?;
+                register_rows(occurrences, scope, anchor, elevation, &mut mappings)?;
+            }
         }
     }
     if mappings.is_empty() {

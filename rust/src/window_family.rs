@@ -12,7 +12,7 @@ use std::{
 pub const FAMILY_ID: &str = "fixed_rectangular_window/1";
 const MAX_DIM: i64 = 100_000;
 type V3 = [i64; 3];
-type Bounds = ([f64; 3], [f64; 3]);
+pub(crate) type Bounds = ([f64; 3], [f64; 3]);
 fn bad(message: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, message)
 }
@@ -64,7 +64,7 @@ fn proto(name: &str, extent: V3, parts: Vec<Value>, voids: Vec<Value>) -> Value 
 fn placed(name: &str, prototype: &str, group: &str, origin: V3) -> Value {
     json!({"key":name,"prototype":prototype,"group":group,"origin_mm":origin})
 }
-fn add(a: V3, b: V3) -> Result<V3> {
+pub(crate) fn add(a: V3, b: V3) -> Result<V3> {
     let mut p = [0; 3];
     for i in 0..3 {
         p[i] = a[i]
@@ -325,7 +325,7 @@ pub fn catalog() -> Value {
         "native_compiler":"tomoai_prepare_component_layout / hosted_window_families",
         "native_representation":"shared_definition_members_exact_closed_primitives","placement":"wall_local_zero_translation",
         "single_wall_boolean_cut":false,"live_associative_resize_supported":false,
-        "3dm_reference_is_parameter_authority":false},crate::stair_plate_family::catalog_entry(),crate::stair_family::catalog_entry()]})
+        "3dm_reference_is_parameter_authority":false},crate::door_family::catalog_entry(),crate::curtain_wall_family::catalog_entry(),crate::railing_family::catalog_entry(),crate::wall_opening_family::catalog_entry(),crate::stair_plate_family::catalog_entry(),crate::switchback_stair_family::catalog_entry(),crate::stair_family::catalog_entry()]})
 }
 pub(crate) fn schema() -> Value {
     fn object(p: Value) -> Value {
@@ -408,7 +408,7 @@ pub(crate) fn explicit_family_only(input: &str) -> bool {
         .any(|m| t.contains(m))
 }
 
-fn bounds(v: &Value) -> Result<Bounds> {
+pub(crate) fn bounds(v: &Value) -> Result<Bounds> {
     let o: V3 =
         serde_json::from_value(v["origin_mm"].clone()).map_err(|_| bad("family bound origin"))?;
     let s: V3 =
@@ -416,16 +416,16 @@ fn bounds(v: &Value) -> Result<Bounds> {
     let h = add(o, s)?;
     Ok((o.map(|x| x as f64 / 1000.), h.map(|x| x as f64 / 1000.)))
 }
-fn volume(b: Bounds) -> f64 {
+pub(crate) fn volume(b: Bounds) -> f64 {
     (0..3).map(|i| b.1[i] - b.0[i]).product()
 }
-fn inside(a: Bounds, b: Bounds) -> bool {
+pub(crate) fn inside(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a.0[i] >= b.0[i] - 1e-9 && a.1[i] <= b.1[i] + 1e-9)
 }
-fn overlap(a: Bounds, b: Bounds) -> bool {
+pub(crate) fn overlap(a: Bounds, b: Bounds) -> bool {
     (0..3).all(|i| a.1[i].min(b.1[i]) - a.0[i].max(b.0[i]) > 1e-9)
 }
-fn native_family_instance(
+pub(crate) fn native_family_instance(
     graph: &Value,
     name: &str,
     prototype: &str,

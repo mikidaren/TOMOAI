@@ -256,37 +256,8 @@ fn specimen(w: i64, h: i64, a: &Assumptions) -> Result<(Value, Value)> {
                 f["appearance_hint"] = json!(g.side_appearance_hint);
             }
         }
-        let axes = |length: i64,
-                    n: u8,
-                    bar: i64,
-                    border: bool|
-         -> Result<(Vec<(i64, i64)>, Vec<(i64, i64)>)> {
-            let n = i64::from(n);
-            let bars = if border { n + 1 } else { n - 1 };
-            let clear = length - bars * bar;
-            if clear < n * 20 {
-                return Err(bad("concept grid leaves insufficient clear span"));
-            }
-            let mut cells = Vec::new();
-            let mut webs = Vec::new();
-            let mut pos = 0;
-            if border {
-                webs.push((pos, bar));
-                pos += bar;
-            }
-            for i in 0..n {
-                let cell = clear / n + if i < clear % n { 1 } else { 0 };
-                cells.push((pos, cell));
-                pos += cell;
-                if i < n - 1 || border {
-                    webs.push((pos, bar));
-                    pos += bar;
-                }
-            }
-            if pos != length {
-                return Err(bad("concept grid partition not exact"));
-            }
-            Ok((cells, webs))
+        let axes = |length: i64, n: u8, bar: i64, border: bool| {
+            crate::rectangular_panel_grid::partition(length, i64::from(n), bar, border, None, 20)
         };
         let (xs, xweb) = axes(w, g.glazing_columns, g.mullion_width_mm, false)?;
         let (zs, zweb) = axes(h, g.glazing_rows, g.mullion_width_mm, false)?;

@@ -126,6 +126,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             return Err(fail("profile has separate native compiler"));
         }
@@ -156,6 +157,7 @@ fn dimensions(s: AnalyticShape) -> Result<(V3, V3, [f64; 2])> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => false,
         AnalyticShape::RectPrism { .. } => d.iter().all(|&x| x > 0.),
         AnalyticShape::DiskPrism { .. } => d[2] > 0. && r[1] > 0.,
@@ -205,6 +207,26 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     {
         return simple_profile_commands(&b.id, origin_mm, axis, outline_mm, depth_mm);
     }
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        axis,
+        profile,
+        depth_mm,
+        side_opening,
+        top_plane_mm,
+    } = b.shape
+    {
+        if let Some(p) = top_plane_mm {
+            return crate::pitched_plate::commands(&b.id, origin_mm, profile, p, depth_mm);
+        }
+        if let Some(o) = side_opening {
+            crate::wall_side_opening::validate(axis, profile, depth_mm, o)?;
+            return Ok(vec![
+                json!({"type":"extrude_orthogonal_prism_mm","id":b.id,"origin_mm":origin_mm,"outline_mm":profile.ring(0),"height_mm":depth_mm}),
+            ]);
+        }
+        return plate_commands(&b.id, origin_mm, axis, profile, depth_mm);
+    }
     let (o, d, [r, rr]) = dimensions(b.shape)?;
     let id = &b.id;
     let arc =
@@ -213,6 +235,7 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -233,6 +256,7 @@ pub(crate) fn authored_commands(b: &AnalyticBody) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+use crate::planar_region::PlanarRegion;
 use crate::profile_prism::{self, Outline};
 use crate::simple_profile::{self, SimpleOutline};
 const NOMINAL_ENDPOINT_TOLERANCE_M: f64 = 1e-8;
@@ -278,6 +302,195 @@ fn simple_profile_commands(
         out.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
     }
     Ok(out)
+}
+/// Use the existing native planar profile extrusion once. The hole rings are
+/// not separate solids, cutter approximations, or tessellated display faces.
+fn plate_commands(
+    id: &str,
+    origin: [i64; 3],
+    axis: usize,
+    profile: PlanarRegion,
+    depth: i64,
+) -> Result<Vec<Value>> {
+    let [u, v, n] = profile_prism::axes(axis)?;
+    let unit = |a| std::array::from_fn(|i| if i == a { 1. } else { 0. });
+    let o = nominal_m3(origin)?;
+    let d = nominal_scalar(depth)?;
+    need(d > 0., "positive plate thickness")?;
+    let ring = |r: &[[i64; 2]]| -> Result<Vec<Value>> {
+        let p = r
+            .iter()
+            .map(|q| Ok([nominal_scalar(q[0])?, nominal_scalar(q[1])?]))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((0..p.len())
+            .map(|i| json!({"kind":"line","start":p[i],"end":p[(i+1)%p.len()]}))
+            .collect())
+    };
+    let outer = ring(profile.ring(0))?;
+    let holes = (1..profile.ring_count())
+        .map(|i| ring(profile.ring(i)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut out = vec![
+        json!({"type":"extrude_profile_options","id":id,"profile":{"frame":{"origin":vec(O),"x_axis":vec(unit(u)),"y_axis":vec(unit(v)),"normal":vec(unit(n))},"outer":outer,"holes":holes},"direction":vec(unit(n)),"distance":d,"both_sides":false}),
+    ];
+    if o != O {
+        out.push(json!({"type":"move","body":id,"world_displacement":vec(o)}));
+    }
+    Ok(out)
+}
+fn certify_plate(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    axis: usize,
+    profile: PlanarRegion,
+    depth: i64,
+) -> Result<Value> {
+    plate_commands(&expected.id, origin, axis, profile, depth)?;
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "native plate placement or identity",
+    )?;
+    let coords = simple_profile::vertices([0; 3], axis, profile.all_vertices(), depth)?
+        .iter()
+        .map(|p| nominal_m3(p.map(|x| x as i64)))
+        .collect::<Result<Vec<_>>>()?;
+    let counts = prove_section_rings(b, &coords, &profile.ring_lengths(), true)?;
+    let residual = arr(&b["vertices"])?
+        .iter()
+        .map(|v| {
+            let p = xy(&v["position"])?;
+            Ok(coords
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] - p[i]).abs()).fold(0., f64::max))
+                .fold(f64::INFINITY, f64::min))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .fold(0., f64::max);
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"inner_rings_per_cap":profile.ring_count()-1,"volume_m3":{"numerator":(profile.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"volume_basis":"nominal_outer_minus_holes_integer_profile","material_proof":"actual_closed_planar_boundary_with_each_declared_hole_ring","native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"chart_endpoint_validation":"native_plane_numeric_chart"}),
+    )
+}
+fn certify_pitched_plate(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    profile: PlanarRegion,
+    p: crate::pitched_plate::TopPlane,
+    depth: i64,
+) -> Result<Value> {
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "pitched native plate identity/placement",
+    )?;
+    let coords = crate::pitched_plate::points(profile, p, depth)?;
+    let counts = prove_section_rings(b, &coords, &profile.ring_lengths(), true)?;
+    let residual = arr(&b["vertices"])?
+        .iter()
+        .map(|v| {
+            let point = xy(&v["position"])?;
+            Ok(coords
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] - point[i]).abs()).fold(0., f64::max))
+                .fold(f64::INFINITY, f64::min))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .fold(0., f64::max);
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"inner_rings_per_cap":profile.ring_count()-1,"top_plane_local_source_mm":p,"vertical_thickness_mm":depth,"volume_m3":{"numerator":(profile.twice_area()*depth as i128).to_string(),"denominator":"2000000000","times_pi":false},"native_vertex_max_residual_m":residual,"native_endpoint_tolerance_m":NOMINAL_ENDPOINT_TOLERANCE_M,"material_proof":"actual_closed_native_planar_profile_vertical_extrusion_with_declared_holes"}),
+    )
+}
+fn certify_side_opening(
+    bytes: &[u8],
+    b: &Value,
+    expected: &AnalyticBody,
+    origin: [i64; 3],
+    profile: PlanarRegion,
+    h: i64,
+    o: crate::wall_side_opening::SideOpening,
+) -> Result<Value> {
+    need(
+        b["schema"] == "tomo.brep/2"
+            && b["id"] == expected.id
+            && is_frame(&b["placement"], nominal_m3(origin)?, Y, Z)?,
+        "native side wall identity and placement",
+    )?;
+    let n = profile.ring(0).len();
+    let counts = [2 * n + 8, 3 * n + 12, n + 6, n + 8, 6 * n + 24];
+    let t = topo(b, counts)?;
+    let to_coords = |ring: &str| -> Result<Vec<V3>> {
+        arr(&lookup(&t.l, ring)?["coedges"])?
+            .iter()
+            .map(|id| {
+                let co = lookup(&t.c, st(id)?)?;
+                let e = lookup(&t.e, st(&co["edge"])?)?;
+                need(
+                    e["curve"]["kind"] == "line" && co["pcurve"]["kind"] == "line",
+                    "side wall needs straight native rims",
+                )?;
+                xy(&lookup(&t.v, ends(e, co)?[0])?["position"])
+            })
+            .collect()
+    };
+    let matches = |a: &[V3], p: &[[i64; 3]]| -> bool {
+        a.len() == p.len()
+            && (0..a.len()).any(|i| {
+                [false, true].into_iter().any(|rev| {
+                    (0..a.len()).all(|k| {
+                        let j = if rev {
+                            (i + a.len() - k) % a.len()
+                        } else {
+                            (i + k) % a.len()
+                        };
+                        (0..3).all(|d| {
+                            (a[k][d] - p[j][d] as f64 / 1000.).abs() <= NOMINAL_ENDPOINT_TOLERANCE_M
+                        })
+                    })
+                })
+            })
+    };
+    let mut wanted = crate::wall_side_opening::expected_rings(profile, h, o)?;
+    let mut rims = vec![];
+    for f in t.f.values() {
+        need(
+            f["surface"]["kind"] == "plane",
+            "native side wall face not planar",
+        )?;
+        let outer = to_coords(st(&f["outer_loop"])?)?;
+        let holes = arr(&f["inner_loops"])?;
+        let ih = holes
+            .iter()
+            .map(|id| to_coords(st(id)?))
+            .collect::<Result<Vec<_>>>()?;
+        let idx = wanted
+            .iter()
+            .position(|(p, h)| {
+                matches(&outer, p)
+                    && h.len() == ih.len()
+                    && h.iter().zip(&ih).all(|(p, a)| matches(a, p))
+            })
+            .ok_or_else(|| fail("native side wall differs from expected footprint/reveal rings"))?;
+        wanted.remove(idx);
+        if !holes.is_empty() {
+            rims.push(json!({"face_id":f["id"],"loop_id":holes[0],"actual_vertices_m":ih[0]}));
+        }
+    }
+    need(
+        wanted.is_empty() && rims.len() == 2,
+        "native side wall requires both complete rough aperture rims",
+    )?;
+    let sub = o.size_mm.iter().map(|&v| v as i128).product::<i128>();
+    Ok(
+        json!({"id":expected.id,"shape":expected.shape,"archive_sha256":hash(bytes),"vertices":counts[0],"edges":counts[1],"faces":counts[2],"loops":counts[3],"volume_m3":{"numerator":(profile.twice_area()*h as i128-2*sub).to_string(),"denominator":"2000000000","times_pi":false},"side_opening":{"local_rough_origin_mm":o.origin_mm,"local_rough_size_mm":o.size_mm,"through_axis":o.through_axis,"actual_outer_wall_rims":rims,"logical_fill_inferred":false},"material_proof":"actual_single_closed_wall_with_two_rims_and_four_reveal_faces"}),
+    )
 }
 fn certify_simple_profile(
     bytes: &[u8],
@@ -465,6 +678,15 @@ pub(crate) fn prove_planar_section_topology(b: &Value, coords: &[[f64; 3]]) -> R
     prove_section_topology(b, coords, false)
 }
 fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Result<[usize; 5]> {
+    prove_section_rings(b, coords, &[coords.len() / 2], nominal)
+}
+/// Identical endpoint/face/chart certificate with explicit cap loop ownership.
+fn prove_section_rings(
+    b: &Value,
+    coords: &[[f64; 3]],
+    ring_lengths: &[usize],
+    nominal: bool,
+) -> Result<[usize; 5]> {
     let same = |a: V3, b: V3| {
         if nominal {
             (0..3).all(|i| (a[i] - b[i]).abs() <= NOMINAL_ENDPOINT_TOLERANCE_M)
@@ -477,7 +699,24 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
         n >= 3 && coords.len() == 2 * n,
         "invalid section ring count",
     )?;
-    let counts = [2 * n, 3 * n, n + 2, n + 2, 6 * n];
+    need(
+        !ring_lengths.is_empty()
+            && ring_lengths.iter().all(|k| *k >= 3)
+            && ring_lengths.iter().sum::<usize>() == n,
+        "section ring vertex coverage",
+    )?;
+    let mut ranges = Vec::new();
+    let mut next = vec![0; n];
+    let mut start = 0;
+    for len in ring_lengths {
+        let end = start + *len;
+        ranges.push(start..end);
+        for i in start..end {
+            next[i] = if i + 1 == end { start } else { i + 1 };
+        }
+        start = end;
+    }
+    let counts = [2 * n, 3 * n, n + 2, n + 2 * ring_lengths.len(), 6 * n];
     let t = topo(b, counts)?;
     let mut indices = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -493,16 +732,29 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
     let pair = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
     let mut wanted_edges = BTreeSet::new();
     let mut wanted_faces = BTreeSet::new();
-    wanted_faces.insert((0..n).collect::<Vec<_>>());
-    wanted_faces.insert((n..2 * n).collect::<Vec<_>>());
+    let canonical_face = |mut loops: Vec<Vec<usize>>| {
+        for r in &mut loops {
+            r.sort_unstable();
+        }
+        loops[1..].sort_unstable();
+        loops
+    };
+    for offset in [0, n] {
+        wanted_faces.insert(canonical_face(
+            ranges
+                .iter()
+                .map(|r| r.clone().map(|i| i + offset).collect())
+                .collect(),
+        ));
+    }
     for i in 0..n {
-        let j = (i + 1) % n;
+        let j = next[i];
         for e in [pair(i, j), pair(n + i, n + j), pair(i, n + i)] {
             wanted_edges.insert(e);
         }
         let mut face = vec![i, j, n + i, n + j];
         face.sort_unstable();
-        wanted_faces.insert(face);
+        wanted_faces.insert(vec![face]);
     }
     for e in t.e.values() {
         let a = indices[st(&e["start"])?];
@@ -526,11 +778,10 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
     for f in t.f.values() {
         let ls = loops_of(f)?;
         need(
-            ls.len() == 1 && f["surface"]["kind"] == "plane",
-            "profile face must be a single planar loop",
+            !ls.is_empty() && f["surface"]["kind"] == "plane",
+            "profile face must have planar boundary loops",
         )?;
-        let c = arr(&lookup(&t.l, ls[0])?["coedges"])?;
-        let mut ring = Vec::new();
+        let mut all_rings = Vec::new();
         let mut uv_lo = [f64::INFINITY; 2];
         let mut uv_hi = [f64::NEG_INFINITY; 2];
         let frame = &f["surface"]["frame"];
@@ -543,38 +794,43 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
             Some("reversed") => -1.,
             _ => return Err(fail("invalid profile face orientation")),
         };
-        for id in c {
-            let ce = lookup(&t.c, st(id)?)?;
-            let ed = lookup(&t.e, st(&ce["edge"])?)?;
-            let [a, z] = ends(ed, ce)?;
-            ring.push(indices[a]);
-            let pc = &ce["pcurve"];
-            need(
-                pc["kind"] == "line" && range(&pc["domain"], 0., 1.),
-                "profile trim is not linear",
-            )?;
-            for (k, id) in [("start", a), ("end", z)] {
-                let uv = arr(&pc[k])?;
-                need(uv.len() == 2, "invalid plane UV")?;
-                let uu = num(&uv[0])?;
-                let vv = num(&uv[1])?;
-                for (k, x) in [uu, vv].into_iter().enumerate() {
-                    uv_lo[k] = uv_lo[k].min(x);
-                    uv_hi[k] = uv_hi[k].max(x);
-                }
-                let q = coords[indices[id]];
-                // Native unit plane charts can contain irrational normalisations.
-                // Only chart evaluation uses the native tolerance; the vertex/
-                // master and material-intersection witnesses above remain exact.
+        for lid in ls {
+            let mut ring = Vec::new();
+            for id in arr(&lookup(&t.l, lid)?["coedges"])? {
+                let ce = lookup(&t.c, st(id)?)?;
+                let ed = lookup(&t.e, st(&ce["edge"])?)?;
+                let [a, z] = ends(ed, ce)?;
+                ring.push(indices[a]);
+                let pc = &ce["pcurve"];
                 need(
-                    (0..3).all(|i| (o[i] + u[i] * uu + v[i] * vv - q[i]).abs() <= 1e-8),
-                    "native profile chart endpoint mismatch",
+                    pc["kind"] == "line" && range(&pc["domain"], 0., 1.),
+                    "profile trim is not linear",
                 )?;
+                for (k, id) in [("start", a), ("end", z)] {
+                    let uv = arr(&pc[k])?;
+                    need(uv.len() == 2, "invalid plane UV")?;
+                    let uu = num(&uv[0])?;
+                    let vv = num(&uv[1])?;
+                    for (k, x) in [uu, vv].into_iter().enumerate() {
+                        uv_lo[k] = uv_lo[k].min(x);
+                        uv_hi[k] = uv_hi[k].max(x);
+                    }
+                    let q = coords[indices[id]];
+                    // Native unit plane charts can contain irrational normalisations.
+                    // Only chart evaluation uses the native tolerance; the vertex/
+                    // master and material-intersection witnesses above remain exact.
+                    need(
+                        (0..3).all(|i| (o[i] + u[i] * uu + v[i] * vv - q[i]).abs() <= 1e-8),
+                        "native profile chart endpoint mismatch",
+                    )?;
+                }
             }
+            need(ring.len() >= 3, "profile ring has fewer than three edges")?;
+            all_rings.push(ring);
         }
+        let ring = &all_rings[0];
         need(
-            ring.len() >= 3
-                && profile_chart_range(&f["domain"]["u"], uv_lo[0], uv_hi[0], nominal)
+            profile_chart_range(&f["domain"]["u"], uv_lo[0], uv_hi[0], nominal)
                 && profile_chart_range(&f["domain"]["v"], uv_lo[1], uv_hi[1], nominal),
             "profile face bounds or loop mismatch",
         )?;
@@ -593,7 +849,11 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
                 a
             };
             let extrusion = sub(coords[n], coords[0]);
-            let orientation = dot(area_normal(&(0..n).collect::<Vec<_>>()), extrusion).signum();
+            let orientation = dot(
+                area_normal(&(0..ring_lengths[0]).collect::<Vec<_>>()),
+                extrusion,
+            )
+            .signum();
             need(orientation != 0., "simple profile orientation collapsed")?;
             let outward = if ring.iter().all(|i| *i < n) {
                 extrusion.map(|q| -q)
@@ -605,11 +865,11 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
                     bottom.len() == 2,
                     "simple profile side must connect one boundary edge",
                 )?;
-                let (i, j) = if (bottom[0] + 1) % n == bottom[1] {
+                let (i, j) = if next[bottom[0]] == bottom[1] {
                     (bottom[0], bottom[1])
                 } else {
                     need(
-                        (bottom[1] + 1) % n == bottom[0],
+                        next[bottom[1]] == bottom[0],
                         "simple profile side adjacency",
                     )?;
                     (bottom[1], bottom[0])
@@ -620,6 +880,12 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
                 dot(area_normal(&ring), normal) * sign > 0. && dot(outward, normal) * sign > 0.,
                 "native simple profile inward or inconsistent face",
             )?;
+            for h in &all_rings[1..] {
+                need(
+                    dot(area_normal(h), normal) * sign < 0.,
+                    "native cap inner ring orientation",
+                )?;
+            }
         } else {
             let geometric = cross(
                 sub(coords[ring[1]], coords[ring[0]]),
@@ -631,9 +897,8 @@ fn prove_section_topology(b: &Value, coords: &[[f64; 3]], nominal: bool) -> Resu
                 "native profile inward or inconsistent face",
             )?;
         }
-        ring.sort_unstable();
         need(
-            wanted_faces.remove(&ring),
+            wanted_faces.remove(&canonical_face(all_rings)),
             "native face boundary differs from profile",
         )?;
     }
@@ -1054,6 +1319,23 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         return certify_simple_profile(bytes, &b, expected, origin_mm, axis, outline_mm, depth_mm);
     }
 
+    if let AnalyticShape::PlanarPlatePrism {
+        origin_mm,
+        axis,
+        profile,
+        depth_mm,
+        side_opening,
+        top_plane_mm,
+    } = expected.shape
+    {
+        if let Some(p) = top_plane_mm {
+            return certify_pitched_plate(bytes, &b, expected, origin_mm, profile, p, depth_mm);
+        }
+        if let Some(o) = side_opening {
+            return certify_side_opening(bytes, &b, expected, origin_mm, profile, depth_mm, o);
+        }
+        return certify_plate(bytes, &b, expected, origin_mm, axis, profile, depth_mm);
+    }
     let (o, d, [r, rr]) = dimensions(expected.shape)?;
     need(
         b["schema"] == "tomo.brep/2"
@@ -1065,6 +1347,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -1083,6 +1366,7 @@ pub fn certify_analytic_body(bytes: &[u8], expected: &AnalyticBody) -> Result<Va
         AnalyticShape::RoundedCornerBandLoft { .. }
         | AnalyticShape::ProfilePrism { .. }
         | AnalyticShape::SimpleProfilePrism { .. }
+        | AnalyticShape::PlanarPlatePrism { .. }
         | AnalyticShape::RectangularLoft { .. } => {
             unreachable!()
         }
@@ -1171,7 +1455,10 @@ pub fn preflight_analytic_occurrence_placement(plan: &Value) -> Result<()> {
     )?;
     let simple_ids = arr(&plan["native_bodies"])?
         .iter()
-        .filter(|b| b["shape"]["kind"] == "simple_profile_prism")
+        .filter(|b| {
+            b["shape"]["kind"] == "simple_profile_prism"
+                || b["shape"]["kind"] == "planar_plate_prism"
+        })
         .filter_map(|b| b["id"].as_str())
         .collect::<BTreeSet<_>>();
     for p in arr(&plan["document_manifest_template"]["prototypes"])? {
@@ -1346,7 +1633,13 @@ pub fn verify_analytic_occurrences(
                 .and_then(|id| objects.get(id))
                 .and_then(|o| o["name"].as_str())
                 .and_then(|id| seeds.get(id))
-                .is_some_and(|b| matches!(b.shape, AnalyticShape::SimpleProfilePrism { .. }))
+                .is_some_and(|b| {
+                    matches!(
+                        b.shape,
+                        AnalyticShape::SimpleProfilePrism { .. }
+                            | AnalyticShape::PlanarPlatePrism { .. }
+                    )
+                })
         });
         let delta = exact_metre_translation(instance, nominal)?;
         for member in arr(&def["members"])? {
@@ -1387,8 +1680,21 @@ pub fn verify_analytic_occurrences(
             }
             let mat = lookup(&materials, st(&obj["material"])?)?;
             world.push(shape);
-            rows.push(json!({"instance":iname,"definition_body":bid,"group":group,
-                "material":st(&mat["name"])?,"translation_mm":delta,"shape":shape}));
+            let mut row = json!({"instance":iname,"definition_body":bid,"group":group,
+                "material":st(&mat["name"])?,"translation_mm":delta,"shape":shape});
+            if let AnalyticShape::PlanarPlatePrism {
+                origin_mm,
+                side_opening: Some(o),
+                ..
+            } = shape
+            {
+                let cert = certificates
+                    .iter()
+                    .find(|p| p["id"] == bid)
+                    .ok_or_else(|| fail("side aperture source certificate"))?;
+                row["native_wall_opening_relation"] = json!({"native_body_id":bid,"native_object_uuid":obj["id"],"native_definition_uuid":def["id"],"native_instance_uuid":instance["id"],"world_rough_opening_mm":{"origin_mm":std::array::from_fn::<_,3,_>(|k|origin_mm[k]+o.origin_mm[k]),"size_mm":o.size_mm},"actual_local_aperture":cert["side_opening"],"fill_inferred":false});
+            }
+            rows.push(row);
         }
     }
     need(
@@ -1559,6 +1865,15 @@ pub fn run_analytic_native(
         "absolute pinned native binary and new output required",
     )?;
     let batches = analytic_command_batches(bodies)?;
+    let mut stock_bodies = bodies.to_vec();
+    let mut side_indices = Vec::new();
+    for (i, b) in stock_bodies.iter_mut().enumerate() {
+        if let AnalyticShape::PlanarPlatePrism { side_opening, .. } = &mut b.shape {
+            if side_opening.take().is_some() {
+                side_indices.push(i);
+            }
+        }
+    }
     fs::create_dir(out).map_err(|_| unknown("fresh output directory required"))?;
     let mut previous = None;
     let mut previous_proofs = BTreeMap::<String, String>::new();
@@ -1567,7 +1882,7 @@ pub fn run_analytic_native(
     let mut actual = Vec::new();
     let mut final_sha = String::new();
     for (i, (end, commands)) in batches.iter().enumerate() {
-        let last = i + 1 == batches.len();
+        let last = i + 1 == batches.len() && side_indices.is_empty();
         let batch = out.join(if batches.len() == 1 {
             "analytic.batch.json".into()
         } else {
@@ -1642,7 +1957,7 @@ pub fn run_analytic_native(
             cp["revision"] == revision && cp["cursor"] == revision,
             "cold native history marker mismatch",
         )?;
-        actual = verify_analytic_checkpoint(&bytes, &bodies[..*end])?;
+        actual = verify_analytic_checkpoint(&bytes, &stock_bodies[..*end])?;
         let mut current = BTreeMap::new();
         for proof in &actual {
             current.insert(
@@ -1660,6 +1975,121 @@ pub fn run_analytic_native(
         stage_receipts.push(json!({"stage":i,"base_revision":base,"revision":revision,"native_command_count":commands.len(),"body_count":end,"prior_archives_unchanged":previous_proofs.len(),"checkpoint_sha256":final_sha,"checkpoint_bytes":bytes.len(),"checkpoint_file":checkpoint.file_name().and_then(|s|s.to_str())}));
         previous_proofs = current;
         previous = Some(checkpoint);
+    }
+    // Native side cuts are bound only after reading actual canonical stock.
+    // Each stage preserves all untargeted earlier archives and one root per wall.
+    for (i, chunk) in side_indices
+        .chunks(MAX_NATIVE_COMMANDS_PER_BATCH)
+        .enumerate()
+    {
+        use std::ffi::OsStr;
+        let prior = previous
+            .as_ref()
+            .ok_or_else(|| fail("native side wall stock missing"))?;
+        let stock = read_bounded(prior, CP_MAX)?;
+        let state = strict_json_bounded_depth(&stock, CP_MAX, 32)
+            .map_err(|_| fail("native stock checkpoint"))?;
+        let mut archives = BTreeMap::new();
+        for index in arr(&state["current"])? {
+            let row =
+                &state["snapshots"][index.as_u64().ok_or_else(|| fail("stock index"))? as usize];
+            let raw = st(&row["archive"])?;
+            let b: Value = serde_json::from_str(raw).map_err(|_| fail("stock archive"))?;
+            archives.insert(st(&b["id"])?.to_owned(), b);
+        }
+        let mut commands = Vec::new();
+        let mut changed = BTreeSet::new();
+        for &k in chunk {
+            let b = &bodies[k];
+            let AnalyticShape::PlanarPlatePrism {
+                profile,
+                depth_mm,
+                side_opening: Some(o),
+                ..
+            } = b.shape
+            else {
+                return Err(fail("missing side aperture"));
+            };
+            commands.push(crate::wall_side_opening::bind(
+                archives
+                    .get(&b.id)
+                    .ok_or_else(|| fail("missing actual side wall stock"))?,
+                profile,
+                depth_mm,
+                o,
+            )?);
+            stock_bodies[k] = b.clone();
+            changed.insert(b.id.clone());
+        }
+        let batch = out.join(format!("side-cut-{i:03}.batch.json"));
+        let last = (i + 1) * MAX_NATIVE_COMMANDS_PER_BATCH >= side_indices.len();
+        let cp = out.join(if last {
+            "master.checkpoint.json".into()
+        } else {
+            format!("side-cut-{i:03}.checkpoint.json")
+        });
+        let mut f = fresh(&batch)?;
+        writeln!(f,"{}",json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":revision,"commands":commands})).map_err(|_|fail("write side cut batch"))?;
+        f.sync_all().map_err(|_| fail("sync side cut batch"))?;
+        drop(f);
+        need(bin_sha(native)? == pin, "native carrier pin changed")?;
+        let stdout = crate::agent_cad_binding::native_stdout_with_timeout(
+            native,
+            out,
+            &[
+                OsStr::new("kernel"),
+                OsStr::new("apply"),
+                OsStr::new("--commands"),
+                batch.as_os_str(),
+                OsStr::new("--checkpoint-in"),
+                prior.as_os_str(),
+                OsStr::new("--checkpoint-out"),
+                cp.as_os_str(),
+            ],
+            65536,
+            Duration::from_secs(120 * ((commands.len() + 255) / 256) as u64),
+        )?;
+        let mut log = fresh(&out.join(format!("side-cut-{i:03}.receipt.json")))?;
+        log.write_all(&stdout)
+            .map_err(|_| fail("side cut receipt"))?;
+        let report = strict_json_bounded_depth(&stdout, 65536, 16)
+            .map_err(|_| fail("native side cut receipt"))?;
+        let base = revision;
+        revision += commands.len() as u64;
+        need(
+            report["ok"] == true
+                && report["base_revision"] == base
+                && report["revision"] == revision
+                && report["body_count"] == bodies.len(),
+            "native side cut receipt mismatch",
+        )?;
+        let raw = read_bounded(&cp, CP_MAX)?;
+        let state =
+            strict_json_bounded_depth(&raw, CP_MAX, 32).map_err(|_| fail("side cut checkpoint"))?;
+        need(
+            state["revision"] == revision && state["cursor"] == revision,
+            "side cut history drift",
+        )?;
+        actual = verify_analytic_checkpoint(&raw, &stock_bodies)?;
+        let current = actual
+            .iter()
+            .map(|p| {
+                Ok((
+                    st(&p["id"])?.to_owned(),
+                    st(&p["archive_sha256"])?.to_owned(),
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        need(
+            previous_proofs
+                .iter()
+                .all(|(id, sha)| changed.contains(id) || current.get(id) == Some(sha)),
+            "unselected native stock changed by side aperture",
+        )?;
+        final_sha = hash(&raw);
+        stage_receipts.push(json!({"stage":batches.len()+i,"kind":"actual_side_opening","base_revision":base,"revision":revision,"native_command_count":commands.len(),"body_count":bodies.len(),"prior_archives_unchanged":bodies.len()-changed.len(),"checkpoint_sha256":final_sha,"checkpoint_bytes":raw.len(),"checkpoint_file":cp.file_name().and_then(|s|s.to_str()),"native_bound_commands":commands}));
+        previous_proofs = current;
+        previous = Some(cp);
     }
     Ok(
         json!({"schema":"tomoai.analytic-native-run/1","checkpoint":"master.checkpoint.json","checkpoint_sha256":final_sha,"native_revision":revision,"actual_solids":actual,"native_stage_receipts":stage_receipts,"actual_geometry_generated":true,"project_write_authorized":false,"verification_scope":"isolated_native_body_archives","model_calls":0}),

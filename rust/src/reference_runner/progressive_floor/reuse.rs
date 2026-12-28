@@ -102,6 +102,15 @@ pub(super) fn catalog_rows(
     let mut recipe: Value =
         serde_json::from_slice(&raw).map_err(|_| bad("accepted reuse recipe"))?;
     if recipe["module_repeat"].is_object()
+        || recipe["hosted_door_families"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+        || recipe["curtain_wall_families"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+        || recipe["railing_families"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
         || recipe["hosted_window_families"]
             .as_array()
             .is_some_and(|r| !r.is_empty())
