@@ -573,6 +573,161 @@ pub fn straight_stair_recipe(candidate: &Value, c: StraightStairControls) -> Res
       "occurrences":[{"key":c.key,"group":c.group,"origin_mm":[c.registered_origin_xy_mm[0],c.registered_origin_xy_mm[1],c.lower_level_mm]}]}),
     )
 }
+/// Interpret a source-observed pair and an explicitly selected complete
+/// platform as one adjustable switchback. The caller provides actual source
+/// registration and level evidence, or declares its nominal vertical controls.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwitchbackControls {
+    pub key: String,
+    pub group: String,
+    pub platform_candidate_index: usize,
+    pub first_ascending_flight_index: usize,
+    pub source_intervals_interpreted_as_risers: bool,
+    pub lower_level_mm: i64,
+    pub upper_level_mm: i64,
+    pub intermediate_level_mm: Option<i64>,
+    pub slab_vertical_thickness_mm: i64,
+    pub finish_thickness_mm: i64,
+    pub structure_material: String,
+    pub finish_material: String,
+    pub source_basis_note: String,
+    pub nominal_registration: Value,
+    pub nominal_rounding_tolerance_mm: f64,
+}
+pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Result<Value> {
+    if candidate["source_relationship"]
+        != "parallel_adjacent_equal_pitch_runs_with_shared_end_station"
+        || !c.source_intervals_interpreted_as_risers
+        || c.first_ascending_flight_index > 1
+        || c.source_basis_note.trim().is_empty()
+        || !(0.0..=0.5).contains(&c.nominal_rounding_tolerance_mm)
+    {
+        return Err(bad(
+            "actual return-run evidence and explicit stair interpretation required",
+        ));
+    }
+    let platform = candidate["platform_outline_candidates"]
+        .get(c.platform_candidate_index)
+        .filter(|p| p["actual_far_edge_continuous"] == true)
+        .ok_or_else(|| bad("actual complete source platform outline required"))?;
+    let source_axis = candidate["run_axis"]
+        .as_u64()
+        .filter(|v| *v < 2)
+        .ok_or_else(|| bad("source run axis"))? as usize;
+    let m: [[f64; 2]; 2] = serde_json::from_value(c.nominal_registration["linear_matrix"].clone())
+        .map_err(|_| bad("actual source mapping matrix"))?;
+    let t: [f64; 2] = serde_json::from_value(c.nominal_registration["translation_m"].clone())
+        .map_err(|_| bad("actual source mapping translation"))?;
+    let axis = (0..2)
+        .find(|i| m[*i][source_axis].abs() == 1. && m[*i][1 - source_axis] == 0.)
+        .filter(|i| m[1 - *i][source_axis] == 0. && m[1 - *i][1 - source_axis].abs() == 1.)
+        .ok_or_else(|| bad("cardinal source registration required"))?;
+    let cross = 1 - axis;
+    type Box2 = [[i64; 2]; 2];
+    let mapped = |raw: [i64; 4]| -> Result<Box2> {
+        let mut bounds = [[i64::MAX; 2], [i64::MIN; 2]];
+        for x in [raw[0], raw[2]] {
+            for y in [raw[1], raw[3]] {
+                for k in 0..2 {
+                    let v = m[k][0] * x as f64 + m[k][1] * y as f64 + t[k] * 1000.;
+                    if !v.is_finite()
+                        || v.abs() > 1e9
+                        || (v - v.round()).abs() > c.nominal_rounding_tolerance_mm
+                    {
+                        return Err(bad("registered nominal source point not representable"));
+                    }
+                    let n = v.round() as i64;
+                    bounds[0][k] = bounds[0][k].min(n);
+                    bounds[1][k] = bounds[1][k].max(n);
+                }
+            }
+        }
+        Ok(bounds)
+    };
+    let raw_platform =
+        serde_json::from_value::<[i64; 4]>(platform["nominal_platform_region_xy_mm"].clone())
+            .map_err(|_| bad("source platform bounds"))?;
+    let landing = mapped(raw_platform)?;
+    let runs: [[i64; 2]; 2] = serde_json::from_value(candidate["run_spans_mm"].clone())
+        .map_err(|_| bad("source run bounds"))?;
+    let crosses: [[i64; 2]; 2] = serde_json::from_value(candidate["cross_spans_mm"].clone())
+        .map_err(|_| bad("source cross bounds"))?;
+    let p = &candidate["planning_parameters"];
+    let counts: [i64; 2] = serde_json::from_value(p["observed_spacing_intervals"].clone())
+        .map_err(|_| bad("source riser interpretation"))?;
+    let pitches: [i64; 2] = serde_json::from_value(p["tread_depths_mm"].clone())
+        .map_err(|_| bad("source tread pitch"))?;
+    let widths: [i64; 2] = serde_json::from_value(p["clear_widths_mm"].clone())
+        .map_err(|_| bad("source flight widths"))?;
+    let mut boxes = [[[0; 2]; 2]; 2];
+    for i in 0..2 {
+        let mut raw = [0i64; 4];
+        raw[source_axis] = runs[i][0];
+        raw[source_axis + 2] = runs[i][1];
+        raw[1 - source_axis] = crosses[i][0];
+        raw[3 - source_axis] = crosses[i][1];
+        boxes[i] = mapped(raw)?;
+        if counts[i].checked_mul(pitches[i]) != Some(boxes[i][1][axis] - boxes[i][0][axis])
+            || widths[i] != boxes[i][1][cross] - boxes[i][0][cross]
+        {
+            return Err(bad("registered source footprint and tread spans differ"));
+        }
+    }
+    let origin = [
+        boxes[0][0][0].min(boxes[1][0][0]).min(landing[0][0]),
+        boxes[0][0][1].min(boxes[1][0][1]).min(landing[0][1]),
+    ];
+    let total = c
+        .upper_level_mm
+        .checked_sub(c.lower_level_mm)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| bad("stair nominal vertical interval"))?;
+    let order = [
+        c.first_ascending_flight_index,
+        1 - c.first_ascending_flight_index,
+    ];
+    let r1 = c
+        .intermediate_level_mm
+        .map(|n| {
+            n.checked_sub(c.lower_level_mm)
+                .filter(|r| *r > 0 && *r < total)
+                .ok_or_else(|| bad("nominal intermediate level"))
+        })
+        .transpose()?
+        .unwrap_or_else(|| {
+            ((total as f64) * (counts[order[0]] as f64) / (counts[0] + counts[1]) as f64).round()
+                as i64
+        });
+    let mut flights = Vec::new();
+    for (stage, i) in order.into_iter().enumerate() {
+        let b = boxes[i];
+        let (begin, end, sign) = if b[1][axis] == landing[0][axis] {
+            (b[0][axis], b[1][axis], 1)
+        } else if b[0][axis] == landing[1][axis] {
+            (b[1][axis], b[0][axis], -1)
+        } else {
+            return Err(bad("registered flight does not meet actual landing edge"));
+        };
+        let dir = match (axis, if stage == 0 { sign } else { -sign }) {
+            (0, 1) => "positive_x",
+            (0, -1) => "negative_x",
+            (1, 1) => "positive_y",
+            _ => "negative_y",
+        };
+        let mut xy = [0, 0];
+        xy[axis] = (if stage == 0 { begin } else { end }) - origin[axis];
+        xy[cross] = b[0][cross] - origin[cross];
+        flights.push(json!({"direction":dir,"origin_xy_mm":xy,"rise_mm":if stage==0{r1}else{total-r1},"riser_count":counts[i],"tread_depth_mm":pitches[i],"clear_width_mm":widths[i]}));
+    }
+    Ok(
+        json!({"family_id":"switchback_stair_plate/1","key":c.key,"flights":flights,
+      "platform":{"origin_xy_mm":[landing[0][0]-origin[0],landing[0][1]-origin[1]],"size_xy_mm":[landing[1][0]-landing[0][0],landing[1][1]-landing[0][1]]},
+      "slab_vertical_thickness_mm":c.slab_vertical_thickness_mm,"finish_thickness_mm":c.finish_thickness_mm,"structure_material":c.structure_material,"finish_material":c.finish_material,
+      "source_basis_note":c.source_basis_note,"occurrences":[{"key":c.key,"group":c.group,"origin_mm":[origin[0],origin[1],c.lower_level_mm]}]}),
+    )
+}
+
 /// A connected drawing path is not automatically a guard centerline; only
 /// explicitly interpreted source paths may form a family recipe.
 #[derive(Deserialize)]
@@ -616,6 +771,53 @@ pub fn railing_recipe(candidate: &Value, c: RailControls) -> Result<Value> {
       "occurrences":[{"key":c.key,"group":c.group,"origin_mm":c.registered_origin_mm}]}),
     )
 }
+/// Map an actual source path into the same nominal registered chart before
+/// generating relative rail geometry. The caller chooses the vertical datum
+/// and nominal member controls; source XY is not a caller-adjustable guess.
+pub fn registered_railing_recipe(
+    candidate: &Value,
+    mapping: &Value,
+    mut c: RailControls,
+    tol: f64,
+) -> Result<Value> {
+    if !(0.0..=0.5).contains(&tol) {
+        return Err(bad("nominal source rounding tolerance"));
+    }
+    let m: [[f64; 2]; 2] = serde_json::from_value(mapping["linear_matrix"].clone())
+        .map_err(|_| bad("source rail registration matrix"))?;
+    let t: [f64; 2] = serde_json::from_value(mapping["translation_m"].clone())
+        .map_err(|_| bad("source rail registration translation"))?;
+    let cardinal = (m[0][0].abs() == 1. && m[0][1] == 0. && m[1][0] == 0. && m[1][1].abs() == 1.)
+        || (m[0][1].abs() == 1. && m[0][0] == 0. && m[1][1] == 0. && m[1][0].abs() == 1.);
+    if !cardinal {
+        return Err(bad("source rail registration not cardinal"));
+    }
+    let raw = serde_json::from_value::<Vec<Point>>(candidate["nominal_source_path_xyz_mm"].clone())
+        .map_err(|_| bad("actual source rail path"))?;
+    let mapped = raw
+        .iter()
+        .map(|p| {
+            let mut q = *p;
+            for k in 0..2 {
+                let v = m[k][0] * p[0] as f64 + m[k][1] * p[1] as f64 + t[k] * 1000.;
+                if !v.is_finite() || v.abs() > 1e9 || (v - v.round()).abs() > tol {
+                    return Err(bad("registered source rail point not representable"));
+                }
+                q[k] = v.round() as i64;
+            }
+            Ok(q)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let first = mapped
+        .first()
+        .ok_or_else(|| bad("source rail path absent"))?;
+    c.registered_origin_mm[0] = first[0];
+    c.registered_origin_mm[1] = first[1];
+    let mut placed = candidate.clone();
+    placed["nominal_source_path_xyz_mm"] = json!(mapped);
+    railing_recipe(&placed, c)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -673,6 +875,41 @@ pub fn run_source_request(raw: &[u8]) -> Result<Value> {
 mod tests {
     use super::*;
     use std::{fs, path::Path};
+    #[test]
+    fn return_recipe_uses_registered_source_spans_and_selected_platform() {
+        // Reused source-family DTO shape; rotation demonstrates mapping source
+        // cardinal axis to a common registered chart, without source dimensions.
+        let candidate = json!({"source_relationship":"parallel_adjacent_equal_pitch_runs_with_shared_end_station","run_axis":1,
+          "run_spans_mm":[[0,900],[0,900]],"cross_spans_mm":[[0,1000],[1100,2100]],
+          "planning_parameters":{"observed_spacing_intervals":[3,3],"tread_depths_mm":[300,300],"clear_widths_mm":[1000,1000]},
+          "platform_outline_candidates":[{"nominal_platform_region_xy_mm":[0,900,2100,1900],"actual_far_edge_continuous":true}]});
+        let controls = SwitchbackControls {
+            key: "return".into(),
+            group: "floor".into(),
+            platform_candidate_index: 0,
+            first_ascending_flight_index: 0,
+            source_intervals_interpreted_as_risers: true,
+            lower_level_mm: 100,
+            upper_level_mm: 1180,
+            intermediate_level_mm: None,
+            slab_vertical_thickness_mm: 150,
+            finish_thickness_mm: 0,
+            structure_material: "concrete".into(),
+            finish_material: "concrete".into(),
+            source_basis_note: "explicit nominal lower/upper and ascent".into(),
+            nominal_registration: json!({"linear_matrix":[[0,-1],[1,0]],"translation_m":[10.,20.]}),
+            nominal_rounding_tolerance_mm: 0.001,
+        };
+        let recipe = switchback_stair_recipe(&candidate, controls).unwrap();
+        assert_eq!(
+            recipe["occurrences"][0]["origin_mm"],
+            json!([8100, 20000, 100])
+        );
+        assert_eq!(recipe["flights"][0]["direction"], "negative_x");
+        assert_eq!(recipe["flights"][1]["direction"], "positive_x");
+        assert_eq!(recipe["flights"][0]["rise_mm"], 540);
+        assert_eq!(recipe["platform"]["size_xy_mm"], json!([1000, 2100]));
+    }
     #[test]
     #[ignore = "requires actual frozen native carrier"]
     fn actual_source_parallel_marks_and_railing_to_typed_native_stair() {
