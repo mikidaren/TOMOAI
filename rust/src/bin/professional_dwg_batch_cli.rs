@@ -1,0 +1,166 @@
+use super::professional_dwg_cli;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+use tomoai_core::types::{ErrorCode, Fault, Result};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    ledger_root: PathBuf,
+    cases: Vec<Case>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    id: String,
+    action: String,
+    request: Value,
+}
+fn bad(message: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, message)
+}
+fn fingerprint(v: &Value) -> Result<String> {
+    let b = serde_json::to_vec(v).map_err(|_| bad("batch manifest encoding"))?;
+    Ok(Sha256::digest(b)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+fn create_record(path: &Path, v: &Value) -> Result<()> {
+    let raw = serde_json::to_vec(v).map_err(|_| bad("batch record encoding"))?;
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|_| bad("batch record already exists or unavailable"))?;
+    file.write_all(&raw)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| bad("batch record write outcome unknown"))
+}
+fn read_record(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+fn unknown(id: &str, reason: &str) -> Value {
+    json!({"case_id":id,"state":"unknown_no_replay","reason":reason,"reused":false,"automatic_replay_authorized":false})
+}
+pub fn help() -> Value {
+    json!({"schema":"tomoai.headless-professional-dwg-batch-help/1",
+        "usage":"tomoai agent-professional-dwg batch < batch.json",
+        "request":{"ledger_root":"ABS new or existing exact batch ledger","cases":[{"id":"case-1","action":"start|inspect|continue","request":"same explicit single-case request object"}]},
+        "description":"Independent explicit cases, sequential execution, per-case budget and terminal/error status. Repeat identical manifest only reuses finished records; a started case without a valid terminal result is not replayed. Other cases continue. No automatic model fallback, project write, IFC export or evaluation score."})
+}
+pub fn run(value: Value) -> Result<Value> {
+    let manifest_sha = fingerprint(&value)?;
+    let batch: Batch =
+        serde_json::from_value(value).map_err(|_| bad("invalid Professional DWG batch request"))?;
+    if !batch.ledger_root.is_absolute() || batch.cases.is_empty() {
+        return Err(bad(
+            "absolute batch ledger and at least one explicit case required",
+        ));
+    }
+    let mut ids = BTreeSet::new();
+    let mut outputs = BTreeSet::new();
+    for case in &batch.cases {
+        if case.id.is_empty()
+            || case.id.len() > 64
+            || !case
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            || !ids.insert(case.id.as_str())
+            || !matches!(case.action.as_str(), "start" | "inspect" | "continue")
+        {
+            return Err(bad(
+                "unique batch case ID and explicit single-case action required",
+            ));
+        }
+        if case.action != "inspect" {
+            let path = case.request["output_root"]
+                .as_str()
+                .map(PathBuf::from)
+                .ok_or_else(|| bad("each batch build case needs independent output_root"))?;
+            if !path.is_absolute() || !outputs.insert(path) {
+                return Err(bad("distinct absolute batch build output roots required"));
+            }
+        }
+    }
+    let manifest = batch.ledger_root.join("manifest.json");
+    if !batch.ledger_root.exists() {
+        fs::create_dir(&batch.ledger_root)
+            .map_err(|_| bad("batch ledger directory unavailable"))?;
+        create_record(
+            &manifest,
+            &json!({"schema":"tomoai.professional-dwg-batch-ledger/1","manifest_sha256":manifest_sha,"case_count":batch.cases.len()}),
+        )?;
+    }
+    if read_record(&manifest)
+        .as_ref()
+        .is_none_or(|v| v["manifest_sha256"] != manifest_sha)
+    {
+        return Err(bad(
+            "batch ledger manifest changed or missing; no automatic replay",
+        ));
+    }
+    let mut rows = Vec::new();
+    for case in batch.cases {
+        let started = batch.ledger_root.join(format!("{}.started.json", case.id));
+        let finished = batch.ledger_root.join(format!("{}.finished.json", case.id));
+        let case_sha =
+            fingerprint(&json!({"id":case.id,"action":case.action,"request":case.request}))?;
+        if finished.exists() {
+            let Some(mut old) = read_record(&finished) else {
+                rows.push(unknown(&case.id, "terminal_record_unreadable"));
+                continue;
+            };
+            if old["case_sha256"] != case_sha || old["case_id"] != case.id {
+                rows.push(unknown(&case.id, "terminal_record_pin_mismatch"));
+                continue;
+            }
+            old["reused"] = json!(true);
+            rows.push(old);
+            continue;
+        }
+        if create_record(
+            &started,
+            &json!({"case_id":case.id,"case_sha256":case_sha,"automatic_replay_authorized":false}),
+        )
+        .is_err()
+        {
+            rows.push(unknown(&case.id, "started_or_unavailable_without_terminal"));
+            continue;
+        }
+        let elapsed = std::time::Instant::now();
+        let mut row = match professional_dwg_cli::run(&case.action, case.request) {
+            Ok(status) => {
+                json!({"case_id":case.id,"case_sha256":case_sha,"action":case.action,"state":"returned","product_state":status["state"],"product_status":status})
+            }
+            Err(fault) => {
+                json!({"case_id":case.id,"case_sha256":case_sha,"action":case.action,"state":"error","error":{"code":fault.code,"message":fault.message}})
+            }
+        };
+        row["elapsed_ms"] = json!(elapsed.elapsed().as_millis());
+        row["reused"] = json!(false);
+        row["automatic_replay_authorized"] = json!(false);
+        if create_record(&finished, &row).is_ok() {
+            rows.push(row);
+        } else {
+            rows.push(unknown(&case.id, "terminal_record_outcome_unknown"));
+        }
+    }
+    Ok(
+        json!({"schema":"tomoai.professional-dwg-batch-result/1","manifest_sha256":manifest_sha,"cases":rows,
+        "automatic_replay_authorized":false,"ifc_export_performed":false,"independent_evaluation_performed":false}),
+    )
+}

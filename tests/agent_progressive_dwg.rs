@@ -165,6 +165,115 @@ fn actual_headless_professional_dwg_pause_and_continue() {
         false, false, false, false, false, false, false, true, false, true,
     );
 }
+#[test]
+#[ignore = "actual two distinct generic DWG sources through headless Professional batch, local roles only"]
+fn actual_headless_professional_dwg_batch() {
+    let root = PathBuf::from(std::env::var_os("TOMOAI_PROGRESSIVE_DWG_PROOF").unwrap());
+    fs::create_dir(&root).unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_FLOOR_TEST_NATIVE").unwrap());
+    let native_sha = std::env::var("TOMOAI_FLOOR_TEST_NATIVE_SHA").unwrap();
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+    let curl_sha = std::env::var("TOMOAI_COMPAT_CURL_SHA").unwrap();
+    let sources = [
+        PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_SYNTHETIC_DWG").unwrap()),
+        PathBuf::from(std::env::var_os("TOMOAI_BATCH_SECOND_GENERIC_DWG").unwrap()),
+    ];
+    let pins = [hash(&sources[0]), hash(&sources[1])];
+    assert_ne!(pins[0], pins[1]);
+    let mut cases = Vec::new();
+    let mut threads = Vec::new();
+    let prompt = "帮我建模";
+    for (index, drawing) in sources.iter().enumerate() {
+        let source_pin = pins[index].clone();
+        let builder = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let builder_port = builder.local_addr().unwrap().port();
+        let supervisor = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let supervisor_port = supervisor.local_addr().unwrap().port();
+        threads.push(thread::spawn(move || {
+            for turn in 0..3 {
+                let (socket, _) = builder.accept().unwrap();
+                let req = request(&socket);
+                assert!(images(&req) > 0);
+                let f = frame(&req);
+                assert_eq!(f["cad_drawing"]["source_sha256"], source_pin);
+                assert_eq!(f["original"], prompt);
+                let decision = if turn == 0 {
+                    let levels = [("ground",0,"floor-a"),("upper",3000,"floor-b")].iter()
+                        .map(|(id,z,group)| json!({"level_id":id,"elevation_mm":z,"elevation_basis":"adjustable_assumption",
+                            "plan_reference":{"kind":"initial_image","image_index":1},"group":group,
+                            "registration":{"anchor_id":"nominal-datum","world_anchor_xy_mm":[0,0],"basis":"adjustable_assumption"}}))
+                        .collect::<Vec<_>>();
+                    json!({"type":"level_schedule","subject":"building","subject_references":[{"kind":"initial_image","image_index":1}],"levels":levels})
+                } else {
+                    let group = if turn == 1 {"floor-a"} else {"floor-b"};
+                    assert_eq!(f["floor_stage_context"]["group"], group);
+                    json!({"type":"call","tool":"component_layout","arguments":layout(group,0),"finish_if_prepared":true})
+                };
+                respond(socket,decision,"batch-builder");
+            }
+        }));
+        threads.push(thread::spawn(move || {
+            for i in 0..2 {
+                let (socket, _) = supervisor.accept().unwrap();
+                let req = request(&socket);
+                assert!(images(&req)>=2);
+                let f = frame(&req);
+                assert_eq!(f["original_task"],prompt);
+                assert_eq!(f["current_document_summary"]["occurrence_count"],(i+1)*6);
+                respond(socket,json!({"decision":"accept","deviations":[],"local_corrections":[],"user_question":null}),"batch-supervisor");
+            }
+        }));
+        let req = json!({
+            "source":{"path":drawing,"sha256":pins[index]},
+            "native":{"path":native,"sha256":native_sha},"curl":{"path":curl,"sha256":curl_sha},
+            "builder":{"provider":"local","model":"batch-builder","local_port":builder_port},
+            "supervisor":{"provider":"local","model":"batch-supervisor","local_port":supervisor_port},
+            "output_root":root.join(format!("case-{index}")),"prompt":prompt,"explicit_units":"mm",
+            "max_rounds":12,"total_token_budget":100000,"time_budget_seconds":1080,"max_output_tokens":4000,
+            "grants":{"public_text":true,"isolated_draft":true,"preview":true,"derived_text":true,"image_vision":true,"supervisor_review":true}
+        });
+        if index == 1 {
+            let mut refused = req.clone();
+            refused["output_root"] = json!(root.join("refused"));
+            refused["grants"]["public_text"] = json!(false);
+            cases.push(json!({"id":"refused","action":"start","request":refused}));
+        }
+        cases.push(json!({"id":format!("case-{index}"),"action":"start","request":req}));
+    }
+    let request = json!({"ledger_root":root.join("ledger"),"cases":cases});
+    let first = headless_cmd("batch", &request).unwrap();
+    let rows = first["cases"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1]["state"], "error");
+    assert!(!root.join("refused").exists());
+    for row in [&rows[0], &rows[2]] {
+        assert_eq!(
+            row["product_status"]["state"], "isolated_native_draft_verified",
+            "{row}"
+        );
+        assert_eq!(row["product_status"]["reported_tokens"], 650);
+        assert_eq!(row["product_status"]["occurrence_count"], 12);
+        assert_eq!(row["reused"], false);
+    }
+    let before = hash_tree(&root);
+    for t in threads {
+        t.join().unwrap();
+    }
+    let repeated = headless_cmd("batch", &request).unwrap();
+    assert_eq!(repeated["cases"].as_array().unwrap().len(), 3);
+    assert!(repeated["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["reused"] == true));
+    assert_eq!(before, hash_tree(&root));
+    assert_eq!([hash(&sources[0]), hash(&sources[1])], pins);
+    fs::write(
+        root.join("batch-proof.json"),
+        serde_json::to_vec_pretty(&first).unwrap(),
+    )
+    .unwrap();
+}
 fn headless_cmd(action: &str, value: &Value) -> std::result::Result<Value, Value> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(env!("CARGO_BIN_EXE_tomoai"))

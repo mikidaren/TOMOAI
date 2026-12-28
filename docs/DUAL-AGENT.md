@@ -45,3 +45,11 @@ floor; it never claims or writes a run or contacts a provider. Only an explicit
 is not replayed; one continuation segment is currently supported. The terminal
 JSON and durable receipts preserve actual execution results, including
 non-completion, rather than claiming a successful whole building.
+
+
+For multiple independent tasks, `tomoai agent-professional-dwg batch --help`
+describes a ledger root and explicit case list. Each case uses the same
+single-case request and separate output root/budget. A failure is recorded
+without stopping later cases. Repeating the exact manifest reuses completed
+terminal/error records and cannot rerun an incomplete started case. The batch
+result preserves each product status, not an IFC or independent quality score.
