@@ -382,6 +382,113 @@ fn thin_symbol_rect(
     }
     Some(bounds)
 }
+/// Actual simplified filling frame/panel distinct from the rough wall aperture.
+fn actual_fill_rect(
+    symbol: &[Segment],
+    rough: [[f64; 2]; 2],
+    width: f64,
+    tol: f64,
+    class: &str,
+) -> Option<([[f64; 2]; 2], Value)> {
+    let axis = (0..2).find(|k| (rough[1][*k] - rough[0][*k] - width).abs() <= 2. * tol)?;
+    let cross = 1 - axis;
+    let apply = |lo: f64, hi: f64| {
+        let mut r = rough;
+        r[0][cross] = lo;
+        r[1][cross] = hi;
+        r
+    };
+    if class != "door" {
+        let mut rails = Vec::<(f64, Value)>::new();
+        for seg in symbol {
+            if (seg.a[cross] - seg.b[cross]).abs() > tol
+                || (seg.a[axis].min(seg.b[axis]) - rough[0][axis]).abs() > tol
+                || (seg.a[axis].max(seg.b[axis]) - rough[1][axis]).abs() > tol
+            {
+                continue;
+            }
+            let p = (seg.a[cross] + seg.b[cross]) * 0.5;
+            if p >= rough[0][cross] - tol && p <= rough[1][cross] + tol {
+                rails.push((p, seg.reference.clone()));
+            }
+        }
+        rails.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rails.dedup_by(|a, b| (a.0 - b.0).abs() <= tol);
+        let inner = rails
+            .iter()
+            .filter(|r| r.0 > rough[0][cross] + tol && r.0 < rough[1][cross] - tol)
+            .collect::<Vec<_>>();
+        if inner.len() >= 2 {
+            return Some((
+                apply(inner.first()?.0, inner.last()?.0),
+                json!({"basis":"actual_interior_full_width_symbol_glazing_rails","source_rail_references":inner.iter().map(|x|&x.1).collect::<Vec<_>>(),"nominal_simplified_filling":true}),
+            ));
+        }
+        if let Some(r) = thin_symbol_rect(symbol, width, tol, class).filter(|r| {
+            r[0][cross] >= rough[0][cross] - tol && r[1][cross] <= rough[1][cross] + tol
+        }) {
+            return Some((
+                r,
+                json!({"basis":"actual_closed_thin_window_symbol_outline"}),
+            ));
+        }
+    } else {
+        if let Some(r) = thin_symbol_rect(symbol, width, tol, class).filter(|r| {
+            r[0][cross] >= rough[0][cross] - tol && r[1][cross] <= rough[1][cross] + tol
+        }) {
+            return Some((
+                r,
+                json!({"basis":"actual_planar_door_leaf_or_sliding_panel_extent"}),
+            ));
+        }
+        let mut hinge = Vec::<(f64, f64, Value)>::new();
+        for seg in symbol {
+            let thickness = (seg.a[axis] - seg.b[axis]).abs();
+            let plane = (seg.a[cross] + seg.b[cross]) * 0.5;
+            if (seg.a[cross] - seg.b[cross]).abs() > tol
+                || thickness <= tol
+                || thickness >= width * 0.25
+                || plane < rough[0][cross] - tol
+                || plane > rough[1][cross] + tol
+            {
+                continue;
+            }
+            // Witness the short hinge-side end and its two long leaf boundaries.
+            let side = |p: [f64; 2]| {
+                symbol.iter().any(|q| {
+                    let mate = if (q.a[0] - p[0]).hypot(q.a[1] - p[1]) <= tol {
+                        q.b
+                    } else if (q.b[0] - p[0]).hypot(q.b[1] - p[1]) <= tol {
+                        q.a
+                    } else {
+                        return false;
+                    };
+                    (mate[axis] - p[axis]).abs() <= tol
+                        && (mate[cross] - p[cross]).abs() > thickness
+                        && (mate[cross] < rough[0][cross] - tol
+                            || mate[cross] > rough[1][cross] + tol)
+                })
+            };
+            if side(seg.a) && side(seg.b) {
+                hinge.push((plane, thickness, seg.reference.clone()));
+            }
+        }
+        if let Some((plane, thick, _)) = hinge.first() {
+            if hinge
+                .iter()
+                .all(|(p, t, _)| (p - plane).abs() <= tol && (t - thick).abs() <= tol)
+                && plane - thick * 0.5 >= rough[0][cross] - tol
+                && plane + thick * 0.5 <= rough[1][cross] + tol
+            {
+                return Some((
+                    apply(plane - thick * 0.5, plane + thick * 0.5),
+                    json!({"basis":"actual_hinge_end_plane_and_observed_swung_leaf_thickness_simplified_closed_panel","source_leaf_end_references":hinge.iter().map(|x|&x.2).collect::<Vec<_>>(),"nominal_simplified_filling":true}),
+                ));
+            }
+        }
+    }
+    None
+}
 fn sill(code: &str, w: i64, h: i64, notes: &[&Row<'_>]) -> Option<(i64, Value)> {
     let (base, suffix) = code.rsplit_once('.')?;
     if suffix.len() != 2 || !suffix.bytes().all(|b| b.is_ascii_digit()) || base.len() < 4 {
@@ -508,6 +615,17 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             unresolved.push(pending("symbol_span_or_actual_wall_jambs_unresolved"));
             continue;
         };
+        let (filling, fill_evidence) = actual_fill_rect(
+            &symbol,
+            rect,
+            w as f64 * 0.001,
+            tol,
+            class,
+        )
+        .unwrap_or((
+            rect,
+            json!({"basis":"nominal_simplified_full_opening_filling_thickness","adjustable":true}),
+        ));
         let refs = symbol
             .iter()
             .map(|s| s.reference.clone())
@@ -519,7 +637,7 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             class
         ]);
         let id = crate::agent_loop::hash(serde_json::to_vec(&identity).unwrap().as_slice());
-        accepted.push(json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"nominal_exact_cardinal_rectangle_xy_m":rect,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false}));
+        accepted.push(json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"nominal_exact_cardinal_rectangle_xy_m":filling,"rough_opening_footprint_xy_m":rect,"actual_filling_footprint_evidence":fill_evidence,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false}));
     }
     json!({"schema":"tomoai.dxf-source-opening-candidates/1","source_schedule":schedule,"accepted_candidates":accepted,"unresolved_candidates":unresolved,"geometry_written":false})
 }
