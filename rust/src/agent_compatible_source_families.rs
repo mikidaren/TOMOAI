@@ -1,6 +1,9 @@
 //! Explicit local model review of host-registered source families. The same
 //! provider transport and actual MCP dispatch prepare a proposal, never CAD.
 use super::*;
+use crate::dxf_progressive_append::{
+    PendingSourceReplacement, SourceReplacementSession, SOURCE_REPLACEMENT_TOOL,
+};
 use crate::dxf_source_family_register::{RegisteredSourceFamilySession, TOOL};
 use serde::Deserialize;
 
@@ -52,6 +55,62 @@ fn rpc(
     Ok(val["result"].clone())
 }
 
+pub struct SourceReplacementReview {
+    pub receipt: Value,
+    pending: Option<PendingSourceReplacement>,
+}
+impl SourceReplacementReview {
+    /// This is only a selected review; owner approval remains separate.
+    pub fn into_pending(self) -> Option<PendingSourceReplacement> {
+        self.pending
+    }
+}
+#[derive(Clone, Copy)]
+enum SourceReviewKind {
+    Family,
+    Replacement,
+}
+impl SourceReviewKind {
+    fn tool(self) -> &'static str {
+        match self {
+            Self::Family => TOOL,
+            Self::Replacement => SOURCE_REPLACEMENT_TOOL,
+        }
+    }
+    fn awaiting(self) -> &'static str {
+        match self {
+            Self::Family => "awaiting_isolated_draft_approval",
+            Self::Replacement => "awaiting_explicit_owner_confirmation",
+        }
+    }
+    fn state(self, suffix: &str) -> String {
+        format!(
+            "source_{}_review_{suffix}",
+            match self {
+                Self::Family => "family",
+                Self::Replacement => "replacement",
+            }
+        )
+    }
+    fn prepared(self, actual: &Value, mcp: &LocalAgentMcp) -> bool {
+        match self {
+            Self::Family => {
+                actual["receipt"]["explicit_accepted_family_count"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+                    && actual["native_draft_written"] == false
+                    && mcp.has_registered_source_family_artifacts()
+            }
+            Self::Replacement => {
+                actual["state"] == self.awaiting()
+                    && actual["native_geometry_written"] == false
+                    && actual["owner_confirmation_required"] == true
+                    && mcp.has_pending_source_replacement()
+            }
+        }
+    }
+}
 impl CompatibleHost {
     /// Host supplies existing pinned source reviews, registration and optional
     /// level table, not paths from the model. Only a configured loopback model
@@ -62,6 +121,44 @@ impl CompatibleHost {
         host_request: &[u8],
         allow_derived_local_source_text: bool,
     ) -> Result<RegisteredSourceFamilyReview> {
+        self.authorize_bound_source_review(prompt, allow_derived_local_source_text)?;
+        self.mcp = LocalAgentMcp::with_registered_source_families(
+            RegisteredSourceFamilySession::open(host_request)?,
+        );
+        self.run_bound_source_review(prompt, SourceReviewKind::Family)
+    }
+    /// Host-selected real source conflict catalog. Actor can only choose an
+    /// actual pending proposal; a separate owner action executes it.
+    pub fn run_source_replacement_review(
+        &mut self,
+        prompt: &str,
+        catalog: &Path,
+        catalog_sha256: &str,
+        current_checkpoint_sha256: &str,
+        current_revision: u64,
+        allow_derived_local_source_text: bool,
+    ) -> Result<SourceReplacementReview> {
+        self.authorize_bound_source_review(prompt, allow_derived_local_source_text)?;
+        self.mcp = LocalAgentMcp::with_source_replacements(SourceReplacementSession::open(
+            catalog.to_path_buf(),
+            catalog_sha256.to_owned(),
+            current_checkpoint_sha256.to_owned(),
+            current_revision,
+        )?);
+        let review = self.run_bound_source_review(prompt, SourceReviewKind::Replacement)?;
+        let pending = review
+            .prepared
+            .and_then(|mut mcp| mcp.take_pending_source_replacement());
+        Ok(SourceReplacementReview {
+            receipt: review.receipt,
+            pending,
+        })
+    }
+    fn authorize_bound_source_review(
+        &self,
+        prompt: &str,
+        allow_derived_local_source_text: bool,
+    ) -> Result<()> {
         if !self.config.provider.is_local()
             || !allow_derived_local_source_text
             || !self.allow_text
@@ -81,16 +178,21 @@ impl CompatibleHost {
         if prompt.trim().is_empty() || prompt.len() > 8192 {
             return Err(invalid("source family review user request required"));
         }
-        self.mcp = LocalAgentMcp::with_registered_source_families(
-            RegisteredSourceFamilySession::open(host_request)?,
-        );
+        Ok(())
+    }
+    fn run_bound_source_review(
+        &mut self,
+        prompt: &str,
+        kind: SourceReviewKind,
+    ) -> Result<RegisteredSourceFamilyReview> {
+        let tool = kind.tool();
         self.run_started = true;
         let deadline = Instant::now() + Duration::from_secs(self.deadline_seconds(false));
         rpc(
             self,
             1,
             "initialize",
-            json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"registered-source-family-host","version":"1"}}),
+            json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":match kind{SourceReviewKind::Family=>"registered-source-family-host",SourceReviewKind::Replacement=>"source-replacement-host"},"version":"1"}}),
             deadline,
         )?;
         self.mcp(
@@ -100,7 +202,7 @@ impl CompatibleHost {
         let catalog = rpc(self, 2, "tools/list", json!({}), deadline)?;
         let offer = catalog["tools"]
             .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["name"] == TOOL))
+            .and_then(|rows| rows.iter().find(|row| row["name"] == tool))
             .ok_or_else(|| invalid("registered source family MCP capability unavailable"))?
             .clone();
         let mut latest_catalog = Value::Null;
@@ -108,18 +210,18 @@ impl CompatibleHost {
         let mut latest = Value::Null;
         let mut observations = Vec::new();
         let mut receipt = Value::Null;
-        let mut outcome = "source_family_review_incomplete";
+        let mut outcome = kind.state("incomplete");
         let mut fault = Value::Null;
         for turn in 0..self.config.provider_attempt_limit() {
             if self.cancel.is_cancelled() || Instant::now() >= deadline {
                 break;
             }
             let frame = json!({
-                "schema":"tomoai.registered-source-family-agent-turn/1","original":prompt,
+                "schema":match kind{SourceReviewKind::Family=>"tomoai.registered-source-family-agent-turn/1",SourceReviewKind::Replacement=>"tomoai.source-replacement-agent-turn/1"},"original":prompt,
                 "offers":[{"tool":offer["name"],"description":offer["description"],"inputSchema":offer["inputSchema"]}],
                 "latest_catalog":latest_catalog,"latest_scope":latest_scope,"latest_tool_result":latest,
-                "instruction":"Use the bound local source-family tool: catalog actual candidates and nominal intervals; inspect an actual scope if needed; prepare only selected IDs with explicit adjustable controls. Unknown source roles/levels or unfinished geometry remain unknown. Choose only requested families. The host cannot Apply or generate native CAD from this review. If evidence is insufficient, stop. No file paths or external lookup.",
-                "reply_contract":{"exactly_one_json_object":[{"type":"call","tool":TOOL,"arguments":"use offered operation schema"},{"type":"stop","reason":"unresolved source or user choice"}]}
+                "instruction":match kind{SourceReviewKind::Family=>"Use the bound local source-family tool: catalog actual candidates and nominal intervals; inspect an actual scope if needed; prepare only selected IDs with explicit adjustable controls. Unknown source roles/levels or unfinished geometry remain unknown. Choose only requested families. The host cannot Apply or generate native CAD from this review. If evidence is insufficient, stop. No file paths or external lookup.",SourceReviewKind::Replacement=>"Review the bound source conflict catalog. Inspect actual old/new source and native occurrence evidence for a requested review ID, then prepare only one appropriate actual candidate for explicit owner approval. Do not assert measurement, choose unsupported geometry, supply paths, approve or Apply. If evidence is insufficient, stop."},
+                "reply_contract":{"exactly_one_json_object":[{"type":"call","tool":tool,"arguments":"use offered operation schema"},{"type":"stop","reason":"unresolved source or user choice"}]}
             });
             let raw = serde_json::to_vec(&frame)
                 .map_err(|_| invalid("source family review frame encoding"))?;
@@ -135,16 +237,16 @@ impl CompatibleHost {
                 .and_then(|v| serde_json::from_value::<Decision>(v).ok());
             match decision {
                 Some(Decision::Stop { reason }) => {
-                    outcome = "source_family_review_stopped";
+                    outcome = kind.state("stopped");
                     receipt = json!({"reason":reason});
                     break;
                 }
-                Some(Decision::Call { tool, arguments }) if tool == TOOL => {
+                Some(Decision::Call { tool, arguments }) if tool == kind.tool() => {
                     let result = match rpc(
                         self,
                         3 + turn as u32,
                         "tools/call",
-                        json!({"name":TOOL,"arguments":arguments}),
+                        json!({"name":kind.tool(),"arguments":arguments}),
                         deadline,
                     ) {
                         Ok(r) => r,
@@ -156,7 +258,7 @@ impl CompatibleHost {
                     let actual = &result["structuredContent"];
                     observations.push(json!({"operation":arguments["operation"],"is_error":result["isError"],"result_sha256":hash(&serde_json::to_vec(&result).map_err(|_|invalid("source family tool receipt encoding"))?),"schema":actual["schema"]}));
                     if result["isError"] == true {
-                        latest = json!({"state":"source_family_tool_refused","message":"Use the actual catalog/scope and typed selection schema."});
+                        latest = json!({"state":match kind{SourceReviewKind::Family=>"source_family_tool_refused",SourceReviewKind::Replacement=>"source_replacement_tool_refused"},"message":"Use the actual catalog/scope and typed selection schema."});
                         continue;
                     }
                     match arguments["operation"].as_str() {
@@ -168,36 +270,28 @@ impl CompatibleHost {
                             latest_scope = actual.clone();
                             latest = Value::Null;
                         }
-                        Some("prepare")
-                            if actual["receipt"]["explicit_accepted_family_count"]
-                                .as_u64()
-                                .unwrap_or(0)
-                                > 0
-                                && actual["native_draft_written"] == false
-                                && self.mcp.has_registered_source_family_artifacts() =>
-                        {
+                        Some("prepare") if kind.prepared(actual, &self.mcp) => {
                             receipt = actual.clone();
-                            outcome = "awaiting_isolated_draft_approval";
+                            outcome = kind.awaiting().into();
                             break;
                         }
                         _ => latest = actual.clone(),
                     }
                 }
                 _ => {
-                    latest = json!({"state":"invalid_source_family_decision","message":"Only the offered call or stop is accepted."})
+                    latest = json!({"state":match kind{SourceReviewKind::Family=>"invalid_source_family_decision",SourceReviewKind::Replacement=>"invalid_source_replacement_decision"},"message":"Only the offered call or stop is accepted."})
                 }
             }
         }
-        let prepared =
-            if outcome == "awaiting_isolated_draft_approval" && !self.cancel.is_cancelled() {
-                Some(std::mem::take(&mut self.mcp))
-            } else {
-                if self.cancel.is_cancelled() {
-                    outcome = "source_family_review_cancelled";
-                }
-                None
-            };
-        let result = json!({"schema":"tomoai.registered-source-family-agent-review/1","state":outcome,
+        let prepared = if outcome == kind.awaiting() && !self.cancel.is_cancelled() {
+            Some(std::mem::take(&mut self.mcp))
+        } else {
+            if self.cancel.is_cancelled() {
+                outcome = kind.state("cancelled");
+            }
+            None
+        };
+        let result = json!({"schema":match kind{SourceReviewKind::Family=>"tomoai.registered-source-family-agent-review/1",SourceReviewKind::Replacement=>"tomoai.source-replacement-agent-review/1"},"state":outcome,
             "mode":"local_model_endpoint","provider_http_receipts":self.receipts,"provider_boundary_attempts":self.receipts.len(),
             "reported_tokens":self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens),
             "actual_remote_model_calls":0,"mcp_receipts":observations,"proposal":receipt,"fault":fault,
@@ -391,6 +485,151 @@ mod tests {
         std::fs::write(
             root.join("review-result.json"),
             serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    #[ignore = "actual generic native source replacement catalog and local curl required"]
+    fn actual_local_compatible_source_replacement_review_protocol() {
+        let path =
+            PathBuf::from(std::env::var_os("TOMOAI_GENERIC_SOURCE_REPLACEMENT_CATALOG").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_REPLACEMENT_HOST_PROOF_OUT").unwrap());
+        let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+        let digest = |p: &Path| crate::reference_runner::digest_file(p, 512 * 1024 * 1024).unwrap();
+        let catalog: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let pin = digest(&path);
+        let cp = catalog["source_checkpoint_sha256"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rev = catalog["source_revision"].as_u64().unwrap();
+        let mut files = vec![path.clone()];
+        for e in catalog["entries"].as_array().unwrap() {
+            let s = &e["proposal"]["selection"];
+            let prior = PathBuf::from(s["prior"]["receipt_path"].as_str().unwrap());
+            let v: Value = serde_json::from_slice(&std::fs::read(&prior).unwrap()).unwrap();
+            files.extend([
+                prior,
+                PathBuf::from(v["native_checkpoint_path"].as_str().unwrap()),
+                PathBuf::from(s["replacement"]["checkpoint_path"].as_str().unwrap()),
+                PathBuf::from(s["replacement"]["component_draft_path"].as_str().unwrap()),
+            ]);
+        }
+        let before = files.iter().map(|p| digest(p)).collect::<Vec<_>>();
+        let prompt="Compare the source section conflicts. Prepare the second candidate for my review; do not apply.";
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let mut chosen = Value::Null;
+            for n in 0..3 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(60)))
+                    .unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut len = None;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(x) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = Some(x.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut bytes = vec![0; len.unwrap()];
+                reader.read_exact(&mut bytes).unwrap();
+                let wire: Value = serde_json::from_slice(&bytes).unwrap();
+                let frame: Value =
+                    serde_json::from_str(wire["messages"][1]["content"].as_str().unwrap()).unwrap();
+                assert_eq!(frame["original"], prompt);
+                assert_eq!(frame["offers"].as_array().unwrap().len(), 1);
+                assert_eq!(frame["offers"][0]["tool"], SOURCE_REPLACEMENT_TOOL);
+                assert!(!frame
+                    .to_string()
+                    .contains("source-replacement-catalog.json"));
+                let args = match n {
+                    0 => json!({"operation":"catalog","limit":8}),
+                    1 => {
+                        let rows = frame["latest_catalog"]["entries"].as_array().unwrap();
+                        assert_eq!(rows.len(), 2);
+                        chosen = rows[1]["review_id"].clone();
+                        json!({"operation":"inspect","review_id":chosen})
+                    }
+                    _ => {
+                        let actual = &frame["latest_scope"];
+                        assert_eq!(actual["candidate"]["review_id"], chosen);
+                        assert!(!actual["old_source_segment_references"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty());
+                        assert!(!actual["replacement_source_segment_references"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty());
+                        json!({"operation":"prepare","review_id":chosen})
+                    }
+                };
+                let answer = json!({"type":"call","tool":SOURCE_REPLACEMENT_TOOL,"arguments":args});
+                let chunk = json!({"object":"chat.completion.chunk","id":format!("source-replacement-{n}"),"model":"fixture","choices":[{"index":0,"delta":{"content":answer.to_string()},"finish_reason":"stop"}]});
+                let usage = json!({"object":"chat.completion.chunk","id":format!("source-replacement-{n}"),"model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+                let body = format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            }
+        });
+        let mut host = CompatibleHost::new(
+            CompatibleConfig::new(CompatibleProvider::Local { port }, "fixture", None, 120)
+                .unwrap()
+                .with_max_task_tokens(200_000)
+                .unwrap(),
+            curl.clone(),
+            digest(&curl),
+            true,
+            CancelToken::default(),
+        )
+        .unwrap();
+        assert!(host
+            .run_source_replacement_review(prompt, &path, &pin, &cp, rev, false)
+            .is_err());
+        assert!(host
+            .run_source_replacement_review(prompt, &path, &pin, &cp, rev + 1, true)
+            .is_err());
+        let review = host
+            .run_source_replacement_review(prompt, &path, &pin, &cp, rev, true)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            review.receipt["state"], "awaiting_explicit_owner_confirmation",
+            "{}",
+            review.receipt
+        );
+        assert_eq!(review.receipt["provider_boundary_attempts"], 3);
+        assert_eq!(review.receipt["reported_tokens"], 390);
+        assert_eq!(review.receipt["actual_remote_model_calls"], 0);
+        assert_eq!(review.receipt["native_geometry_written"], false);
+        assert_eq!(review.receipt["apply_performed"], false);
+        let receipt = review.receipt.clone();
+        let pending = review.into_pending().unwrap();
+        assert_eq!(
+            pending.selected_review_id,
+            catalog["entries"][1]["review_id"].as_str().unwrap()
+        );
+        assert_eq!(pending.catalog_sha256, pin);
+        assert_eq!(pending.current_checkpoint_sha256, cp);
+        assert_eq!(pending.current_revision, rev);
+        assert!(pending.owner_confirmation_required);
+        assert_eq!(files.iter().map(|p| digest(p)).collect::<Vec<_>>(), before);
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(
+            out.join("review-result.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            out.join("pending-owner-approval.json"),
+            serde_json::to_vec(&pending).unwrap(),
         )
         .unwrap();
     }

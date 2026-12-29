@@ -219,3 +219,16 @@ catalog-apply request, followed by the corrected-case IFC export if wanted.
 The pending selection alone never authorizes that execution. The actual
 local JSON-RPC proof uses independent generic native source proposals, not a
 live model or provider.
+
+The compatible local model host uses
+`CompatibleHost::run_source_replacement_review(prompt, catalog, catalog_sha,
+current_checkpoint_sha, current_revision, allow_derived_local_source_text)`.
+The configured loopback provider and explicit source-text grant are required.
+It shares the existing source-family review transport/decision loop, offers
+only the bound replacement tool, and returns a review receipt plus an owned
+`SourceReplacementReview::into_pending()` handoff. The host can persist that
+pending DTO and display its source evidence; an actual owner decision must
+supply explicit confirmation and the still-current head to catalog-apply.
+No provider decision can execute the native transaction. Both family and
+replacement paths have been exercised through real local HTTP/MCP protocol
+fixtures, not through a live inference provider.

@@ -692,6 +692,13 @@ impl LocalAgentMcp {
         })
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_pending_source_replacement(&self) -> bool {
+        self.0
+            .source_replacements
+            .as_ref()
+            .is_some_and(|s| s.has_pending())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_pending_source_replacement(
         &mut self,
     ) -> Option<crate::dxf_progressive_append::PendingSourceReplacement> {

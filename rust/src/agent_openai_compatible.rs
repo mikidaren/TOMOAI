@@ -29,7 +29,7 @@ pub use scoped_box::ScopedBoxDraft;
 #[path = "agent_compatible_source_families.rs"]
 mod source_families;
 #[cfg(not(target_arch = "wasm32"))]
-pub use source_families::RegisteredSourceFamilyReview;
+pub use source_families::{RegisteredSourceFamilyReview, SourceReplacementReview};
 
 #[path = "agent_compatible_registration_revision.rs"]
 mod registration_revision;
