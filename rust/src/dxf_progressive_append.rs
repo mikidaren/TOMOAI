@@ -6,14 +6,14 @@ use crate::{
     },
     types::{ErrorCode, Fault, Result},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Stage {
     component_draft_path: PathBuf,
@@ -34,7 +34,7 @@ struct Request {
     #[serde(default)]
     retire_source_annotation_slabs: bool,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Prior {
     receipt_path: PathBuf,
@@ -146,7 +146,24 @@ fn bindings(draft: &Value, cp: &Value) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
+#[path = "dxf_source_replacement_review.rs"]
+mod source_replacement_review;
+#[cfg(not(target_arch = "wasm32"))]
+pub use source_replacement_review::run_case_successor_export;
+pub use source_replacement_review::{
+    run_replacement_apply, run_replacement_catalog_apply, run_replacement_catalog_prepare,
+    run_replacement_prepare,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use source_replacement_review::{
+    source_replacement_tool_schema, SOURCE_REPLACEMENT_TOOL,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use source_replacement_review::{PendingSourceReplacement, SourceReplacementSession};
 pub fn run_append_request(raw: &[u8]) -> Result<Value> {
+    run_append(raw, None)
+}
+fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
     let req: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 1024 * 1024)
             .map_err(|_| bad("progressive source append JSON"))?,
@@ -167,6 +184,7 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
     let mut logical = BTreeSet::new();
     let mut retired = Vec::<Value>::new();
     let mut corrections = Vec::<Value>::new();
+    let mut selected_replacement = approved.cloned();
     if let Some(prior) = &req.prior {
         let receipt = read(&prior.receipt_path, &prior.receipt_sha256)?;
         if receipt["schema"] != "tomoai.dxf-progressive-component-draft/1"
@@ -257,7 +275,16 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                 .ok_or_else(|| bad("prior source components"))?;
             rows.retain(|r| !old_retired.contains(r["component_id"].as_str().unwrap_or("")));
             let live_before = bindings(&d, &before)?;
-            let requested_replacements: BTreeSet<_> = replacement_by_id.keys().cloned().collect();
+            let mut requested_replacements: BTreeSet<_> =
+                replacement_by_id.keys().cloned().collect();
+            if let Some(v) = &selected_replacement {
+                requested_replacements.insert(
+                    v["old_component_id"]
+                        .as_str()
+                        .ok_or_else(|| bad("approved old logical ID"))?
+                        .to_owned(),
+                );
+            }
             if req.retire_source_annotation_slabs || !requested_replacements.is_empty() {
                 for r in d["accepted_component_candidates"]
                     .as_array()
@@ -272,7 +299,16 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                     let id = r["component_id"]
                         .as_str()
                         .ok_or_else(|| bad("retiring logical source ID"))?;
-                    let evidence = if let Some(lineage) = replacement_by_id.remove(id) {
+                    let evidence = if selected_replacement
+                        .as_ref()
+                        .is_some_and(|v| v["old_component_id"] == id)
+                    {
+                        let v = selected_replacement.take().unwrap();
+                        if v["old_native_occurrences"] != r["native_occurrences"] {
+                            return Err(bad("approved old occurrence changed"));
+                        }
+                        json!({"basis":"owner_confirmed_source_replacement","source_review":v,"actual_source_segment_references":r["source_segment_references"]})
+                    } else if let Some(lineage) = replacement_by_id.remove(id) {
                         if r["class"] != "wall"
                             || lineage["original_native_occurrences"] != r["native_occurrences"]
                         {
@@ -356,6 +392,9 @@ pub fn run_append_request(raw: &[u8]) -> Result<Value> {
                 }
             }
             original.push((d, preserved));
+        }
+        if selected_replacement.is_some() {
+            return Err(bad("approved replacement old logical ID not live"));
         }
         if !replacement_by_id.is_empty() {
             return Err(bad("wall replacement source logical ID not live"));

@@ -126,9 +126,24 @@ struct Server {
     cad_region: Option<crate::local_cad_region::CadRegionSession>,
     scoped_box: Option<Value>,
     #[cfg(not(target_arch = "wasm32"))]
+    source_replacements: Option<crate::dxf_progressive_append::SourceReplacementSession>,
+    #[cfg(not(target_arch = "wasm32"))]
     source_families: Option<crate::dxf_source_family_register::RegisteredSourceFamilySession>,
 }
 impl Server {
+    fn source_replacement_tool_enabled(&self, name: &Value) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            name == crate::dxf_progressive_append::SOURCE_REPLACEMENT_TOOL
+                && self.source_replacements.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = name;
+            false
+        }
+    }
+
     fn source_family_tool_enabled(&self, name: &Value) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -246,6 +261,7 @@ impl Server {
                             || (v["name"] == crate::public_research_mcp::TOOL
                                 && self.research.is_some())
                             || self.source_family_tool_enabled(&v["name"])
+                            || self.source_replacement_tool_enabled(&v["name"])
                             || v["name"] == FAMILY_LAYOUT_TOOL
                             || v["name"] == COMPONENT_LAYOUT_TOOL
                             || v["name"] == ANALYTIC_LAYOUT_TOOL
@@ -266,6 +282,23 @@ impl Server {
                         {
                             Ok(r) => {
                                 json!({"content":[{"type":"text","text":"Actual local source-family evidence and adjustable recipe only; no native CAD write or verified engineering claim."}],"structuredContent":r,"isError":false})
+                            }
+                            Err(e) => {
+                                json!({"content":[{"type":"text","text":e.message}],"isError":true})
+                            }
+                        };
+                        return Some(response(id, body));
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if v["name"] == crate::dxf_progressive_append::SOURCE_REPLACEMENT_TOOL {
+                        let body = match self
+                            .source_replacements
+                            .as_mut()
+                            .expect("host source review")
+                            .query(&v["arguments"])
+                        {
+                            Ok(r) => {
+                                json!({"content":[{"type":"text","text":"Actual source review; current owner confirmation required before any native edit."}],"structuredContent":r,"isError":false})
                             }
                             Err(e) => {
                                 json!({"content":[{"type":"text","text":e.message}],"isError":true})
@@ -529,6 +562,14 @@ impl Server {
                 tools.push(json!({"name":crate::dxf_source_family_register::TOOL,"description":"Read host-bound actual DXF stair/railing catalog, inspect a source scope by ID, or prepare an explicit adjustable native family recipe and retain exact source binding. No source paths, CAD write, measured level or implicit guard/stair selection.","inputSchema":crate::dxf_source_family_register::tool_schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if method == "tools/list" && self.source_replacements.is_some() {
+            if let Some(tools) = result["result"]["tools"].as_array_mut() {
+                tools.push(json!({"name":crate::dxf_progressive_append::SOURCE_REPLACEMENT_TOOL,
+                    "description":"Review actual host-bound source conflict candidates, inspect old/new source/native evidence, or prepare one explicit pending owner approval. Never applies geometry or accepts actor approval.",
+                    "inputSchema":crate::dxf_progressive_append::source_replacement_tool_schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
+            }
+        }
         if method == "tools/list" && self.cad_region.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
                 tools.push(json!({"name":crate::local_cad_region::TOOL,"description":"Read an actual host-selected DWG region in raw source XY, exact supported curve rows, decoded annotation text, or a genuine native regional visual zoom appended to the next request. Page numeric/text rows with next_offset; optionally compare_axis_candidates between two actual source_curves receipt IDs from distinct regions; recall_observation returns an earlier same-run page or its original indexed rows without another native query. With a host-bound reference set, reference_set_catalog pages actual sheet/level candidates and reference_set_sheet attaches the exact retained native crop by stable sheet ID without a native query. Optional elevation_candidates groups identical decoded raw labels/suffixes from already observed source_elevations pages, retaining original receipt/index and unique anchored occurrence counts; not floor decisions. Optional find_sheet_candidates searches actual decoded annotation title substring (text_contains), ranks nearby actual navigation regions with optional rank_keywords; use a subsequent visual crop, no semantic certainty. No writes, paths, measured scale or claim of full coverage.","inputSchema":crate::local_cad_region::schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -642,6 +683,29 @@ fn serve_frames(
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
     #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_source_replacements(
+        session: crate::dxf_progressive_append::SourceReplacementSession,
+    ) -> Self {
+        Self(Server {
+            source_replacements: Some(session),
+            ..Default::default()
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_pending_source_replacement(&self) -> bool {
+        self.0
+            .source_replacements
+            .as_ref()
+            .is_some_and(|s| s.has_pending())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pending_source_replacement(
+        &mut self,
+    ) -> Option<crate::dxf_progressive_append::PendingSourceReplacement> {
+        self.0.source_replacements.as_mut()?.take_pending()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_registered_source_families(
         session: crate::dxf_source_family_register::RegisteredSourceFamilySession,
     ) -> Self {
@@ -727,6 +791,8 @@ impl LocalAgentMcp {
             scoped_box: None,
             #[cfg(not(target_arch = "wasm32"))]
             source_families: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            source_replacements: None,
         })
     }
     pub(crate) fn recheck_researched_assumption_sources(
