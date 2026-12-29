@@ -39,6 +39,9 @@ struct Request {
     join_overlapping_material: bool,
     #[serde(default)]
     adjustable_window_sill_concept_mm: Option<i64>,
+    /// When selected, keep thin-symbol-only window candidates in source review.
+    #[serde(default)]
+    adjustable_window_sill_actual_jamb_only: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,8 +58,44 @@ struct ScopedRegistration {
     support_component_receipts: Vec<LevelTablePin>,
     #[serde(default)]
     trim_new_walls_against_verified_rectangular_supports: bool,
+    #[serde(default)]
+    review_alignment_proposals: Vec<ReviewAlignmentProposal>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewAlignmentProposal {
+    source_id: String,
+    sheet_grid_candidate_id: String,
+    linear_matrix: [[i8; 2]; 2],
+    translation_m: [f64; 2],
+    evidence: LevelTablePin,
+}
+impl ReviewAlignmentProposal {
+    fn mapping(&self) -> Result<Value> {
+        let m = self.linear_matrix;
+        if !m
+            .iter()
+            .all(|row| row.iter().map(|x| i16::from(*x).abs()).sum::<i16>() == 1)
+            || !(0..2).all(|i| i16::from(m[0][i]).abs() + i16::from(m[1][i]).abs() == 1)
+            || !self.translation_m.iter().all(|x| x.is_finite())
+        {
+            return Err(bad(
+                "review alignment requires a finite signed cardinal rigid map",
+            ));
+        }
+        if crate::reference_runner::digest_file(&self.evidence.path, 128 * 1024 * 1024)?
+            != self.evidence.sha256
+        {
+            return Err(bad("review alignment source evidence pin differs"));
+        }
+        Ok(json!({"linear_matrix":m,"translation_m":self.translation_m,
+                  "state":"explicit_adjustable_nominal_alignment_proposal",
+                  "evidence_sha256":self.evidence.sha256,"physical_registration_verified":false,
+                  "requires_architect_confirmation":true}))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LevelTablePin {
     path: PathBuf,
@@ -148,6 +187,10 @@ struct ScopeSelection {
     architectural_level_key: Option<String>,
     #[serde(default)]
     derive_source_slab_panels: bool,
+    /// Caller-selected nominal plan domains; whole source candidates only.
+    /// Empty preserves ordinary whole-sheet modeling.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    nominal_component_regions_mm: Vec<[[i64; 2]; 2]>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -607,6 +650,16 @@ fn collect_picks(
             pending.push(unresolved(row, "source_vertical_interval_not_positive"));
             continue;
         }
+        if row["opening_vertical_evidence"]["basis"]
+            == "explicit_adjustable_concept_window_sill_not_source_verified"
+            && levels.is_some_and(|l| top > l.upper_mm)
+        {
+            pending.push(unresolved(
+                row,
+                "adjustable_window_sill_exceeds_nominal_structural_top",
+            ));
+            continue;
+        }
         let gross_parts = footprints
             .iter()
             .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], top]])
@@ -680,6 +733,45 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         fs::create_dir(req.out.join("collection"))
             .map_err(|_| bad("new scoped collection output"))?;
         let mut bound_scopes = Vec::new();
+        let mut review_maps = BTreeMap::new();
+        if !selected.review_alignment_proposals.is_empty() && req.native_append_stage {
+            return Err(bad(
+                "unconfirmed review alignment must remain an isolated draft",
+            ));
+        }
+        for proposal in &selected.review_alignment_proposals {
+            let bound = registration["source_sheet_comparisons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| {
+                    r["source_id"] == proposal.source_id
+                        && r["sheet_grid_candidate_id"] == proposal.sheet_grid_candidate_id
+                })
+                .ok_or_else(|| {
+                    bad("review alignment must refer to actual registered source inventory scope")
+                })?;
+            if bound["comparison"]["nominal_mapping"].is_object() {
+                return Err(bad("review alignment only replaces an unresolved mapping"));
+            }
+            let mapping = proposal.mapping()?;
+            if review_maps
+                .insert(
+                    (
+                        proposal.source_id.clone(),
+                        proposal.sheet_grid_candidate_id.clone(),
+                    ),
+                    mapping.clone(),
+                )
+                .is_some()
+            {
+                return Err(bad("one review alignment per source scope"));
+            }
+            design_confirmation_notices.push(json!({"kind":"explicit_adjustable_nominal_alignment_proposal","classification":"evidence_insufficient",
+               "source_id":proposal.source_id,"source_scope_id":proposal.sheet_grid_candidate_id,"mapping":mapping,
+               "requires_architect_confirmation":true,"physical_registration_verified":false}));
+        }
+
         let level_table = selected
             .level_table_receipt
             .as_ref()
@@ -832,7 +924,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     .flatten()
                     .find(|s| s["sheet_grid_candidate_id"] == sel.sheet_grid_candidate_id)
                     .ok_or_else(|| bad("selected actual inventory sheet absent"))?;
-                let mapping = &bound["comparison"]["nominal_mapping"];
+                let mapping = review_maps
+                    .get(&(sel.source_id.clone(), sel.sheet_grid_candidate_id.clone()))
+                    .unwrap_or(&bound["comparison"]["nominal_mapping"]);
                 if !mapping.is_object() {
                     pending.push(json!({"source_id":source.source_id,"sheet_grid_candidate_id":sel.sheet_grid_candidate_id,"reason":"nominal_sheet_alignment_unresolved"}));
                     continue;
@@ -906,7 +1000,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     else {
                         continue;
                     };
-                    let m = &other["comparison"]["nominal_mapping"];
+                    let m = review_maps
+                        .get(&(sel.source_id.clone(), id.clone()))
+                        .unwrap_or(&other["comparison"]["nominal_mapping"]);
                     if m.is_object() {
                         dims.extend(dimensions::candidates(&inventory, other_scope, m));
                         references.push((other_scope.clone(), m.clone()));
@@ -962,6 +1058,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                                 r["reason"] == "window_sill_not_resolved_from_source_note_and_code"
                                     && r["rough_opening_footprint_xy_m"].is_array()
                                     && r["nominal_exact_cardinal_rectangle_xy_m"].is_array()
+                                    && (!req.adjustable_window_sill_actual_jamb_only
+                                        || r["actual_opening_footprint_basis"]
+                                            == "actual_source_wall_jamb_pair")
                             })
                         {
                             let Some(height) = candidate["source_schedule"]["height_mm"].as_i64()
@@ -1220,6 +1319,45 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     &mut picked,
                     &mut pending,
                 );
+                let nominal_region_admission = if sel.nominal_component_regions_mm.is_empty() {
+                    Value::Null
+                } else {
+                    if sel
+                        .nominal_component_regions_mm
+                        .iter()
+                        .any(|r| r[0][0] >= r[1][0] || r[0][1] >= r[1][1])
+                    {
+                        return Err(bad("positive nominal source region required"));
+                    }
+                    let current = picked.split_off(picked_before);
+                    let total = current.len();
+                    for mut p in current {
+                        // A region must contain all actual material cells and
+                        // the complete rough opening when one is known.
+                        // Never crop a connected source component at a domain edge.
+                        let contained = |r: &[[i64; 2]; 2], b: &SolidBox| {
+                            (0..2).all(|i| r[0][i] <= b[0][i] && b[1][i] <= r[1][i])
+                        };
+                        if let Some(region) = sel.nominal_component_regions_mm.iter().find(|r| {
+                            p.gross_parts.iter().all(|b| contained(r, b))
+                                && p.rough_opening.as_ref().is_none_or(|b| contained(r, b))
+                        }) {
+                            p.candidate["actual_selected_nominal_region_mm"] = json!(region);
+                            picked.push(p);
+                        } else {
+                            let mut row = unresolved(
+                                &p.candidate,
+                                "source_component_outside_or_crosses_selected_nominal_regions",
+                            );
+                            row["actual_nominal_world_bounds_mm"] = json!([p.minimum, p.maximum]);
+                            row["caller_selected_nominal_regions_mm"] =
+                                json!(sel.nominal_component_regions_mm);
+                            pending.push(row);
+                        }
+                    }
+                    let admitted = picked.len() - picked_before;
+                    json!({"mode":"whole_source_candidate_in_one_caller_selected_nominal_region","actual_candidate_count_before_region_admission":total,"admitted":admitted,"retained_outside_or_cross_region":total-admitted,"source_geometry_clipped":false,"physical_registration_verified":false})
+                };
                 for p in &mut picked[picked_before..] {
                     let r = &mut p.candidate;
                     r["nominal_level_basis"] = json!(basis);
@@ -1246,7 +1384,11 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         ));
                     }
                 }
-                bound_scopes.push(json!({"source_id":source.source_id,"scope":sel,"actual_scope_candidate":scope,"nominal_mapping":mapping,"component_candidates_sha256":crate::reference_runner::digest_file(&path,128*1024*1024)?}));
+                let mut bound_scope = json!({"source_id":source.source_id,"scope":sel,"actual_scope_candidate":scope,"nominal_mapping":mapping,"component_candidates_sha256":crate::reference_runner::digest_file(&path,128*1024*1024)?});
+                if !nominal_region_admission.is_null() {
+                    bound_scope["nominal_region_admission"] = nominal_region_admission;
+                }
+                bound_scopes.push(bound_scope);
             }
         }
         save(
@@ -1474,6 +1616,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             "native_instance_key":key,"native_prototype_key":prototype,"nominal_world_bounds_mm":[p.minimum,p.maximum],"gross_source_profile_boxes_mm":p.gross_parts,"actual_material_boxes_mm":world_parts,"native_part_count":world_parts.len(),"material_join_basis":if req.join_overlapping_material{"preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material"}else{"disjoint_source_concepts"},"material_trimmed_volume_mm3":(p.gross_parts.iter().copied().map(box_volume).sum::<i128>()-world_parts.iter().copied().map(box_volume).sum::<i128>()).to_string(),"coordinate_roundoff_residual_mm":p.residual_mm,
             "level_group":p.group,"nominal_level_elevation_mm":p.level_elevation_mm,"vertical_dimension_basis":if p.candidate["geometry_basis"]=="schedule_and_native_opening_symbol"{"actual_source_opening_schedule_and_nominal_sill"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="span_structure_levels"){"source_structural_span"}else if p.vertical_datum_evidence.as_ref().is_some_and(|v|v["mode"]=="owner_bottom_to_structure_top"){"owner_bottom_and_source_structure_top"}else if p.vertical_dimension_evidence.is_some(){"localized_actual_source_label_candidate"}else{"explicit_adjustable_rule"},"vertical_dimension_evidence":p.vertical_dimension_evidence,"vertical_datum_evidence":p.vertical_datum_evidence,"semantic_verified":false}));
         let entry = semantic.last_mut().expect("just authored semantic row");
+        if !p.candidate["actual_selected_nominal_region_mm"].is_null() {
+            entry["actual_selected_nominal_region_mm"] =
+                p.candidate["actual_selected_nominal_region_mm"].clone();
+        }
         for field in [
             "planar_outline_interpretation",
             "source_role_context",

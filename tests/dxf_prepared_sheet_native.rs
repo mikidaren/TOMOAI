@@ -332,5 +332,45 @@ fn actual_prepared_sheets_and_shared_native_components() {
             && c["nominal_world_bounds_mm"][1][2] == 3200
             && c["nominal_level_elevation_mm"] == 0
             && c["vertical_dimension_basis"] == "source_structural_span"));
+    // Select a domain containing the complete first authored component, not a
+    // clipped approximation. The ordinary whole-scope result above is retained.
+    let first = &components[0]["nominal_world_bounds_mm"];
+    let region = json!([[first[0][0], first[0][1]], [first[1][0], first[1][1]]]);
+    let mut scoped = request.clone();
+    scoped["out"] = json!(root.join("region-draft"));
+    scoped["scoped_registration"]["selections"][0]["nominal_component_regions_mm"] =
+        json!([region]);
+    let subset =
+        tomoai_core::dxf_component_draft::run_draft_request(&serde_json::to_vec(&scoped).unwrap())
+            .unwrap();
+    assert_eq!(subset["native_geometry_written"], true);
+    assert_eq!(subset["planned_logical_instances"], 1);
+    assert_eq!(
+        subset["accepted_component_candidates"][0]["nominal_world_bounds_mm"],
+        *first
+    );
+    assert_eq!(
+        subset["accepted_component_candidates"][0]["actual_selected_nominal_region_mm"],
+        region
+    );
+    assert_eq!(
+        subset["unresolved_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(
+                |r| r["reason"] == "source_component_outside_or_crosses_selected_nominal_regions"
+            )
+            .count(),
+        40
+    );
+    // A review hypothesis cannot replace an actual resolved automatic mapping.
+    let mut override_request = request.clone();
+    override_request["out"] = json!(root.join("invalid-review"));
+    override_request["scoped_registration"]["review_alignment_proposals"] = json!([{"source_id":"structure","sheet_grid_candidate_id":selected["sheet_grid_candidate_id"],"linear_matrix":[[1,0],[0,1]],"translation_m":[0.,0.],"evidence":{"path":reg_path,"sha256":hash(&reg_path)}}]);
+    assert!(tomoai_core::dxf_component_draft::run_draft_request(
+        &serde_json::to_vec(&override_request).unwrap()
+    )
+    .is_err());
     let _ = Value::Null;
 }
