@@ -7,6 +7,7 @@ pub(super) type Rect = [[i64; 2]; 2];
 pub(super) struct Panel {
     pub rects: Vec<Rect>,
     pub thickness: i64,
+    pub top_drop_mm: i64,
     pub candidate: Value,
     pub evidence: Value,
 }
@@ -138,15 +139,16 @@ fn mapped_labels(
     let Some(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()).ok() else {
         return vec![];
     };
-    let is_slab_sheet = scope["title_candidates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|r| {
-            r["raw_text"].as_str().is_some_and(|s| {
-                s.contains("板配筋") || s.to_ascii_lowercase().contains("slab reinforcement")
-            })
-        });
+    let is_slab_sheet = slab_title(scope)
+        || scope["title_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| {
+                r["raw_text"].as_str().is_some_and(|s| {
+                    s.contains("板配筋") || s.to_ascii_lowercase().contains("slab reinforcement")
+                })
+            });
     let thick =
         Regex::new(r"(?i)(?:\bh\s*=|板厚\s*[:：=]?|slab\s*thickness\s*[:=]?)\s*(\d{1,4})").unwrap();
     let steel =
@@ -206,6 +208,179 @@ fn mapped_labels(
         })
         .collect()
 }
+fn slab_title(scope: &Value) -> bool {
+    scope["title_candidates"]
+        .get(0)
+        .and_then(|t| t["raw_text"].as_str())
+        .is_some_and(|t| {
+            (t.contains("\u{677f}")
+                && (t.contains("\u{5e73}\u{9762}\u{56fe}") || t.contains("\u{914d}\u{7b4b}")))
+                || t.to_ascii_lowercase().contains("slab")
+        })
+}
+/// A distinct authored same-baseline value belongs to the closest structural sheet note,
+/// not to the nearest numeric dimension elsewhere in the drawing.
+fn fragmented_slab_note(
+    inventory: &Value,
+    scope: &Value,
+    needle: &regex::Regex,
+) -> Option<(i64, Value)> {
+    if !slab_title(scope) {
+        return None;
+    }
+    let labels = inventory["native_label_evidence"]["labels"].as_array()?;
+    let title = scope["title_candidates"].get(0)?;
+    let title_xy: [f64; 2] = serde_json::from_value(title["anchor_xy_m"].clone()).ok()?;
+    let b: [f64; 4] = serde_json::from_value(scope["grid_bounds_xy_m"].clone()).ok()?;
+    let radius = (b[2] - b[0]).hypot(b[3] - b[1]) / 2.;
+    let val = Regex::new(r"(?i)^\s*(\d{1,4})\s*mm\s*$").unwrap();
+    let mut matches = Vec::new();
+    for note in labels {
+        let n = &note["native_row"];
+        let Some(txt) = n["display_text"].as_str() else {
+            continue;
+        };
+        if !needle.is_match(txt) {
+            continue;
+        }
+        let Some(p) =
+            serde_json::from_value::<[f64; 3]>(n["nominal_world_anchor_metres"].clone()).ok()
+        else {
+            continue;
+        };
+        let d = (p[0] - title_xy[0]).hypot(p[1] - title_xy[1]);
+        if d > radius {
+            continue;
+        }
+        if inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["sheet_grid_candidate_id"] != scope["sheet_grid_candidate_id"])
+            .filter_map(|s| s["title_candidates"].get(0))
+            .filter(|t| {
+                t["layer"] == title["layer"]
+                    && t["occurrence_path"] == title["occurrence_path"]
+                    && t["source"] != title["source"]
+            })
+            .any(|t| {
+                serde_json::from_value::<[f64; 2]>(t["anchor_xy_m"].clone())
+                    .ok()
+                    .is_some_and(|a| (p[0] - a[0]).hypot(p[1] - a[1]) <= d + 1e-7)
+            })
+        {
+            continue;
+        }
+        let Some(dir) = serde_json::from_value::<[f64; 3]>(
+            n["direction_evidence"]["world_text_or_baseline_direction"].clone(),
+        )
+        .ok() else {
+            continue;
+        };
+        let mut nearest = Vec::new();
+        for l in labels {
+            let a = &l["native_row"];
+            if a["effective_layer"] != n["effective_layer"]
+                || a["occurrence_path"] != n["occurrence_path"]
+                || a["direction_evidence"]["world_text_or_baseline_direction"]
+                    != n["direction_evidence"]["world_text_or_baseline_direction"]
+            {
+                continue;
+            }
+            let Some(t) = a["display_text"].as_str().filter(|t| !t.trim().is_empty()) else {
+                continue;
+            };
+            let Some(q) =
+                serde_json::from_value::<[f64; 3]>(a["nominal_world_anchor_metres"].clone()).ok()
+            else {
+                continue;
+            };
+            let x = q[0] - p[0];
+            let y = q[1] - p[1];
+            let along = x * dir[0] + y * dir[1];
+            if along > 0.
+                && along <= radius
+                && (x * dir[1] - y * dir[0]).abs() <= 1e-7
+                && p[2] == q[2]
+            {
+                nearest.push((along, t, l));
+            }
+        }
+        nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((distance, t, l)) = nearest.first() else {
+            continue;
+        };
+        if nearest
+            .get(1)
+            .is_some_and(|v| (v.0 - distance).abs() < 1e-7)
+        {
+            continue;
+        }
+        let Some(c) = val.captures(t) else {
+            continue;
+        };
+        let Ok(v) = c[1].parse::<i64>() else {
+            continue;
+        };
+        if v <= 0 {
+            continue;
+        }
+        matches.push((v,json!({"actual_note":note,"actual_numeric_fragment":l,"actual_sheet_title":title,"same_baseline_distance_m":distance,"measurement_verified":false})));
+    }
+    let first = matches.first()?.0;
+    if matches.iter().any(|m| m.0 != first) {
+        return None;
+    }
+    Some((
+        first,
+        json!({"basis":"actual_same_baseline_split_slab_note","actual_source_notes":matches.iter().map(|m|&m.1).collect::<Vec<_>>(),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false}),
+    ))
+}
+fn exclusion_regions(
+    inventory: &Value,
+    scope: &Value,
+    mapping: &Value,
+    include_hatch: bool,
+) -> Vec<(Rect, Value)> {
+    let Some(b) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok() else {
+        return vec![];
+    };
+    let Some(m) = serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone()).ok()
+    else {
+        return vec![];
+    };
+    let Some(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()).ok() else {
+        return vec![];
+    };
+    inventory["semantic_records"].as_array().into_iter().flatten().filter_map(|r|{
+ let sr=&r["source_record_reference"];let layer=sr["layer"].as_str()?.to_ascii_uppercase();let hole=layer.split(|c:char|!c.is_alphanumeric()).any(|x|x=="HOLE"||x=="OPENING"||x=="VOID");let shaded=include_hatch&&sr["entity_kind"]=="HATCH";
+ if (!hole&&!shaded)||r["native_disposition"]!="accepted"||r["all_record_segments_seen"]!=true{return None;}
+ let mut lo=[f64::INFINITY;2];let mut hi=[f64::NEG_INFINITY;2];let mut refs=Vec::new();let mut edges=Vec::new();let mut points=BTreeSet::new();let mut residual:f64=0.;
+ for seg in r["actual_native_segments"].as_array()?{let c=&seg["curve"];if c["kind"]!="line"{return None;}let mut pp=[[0i64;2];2];for (j,v) in [&c["start"],&c["end"]].into_iter().enumerate(){let p=[v["x"].as_f64()?,v["y"].as_f64()?];if p[0]<b[0]||p[0]>b[2]||p[1]<b[1]||p[1]>b[3]{return None;}for i in 0..2{let q=(m[i][0]*p[0]+m[i][1]*p[1]+t[i])*1000.;lo[i]=lo[i].min(q);hi[i]=hi[i].max(q);pp[j][i]=q.round() as i64;residual=residual.max((q-q.round()).abs());}}points.extend(pp);edges.push(pp);let mut rr=sr.clone();rr["segment"]=seg["segment"].clone();rr["native_curve_receipt_sha256"]=seg["native_curve_receipt_sha256"].clone();refs.push(rr);}
+ if refs.is_empty(){return None;}let nominal=[[lo[0].round() as i64,lo[1].round() as i64],[hi[0].round() as i64,hi[1].round() as i64]];let (a,z)=(nominal[0],nominal[1]);let exact=r["geometry_basis"]=="closed_planar_native_line_profile"&&edges.len()==4&&a[0]<z[0]&&a[1]<z[1]&&points==BTreeSet::from([a,[a[0],z[1]],[z[0],a[1]],z])&&edges.iter().all(|e|e[0]!=e[1]&&(e[0][0]==e[1][0]||e[0][1]==e[1][1]))&&points.iter().all(|p|edges.iter().filter(|e|e.contains(p)).count()==2)&&residual<=0.5;
+ Some(([[lo[0].floor() as i64,lo[1].floor() as i64],[hi[0].ceil() as i64,hi[1].ceil() as i64]],json!({"kind":if hole{"actual_source_hole_outline"}else{"actual_source_hatch_potential_lowered_slab"},"actual_source_segment_references":refs,"source_scope_id":scope["sheet_grid_candidate_id"],"bounds_are_conservative_not_exact_void":true,"exact_nominal_rectangle_mm":if exact {Some(nominal)}else{None},"actual_nominal_coordinate_roundoff_residual_mm":residual}))) }).collect()
+}
+fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+    let c = [
+        [a[0][0].max(b[0][0]), a[0][1].max(b[0][1])],
+        [a[1][0].min(b[1][0]), a[1][1].min(b[1][1])],
+    ];
+    (0..2).all(|i| c[0][i] < c[1][i]).then_some(c)
+}
+fn rect_difference(a: Rect, b: Rect) -> Vec<Rect> {
+    let Some(c) = intersection(a, b) else {
+        return vec![a];
+    };
+    let rows = [
+        [[a[0][0], a[0][1]], [c[0][0], a[1][1]]],
+        [[c[1][0], a[0][1]], a[1]],
+        [[c[0][0], a[0][1]], [c[1][0], c[0][1]]],
+        [[c[0][0], c[1][1]], [c[1][0], a[1][1]]],
+    ];
+    rows.into_iter()
+        .filter(|r| (0..2).all(|i| r[0][i] < r[1][i]))
+        .collect()
+}
 fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bool)> {
     let explicit_h =
         Regex::new(r"(?i)(?:本图\s*h\s*表示结构板厚|h denotes (?:structural )?slab thickness)")
@@ -260,6 +435,10 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
             Some((v, r, h))
         })
         .collect::<Vec<_>>();
+    if matches.is_empty() {
+        let note=Regex::new(r"(?i)(?:\u{697c}\u{677f}\u{539a}\u{5ea6}\u{5747}\u{4e3a}|\u{5c4b}\u{9762}\u{677f}\u{539a}\u{5ea6}\u{5747}\u{4e3a}|slab thickness (?:is|=))").unwrap();
+        return fragmented_slab_note(inventory, scope, &note).map(|(v, e)| (v, e, true));
+    }
     let value = matches.first()?.0;
     if !matches.iter().all(|m| m.0 == value) {
         return None;
@@ -269,6 +448,131 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
         json!({"basis":"explicit_locally_bound_source_default_slab_thickness_note","actual_source_notes":matches.iter().map(|x|x.1).collect::<Vec<_>>(),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false}),
         matches.iter().any(|x| x.2),
     ))
+}
+/// Actual closed node/column-plan outlines can close a 2D boundary only at existing
+/// finite beam strips. They are not admitted as native material or bearing proof.
+fn closed_source_node_boundaries(
+    inventory: &Value,
+    scope: &Value,
+    mapping: &Value,
+    support: &[Support],
+) -> Vec<Support> {
+    let Some(b) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok() else {
+        return vec![];
+    };
+    let Some(m) = serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone()).ok()
+    else {
+        return vec![];
+    };
+    let Some(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()).ok() else {
+        return vec![];
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for r in inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let sr = &r["source_record_reference"];
+        let layer = sr["layer"].as_str().unwrap_or("").to_ascii_uppercase();
+        if !layer
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|x| x == "CL" || x == "COLUMN" || x == "COLU" || x == "COLUMNSECTION")
+            || r["native_disposition"] != "accepted"
+            || r["all_record_segments_seen"] != true
+            || r["geometry_basis"] != "closed_planar_native_line_profile"
+        {
+            continue;
+        }
+        let Some(segs) = r["actual_native_segments"]
+            .as_array()
+            .filter(|a| a.len() == 4)
+        else {
+            continue;
+        };
+        let mut corners = BTreeSet::new();
+        let mut edges = Vec::new();
+        let mut refs = Vec::new();
+        let mut valid = true;
+        for seg in segs {
+            let c = &seg["curve"];
+            if c["kind"] != "line" {
+                valid = false;
+                break;
+            }
+            let mut pp = [[0i64; 2]; 2];
+            for (j, v) in [&c["start"], &c["end"]].into_iter().enumerate() {
+                let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) else {
+                    valid = false;
+                    break;
+                };
+                if x < b[0] || x > b[2] || y < b[1] || y > b[3] {
+                    valid = false;
+                    break;
+                }
+                for i in 0..2 {
+                    let q = (m[i][0] * x + m[i][1] * y + t[i]) * 1000.;
+                    if !q.is_finite() || (q - q.round()).abs() > 0.5 {
+                        valid = false;
+                        break;
+                    }
+                    pp[j][i] = q.round() as i64;
+                }
+            }
+            if !valid || pp[0] == pp[1] || !(pp[0][0] == pp[1][0] || pp[0][1] == pp[1][1]) {
+                valid = false;
+                break;
+            }
+            corners.extend(pp);
+            edges.push(pp);
+            let mut rr = sr.clone();
+            rr["segment"] = seg["segment"].clone();
+            rr["native_curve_receipt_sha256"] = seg["native_curve_receipt_sha256"].clone();
+            refs.push(rr);
+        }
+        if !valid || corners.len() != 4 {
+            continue;
+        }
+        let lo = [
+            corners.iter().map(|p| p[0]).min().unwrap(),
+            corners.iter().map(|p| p[1]).min().unwrap(),
+        ];
+        let hi = [
+            corners.iter().map(|p| p[0]).max().unwrap(),
+            corners.iter().map(|p| p[1]).max().unwrap(),
+        ];
+        let rect = [lo, hi];
+        if lo[0] >= hi[0]
+            || lo[1] >= hi[1]
+            || corners != BTreeSet::from([lo, [lo[0], hi[1]], [hi[0], lo[1]], hi])
+            || corners
+                .iter()
+                .any(|p| edges.iter().filter(|e| e.contains(p)).count() != 2)
+        {
+            continue;
+        }
+        let contacts = support
+            .iter()
+            .filter(|s| {
+                edge_contact(rect, s.rect)
+                    || (0..2).all(|i| rect[0][i].max(s.rect[0][i]) < rect[1][i].min(s.rect[1][i]))
+            })
+            .collect::<Vec<_>>();
+        if contacts.len() < 2 || !seen.insert(rect) || support.iter().any(|x| x.rect == rect) {
+            continue;
+        }
+        let id = crate::agent_loop::hash(
+            &serde_json::to_vec(&json!(["actual_closed_plan_node_source_boundary", refs])).unwrap(),
+        );
+        out.push(Support {
+            rect,
+            id,
+            refs,
+            native: false,
+        });
+    }
+    out
 }
 pub(super) fn derive(
     inventory: &Value,
@@ -327,8 +631,35 @@ pub(super) fn derive(
             native: false,
         });
     }
+    let source_nodes = closed_source_node_boundaries(inventory, scope, mapping, &support);
+    support.extend(source_nodes);
     let rects = support.iter().map(|s| s.rect).collect::<Vec<_>>();
-    let default = default_thickness(inventory, scope);
+    let slab_ref = reference_scopes
+        .iter()
+        .filter(|(s, _)| slab_title(s))
+        .collect::<Vec<_>>();
+    let default = default_thickness(inventory, scope).or_else(|| {
+        let [(s, _)] = slab_ref.as_slice() else {
+            return None;
+        };
+        default_thickness(inventory, s)
+    });
+    let drop = Regex::new(
+        r"(?i)(?:\u{9634}\u{5f71}.*\u{677f}\u{6807}\u{9ad8}\u{964d}|shaded.*slab.*lower)",
+    )
+    .unwrap();
+    let mut exclusions = Vec::new();
+    for (s, m) in reference_scopes.iter().filter(|(s, _)| slab_title(s)) {
+        let drop_note = fragmented_slab_note(inventory, s, &drop);
+        exclusions.extend(
+            exclusion_regions(inventory, s, m, drop_note.is_some())
+                .into_iter()
+                .map(|(b, mut e)| {
+                    e["actual_drop_note"] = json!(drop_note);
+                    (b, e)
+                }),
+        );
+    }
     let mut marks = mapped_labels(
         inventory,
         scope,
@@ -336,15 +667,64 @@ pub(super) fn derive(
         default.as_ref().is_some_and(|d| d.2),
     );
     for (s, m) in reference_scopes {
-        marks.extend(mapped_labels(inventory, s, m, false));
+        marks.extend(mapped_labels(
+            inventory,
+            s,
+            m,
+            default_thickness(inventory, s)
+                .as_ref()
+                .is_some_and(|x| x.2),
+        ));
     }
 
     let mut panels = Vec::new();
     let mut pending = Vec::new();
-    for cells in intervals(&rects) {
+    for original_cells in intervals(&rects) {
+        let blocked = exclusions
+            .iter()
+            .filter(|(b, _)| {
+                original_cells
+                    .iter()
+                    .any(|c| intersection(*c, *b).is_some())
+            })
+            .map(|(_, e)| e)
+            .collect::<Vec<_>>();
+        let mut cells = original_cells.clone();
+        let mut top_drop_mm = 0;
+        let mut shade_evidence = None;
+        if !blocked.is_empty() {
+            if let [shade] = blocked.as_slice() {
+                if shade["kind"] == "actual_source_hatch_potential_lowered_slab" {
+                    if let (Ok(rect), Some(drop)) = (
+                        serde_json::from_value::<Rect>(shade["exact_nominal_rectangle_mm"].clone()),
+                        shade["actual_drop_note"][0].as_i64().filter(|d| *d > 0),
+                    ) {
+                        cells = original_cells
+                            .iter()
+                            .filter_map(|r| intersection(*r, rect))
+                            .collect();
+                        let uncertain = original_cells
+                            .iter()
+                            .flat_map(|r| rect_difference(*r, rect))
+                            .collect::<Vec<_>>();
+                        if !uncertain.is_empty() {
+                            pending.push(json!({"reason":"source_enclosed_panel_remainder_outside_exact_shaded_rectangle","nominal_source_panel_cells_mm":uncertain,"actual_shade_source_evidence":shade,"measurement_verified":false}));
+                        }
+                        top_drop_mm = drop;
+                        shade_evidence = Some(
+                            json!({"basis":"actual_enclosed_source_domain_intersected_with_closed_shaded_source_rectangle","original_enclosed_source_panel_cells_mm":original_cells,"actual_shade_source_evidence":shade,"actual_nominal_top_drop_mm":drop,"measurement_verified":false}),
+                        );
+                    }
+                }
+            }
+            if shade_evidence.is_none() || cells.is_empty() {
+                pending.push(json!({"reason":"source_hole_or_lowered_hatch_requires_local_boundary_and_datum_review","nominal_source_panel_cells_mm":original_cells,"actual_source_exclusions":blocked}));
+                continue;
+            }
+        }
         let rim = support
             .iter()
-            .filter(|s| cells.iter().any(|r| edge_contact(*r, s.rect)))
+            .filter(|s| original_cells.iter().any(|r| edge_contact(*r, s.rect)))
             .collect::<Vec<_>>();
         let ids = rim.iter().map(|s| s.id.clone()).collect::<BTreeSet<_>>();
         let native_ids = rim
@@ -412,7 +792,7 @@ pub(super) fn derive(
             ]))
             .unwrap(),
         );
-        panels.push(Panel{rects:cells.clone(),thickness:thick,candidate:json!({"component_candidate_id":id,"semantic_candidates":["slab"],"geometry_basis":if footprint_ids.is_empty(){"source_support_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"}else{"source_2d_boundary_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"},"source_segment_references":refs,"actual_support_component_ids":native_ids,"actual_source_2d_boundary_candidate_ids":footprint_ids,"actual_slab_field_labels":nearby.iter().map(|m|&m.row).collect::<Vec<_>>(),"nominal_panel_area_mm2":area.to_string(),"nominal_source_panel_cells_mm":cells,"unverified_hidden_opening_possible":true,"semantic_verified":false}),evidence:ev});
+        panels.push(Panel{rects:cells.clone(),thickness:thick,top_drop_mm,candidate:json!({"component_candidate_id":id,"semantic_candidates":["slab"],"geometry_basis":if footprint_ids.is_empty(){"source_support_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"}else{"source_2d_boundary_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"},"source_segment_references":refs,"actual_support_component_ids":native_ids,"actual_source_2d_boundary_candidate_ids":footprint_ids,"actual_slab_field_labels":nearby.iter().map(|m|&m.row).collect::<Vec<_>>(),"nominal_panel_area_mm2":area.to_string(),"nominal_source_panel_cells_mm":cells,"actual_local_shaded_top_evidence":shade_evidence,"nominal_top_drop_mm":top_drop_mm,"unverified_hidden_opening_possible":true,"semantic_verified":false}),evidence:ev});
     }
     (panels, pending)
 }

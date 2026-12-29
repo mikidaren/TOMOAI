@@ -90,8 +90,10 @@ pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> V
                 None
             }
         });
-        let in_place_annotation =
-            layer.contains("原位") || upper.contains("IN-PLACE") || upper.contains("IN_PLACE");
+        let in_place_annotation = layer.contains("原位")
+            || upper.contains("IN-PLACE")
+            || upper.contains("IN_PLACE")
+            || (upper.contains("BEAM") && upper.contains("DIM") && upper.contains("LOCAL"));
         out.push(Dimension{class,width_mm:width,height_mm:height,anchor_world_mm:p,world_axis,in_place_annotation,assigned_beam:None,evidence:json!({"basis":"actual_native_source_dimension_text_candidate","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"native_label_receipt_sha256":row["native_label_receipt_sha256"],"raw_text":text,"layer":layer,"source":actual["source"],"occurrence_path":actual["occurrence_path"],"world_anchor_nominal_mm":p,"width_mm":width,"height_mm":height,"actual_source_text_direction":actual["direction_evidence"],"nominal_registered_axis":world_axis,"in_place_annotation":in_place_annotation})});
     }
     out

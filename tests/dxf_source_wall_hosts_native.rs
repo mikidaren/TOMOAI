@@ -176,6 +176,74 @@ fn actual_generic_source_wall_aperture_and_retirement() {
         true
     );
     assert_eq!(hash(&source), sha);
+    // A separate authored plan at a second nominal level has the same
+    // source wall/aperture geometry. Its independent correction must not
+    // recycle an earlier native BodyId.
+    let first_head = final_dir.join("progressive-component-draft.json");
+    let first_pin = hash(&first_head);
+    let second_source = root.join("second-plan.dxf");
+    fs::write(
+        &second_source,
+        drawing().replace("FIRST FLOOR PLAN", "SECOND FLOOR PLAN"),
+    )
+    .unwrap();
+    let second_sha = hash(&second_source);
+    let second_prepared = tomoai_core::dxf_prepared_pages::prepare_local_dxf_source_pages(
+        &second_source,
+        &second_sha,
+        &native,
+        &native_sha,
+        Some("mm"),
+        &root.join("second-cache"),
+    )
+    .unwrap();
+    let second_inventory_dir = root.join("second-inventory");
+    let second_inventory_request = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":"architecture-second","drawing":second_source,"source_sha256":second_sha,"native":native,"native_sha256":native_sha,"out":second_inventory_dir,"unit_assumption":"mm","prepared_pages":second_prepared["prepared"],"build_topology":false,"retain_all_actual_segments":false,"sheet_anchor_hints":{"source_origin_xy_m":[0,0],"x_axis_labels":["1","3"],"y_axis_labels":["A","C"],"x_axis_span_m":8,"y_axis_span_m":10}});
+    tomoai_core::dxf_semantic_inventory::run_inventory_request(
+        &serde_json::to_vec(&second_inventory_request).unwrap(),
+    )
+    .unwrap();
+    let second_inventory = second_inventory_dir.join("semantic-inventory.json");
+    let second_src = json!({"source_id":"architecture-second","drawing":second_source,"source_sha256":second_sha,"inventory":second_inventory,"inventory_sha256":hash(&second_inventory),"unit_assumption":"mm"});
+    let second_reg_dir = root.join("second-registration");
+    let second_reg_request = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":native,"native_sha256":native_sha,"out":second_reg_dir,"reference_source_id":"architecture-second","sources":[second_src],"axis_match_tolerance_mm":1});
+    let second_reg = tomoai_core::dxf_sheet_registration::run_registration_request(
+        &serde_json::to_vec(&second_reg_request).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(second_reg["unique_nominal_mapping_count"], 1);
+    let second_scope = &second_reg["source_sheet_comparisons"][0]["sheet_grid_candidate_id"];
+    let second_reg_path = second_reg_dir.join("sheet-registration.json");
+    let second = root.join("second");
+    let mut second_request = req.clone();
+    second_request["out"] = json!(second);
+    second_request["native_append_stage"] = json!(true);
+    second_request["scoped_registration"] = json!({"registration":second_reg_path,"registration_sha256":hash(&second_reg_path),"inventories":[second_src],"selections":[{"source_id":"architecture-second","sheet_grid_candidate_id":second_scope,"owner_nominal_level_m":3,"allowed_classes":["wall","door"]}]});
+    let second_draft = tomoai_core::dxf_component_draft::run_draft_request(
+        &serde_json::to_vec(&second_request).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(second_draft["native_geometry_written"], true);
+    let two = root.join("two");
+    let combined=tomoai_core::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":two,"prior":{"receipt_path":first_head,"receipt_sha256":first_pin},"stages":[stage(&second)]})).unwrap()).unwrap();
+    assert_eq!(combined["logical_component_count"], 5);
+    let two_prior = two.join("progressive-component-draft.json");
+    let two_pin = hash(&two_prior);
+    let second_host = root.join("second-host");
+    let hosts=tomoai_core::dxf_source_wall_hosts::run_wall_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","native":native,"native_sha256":native_sha,"out":second_host,"prior_receipt":two_prior,"prior_receipt_sha256":two_pin})).unwrap()).unwrap();
+    assert_eq!(
+        hosts["accepted_opening_bindings"].as_array().unwrap().len(),
+        1
+    );
+    let last_dir = root.join("two-hosted");
+    let last=tomoai_core::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":last_dir,"prior":{"receipt_path":two_prior,"receipt_sha256":two_pin},"stages":[stage(&second_host)]})).unwrap()).unwrap();
+    assert_eq!(last["logical_component_count"], 4);
+    assert_eq!(last["actual_native_occurrence_count"], 4);
+    assert_eq!(last["correction_proofs"].as_array().unwrap().len(), 2);
+    assert_eq!(hash(&first_head), first_pin);
+    assert_eq!(hash(&two_prior), two_pin);
+    assert_eq!(hash(&second_source), second_sha);
+    assert_eq!(hash(&source), sha);
     let _: Value = next;
     println!("actual generic source wall host proof {}", root.display());
 }
