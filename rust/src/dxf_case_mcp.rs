@@ -280,6 +280,57 @@ impl DxfCaseSession {
             }
             _ => return Err(bad("unsupported case stage boundary")),
         }
+        self.launch(request)
+    }
+
+    /// Trusted owner UI/CLI boundary only, never a model tool argument. A
+    /// repaired source successor is a host-produced pinned receipt under the
+    /// same isolated case. An explicit ambiguous scope requires owner consent;
+    /// if no scope is supplied the engine may select only its own unique match.
+    pub fn resume_registration_from_owner(
+        &mut self,
+        confirmed_scope_id: Option<&str>,
+        owner_confirmed: bool,
+        source_successor: Option<(PathBuf, String)>,
+    ) -> Result<Value> {
+        let status = self.host_status();
+        if !matches!(
+            status["state"].as_str(),
+            Some("source_evidence_only" | "case_registration_selection_required")
+        ) {
+            return Err(bad(
+                "case registration is not awaiting source evidence or owner selection",
+            ));
+        }
+        if confirmed_scope_id.is_some() && !owner_confirmed {
+            return Err(bad(
+                "ambiguous source registration needs explicit owner confirmation",
+            ));
+        }
+        if confirmed_scope_id.is_none() && source_successor.is_none() {
+            return Err(bad(
+                "actual owner selection or repaired source receipt required",
+            ));
+        }
+        let mut selection = json!({});
+        if let Some(id) = confirmed_scope_id {
+            selection["reference_scope_id"] = json!(id);
+        }
+        if let Some((path, sha)) = source_successor {
+            if pinned_case_json(&self.binding.out, &path, &json!(sha)).is_none() {
+                return Err(bad(
+                    "host successor must be an actual pinned receipt inside the isolated case",
+                ));
+            }
+            selection["source_successor"] = json!({"case_result":path,"case_result_sha256":sha});
+        }
+        let mut request = self.request.clone();
+        request["registration_selection"] = selection;
+        request["stop_after_stage"] = json!("registration");
+        self.launch(request)
+    }
+
+    fn launch(&mut self, request: Value) -> Result<Value> {
         let out = self.binding.out.clone();
         let renderer = self.binding.native.clone();
         let sha = self.binding.native_sha256.clone();
@@ -431,16 +482,43 @@ fn registration_catalog(root: &Path, summary: &Value) -> Value {
             &row["receipt_sha256"],
         )
     };
-    let Some(sources) = artifact("sources") else {
+    let Some(original) = artifact("sources") else {
         return json!({"review":{"state":"source_receipt_unavailable"},"scopes":[]});
     };
-    let registration = artifact("registration").unwrap_or(Value::Null);
-    let selection = registration
+    let offer = artifact("registration-selection-offer-successor")
+        .or_else(|| artifact("registration-selection-offer"))
+        .unwrap_or(Value::Null);
+    let registration = artifact("registration-selection")
+        .or_else(|| artifact("registration"))
+        .unwrap_or(Value::Null);
+    let successor = &offer["host_source_successor"];
+    let (sources, source_root, active_source) = if let Some(path) =
+        successor["case_result"].as_str()
+    {
+        let path = Path::new(path);
+        let Some(value) = pinned_case_json(root, path, &successor["case_result_sha256"]) else {
+            return json!({"review":{"state":"active_source_successor_receipt_unavailable"},"scopes":[]});
+        };
+        (
+            value,
+            path.parent().unwrap_or(root).to_path_buf(),
+            "verified_derived_source_successor",
+        )
+    } else {
+        (
+            original,
+            root.join("pipeline/sources"),
+            "original_source_receipt",
+        )
+    };
+    let selection = summary["registration_selection"]
         .get("reference_selection")
+        .or_else(|| offer.get("reference_selection"))
+        .or_else(|| registration.get("reference_selection"))
         .unwrap_or(&sources["reference_selection"]);
     let owner = pinned_case_json(
         root,
-        &root.join("pipeline/sources/case-input/case-inputs.json"),
+        &source_root.join("case-input/case-inputs.json"),
         &sources["case_input_sha256"],
     )
     .unwrap_or(Value::Null);
@@ -537,6 +615,7 @@ fn registration_catalog(root: &Path, summary: &Value) -> Value {
                 "scope_id":scope_id,"native_axis_segment_count":scope["native_axis_segment_count"],
                 "located_axis_label_count":located_count,"title_candidate_count":title_count,
                 "nominal_mapping_available":eligible,"owner_reference_eligible":selection["eligible_scope_ids"].as_array().is_some_and(|ids|ids.iter().any(|id|id==scope_id)),
+                "owner_compatible_candidate": selection["owner_compatible_scope_ids"].as_array().map(|ids|ids.iter().any(|id|id==scope_id)),
                 "sheet_identity_verified":false,"physical_registration_verified":false});
             card["title_examples"] = json!(evidence
                 .iter()
@@ -569,13 +648,13 @@ fn registration_catalog(root: &Path, summary: &Value) -> Value {
             "nominal_mapping_scope_count":local.iter().filter(|v|v["card"]["nominal_mapping_available"]==true).count(),
             "scope_example":example}));
     }
-    json!({"review":{"state":sources["registration_state"],"registration_receipt_state":registration["state"],
+    json!({"review":{"state":sources["registration_state"],"registration_receipt_state":registration["state"],"active_source":active_source,"registration_selection_state":summary["registration_selection"]["state"],
         "reference_selection":{"basis":selection["basis"],"eligible_nominal_candidate_count":selection["eligible_nominal_candidate_count"],
         "owner_origin_candidate_count":selection["owner_origin_candidate_count"],"title_matching_candidate_count":selection["title_matching_candidate_count"],
-        "selected_scope_id":selection["selected_scope_id"],"owner_reference_plan_level":selection["owner_reference_plan_hint"]["level_key"],"owner_reference_plan_role":selection["owner_reference_plan_hint"]["role"]},
+        "selected_scope_id":selection["selected_scope_id"],"owner_selection_required":selection["owner_selection_required"],"owner_compatible_candidate_count":count(&selection["owner_compatible_scope_ids"]),"owner_reference_plan_level":selection["owner_reference_plan_hint"]["level_key"],"owner_reference_plan_role":selection["owner_reference_plan_hint"]["role"]},
         "owner_hint_counts":{"source_origins":count(&hints["source_origin_candidates"]),"axis_directions":count(&hints["axis_direction_candidates"]),
         "explicit_axis_spans":count(&hints["explicit_axis_pair_spans"]),"finished_levels":count(&hints["finished_level_elevations"])},
-        "sources":source_counts,"scope_count":scopes.len(),"inspection_operations":["registration_catalog","registration_inspect"],"selection_supported":false},
+        "sources":source_counts,"scope_count":scopes.len(),"inspection_operations":["registration_catalog","registration_inspect"],"selection_supported":false,"explicit_owner_selection_supported":summary["state"]=="case_registration_selection_required"},
         "scopes":scopes})
 }
 
