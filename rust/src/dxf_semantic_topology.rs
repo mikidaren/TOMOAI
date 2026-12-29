@@ -564,3 +564,36 @@ pub(super) fn observed_width_beam_bands(
     }
     out
 }
+
+#[cfg(test)]
+mod dashed_beam_tests {
+    use super::*;
+    #[test]
+    fn dashed_beam_uses_actual_pair_and_observed_section_width_only() {
+        let edge = |layer: &str, y: f64, id: u32| json!({"semantic_candidates":[],"native_disposition":"accepted","all_record_segments_seen":true,"source_record_reference":{"layer":layer,"record":id,"occurrence_path":[]},"actual_native_segments":[{"segment":0,"native_curve_receipt_sha256":format!("curve-{id}"),"curve":{"kind":"line","start":{"x":0.,"y":y,"z":0.},"end":{"x":4.,"y":y,"z":0.}}}]});
+        let rows = vec![
+            edge("S-BEAM-DASH", 1., 1),
+            edge("S-DASH-BEAM", 1.3, 2),
+            edge("ANNOTATION-DASH", 1.6, 3),
+        ];
+        let widths = BTreeMap::from([(300, json!({"source":"observed_section"}))]);
+        let bands = observed_width_beam_bands(&rows, [0., 0., 5., 4.], 0.001, &widths);
+        assert_eq!(bands.len(), 1);
+        assert_eq!(bands[0]["source_width_mm"], 300);
+        assert_eq!(
+            bands[0]["source_segment_references"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(bands[0]["source_segment_references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["record"] == 1 || r["record"] == 2));
+        assert!(
+            observed_width_beam_bands(&rows, [0., 0., 5., 4.], 0.001, &BTreeMap::new()).is_empty()
+        );
+    }
+}

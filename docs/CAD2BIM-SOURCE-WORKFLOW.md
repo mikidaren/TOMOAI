@@ -232,3 +232,33 @@ supply explicit confirmation and the still-current head to catalog-apply.
 No provider decision can execute the native transaction. Both family and
 replacement paths have been exercised through real local HTTP/MCP protocol
 fixtures, not through a live inference provider.
+
+### Shared elevations and isolated alignment review
+
+A shared structural plan title that explicitly lists multiple elevations can
+now bind each nominal datum to a matching nearby role-specific source note
+with explicit units. The individual values are not an inferred continuous
+interval, and they do not establish measured or finished-floor elevations.
+The level-table receipt includes `explicit_shared_structural_plan_elevation_candidates`.
+
+For a scoped component draft, an optional selection field
+`nominal_component_regions_mm` accepts a list of nominal XY rectangles
+`[[xmin,ymin],[xmax,ymax]]`. Each complete source component must fit one
+region; crossing or outside components remain unresolved rather than being
+clipped. Omit the field for ordinary whole-sheet processing.
+
+`scoped_registration.review_alignment_proposals` optionally lists explicit
+review hypotheses, each with `source_id`, `sheet_grid_candidate_id`, a signed
+cardinal `linear_matrix`, `translation_m`, and `evidence: {path,sha256}`. Only
+an actual unresolved scope is eligible; an already resolved mapping cannot be
+replaced. These hypotheses require architect confirmation and must remain
+isolated drafts (`native_append_stage: false`). They never prove physical
+registration. Different alternatives must remain distinct native drafts.
+
+Observed-width beam edges can include explicitly named dashed beam source
+layers; the actual paired edges and observed section width remain required.
+Local slab thickness marks/defaults require source sheet and unit context;
+beam reinforcement is not slab field evidence. Adjustable window concepts can
+use `adjustable_window_sill_actual_jamb_only: true` to restrict proposals to
+actual source jamb pairs; a sill above the nominal structural top remains
+unresolved. The ordinary omitted-option paths are preserved.

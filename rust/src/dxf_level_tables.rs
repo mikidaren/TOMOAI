@@ -1244,3 +1244,51 @@ pub fn run_level_table_request(raw: &[u8]) -> Result<Value> {
     .map_err(|_| bad("level table output"))?;
     Ok(result)
 }
+
+#[cfg(test)]
+mod shared_datum_tests {
+    use super::*;
+    #[test]
+    fn explicit_shared_elevations_require_matching_local_role_and_unit() {
+        let locator = |id: &str, text: &str, x: f64| json!({"native_label_receipt_sha256":id,"native_row":{"source":{"handle":id},"occurrence_path":[],"display_text":text,"nominal_world_anchor_metres":[x,2.,0.]}});
+        let title = locator("T", "Elevations -0.2, 3.4, 7.1 beam structural plan", 1.);
+        let scope = json!({"sheet_grid_candidate_id":"a","grid_bounds_xy_m":[0.,0.,4.,4.],"title_candidates":[{"raw_text":title["native_row"]["display_text"],"native_label_receipt_sha256":"T","source":title["native_row"]["source"],"occurrence_path":[]}]});
+        let note = locator("N", "beam top elevations: -0.2, 3.4, 7.1 m", 3.);
+        let wrong_role = locator("W", "structural floor elevations: -0.2, 3.4, 7.1 m", 2.);
+        let distant = locator("D", "beam top elevations: -0.2, 3.4, 7.1 mm", 50.);
+        let mut inventory = json!({"source_sha256":"source","sheet_grid_scopes":{"sheet_grid_candidates":[scope]},"native_label_evidence":{"labels":[title,note,wrong_role,distant]}});
+        let (tables, candidates) = shared_structural_plan_datums(&inventory);
+        assert_eq!(tables.len(), 3);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|r| r["elevation_m"].as_f64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![-0.2, 3.4, 7.1]
+        );
+        assert!(tables
+            .iter()
+            .all(|r| r["interval_rows"].as_array().unwrap().is_empty()));
+        assert!(candidates
+            .iter()
+            .all(|r| r["actual_local_elevation_unit_notes"]
+                .as_array()
+                .unwrap()
+                .len()
+                == 1
+                && r["actual_local_elevation_unit_notes"][0]["actual_note"]
+                    ["native_label_receipt_sha256"]
+                    == "N"
+                && r["physical_registration_verified"] == false));
+        inventory["native_label_evidence"]["labels"]
+            .as_array_mut()
+            .unwrap()
+            .remove(1);
+        let (tables, candidates) = shared_structural_plan_datums(&inventory);
+        assert!(tables.is_empty());
+        assert_eq!(
+            candidates[0]["state"],
+            "shared_structural_plan_elevation_unit_or_local_note_unresolved"
+        );
+    }
+}
