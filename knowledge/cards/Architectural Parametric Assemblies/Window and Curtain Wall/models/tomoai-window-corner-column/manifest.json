@@ -1,0 +1,1138 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-window-corner-column",
+      "model_file": "tomoai-window-corner-column.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部图纸。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "corner-column",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：corner-column",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "wall": "WALL",
+        "sill": "SILL",
+        "lintel": "LINTEL",
+        "opening": "OPENING",
+        "frame": "FRAME",
+        "perimeter-seal": "PERIMETER_SEAL",
+        "setting-block": "SETTING_BLOCK",
+        "sash": "SASH",
+        "glazing": "GLAZING",
+        "column": "COLUMN",
+        "floor-slab": "FLOOR_SLAB",
+        "floor-finish": "FLOOR_FINISH",
+        "datum": "DATUM",
+        "clearance": "CLEARANCE"
+      },
+      "verification": {
+        "sha256": "bf7a317a5790b6cd95ac227e6d9bea9ea2af17898c94cee059aa12b3b894f5ea",
+        "bytes": 591834,
+        "objects": 50,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 45,
+          "PolylineCurve": 3,
+          "LineCurve": 2
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "finish_to_structure_top_mm": 38,
+          "finish_to_structure_soffit_mm": 243,
+          "openings": [
+            {
+              "wing": "x",
+              "opening_width_mm": 1280,
+              "opening_height_mm": 1260,
+              "sill_above_ffl_mm": 900,
+              "lintel_soffit_above_ffl_mm": 2160,
+              "frame_external_recess_mm": 85,
+              "frame_wall_depth_mm": 86,
+              "rough_fit_gap_all_sides_mm": 18,
+              "lintel_end_seat_mm": 160
+            },
+            {
+              "wing": "y",
+              "opening_width_mm": 1060,
+              "opening_height_mm": 1260,
+              "sill_above_ffl_mm": 900,
+              "lintel_soffit_above_ffl_mm": 2160,
+              "frame_external_recess_mm": 85,
+              "frame_wall_depth_mm": 86,
+              "rough_fit_gap_all_sides_mm": 18,
+              "lintel_end_seat_mm": 160
+            }
+          ],
+          "column_return_wall_gaps_mm": [
+            24.0,
+            24.0
+          ],
+          "nearest_frame_to_column_face_offsets_mm": [
+            234.0,
+            234.0
+          ]
+        },
+        "positive_volume_clash_pairs_checked": 990,
+        "checked_bearing_interfaces": [
+          {
+            "a": "wing-x-left-wall",
+            "b": "wing-x-lintel",
+            "area_mm2": 48000.0
+          },
+          {
+            "a": "wing-x-right-wall",
+            "b": "wing-x-lintel",
+            "area_mm2": 48000.0
+          },
+          {
+            "a": "wing-x-lintel",
+            "b": "wing-x-head-wall",
+            "area_mm2": 480000.0
+          },
+          {
+            "a": "wing-x-sill",
+            "b": "wing-x-fit-block-1",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-x-fit-block-1",
+            "b": "wing-x-outer-bottom",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-x-sill",
+            "b": "wing-x-fit-block-2",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-x-fit-block-2",
+            "b": "wing-x-outer-bottom",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-x-sash-1-bottom",
+            "b": "wing-x-sash-1-glass-block-1",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-x-sash-1-glass-block-1",
+            "b": "wing-x-sash-1-glass",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-x-sash-1-bottom",
+            "b": "wing-x-sash-1-glass-block-2",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-x-sash-1-glass-block-2",
+            "b": "wing-x-sash-1-glass",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-y-left-wall",
+            "b": "wing-y-lintel",
+            "area_mm2": 48000.0
+          },
+          {
+            "a": "wing-y-right-wall",
+            "b": "wing-y-lintel",
+            "area_mm2": 48000.0
+          },
+          {
+            "a": "wing-y-lintel",
+            "b": "wing-y-head-wall",
+            "area_mm2": 414000.0
+          },
+          {
+            "a": "wing-y-sill",
+            "b": "wing-y-fit-block-1",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-y-fit-block-1",
+            "b": "wing-y-outer-bottom",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-y-sill",
+            "b": "wing-y-fit-block-2",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-y-fit-block-2",
+            "b": "wing-y-outer-bottom",
+            "area_mm2": 2016.0
+          },
+          {
+            "a": "wing-y-sash-1-bottom",
+            "b": "wing-y-sash-1-glass-block-1",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-y-sash-1-glass-block-1",
+            "b": "wing-y-sash-1-glass",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-y-sash-1-bottom",
+            "b": "wing-y-sash-1-glass-block-2",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "wing-y-sash-1-glass-block-2",
+            "b": "wing-y-sash-1-glass",
+            "area_mm2": 648.0
+          }
+        ],
+        "checked_firestop_interfaces": [],
+        "checked_bracket_interfaces": [],
+        "object_details": [
+          {
+            "key": "wing-x-left-wall",
+            "component_role": "wall",
+            "uuid": "8ab2ec1c-bbf2-5f2f-8ba3-03189f65f0cc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                324.0,
+                0.0,
+                -38.0
+              ],
+              [
+                516.0,
+                300.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-right-wall",
+            "component_role": "wall",
+            "uuid": "a07a71bf-5063-58a9-a644-d0e03cde8096",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1796.0,
+                0.0,
+                -38.0
+              ],
+              [
+                2196.0,
+                300.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sill",
+            "component_role": "sill",
+            "uuid": "43fa92f1-abc2-5708-8dae-0e932ee62b51",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                516.0,
+                0.0,
+                -38.0
+              ],
+              [
+                1796.0,
+                300.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-lintel",
+            "component_role": "lintel",
+            "uuid": "369ddd03-0e9e-54c9-a6d4-2e6b72403115",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                356.0,
+                0.0,
+                2160.0
+              ],
+              [
+                1956.0,
+                300.0,
+                2380.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-head-wall",
+            "component_role": "wall",
+            "uuid": "373fdea0-6fb6-5a2a-884f-57f6591e3d0f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                324.0,
+                0.0,
+                2380.0
+              ],
+              [
+                2196.0,
+                300.0,
+                2590.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-rough-opening",
+            "component_role": "opening",
+            "uuid": "c519e098-8777-5f95-8cbc-682b1ed9e117",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                516.0,
+                0.0,
+                900.0
+              ],
+              [
+                1796.0,
+                0.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-outer-left",
+            "component_role": "frame",
+            "uuid": "a9aa979c-4879-58e5-a603-0bcb70068b56",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                534.0,
+                85.0,
+                918.0
+              ],
+              [
+                580.0,
+                171.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-outer-right",
+            "component_role": "frame",
+            "uuid": "bb44b447-3d5b-5f34-b1fe-27311614c517",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1732.0,
+                85.0,
+                918.0
+              ],
+              [
+                1778.0,
+                171.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-outer-bottom",
+            "component_role": "frame",
+            "uuid": "1c0eaeb9-36c6-52ec-9875-e4e10e62824f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                580.0,
+                85.0,
+                918.0
+              ],
+              [
+                1732.0,
+                171.0,
+                964.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-outer-top",
+            "component_role": "frame",
+            "uuid": "057ee024-115b-52d4-94ca-e22de949384e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                580.0,
+                85.0,
+                2096.0
+              ],
+              [
+                1732.0,
+                171.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-seal-left",
+            "component_role": "perimeter-seal",
+            "uuid": "5295c133-a4a2-51df-af74-f01b12ece8e1",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                516.0,
+                85.0,
+                918.0
+              ],
+              [
+                534.0,
+                105.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-seal-right",
+            "component_role": "perimeter-seal",
+            "uuid": "5b990650-5e1f-5f8e-bf3f-475740c05c95",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1778.0,
+                85.0,
+                918.0
+              ],
+              [
+                1796.0,
+                105.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-seal-head",
+            "component_role": "perimeter-seal",
+            "uuid": "998afb6e-4347-5ede-a52d-672dcf92631b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                534.0,
+                85.0,
+                2142.0
+              ],
+              [
+                1778.0,
+                105.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-fit-block-1",
+            "component_role": "setting-block",
+            "uuid": "029d3ce9-0aae-58ba-ab31-235d6ddb4d82",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                604.0,
+                100.0,
+                900.0
+              ],
+              [
+                640.0,
+                156.0,
+                918.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-fit-block-2",
+            "component_role": "setting-block",
+            "uuid": "ed91844e-972f-5492-8612-2563df12c773",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1672.0,
+                100.0,
+                900.0
+              ],
+              [
+                1708.0,
+                156.0,
+                918.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-left",
+            "component_role": "sash",
+            "uuid": "83492d54-8ab5-54a6-a370-9477ed86a5dd",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                585.0,
+                97.0,
+                969.0
+              ],
+              [
+                617.0,
+                159.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-right",
+            "component_role": "sash",
+            "uuid": "783743d1-2731-55ce-bece-ebee87e65065",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1695.0,
+                97.0,
+                969.0
+              ],
+              [
+                1727.0,
+                159.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-bottom",
+            "component_role": "sash",
+            "uuid": "e270b730-ac00-539b-af4a-4cbe7625e4db",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                617.0,
+                97.0,
+                969.0
+              ],
+              [
+                1695.0,
+                159.0,
+                1001.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-top",
+            "component_role": "sash",
+            "uuid": "2e4f881a-a425-5c8a-b282-5c01822a5bf7",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                617.0,
+                97.0,
+                2059.0
+              ],
+              [
+                1695.0,
+                159.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "ffaf78e4-69d4-56b0-ac64-ccc532e49535",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                834.0,
+                119.0,
+                1001.0
+              ],
+              [
+                870.0,
+                137.0,
+                1008.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "d28eec51-be98-5e78-ac46-3a803b61b867",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1442.0,
+                119.0,
+                1001.0
+              ],
+              [
+                1478.0,
+                137.0,
+                1008.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-x-sash-1-glass",
+            "component_role": "glazing",
+            "uuid": "ad9bbb9f-1128-5954-89fe-0b37506a7d59",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                620.0,
+                119.0,
+                1008.0
+              ],
+              [
+                1692.0,
+                137.0,
+                2056.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-left-wall",
+            "component_role": "wall",
+            "uuid": "2ad54ca8-0be4-5eae-9d10-c920d5384c74",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                324.0,
+                -38.0
+              ],
+              [
+                300.0,
+                516.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-right-wall",
+            "component_role": "wall",
+            "uuid": "3a1e299a-74ee-51b8-95a0-bd2e88a2da91",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                1576.0,
+                -38.0
+              ],
+              [
+                300.0,
+                1976.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sill",
+            "component_role": "sill",
+            "uuid": "deb5c885-cd0b-5966-975c-a96eb33a98c3",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                516.0,
+                -38.0
+              ],
+              [
+                300.0,
+                1576.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-lintel",
+            "component_role": "lintel",
+            "uuid": "0be2dd34-e3a3-554a-bf58-7841c7f381cd",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                356.0,
+                2160.0
+              ],
+              [
+                300.0,
+                1736.0,
+                2380.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-head-wall",
+            "component_role": "wall",
+            "uuid": "cb5a0837-4eb2-5bc3-8529-6d8c662f0329",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                324.0,
+                2380.0
+              ],
+              [
+                300.0,
+                1976.0,
+                2590.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-rough-opening",
+            "component_role": "opening",
+            "uuid": "fb5b6b70-5b5e-5261-a4b0-d69792c47d82",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                516.0,
+                900.0
+              ],
+              [
+                0.0,
+                1576.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-outer-left",
+            "component_role": "frame",
+            "uuid": "75f2e80c-2a92-5cc8-b9bb-f5b61a10232a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                534.0,
+                918.0
+              ],
+              [
+                171.0,
+                580.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-outer-right",
+            "component_role": "frame",
+            "uuid": "20c2376b-7309-5155-a6d0-dbe39479914e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                1512.0,
+                918.0
+              ],
+              [
+                171.0,
+                1558.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-outer-bottom",
+            "component_role": "frame",
+            "uuid": "d5671582-1b1f-5395-952b-f852c81e9432",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                580.0,
+                918.0
+              ],
+              [
+                171.0,
+                1512.0,
+                964.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-outer-top",
+            "component_role": "frame",
+            "uuid": "4c672757-329a-5754-8d72-23674241dcc2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                580.0,
+                2096.0
+              ],
+              [
+                171.0,
+                1512.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-seal-left",
+            "component_role": "perimeter-seal",
+            "uuid": "6d78a1b3-892e-5064-90d7-0e160cd15a26",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                516.0,
+                918.0
+              ],
+              [
+                105.0,
+                534.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-seal-right",
+            "component_role": "perimeter-seal",
+            "uuid": "bb0e4bbb-1f6c-572d-a9f8-60699a3f6b91",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                1558.0,
+                918.0
+              ],
+              [
+                105.0,
+                1576.0,
+                2142.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-seal-head",
+            "component_role": "perimeter-seal",
+            "uuid": "36c4dc1c-9bff-5bb8-9bf5-34452bb6eb60",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                534.0,
+                2142.0
+              ],
+              [
+                105.0,
+                1558.0,
+                2160.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-fit-block-1",
+            "component_role": "setting-block",
+            "uuid": "4ac3ccb4-2a1f-5405-bafe-19cf9b214b30",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                100.0,
+                604.0,
+                900.0
+              ],
+              [
+                156.0,
+                640.0,
+                918.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-fit-block-2",
+            "component_role": "setting-block",
+            "uuid": "25cca229-e91c-53e0-965a-3cc59393369b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                100.0,
+                1452.0,
+                900.0
+              ],
+              [
+                156.0,
+                1488.0,
+                918.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-left",
+            "component_role": "sash",
+            "uuid": "c5d24594-0b94-5438-97ed-c467826a0c22",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                97.0,
+                585.0,
+                969.0
+              ],
+              [
+                159.0,
+                617.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-right",
+            "component_role": "sash",
+            "uuid": "473b91d9-fe4e-5cd0-a951-a079bccc67a8",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                97.0,
+                1475.0,
+                969.0
+              ],
+              [
+                159.0,
+                1507.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-bottom",
+            "component_role": "sash",
+            "uuid": "ef005e2b-c51d-58ca-a808-e6132a155563",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                97.0,
+                617.0,
+                969.0
+              ],
+              [
+                159.0,
+                1475.0,
+                1001.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-top",
+            "component_role": "sash",
+            "uuid": "af0df571-172e-545e-a740-e4746f0b2974",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                97.0,
+                617.0,
+                2059.0
+              ],
+              [
+                159.0,
+                1475.0,
+                2091.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "6f7d8506-d424-5ead-a5ef-8582880aeefc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                119.0,
+                790.0,
+                1001.0
+              ],
+              [
+                137.0,
+                826.0,
+                1008.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "0c0d7ae0-b7d2-59dc-b9d1-1501a287ccbd",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                119.0,
+                1266.0,
+                1001.0
+              ],
+              [
+                137.0,
+                1302.0,
+                1008.0
+              ]
+            ]
+          },
+          {
+            "key": "wing-y-sash-1-glass",
+            "component_role": "glazing",
+            "uuid": "282f14ce-807b-5a73-9e60-a972143622e6",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                119.0,
+                620.0,
+                1008.0
+              ],
+              [
+                137.0,
+                1472.0,
+                2056.0
+              ]
+            ]
+          },
+          {
+            "key": "corner-column",
+            "component_role": "column",
+            "uuid": "9dfd663e-5686-56d2-bfc2-fbead173249a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -243.0
+              ],
+              [
+                300.0,
+                300.0,
+                2590.0
+              ]
+            ]
+          },
+          {
+            "key": "floor",
+            "component_role": "floor-slab",
+            "uuid": "17f0733e-adda-58e2-9b44-81e8a2304c90",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                300.0,
+                300.0,
+                -243.0
+              ],
+              [
+                2196.0,
+                1976.0,
+                -38.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-finish",
+            "component_role": "floor-finish",
+            "uuid": "b3ce925f-93ad-5e85-9d9e-610699002138",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                300.0,
+                300.0,
+                -38.0
+              ],
+              [
+                2196.0,
+                1976.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "ffl",
+            "component_role": "datum",
+            "uuid": "ac7b0e7b-bcf7-5a78-80bf-ea0fe81c88e0",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                320.0,
+                320.0,
+                0.0
+              ],
+              [
+                2096.0,
+                1876.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "column-joint-x",
+            "component_role": "clearance",
+            "uuid": "76ee2bfa-62fe-5b8d-b55f-3b051fbfe357",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                300.0,
+                150.0,
+                900.0
+              ],
+              [
+                324.0,
+                150.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "column-joint-y",
+            "component_role": "clearance",
+            "uuid": "bb8b40b8-f740-5c79-b183-2bcb658cd448",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                150.0,
+                300.0,
+                900.0
+              ],
+              [
+                150.0,
+                324.0,
+                900.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-window-corner-column.link.json",
+      "sidecar_sha256": "9893f58e7fa55667dba6cc6ed3bf7277dc2555df203c85da3820b3f79f6c1eb9",
+      "card_canonical_sha256": "c0f9b1a9fffb3d453a9cedd8fb071e488375a91cacd929a5d6ce1b48947ef75f",
+      "preview_file": "tomoai-window-corner-column-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-window-corner-column-axon.png",
+          "sha256": "7913455427ed595dffefd2c81e5d739cc61b2b0bd07e93dbe683ac65fea28c36"
+        },
+        "section": {
+          "file": "tomoai-window-corner-column-section.png",
+          "sha256": "0a047ad50229f21e346842675890553e1d900ac33f6f0c74f991653f3bf2f5ea"
+        }
+      },
+      "model_use": "Editable independently authored construction geometry example; no approved structural or fire system.",
+      "unknown_geometry": [
+        "Rebar, anchor/fastener engineering, wet perimeter seal/drainage and verified firestop material system.",
+        "Glazing composition, edge cover, thermal anchors, installation clearances and operation based on manufacturer systems.",
+        "Complete adjacent walls/floors and project structural or clearance requirements."
+      ],
+      "assumptions": [
+        "Frames and glass represent editable envelope geometry, not exact manufacturer's profiles.",
+        "Allowed dimensions are model-regeneration ranges, not approved project tolerances.",
+        "Width, height, sash and offset are measured in the authored frame from true bounding substrate and frame surfaces.",
+        "The firestop is an interface envelope meeting two support boundaries, not a tested fire rating."
+      ]
+    }
+  ]
+}

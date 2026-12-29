@@ -1,0 +1,1272 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-window-stick-curtain-wall",
+      "model_file": "tomoai-window-stick-curtain-wall.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部图纸。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "stick-curtain-wall",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：stick-curtain-wall",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "floor-slab": "FLOOR_SLAB",
+        "floor-finish": "FLOOR_FINISH",
+        "mullion": "MULLION",
+        "transom": "TRANSOM",
+        "setting-block": "SETTING_BLOCK",
+        "glazing": "GLAZING",
+        "spandrel-backer": "SPANDREL_BACKER",
+        "firestop": "FIRESTOP",
+        "slab-bracket": "SLAB_BRACKET",
+        "opening": "OPENING",
+        "clearance": "CLEARANCE",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "b9eba4e9c5ed0837300c08e84c2662def5ea1d2b1ae4a6d1765222536a9ae8c5",
+        "bytes": 641740,
+        "objects": 52,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 49,
+          "PolylineCurve": 1,
+          "LineCurve": 2
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "finish_to_structure_top_mm": 42,
+          "finish_to_structure_soffit_mm": 247,
+          "mullion_centres_mm": [
+            0.0,
+            1450.0,
+            2900.0,
+            4350.0
+          ],
+          "mullion_pitch_mm": 1450,
+          "transom_low_edges_mm": [
+            0,
+            900,
+            3305,
+            4592
+          ],
+          "facade_envelope_mm": [
+            [
+              -30.0,
+              0.0,
+              0.0
+            ],
+            [
+              4380.0,
+              0.0,
+              4650.0
+            ]
+          ],
+          "slab_edge_gap_mm": 112,
+          "firestop_vertical_depth_mm": 110,
+          "slab_soffit_mm": 3053.0,
+          "slab_structural_top_mm": 3258.0,
+          "slab_finished_level_mm": 3300.0
+        },
+        "positive_volume_clash_pairs_checked": 1176,
+        "checked_bearing_interfaces": [
+          {
+            "a": "bay-0-transom-0",
+            "b": "bay-0-panel-0-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-0-glass-block-1",
+            "b": "bay-0-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-transom-0",
+            "b": "bay-0-panel-0-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-0-glass-block-2",
+            "b": "bay-0-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-transom-1",
+            "b": "bay-0-panel-1-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-1-glass-block-1",
+            "b": "bay-0-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-transom-1",
+            "b": "bay-0-panel-1-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-1-glass-block-2",
+            "b": "bay-0-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-transom-2",
+            "b": "bay-0-panel-2-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-2-glass-block-1",
+            "b": "bay-0-panel-2-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-transom-2",
+            "b": "bay-0-panel-2-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-0-panel-2-glass-block-2",
+            "b": "bay-0-panel-2-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-0",
+            "b": "bay-1-panel-0-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-0-glass-block-1",
+            "b": "bay-1-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-0",
+            "b": "bay-1-panel-0-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-0-glass-block-2",
+            "b": "bay-1-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-1",
+            "b": "bay-1-panel-1-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-1-glass-block-1",
+            "b": "bay-1-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-1",
+            "b": "bay-1-panel-1-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-1-glass-block-2",
+            "b": "bay-1-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-2",
+            "b": "bay-1-panel-2-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-2-glass-block-1",
+            "b": "bay-1-panel-2-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-transom-2",
+            "b": "bay-1-panel-2-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-1-panel-2-glass-block-2",
+            "b": "bay-1-panel-2-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-0",
+            "b": "bay-2-panel-0-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-0-glass-block-1",
+            "b": "bay-2-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-0",
+            "b": "bay-2-panel-0-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-0-glass-block-2",
+            "b": "bay-2-panel-0-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-1",
+            "b": "bay-2-panel-1-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-1-glass-block-1",
+            "b": "bay-2-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-1",
+            "b": "bay-2-panel-1-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-1-glass-block-2",
+            "b": "bay-2-panel-1-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-2",
+            "b": "bay-2-panel-2-glass-block-1",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-2-glass-block-1",
+            "b": "bay-2-panel-2-glass",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-transom-2",
+            "b": "bay-2-panel-2-glass-block-2",
+            "area_mm2": 864.0
+          },
+          {
+            "a": "bay-2-panel-2-glass-block-2",
+            "b": "bay-2-panel-2-glass",
+            "area_mm2": 864.0
+          }
+        ],
+        "checked_firestop_interfaces": [
+          {
+            "a": "backer",
+            "b": "firestop",
+            "area_mm2": 485100.0
+          },
+          {
+            "a": "firestop",
+            "b": "slab",
+            "area_mm2": 485100.0
+          }
+        ],
+        "checked_bracket_interfaces": [
+          {
+            "a": "mullion-1",
+            "b": "under-slab-bracket-1",
+            "area_mm2": 2024.0
+          },
+          {
+            "a": "under-slab-bracket-1",
+            "b": "slab",
+            "area_mm2": 3080.0
+          },
+          {
+            "a": "mullion-2",
+            "b": "under-slab-bracket-2",
+            "area_mm2": 2024.0
+          },
+          {
+            "a": "under-slab-bracket-2",
+            "b": "slab",
+            "area_mm2": 3080.0
+          }
+        ],
+        "object_details": [
+          {
+            "key": "slab",
+            "component_role": "floor-slab",
+            "uuid": "6c3d22a4-5b7f-543e-9183-a23a5c2158c1",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                285.0,
+                3053.0
+              ],
+              [
+                4380.0,
+                1485.0,
+                3258.0
+              ]
+            ]
+          },
+          {
+            "key": "slab-finish",
+            "component_role": "floor-finish",
+            "uuid": "810d384f-c798-51b8-a5a3-b92b712bd946",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                285.0,
+                3258.0
+              ],
+              [
+                4380.0,
+                1485.0,
+                3300.0
+              ]
+            ]
+          },
+          {
+            "key": "mullion-0",
+            "component_role": "mullion",
+            "uuid": "29d42615-288b-5060-9b76-c7440a3db50a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                0.0,
+                0.0
+              ],
+              [
+                30.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "mullion-1",
+            "component_role": "mullion",
+            "uuid": "7169d19c-c2a3-5203-9ea2-5bce86a2788f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1420.0,
+                0.0,
+                0.0
+              ],
+              [
+                1480.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "mullion-2",
+            "component_role": "mullion",
+            "uuid": "b9c79328-15eb-5939-9465-036a45f52137",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2870.0,
+                0.0,
+                0.0
+              ],
+              [
+                2930.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "mullion-3",
+            "component_role": "mullion",
+            "uuid": "5f6a5f84-d559-5fff-9836-a8e4905481d2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                4320.0,
+                0.0,
+                0.0
+              ],
+              [
+                4380.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-transom-0",
+            "component_role": "transom",
+            "uuid": "29352e06-fe1e-5368-b245-0a46d63eab66",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                30.0,
+                0.0,
+                0.0
+              ],
+              [
+                1420.0,
+                158.0,
+                58.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-transom-1",
+            "component_role": "transom",
+            "uuid": "d3baac2d-f8bf-59b3-89df-7e119f94f1ac",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                30.0,
+                0.0,
+                900.0
+              ],
+              [
+                1420.0,
+                158.0,
+                958.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-transom-2",
+            "component_role": "transom",
+            "uuid": "c2e706c4-2efa-5a92-8556-233d625fc3d7",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                30.0,
+                0.0,
+                3305.0
+              ],
+              [
+                1420.0,
+                158.0,
+                3363.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-transom-3",
+            "component_role": "transom",
+            "uuid": "51c6c89c-29cf-5d1e-8ec5-59ab6b9d6f4c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                30.0,
+                0.0,
+                4592.0
+              ],
+              [
+                1420.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-0-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "96bc533f-7dab-56a6-80cc-1d7538354443",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                311.0,
+                36.0,
+                58.0
+              ],
+              [
+                347.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-0-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "ce06f091-2830-5d81-8611-659ebbf01c29",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1103.0,
+                36.0,
+                58.0
+              ],
+              [
+                1139.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-0-glass",
+            "component_role": "glazing",
+            "uuid": "3b401b56-cc43-55b8-9608-7a89871f6a2b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                35.0,
+                36.0,
+                65.0
+              ],
+              [
+                1415.0,
+                60.0,
+                893.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "f930d203-cb9e-54c4-83dd-a7c54f08d1fc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                311.0,
+                36.0,
+                958.0
+              ],
+              [
+                347.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "f4ce047a-e7b9-5e46-b62f-7947c2d4cc74",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1103.0,
+                36.0,
+                958.0
+              ],
+              [
+                1139.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-1-glass",
+            "component_role": "glazing",
+            "uuid": "88ae5a1f-ffb9-5f18-8f38-dfebfd8e9792",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                35.0,
+                36.0,
+                965.0
+              ],
+              [
+                1415.0,
+                60.0,
+                3298.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-2-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "5ee28d9c-2ca4-5cae-b2e7-8a2cb5674952",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                311.0,
+                36.0,
+                3363.0
+              ],
+              [
+                347.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-2-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "4dcbb847-b08d-5d2e-ac37-ee7923d1c1dc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1103.0,
+                36.0,
+                3363.0
+              ],
+              [
+                1139.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-0-panel-2-glass",
+            "component_role": "glazing",
+            "uuid": "2b1a5055-2958-5b76-9040-e1b38b44aace",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                35.0,
+                36.0,
+                3370.0
+              ],
+              [
+                1415.0,
+                60.0,
+                4585.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-transom-0",
+            "component_role": "transom",
+            "uuid": "6c07fd3d-7981-5797-b1d8-fef34aaef61d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1480.0,
+                0.0,
+                0.0
+              ],
+              [
+                2870.0,
+                158.0,
+                58.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-transom-1",
+            "component_role": "transom",
+            "uuid": "342e91c2-a7f0-5a22-9feb-5dfad0acc172",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1480.0,
+                0.0,
+                900.0
+              ],
+              [
+                2870.0,
+                158.0,
+                958.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-transom-2",
+            "component_role": "transom",
+            "uuid": "9facb7ec-a123-57dc-81f2-caa23d03c534",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1480.0,
+                0.0,
+                3305.0
+              ],
+              [
+                2870.0,
+                158.0,
+                3363.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-transom-3",
+            "component_role": "transom",
+            "uuid": "374fb02d-6acb-570b-a63a-0d589946d488",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1480.0,
+                0.0,
+                4592.0
+              ],
+              [
+                2870.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-0-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "c48cdcf3-276a-5143-8077-120047c11796",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1761.0,
+                36.0,
+                58.0
+              ],
+              [
+                1797.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-0-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "e712d198-0765-5f61-9d85-272ca8bb6d44",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2553.0,
+                36.0,
+                58.0
+              ],
+              [
+                2589.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-0-glass",
+            "component_role": "glazing",
+            "uuid": "306f04ba-5f6f-5bf4-8300-a34062915f9a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1485.0,
+                36.0,
+                65.0
+              ],
+              [
+                2865.0,
+                60.0,
+                893.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "6b7f7300-68a7-5afa-be68-ba1c9ab353f5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1761.0,
+                36.0,
+                958.0
+              ],
+              [
+                1797.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "d2642ad3-2ba6-5bc1-a26e-8cba46da4e73",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2553.0,
+                36.0,
+                958.0
+              ],
+              [
+                2589.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-1-glass",
+            "component_role": "glazing",
+            "uuid": "2849a8a6-c6dc-5f7e-84a7-19f48722081e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1485.0,
+                36.0,
+                965.0
+              ],
+              [
+                2865.0,
+                60.0,
+                3298.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-2-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "7add352d-455f-5e1e-99dc-8e0c1c36b9c0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1761.0,
+                36.0,
+                3363.0
+              ],
+              [
+                1797.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-2-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "3b6b2ba2-e581-5a8f-ab66-d6e689d9eb29",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2553.0,
+                36.0,
+                3363.0
+              ],
+              [
+                2589.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-1-panel-2-glass",
+            "component_role": "glazing",
+            "uuid": "98239289-7f78-59f6-8130-62868e1495b8",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1485.0,
+                36.0,
+                3370.0
+              ],
+              [
+                2865.0,
+                60.0,
+                4585.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-transom-0",
+            "component_role": "transom",
+            "uuid": "d577277b-efdb-5d69-93e2-d20685a1e50b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2930.0,
+                0.0,
+                0.0
+              ],
+              [
+                4320.0,
+                158.0,
+                58.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-transom-1",
+            "component_role": "transom",
+            "uuid": "0153f6e9-1df8-5215-89b8-f01b117c594d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2930.0,
+                0.0,
+                900.0
+              ],
+              [
+                4320.0,
+                158.0,
+                958.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-transom-2",
+            "component_role": "transom",
+            "uuid": "d321dd72-b90c-5b48-a73a-3e02145f2f0c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2930.0,
+                0.0,
+                3305.0
+              ],
+              [
+                4320.0,
+                158.0,
+                3363.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-transom-3",
+            "component_role": "transom",
+            "uuid": "96c203e1-63fb-53de-b922-c6f250fec935",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2930.0,
+                0.0,
+                4592.0
+              ],
+              [
+                4320.0,
+                158.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-0-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "330f5ca3-f1f4-5242-99b7-719769d51503",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3211.0,
+                36.0,
+                58.0
+              ],
+              [
+                3247.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-0-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "44b35a49-f161-507d-a9b2-1e9a27a85383",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                4003.0,
+                36.0,
+                58.0
+              ],
+              [
+                4039.0,
+                60.0,
+                65.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-0-glass",
+            "component_role": "glazing",
+            "uuid": "2f10ddd5-2e82-5b74-93b0-a5a61991a17e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2935.0,
+                36.0,
+                65.0
+              ],
+              [
+                4315.0,
+                60.0,
+                893.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "0e7f74a4-6675-5794-ba8e-99b2c586db00",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3211.0,
+                36.0,
+                958.0
+              ],
+              [
+                3247.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "344db384-29e4-5eba-a867-c0519088397d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                4003.0,
+                36.0,
+                958.0
+              ],
+              [
+                4039.0,
+                60.0,
+                965.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-1-glass",
+            "component_role": "glazing",
+            "uuid": "6965a387-222c-5ae9-ad33-10d31712877c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2935.0,
+                36.0,
+                965.0
+              ],
+              [
+                4315.0,
+                60.0,
+                3298.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-2-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "1dc97272-cbad-5062-b0f6-75c5b6ad23c5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3211.0,
+                36.0,
+                3363.0
+              ],
+              [
+                3247.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-2-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "b1d7d3c2-f0c3-5c6d-a1f5-f2c8f10b6b44",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                4003.0,
+                36.0,
+                3363.0
+              ],
+              [
+                4039.0,
+                60.0,
+                3370.0
+              ]
+            ]
+          },
+          {
+            "key": "bay-2-panel-2-glass",
+            "component_role": "glazing",
+            "uuid": "0542d718-7948-5909-bc59-7b4cfcf6a90e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2935.0,
+                36.0,
+                3370.0
+              ],
+              [
+                4315.0,
+                60.0,
+                4585.0
+              ]
+            ]
+          },
+          {
+            "key": "backer",
+            "component_role": "spandrel-backer",
+            "uuid": "dfd9da13-3aa1-5cc6-ad2d-7dc6a304bdf2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                158.0,
+                3070.0
+              ],
+              [
+                4380.0,
+                173.0,
+                3216.0
+              ]
+            ]
+          },
+          {
+            "key": "firestop",
+            "component_role": "firestop",
+            "uuid": "90eb07e6-a319-5b65-8ccb-62c2edddadcf",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                173.0,
+                3088.0
+              ],
+              [
+                4380.0,
+                285.0,
+                3198.0
+              ]
+            ]
+          },
+          {
+            "key": "under-slab-bracket-1",
+            "component_role": "slab-bracket",
+            "uuid": "c96eea4e-678b-5afe-ac14-ddcc6dad47cd",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1428.0,
+                158.0,
+                3007.0
+              ],
+              [
+                1472.0,
+                355.0,
+                3053.0
+              ]
+            ]
+          },
+          {
+            "key": "under-slab-bracket-2",
+            "component_role": "slab-bracket",
+            "uuid": "a71ac5bb-3f20-514f-8409-7ae7eb6d569c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2878.0,
+                158.0,
+                3007.0
+              ],
+              [
+                2922.0,
+                355.0,
+                3053.0
+              ]
+            ]
+          },
+          {
+            "key": "curtain-envelope",
+            "component_role": "opening",
+            "uuid": "cd09399b-773f-5c9b-9242-e7a146c56694",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                0.0,
+                0.0
+              ],
+              [
+                4380.0,
+                0.0,
+                4650.0
+              ]
+            ]
+          },
+          {
+            "key": "slab-edge-gap",
+            "component_role": "clearance",
+            "uuid": "2bf6380f-3068-5caf-a4e1-78362ed4d5b8",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                725.0,
+                173.0,
+                3065.0
+              ],
+              [
+                725.0,
+                285.0,
+                3065.0
+              ]
+            ]
+          },
+          {
+            "key": "upper-ffl",
+            "component_role": "datum",
+            "uuid": "0d442ca1-638e-5218-a9df-8243584a0299",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                -30.0,
+                560.0,
+                3300.0
+              ],
+              [
+                4380.0,
+                560.0,
+                3300.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-window-stick-curtain-wall.link.json",
+      "sidecar_sha256": "9e442119fe909000f3e4cce40fa6a6a7327bb5a77c73a633ab8fbd64f08ca9a1",
+      "card_canonical_sha256": "b2f148dbfcb85c7ea6d9c45d18e63618fc4aa2e6151a3c529b2e4e1ee94b54ee",
+      "preview_file": "tomoai-window-stick-curtain-wall-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-window-stick-curtain-wall-axon.png",
+          "sha256": "423acc8bdc8857fc99b179cb0a02a5436574bea419a4873a9d10abb7bb337e2b"
+        },
+        "section": {
+          "file": "tomoai-window-stick-curtain-wall-section.png",
+          "sha256": "24da44a38a4ff2a1200f0288cd809b3cbfcf5e910da727fa9bcf2c9b579a0f40"
+        }
+      },
+      "model_use": "Editable independently authored construction geometry example; no approved structural or fire system.",
+      "unknown_geometry": [
+        "Rebar, anchor/fastener engineering, wet perimeter seal/drainage and verified firestop material system.",
+        "Glazing composition, edge cover, thermal anchors, installation clearances and operation based on manufacturer systems.",
+        "Complete adjacent walls/floors and project structural or clearance requirements."
+      ],
+      "assumptions": [
+        "Frames and glass represent editable envelope geometry, not exact manufacturer's profiles.",
+        "Allowed dimensions are model-regeneration ranges, not approved project tolerances.",
+        "Width, height, sash and offset are measured in the authored frame from true bounding substrate and frame surfaces.",
+        "The firestop is an interface envelope meeting two support boundaries, not a tested fire rating."
+      ]
+    }
+  ]
+}

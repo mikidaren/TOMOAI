@@ -1,0 +1,28 @@
+{
+  "schema": "tomoai.original-window-family-index/1",
+  "card_jsonl": "cards-01.jsonl",
+  "raw_card_sha256": "3337b3b31621ffaf8e1c0e33a783638209fd5b5bdaea4ea9cf678ab57a33cbad",
+  "canonical_definition": "Compact UTF-8 JSON recursively sorted keys, quarantine only.",
+  "items": [
+    {
+      "card_id": "tomoai-window-casement",
+      "manifest": "models/tomoai-window-casement/manifest.json",
+      "manifest_sha256": "ee80ddc7f78d4bd33a5e2ef2dd8df49c1a0b4954619c4c29f0263c2e8165c071"
+    },
+    {
+      "card_id": "tomoai-window-high-awning",
+      "manifest": "models/tomoai-window-high-awning/manifest.json",
+      "manifest_sha256": "92136f90a65095fdeb6d4a9ac7d7ec1fada63ae604127b552e03ccf453d3468b"
+    },
+    {
+      "card_id": "tomoai-window-corner-column",
+      "manifest": "models/tomoai-window-corner-column/manifest.json",
+      "manifest_sha256": "12e08dae33ab8818d87ad2cf3a6226e0d25db733f8dd1dd57971cb3c8dd69f7f"
+    },
+    {
+      "card_id": "tomoai-window-stick-curtain-wall",
+      "manifest": "models/tomoai-window-stick-curtain-wall/manifest.json",
+      "manifest_sha256": "86f0c24fceb294108ebecad414febb49b9ad0de31321eda64fb7a9f9341f8804"
+    }
+  ]
+}

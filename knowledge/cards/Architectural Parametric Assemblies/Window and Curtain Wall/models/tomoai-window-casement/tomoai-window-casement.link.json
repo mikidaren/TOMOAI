@@ -1,0 +1,1147 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-window-casement",
+  "card_canonical_sha256": "07a9c9c93023d78eda8e19d1c7a03bbd1804d7010286e0b4f2905528b5057455",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-window-casement-v1",
+    "source_sha256": "f152527aa0602589a44eddf00dd983563e6ccacd452dddf17c351e8a96478e99",
+    "source_bytes": 409552,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "window-left-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "46d677cf-8d26-520e-8abf-9928c33a1526"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "window-right-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5a991590-3571-5ee5-ac21-f1bebf1e15c0"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "window-sill",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7fc70529-8d11-5168-aa04-5f9acbe94d2b"
+      },
+      "declared_layer": "SILL",
+      "card_component_role": "sill",
+      "role": "sill",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "window-lintel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0eff3032-cde0-59dc-b91e-2a01ba6a5d63"
+      },
+      "declared_layer": "LINTEL",
+      "card_component_role": "lintel",
+      "role": "head",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "window-head-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d7ac05eb-c682-5bc8-98b1-5acde4d1b8d8"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "window-rough-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e332ad65-9b2c-5406-94d2-8d1686f64a16"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "window-outer-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8e58b98f-770d-599b-8b58-9c9fede91c08"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "window-outer-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "82153922-8656-5140-ae57-78b10029e8ce"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "window-outer-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ec982218-7151-52e8-9140-2f8c5f20c7ca"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "window-outer-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "019a155f-f612-5e10-ac9e-350920985248"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "window-seal-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4cb4324f-ba90-5f27-8900-25c11fcad26c"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "window-seal-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6882d8c9-7e42-593a-ba04-87f7e0e5c336"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "window-seal-head",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2de802ba-542c-50a1-a1fd-353a24486dfc"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "window-fit-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "955826e6-83e3-5c3f-9618-978bc5506363"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-fit-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bf3d6f19-1023-5c15-a91c-2d2fa73374c1"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-center-mull",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4ac5e4af-a31b-5d94-866a-f13e1d303cd5"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "window-sash-1-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b99f6d55-04a8-5328-8c65-3fc536d26d95"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-1-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2ac7f03c-0e9f-5e00-9235-f1af54805da3"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-1-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "47ab35e5-b8fd-5a16-af5a-cf31d6bdd1ae"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-1-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "fe990455-73cb-5c38-90b1-17d1f3a46df7"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8a949d6f-79e3-5cef-b55c-201562f5a6f6"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-sash-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4fb72827-9a47-5018-871e-2859e36e2f7a"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-sash-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "667f387a-72a2-5a01-9866-53eb52fc1c05"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "window-sash-2-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cb586844-da75-566e-8bf8-40e645940f9b"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-2-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6c524a74-5eec-58a2-be95-99d65009d3b4"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-2-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e85bfc9a-8292-5754-844e-e69fa1841189"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-2-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9e30599a-42d4-5c13-a86b-c8ba08f61072"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "window-sash-2-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "80a37cde-c497-5f8f-b679-3ad9b86e710f"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-sash-2-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bcefa8a4-cdd3-5739-ba0b-c647e5b3b47e"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-sash-2-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "35549068-0051-52cc-b105-7684c46a4220"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3f224b34-b72a-5b0d-bbd1-8bc61e4bbfa4"
+      },
+      "declared_layer": "FLOOR_SLAB",
+      "card_component_role": "floor-slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "floor-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b847805b-1d11-5a76-a478-4eddba1f5073"
+      },
+      "declared_layer": "FLOOR_FINISH",
+      "card_component_role": "floor-finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "ffl",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bfdf43bc-d672-5096-af98-941c242fe0fb"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "window-left-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-right-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-lintel",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-head-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-rough-opening",
+        "boundary_label": "left-jamb"
+      },
+      "b": {
+        "member": "window-left-wall",
+        "boundary_label": "rough-opening-left-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "window-rough-opening",
+        "boundary_label": "right-jamb"
+      },
+      "b": {
+        "member": "window-right-wall",
+        "boundary_label": "rough-opening-right-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "window-rough-opening",
+        "boundary_label": "head"
+      },
+      "b": {
+        "member": "window-lintel",
+        "boundary_label": "rough-opening-head"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "window-rough-opening",
+        "boundary_label": "sill"
+      },
+      "b": {
+        "member": "window-sill",
+        "boundary_label": "rough-opening-sill"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "window-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-outer-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-outer-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-outer-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-outer-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-seal-left",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "window-outer-left",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-seal-right",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "window-outer-right",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-outer-top",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-seal-head",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-fit-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-fit-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-fit-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-fit-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sill",
+        "boundary_label": "rough-sill"
+      },
+      "b": {
+        "member": "window-outer-bottom",
+        "boundary_label": "frame-underside"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-1-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-1-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-1-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-1-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-2-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-2-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-2-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "window-sash-2-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-2-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-2-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-sash-2-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-sash-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-outer-left",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "window-left-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "window-outer-right",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "window-right-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "floor",
+        "boundary_label": "structural-top"
+      },
+      "b": {
+        "member": "floor-finish",
+        "boundary_label": "finish-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finished-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "window-rough-opening-width",
+      "value_um": 1440000,
+      "allowed_um": [
+        660000,
+        2050000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "window-rough-opening-height",
+      "value_um": 1280000,
+      "allowed_um": [
+        480000,
+        1600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "window-sill-above-finished-floor",
+      "value_um": 840000,
+      "allowed_um": [
+        650000,
+        1850000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "window-lintel-soffit-above-finished-floor",
+      "value_um": 2120000,
+      "allowed_um": [
+        1600000,
+        2750000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "window-wall-depth",
+      "value_um": 285000,
+      "allowed_um": [
+        230000,
+        380000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "window-frame-recess-from-outside-face",
+      "value_um": 88000,
+      "allowed_um": [
+        40000,
+        160000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "window-frame-depth",
+      "value_um": 82000,
+      "allowed_um": [
+        60000,
+        110000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "window-rough-fit-joint",
+      "value_um": 18000,
+      "allowed_um": [
+        12000,
+        26000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "window-lintel-bearing-length",
+      "value_um": 155000,
+      "allowed_um": [
+        120000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "window-lintel-depth",
+      "value_um": 210000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "finish-above-structure-top",
+      "value_um": 36000,
+      "allowed_um": [
+        20000,
+        65000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "structure-slab-depth",
+      "value_um": 196000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "finish-above-structure-soffit",
+      "value_um": 232000,
+      "allowed_um": [
+        170000,
+        335000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    }
+  ],
+  "evidence_keys": [
+    "bearing-surfaces",
+    "finished-datum",
+    "frame-assembly",
+    "perimeter-joint",
+    "rough-opening"
+  ]
+}

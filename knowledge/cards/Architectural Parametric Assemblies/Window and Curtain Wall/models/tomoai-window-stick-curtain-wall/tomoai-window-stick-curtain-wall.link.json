@@ -1,0 +1,1918 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-window-stick-curtain-wall",
+  "card_canonical_sha256": "b2f148dbfcb85c7ea6d9c45d18e63618fc4aa2e6151a3c529b2e4e1ee94b54ee",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-window-stick-curtain-wall-v1",
+    "source_sha256": "b9eba4e9c5ed0837300c08e84c2662def5ea1d2b1ae4a6d1765222536a9ae8c5",
+    "source_bytes": 641740,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6c3d22a4-5b7f-543e-9183-a23a5c2158c1"
+      },
+      "declared_layer": "FLOOR_SLAB",
+      "card_component_role": "floor-slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "slab-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "810d384f-c798-51b8-a5a3-b92b712bd946"
+      },
+      "declared_layer": "FLOOR_FINISH",
+      "card_component_role": "floor-finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "mullion-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "29d42615-288b-5060-9b76-c7440a3db50a"
+      },
+      "declared_layer": "MULLION",
+      "card_component_role": "mullion",
+      "role": "stud",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "mullion-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7169d19c-c2a3-5203-9ea2-5bce86a2788f"
+      },
+      "declared_layer": "MULLION",
+      "card_component_role": "mullion",
+      "role": "stud",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "mullion-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b9c79328-15eb-5939-9465-036a45f52137"
+      },
+      "declared_layer": "MULLION",
+      "card_component_role": "mullion",
+      "role": "stud",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "mullion-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5f6a5f84-d559-5fff-9836-a8e4905481d2"
+      },
+      "declared_layer": "MULLION",
+      "card_component_role": "mullion",
+      "role": "stud",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-0-transom-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "29352e06-fe1e-5368-b245-0a46d63eab66"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-0-transom-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d3baac2d-f8bf-59b3-89df-7e119f94f1ac"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-0-transom-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c2e706c4-2efa-5a92-8556-233d625fc3d7"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-0-transom-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "51c6c89c-29cf-5d1e-8ec5-59ab6b9d6f4c"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-0-panel-0-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "96bc533f-7dab-56a6-80cc-1d7538354443"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-0-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ce06f091-2830-5d81-8611-659ebbf01c29"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-0-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3b401b56-cc43-55b8-9608-7a89871f6a2b"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-0-panel-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f930d203-cb9e-54c4-83dd-a7c54f08d1fc"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f4ce047a-e7b9-5e46-b62f-7947c2d4cc74"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "88ae5a1f-ffb9-5f18-8f38-dfebfd8e9792"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-0-panel-2-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5ee28d9c-2ca4-5cae-b2e7-8a2cb5674952"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-2-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4dcbb847-b08d-5d2e-ac37-ee7923d1c1dc"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-0-panel-2-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2b1a5055-2958-5b76-9040-e1b38b44aace"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-1-transom-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6c07fd3d-7981-5797-b1d8-fef34aaef61d"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-1-transom-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "342e91c2-a7f0-5a22-9feb-5dfad0acc172"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-1-transom-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9facb7ec-a123-57dc-81f2-caa23d03c534"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-1-transom-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "374fb02d-6acb-570b-a63a-0d589946d488"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-1-panel-0-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c48cdcf3-276a-5143-8077-120047c11796"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-0-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e712d198-0765-5f61-9d85-272ca8bb6d44"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-0-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "306f04ba-5f6f-5bf4-8300-a34062915f9a"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-1-panel-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6b7f7300-68a7-5afa-be68-ba1c9ab353f5"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d2642ad3-2ba6-5bc1-a26e-8cba46da4e73"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2849a8a6-c6dc-5f7e-84a7-19f48722081e"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-1-panel-2-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7add352d-455f-5e1e-99dc-8e0c1c36b9c0"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-2-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3b6b2ba2-e581-5a8f-ab66-d6e689d9eb29"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-1-panel-2-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "98239289-7f78-59f6-8130-62868e1495b8"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-2-transom-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d577277b-efdb-5d69-93e2-d20685a1e50b"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-2-transom-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0153f6e9-1df8-5215-89b8-f01b117c594d"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-2-transom-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d321dd72-b90c-5b48-a73a-3e02145f2f0c"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-2-transom-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "96c203e1-63fb-53de-b922-c6f250fec935"
+      },
+      "declared_layer": "TRANSOM",
+      "card_component_role": "transom",
+      "role": "beam",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "bay-2-panel-0-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "330f5ca3-f1f4-5242-99b7-719769d51503"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-0-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "44b35a49-f161-507d-a9b2-1e9a27a85383"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-0-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2f10ddd5-2e82-5b74-93b0-a5a61991a17e"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-2-panel-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0e7f74a4-6675-5794-ba8e-99b2c586db00"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "344db384-29e4-5eba-a867-c0519088397d"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6965a387-222c-5ae9-ad33-10d31712877c"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "bay-2-panel-2-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1dc97272-cbad-5062-b0f6-75c5b6ad23c5"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-2-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b1d7d3c2-f0c3-5c6d-a1f5-f2c8f10b6b44"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "bay-2-panel-2-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0542d718-7948-5909-bc59-7b4cfcf6a90e"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "backer",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "dfd9da13-3aa1-5cc6-ad2d-7dc6a304bdf2"
+      },
+      "declared_layer": "SPANDREL_BACKER",
+      "card_component_role": "spandrel-backer",
+      "role": "frame",
+      "declared_material_label": "interior-backer-envelope"
+    },
+    {
+      "key": "firestop",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "90eb07e6-a319-5b65-8ccb-62c2edddadcf"
+      },
+      "declared_layer": "FIRESTOP",
+      "card_component_role": "firestop",
+      "role": "seal",
+      "declared_material_label": "firestop-geometric-envelope"
+    },
+    {
+      "key": "under-slab-bracket-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c96eea4e-678b-5afe-ac14-ddcc6dad47cd"
+      },
+      "declared_layer": "SLAB_BRACKET",
+      "card_component_role": "slab-bracket",
+      "role": "anchor",
+      "declared_material_label": "bracket-envelope"
+    },
+    {
+      "key": "under-slab-bracket-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a71ac5bb-3f20-514f-8409-7ae7eb6d569c"
+      },
+      "declared_layer": "SLAB_BRACKET",
+      "card_component_role": "slab-bracket",
+      "role": "anchor",
+      "declared_material_label": "bracket-envelope"
+    },
+    {
+      "key": "curtain-envelope",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cd09399b-773f-5c9b-9242-e7a146c56694"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "slab-edge-gap",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2bf6380f-3068-5caf-a4e1-78362ed4d5b8"
+      },
+      "declared_layer": "CLEARANCE",
+      "card_component_role": "clearance",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "upper-ffl",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0d442ca1-638e-5218-a9df-8243584a0299"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "structural-top"
+      },
+      "b": {
+        "member": "slab-finish",
+        "boundary_label": "finish-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finished-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-0",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-0",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-0",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-0",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-1",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-1",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-0",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-2",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-2",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-0",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-3",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-0-transom-3",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-0-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-0-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-0-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-0-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-2-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-2-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-2-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-2-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-0-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-0-panel-1-glass",
+        "boundary_label": "glass-inboard"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "slab-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "slab-edge-clearance",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-0",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-0",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-1",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-1",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-2",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-2",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-3",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-1-transom-3",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-0-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-0-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-0-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-0-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-2-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-2-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-2-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-2-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-1-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-1-panel-1-glass",
+        "boundary_label": "glass-inboard"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "slab-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "slab-edge-clearance",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-0",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-3",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-0",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-1",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-3",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-1",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-2",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-3",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-2",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "positive-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-3",
+        "boundary_label": "left-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-3",
+        "boundary_label": "negative-x-face"
+      },
+      "b": {
+        "member": "bay-2-transom-3",
+        "boundary_label": "right-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-0-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-0-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-0-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-0-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-0-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-2-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-2-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-transom-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-2-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-2-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "bay-2-panel-2-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bay-2-panel-1-glass",
+        "boundary_label": "glass-inboard"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "slab-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "slab-edge-clearance",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "backer",
+        "boundary_label": "inboard-face"
+      },
+      "b": {
+        "member": "firestop",
+        "boundary_label": "facade-side"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "firestop-fit",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "firestop",
+        "boundary_label": "slab-side"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "perimeter-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "firestop-fit",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "backer",
+        "boundary_label": "facade-plane"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "slab-perimeter"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "slab-edge-clearance",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-1",
+        "boundary_label": "back-plane"
+      },
+      "b": {
+        "member": "under-slab-bracket-1",
+        "boundary_label": "facade-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-fixing",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "under-slab-bracket-1",
+        "boundary_label": "top-inboard"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "structural-soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-fixing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "mullion-2",
+        "boundary_label": "back-plane"
+      },
+      "b": {
+        "member": "under-slab-bracket-2",
+        "boundary_label": "facade-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-fixing",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "under-slab-bracket-2",
+        "boundary_label": "top-inboard"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "structural-soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-fixing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "mullion-pitch",
+      "value_um": 1450000,
+      "allowed_um": [
+        950000,
+        1850000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "mullion-face",
+      "value_um": 60000,
+      "allowed_um": [
+        45000,
+        85000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "transom-face",
+      "value_um": 58000,
+      "allowed_um": [
+        45000,
+        85000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "frame-envelope-depth",
+      "value_um": 173000,
+      "allowed_um": [
+        135000,
+        225000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "storey-ffl-height",
+      "value_um": 3300000,
+      "allowed_um": [
+        2850000,
+        3800000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "slab-edge-joint-width",
+      "value_um": 112000,
+      "allowed_um": [
+        75000,
+        155000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "slab-edge-clearance"
+    },
+    {
+      "key": "firestop-geometric-depth",
+      "value_um": 110000,
+      "allowed_um": [
+        80000,
+        145000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "firestop-fit"
+    },
+    {
+      "key": "finish-above-structure-top",
+      "value_um": 42000,
+      "allowed_um": [
+        20000,
+        65000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "structure-slab-depth",
+      "value_um": 205000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "finish-above-structure-soffit",
+      "value_um": 247000,
+      "allowed_um": [
+        170000,
+        335000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    }
+  ],
+  "evidence_keys": [
+    "bearing-surfaces",
+    "finished-datum",
+    "firestop-fit",
+    "frame-assembly",
+    "perimeter-fixing",
+    "slab-edge-clearance"
+  ]
+}
