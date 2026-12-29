@@ -971,4 +971,45 @@ mod physical_storey_tests {
         assert!(spatial.iter().any(|s| s["id"] == "conflict-structural"));
         assert!(spatial.iter().any(|s| s["id"] == "conflict-architectural"));
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "retained actual source-bound progressive IFC export"]
+    fn actual_retained_progressive_storey_export() {
+        let env_path = |name| PathBuf::from(std::env::var_os(name).expect(name));
+        let cp = env_path("TOMO_PROGRESSIVE_NATIVE_CP");
+        let receipt = env_path("TOMO_PROGRESSIVE_DRAFT_RECEIPT");
+        let out = env_path("TOMO_PROGRESSIVE_IFC_PROOF");
+        let native = env_path("TOMO_CAD2BIM_NATIVE_CLI");
+        let native_pin = std::env::var("TOMO_CAD2BIM_NATIVE_PIN").unwrap();
+        let expected_levels: usize = std::env::var("TOMO_EXPECTED_PHYSICAL_STOREYS")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let cp_before = hash_file(&cp).unwrap();
+        let receipt_before = hash_file(&receipt).unwrap();
+        assert!(!out.exists());
+        let prepared = prepare_cad2bim_ifc_progressive_mapping(&receipt, &cp).unwrap();
+        let levels = rows(&prepared.manifest["mapping"]["spatial"])
+            .unwrap()
+            .iter()
+            .filter(|s| s["kind"] == "storey")
+            .collect::<Vec<_>>();
+        assert_eq!(levels.len(), expected_levels);
+        assert_eq!(
+            levels
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            expected_levels
+        );
+        let exported =
+            export_cad2bim_ifc_progressive(&receipt, &cp, &native, &native_pin, &out).unwrap();
+        assert_eq!(exported.result["actual_ifc_exported"], true);
+        assert_eq!(exported.result["source_unchanged"], true);
+        assert!(exported.ifc.is_file());
+        assert_eq!(hash_file(&cp).unwrap(), cp_before);
+        assert_eq!(hash_file(&receipt).unwrap(), receipt_before);
+    }
 }
