@@ -50,9 +50,24 @@ fn save(p: &Path, v: &Value) -> Result<()> {
     )
     .map_err(|_| bad("envelope plan write"))
 }
+// Grid navigation keeps all nearby title-like text, including an origin
+// annotation inside the plan. It is not necessarily the name of a sheet.
+fn main_plan_title_role(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let plan = text.contains("平面") || lower.contains("plan");
+    let explicit_plan_title =
+        text.contains("平面图") || lower.contains("floor plan") || lower.contains("roof plan");
+    plan && !["楼梯", "大样", "详图", "剖面", "立面"]
+        .iter()
+        .any(|s| text.contains(s))
+        && !["stair", "detail", "section", "elevation"]
+            .iter()
+            .any(|s| lower.contains(s))
+        && (explicit_plan_title || !(text.contains("原点") || lower.contains("origin")))
+}
 fn main_plan_title(text: &str, key: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    if text.contains("楼梯") || lower.contains("stair") {
+    if !main_plan_title_role(text) {
         return false;
     }
     if key.starts_with("floor_")
@@ -60,7 +75,40 @@ fn main_plan_title(text: &str, key: &str) -> bool {
     {
         return false;
     }
+    // A roof plan is a distinct real source role even when its title omits
+    // the storey suffix. It must not be built as an ordinary floor envelope.
+    if key == "roof"
+        && !text.contains("机房")
+        && !lower.contains("machine room")
+        && (text.contains("屋面") || text.contains("屋顶") || lower.contains("roof plan"))
+    {
+        return true;
+    }
     crate::dxf_case_input::actual_plan_title_matches(text, key)
+}
+fn primary_main_plan_title<'a>(scope: &'a Value, key: &str) -> Option<&'a Value> {
+    let mut titles: Vec<_> = scope["title_candidates"]
+        .as_array()?
+        .iter()
+        .filter(|t| main_plan_title_role(t["raw_text"].as_str().unwrap_or("")))
+        .filter_map(|t| {
+            Some((
+                t["distance_to_grid_bounds_m"]
+                    .as_f64()
+                    .filter(|d| d.is_finite() && *d >= 0.)?,
+                t,
+            ))
+        })
+        .collect();
+    titles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (distance, title) = *titles.first()?;
+    // Two equally near actual plan titles that disagree about the floor
+    // cannot silently become one plan. Ignore only non-plan annotations.
+    titles
+        .iter()
+        .take_while(|(d, _)| (*d - distance).abs() <= 1e-7)
+        .all(|(_, t)| main_plan_title(t["raw_text"].as_str().unwrap_or(""), key))
+        .then_some(title)
 }
 pub fn run_envelope_plan_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
@@ -130,13 +178,7 @@ pub fn run_envelope_plan_request(raw: &[u8]) -> Result<Value> {
                     && s["source_sha256"] == arch.source_sha256
                     && s["inventory_sha256"] == arch.inventory_sha256
                     && s["comparison"]["nominal_mapping"].is_object()
-                    && s["title_candidates"]
-                        .as_array()
-                        .and_then(|t| t.first())
-                        .is_some_and(|t| {
-                            let text = t["raw_text"].as_str().unwrap_or("");
-                            main_plan_title(text, key)
-                        })
+                    && primary_main_plan_title(s, key).is_some()
             })
             .collect::<Vec<_>>();
         let intervals = table["consensus_interval_rows"]
@@ -149,6 +191,18 @@ pub fn run_envelope_plan_request(raw: &[u8]) -> Result<Value> {
             .collect::<Vec<_>>();
         decision["candidate_scope_count"] = json!(scopes.len());
         decision["actual_structural_interval_count"] = json!(intervals.len());
+        if key == "roof" {
+            // Roof usability, parapets, stair/plant enclosures and local
+            // roof heights require their own source-bound scope. A roof
+            // datum and a title alone are not an ordinary wall storey.
+            decision["unresolved_reason"] = json!("roof_requires_separate_source_enclosure_role");
+            if let [scope] = scopes.as_slice() {
+                decision["actual_primary_plan_title"] =
+                    primary_main_plan_title(scope, key).unwrap().clone();
+            }
+            decisions.push(decision);
+            continue;
+        }
         let ([scope], [iv]) = (scopes.as_slice(), intervals.as_slice()) else {
             decisions.push(decision);
             continue;
@@ -181,6 +235,8 @@ pub fn run_envelope_plan_request(raw: &[u8]) -> Result<Value> {
         save(&req.out.join(&leaf), &draft)?;
         decision["state"] = json!("source_envelope_selection_ready");
         decision["actual_scope"] = (*scope).clone();
+        decision["actual_primary_plan_title"] =
+            primary_main_plan_title(scope, key).unwrap().clone();
         decision["actual_structural_interval"] = (*iv).clone();
         decision["request_leaf"] = json!(leaf);
         if let Some(sill) = req.adjustable_window_sill_concept_mm {
@@ -214,5 +270,34 @@ mod tests {
         assert!(!main_plan_title("负一层平面图", "floor_1"));
         assert!(!main_plan_title("地下二层平面图", "floor_2"));
         assert!(!main_plan_title("楼梯二层平面图", "floor_2"));
+    }
+    #[test]
+    fn real_plan_roles_ignore_origin_annotations_but_keep_competing_floor_titles() {
+        let title = |raw: &str, d: f64| json!({"raw_text":raw,"distance_to_grid_bounds_m":d});
+        let mut scope = json!({"title_candidates":[
+            title("G/8 ±0.000 平面原点",0.),
+            title("二层建筑平面图 +2.850",0.6),
+            title("楼梯详图",0.2)
+        ]});
+        assert_eq!(
+            primary_main_plan_title(&scope, "floor_2").unwrap()["raw_text"],
+            "二层建筑平面图 +2.850"
+        );
+        assert!(primary_main_plan_title(&scope, "floor_1").is_none());
+        scope["title_candidates"]
+            .as_array_mut()
+            .unwrap()
+            .push(title("首层建筑平面图", 0.3));
+        assert!(primary_main_plan_title(&scope, "floor_2").is_none());
+        assert!(primary_main_plan_title(&scope, "floor_1").is_some());
+        scope["title_candidates"]
+            .as_array_mut()
+            .unwrap()
+            .push(title("二层建筑平面图", 0.3));
+        assert!(primary_main_plan_title(&scope, "floor_1").is_none());
+        assert!(primary_main_plan_title(&scope, "floor_2").is_none());
+        let roof = json!({"title_candidates":[title("Plan origin G/8",0.),title("屋面建筑平面图 +5.700",0.7)]});
+        assert!(primary_main_plan_title(&roof, "roof").is_some());
+        assert!(primary_main_plan_title(&roof, "floor_2").is_none());
     }
 }
