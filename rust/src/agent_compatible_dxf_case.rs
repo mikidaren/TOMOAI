@@ -44,13 +44,13 @@ fn available_case_ops(
         Some("case_paused_at_completed_stage") => ops.push("continue"),
         _ => {}
     }
-    if current["registration_catalog"]["scopes"]
-        .as_array()
-        .is_some_and(|v| !v.is_empty())
-    {
-        ops.extend(["registration_catalog", "registration_inspect"]);
-        if source_images {
-            ops.push("source_scope_image");
+    if let Some(rows) = current["registration_catalog"]["scopes"].as_array() {
+        ops.push("registration_catalog");
+        if !rows.is_empty() {
+            ops.push("registration_inspect");
+            if source_images {
+                ops.push("source_scope_image");
+            }
         }
     }
     if preview_images && current["native_preview_state"] == "captured" {
@@ -453,10 +453,52 @@ impl CompatibleHost {
                             }
                             continue;
                         }
+                        let mut actual_arguments = arguments.clone();
+                        // Vision-enabled default start yields at the first
+                        // source stage, before writing native geometry. If
+                        // that source receipt cannot select a scope, the next
+                        // ordinary continue can yield at registration instead.
+                        // Explicit intermediate stage requests are untouched.
+                        if source_images
+                            && (arguments.get("stop_after").is_none()
+                                || arguments["stop_after"] == "complete")
+                        {
+                            let stage = if arguments["operation"] == "start"
+                                && current["state"] == "source_case_ready"
+                            {
+                                Some("sources")
+                            } else if arguments["operation"] == "continue"
+                                && current["state"] == "case_paused_at_completed_stage"
+                                && auto_source_args(&current).is_none()
+                                && current["case_summary"]["stages"].as_array().is_some_and(
+                                    |rows| {
+                                        rows.iter().any(|r| r["stage"] == "sources")
+                                            && !rows.iter().any(|r| {
+                                                matches!(
+                                                    r["stage"].as_str(),
+                                                    Some(
+                                                        "registration"
+                                                            | "registration-selection"
+                                                            | "vertical-plan"
+                                                    )
+                                                )
+                                            })
+                                    },
+                                )
+                            {
+                                Some("registration")
+                            } else {
+                                None
+                            };
+                            if let Some(stage) = stage {
+                                actual_arguments["stop_after"] = json!(stage);
+                                scheduler_events.push(json!({"kind":"source_visual_stage_pause","operation":arguments["operation"],"model_stage_boundary":arguments["stop_after"],"actual_stage_boundary":stage,"case_state":current["state"]}));
+                            }
+                        }
                         match case_call(
                             self,
                             &mut next_id,
-                            &arguments,
+                            &actual_arguments,
                             "model",
                             &mut receipts,
                             deadline,

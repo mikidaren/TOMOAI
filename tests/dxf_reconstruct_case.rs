@@ -662,7 +662,7 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
             let answer = if visual {
                 match n {
                     0 => {
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start","stop_after":"sources"}})
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
                     }
                     1 => {
                         assert_eq!(actual["state"], "case_paused_at_completed_stage");
@@ -866,7 +866,15 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
         scheduler.iter().filter(|v| v["terminated"] == true).count(),
         1
     );
-    assert_eq!(scheduler.len(), if visual { 3 } else { 2 });
+    assert_eq!(scheduler.len(), if visual { 4 } else { 2 });
+    assert_eq!(
+        scheduler
+            .iter()
+            .filter(|v| v["kind"] == "source_visual_stage_pause"
+                && v["actual_stage_boundary"] == "sources")
+            .count(),
+        if visual { 1 } else { 0 }
+    );
     assert_eq!(
         report["mcp_receipts"]
             .as_array()
