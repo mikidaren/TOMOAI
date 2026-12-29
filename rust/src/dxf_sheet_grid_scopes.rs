@@ -23,6 +23,7 @@ pub struct SheetAnchorHints {
 struct Axis {
     a: usize,
     offset: f64,
+    z: f64,
     lo: f64,
     hi: f64,
     reference: Value,
@@ -68,6 +69,7 @@ fn axis_source(row: &Value, segment: &Value) -> Option<Axis> {
     Some(Axis {
         a: along,
         offset: (a[1 - along] + b[1 - along]) / 2.,
+        z: a[2],
         lo,
         hi,
         reference,
@@ -162,11 +164,105 @@ fn label_text(row: &Value) -> Option<&str> {
     {
         return None;
     }
+    short_axis_name(s)
+}
+fn short_axis_name(s: &str) -> Option<&str> {
     (s.chars().count() <= 6
         && !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-'))
     .then_some(s)
+}
+// Text may legally live on a generic annotation layer. A native closed
+// grid circle, a single actual text locator inside it, and its uniquely
+// collinear real axis endpoint provide the missing geometric role evidence.
+// Never promote arbitrary short annotation text merely by proximity.
+fn bubble_axis_labels(
+    records: &[Value],
+    labels: &[(&Value, &Value, [f64; 2])],
+    axes: &[Axis],
+) -> BTreeMap<usize, (usize, Value)> {
+    let mut ordered: Vec<_> = (0..labels.len()).collect();
+    ordered.sort_by(|a, b| labels[*a].2[0].total_cmp(&labels[*b].2[0]));
+    let mut candidates = BTreeMap::<usize, Vec<(usize, Value)>>::new();
+    for row in records.iter().filter(|r| {
+        r["all_record_segments_seen"] == true
+            && grid_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""))
+    }) {
+        for seg in row["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let c = &seg["curve"];
+            if c["kind"] != "circle"
+                || seg["domain"]["max"]
+                    .as_f64()
+                    .zip(seg["domain"]["min"].as_f64())
+                    .is_none_or(|(hi, lo)| (hi - lo - std::f64::consts::TAU).abs() > 1e-7)
+            {
+                continue;
+            }
+            let Some(center) = super::xyz(&c["frame"]["origin"]) else {
+                continue;
+            };
+            let Some(normal) = super::xyz(&c["frame"]["normal"]) else {
+                continue;
+            };
+            let Some(radius) = c["radius"].as_f64().filter(|r| r.is_finite() && *r > 0.) else {
+                continue;
+            };
+            if normal[0].abs() > 1e-7
+                || normal[1].abs() > 1e-7
+                || (normal[2].abs() - 1.).abs() > 1e-7
+            {
+                continue;
+            }
+            let start = ordered.partition_point(|i| labels[*i].2[0] < center[0] - radius);
+            let end = ordered.partition_point(|i| labels[*i].2[0] <= center[0] + radius);
+            let mut inside = ordered[start..end].iter().copied().filter(|i| {
+                let p = labels[*i].2;
+                (p[0] - center[0]).hypot(p[1] - center[1]) < radius
+                    && labels[*i].1["nominal_world_anchor_metres"][2]
+                        .as_f64()
+                        .is_some_and(|z| (z - center[2]).abs() <= 1e-7)
+            });
+            let Some(li) = inside.next() else {
+                continue;
+            };
+            if inside.next().is_some()
+                || label_text(labels[li].1).is_some()
+                || short_axis_name(labels[li].1["display_text"].as_str().unwrap_or("").trim())
+                    .is_none()
+            {
+                continue;
+            }
+            let mut bound = axes.iter().enumerate().filter(|(_, a)| {
+                let along = center[a.a];
+                // Axis bubble must be outward from the actual segment.
+                // Two actual radii permit the ordinary detached bubble
+                // while excluding unrelated circles far along the infinite line.
+                (center[1 - a.a] - a.offset).abs() <= 1e-7
+                    && (center[2] - a.z).abs() <= 1e-7
+                    && (along <= a.lo || along >= a.hi)
+                    && (along - a.lo).abs().min((along - a.hi).abs()) <= 2. * radius
+            });
+            let Some((axis, _)) = bound.next() else {
+                continue;
+            };
+            if bound.next().is_some() {
+                continue;
+            }
+            let mut reference = row["source_record_reference"].clone();
+            reference["segment"] = seg["segment"].clone();
+            reference["native_curve_receipt_sha256"] = seg["native_curve_receipt_sha256"].clone();
+            candidates.entry(li).or_default().push((axis,json!({"basis":"actual_grid_circle_unique_contained_label_and_collinear_endpoint","source_circle_reference":reference,"center_xy_m":[center[0],center[1]],"radius_m":radius})));
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(i, mut v)| (v.len() == 1).then(|| (i, v.pop().unwrap())))
+        .collect()
 }
 fn bbox_distance(p: [f64; 2], b: [f64; 4]) -> f64 {
     let dx = (b[0] - p[0]).max(0.).max(p[0] - b[2]);
@@ -623,6 +719,7 @@ pub(super) fn find_scopes(
         .filter(|(_, r, _)| label_text(r).is_some())
         .copied()
         .collect::<Vec<_>>();
+    let bubble_labels = bubble_axis_labels(records, &labels, &axes);
     for ids in groups.values() {
         if !ids.iter().any(|i| axes[*i].a == 0) || !ids.iter().any(|i| axes[*i].a == 1) {
             unmatched += ids.len();
@@ -644,7 +741,7 @@ pub(super) fn find_scopes(
         let diagonal = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
         let mut titles = Vec::new();
         let mut located = BTreeMap::<String, Vec<(usize, Value, f64)>>::new();
-        for (l, r, p) in &labels {
+        for (label_index, (l, r, p)) in labels.iter().enumerate() {
             let distance = bbox_distance(*p, bounds);
             if distance > diagonal * 0.35 {
                 continue;
@@ -652,6 +749,14 @@ pub(super) fn find_scopes(
             let text = r["display_text"].as_str().unwrap_or("");
             if title(text, r["effective_layer"].as_str().unwrap_or("")) {
                 titles.push((distance,json!({"raw_text":text,"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"source":r["source"],"occurrence_path":r["occurrence_path"],"layer":r["effective_layer"],"distance_to_grid_bounds_m":distance})));
+            }
+            if let Some((i, evidence)) = bubble_labels.get(&label_index) {
+                if ids.contains(i) {
+                    let name = r["display_text"].as_str().unwrap().trim();
+                    let gap = (p[1 - axes[*i].a] - axes[*i].offset).abs();
+                    located.entry(name.to_owned()).or_default().push((*i,json!({"raw_text":name,"source":r["source"],"occurrence_path":r["occurrence_path"],"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"axis_source_reference":axes[*i].reference,"axis_bubble_evidence":evidence}),gap));
+                }
+                continue;
             }
             let Some(name) = label_text(r) else { continue };
             let mut candidates = ids
