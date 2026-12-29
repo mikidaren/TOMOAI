@@ -597,9 +597,27 @@ fn existing_native_occurrence_body(
     {
         return Err(bad("external support occurrence transform differs"));
     }
-    let (body, shift, identity) = placed_body(g, st(&i["name"])?, st(&o["name"])?)?;
+    let definition = one(g, "definitions", "id", st(&i["definition"])?)?;
+    if !arr(&definition["members"])?.contains(&o["id"]) {
+        return Err(bad("external support object not in actual definition"));
+    }
+    let body: Value = serde_json::from_str(st(&o["geometry"]["entity"]["archive"])?)
+        .map_err(|_| bad("external support body archive"))?;
+    let origin = xyz(&body["placement"]["origin"])?;
+    let translation = [
+        matrix[0][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support X"))?,
+        matrix[1][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support Y"))?,
+        matrix[2][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support Z"))?,
+    ];
+    let shift = std::array::from_fn(|j| origin[j] + translation[j]);
+    let identity = json!({"body_id":body["id"],"native_object_uuid":o["id"],"native_definition_uuid":definition["id"],"native_instance_uuid":i["id"]});
     if body["id"] != occurrence["source_body_id"]
-        || identity["native_object_uuid"] != o["id"]
         || xyz(&body["placement"]["x_axis"])? != [1., 0., 0.]
         || xyz(&body["placement"]["y_axis"])? != [0., 1., 0.]
         || xyz(&body["placement"]["normal"])? != [0., 0., 1.]
