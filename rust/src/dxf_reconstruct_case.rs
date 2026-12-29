@@ -584,8 +584,8 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         // foundation into that historical append chain on ordinary resume.
         if !run.root.join("envelope-plan.json").exists() || run.root.join("foundation-native.json").exists() {
             use crate::dxf_source_explicit_plates::{foundation_stage_request,run_foundation_stage,PlateRole};
-            let datums=read(&p)?;
-            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&datums,&native,&sha,PlateRole::FoundationRaft)?{
+            let datums_sha=pin(&p)?;
+            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::FoundationRaft)?{
                 if let Some(d)=run.step("foundation-native","component-draft.json",|out|run_foundation_stage(request,out,&supports))?{
                     if d.0["append_eligible"]==true && run.append("foundation-append",&d,&mut head)? {
                         supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
@@ -594,7 +594,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             }
             // Without its independent plan outline, the first floor ground
             // slab is a separate editable concept, not building material.
-            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&datums,&native,&sha,PlateRole::GroundSlabSharedBoundaryConcept)?{
+            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::GroundSlabSharedBoundaryConcept)?{
                 let _=run.step("ground-slab-concept","component-draft.json",|out|run_foundation_stage(request,out,&[]))?;
             }
         }

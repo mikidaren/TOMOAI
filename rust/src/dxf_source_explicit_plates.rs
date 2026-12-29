@@ -58,6 +58,12 @@ impl PlateRole {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SourceDatumPin {
+    path: PathBuf,
+    sha256: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExplicitPlateRequest {
     pub schema: String,
     pub source: InventoryPin,
@@ -70,6 +76,8 @@ pub struct ExplicitPlateRequest {
     pub out: PathBuf,
     pub allow_isolated_draft: bool,
     pub selections: Vec<ExplicitPlateSelection>,
+    #[serde(default)]
+    pub architectural_datum_receipt: Option<SourceDatumPin>,
 }
 type P = [i64; 2];
 fn xyz(v: &Value) -> Option<[f64; 3]> {
@@ -302,6 +310,35 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
     {
         return Err(bad("plate level table source differs"));
     }
+    let owner_pair = if req
+        .selections
+        .iter()
+        .any(|s| s.plate_role.foundation_scope())
+    {
+        let pin = req
+            .architectural_datum_receipt
+            .as_ref()
+            .ok_or_else(|| bad("foundation source owner datum pin missing"))?;
+        let pair = foundation_owner_pair(
+            &pin.path,
+            &pin.sha256,
+            &req.source,
+            &reg,
+            &req.level_table_sha256,
+        )?
+        .ok_or_else(|| bad("foundation source owner datum unresolved"))?;
+        if req.selections.iter().any(|s| {
+            s.plate_role.foundation_scope()
+                && mm(s.owner_nominal_level_m) != pair["architectural_elevation_mm"].as_i64()
+        }) {
+            return Err(bad(
+                "foundation owner level differs from actual source datum",
+            ));
+        }
+        Some(pair)
+    } else {
+        None
+    };
     let pin: PreparedDxfPagePin = serde_json::from_value(inv["prepared_pages"].clone())
         .map_err(|_| bad("plate prepared pages"))?;
     let (carrier, carrier_sha) = match (&req.source.source_native, &req.source.source_native_sha256)
@@ -618,6 +655,7 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                 let is_raft = selection.plate_role == PlateRole::FoundationRaft;
                 row["actual_plate_role"] = json!(selection.plate_role);
                 row["source_level_key"] = json!("floor_1");
+                row["architectural_datum_evidence"] = owner_pair.clone().unwrap_or(Value::Null);
                 row["ifc_geometry_profile"] = json!("planar_facets");
                 row["ifc_predefined_type_candidate"] =
                     json!(if is_raft { "BASESLAB" } else { "FLOOR" });
@@ -754,6 +792,49 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
     save(&req.out.join("component-draft.json"), &result)?;
     Ok(result)
 }
+fn foundation_owner_pair(
+    datum_path: &Path,
+    datum_sha: &str,
+    source: &InventoryPin,
+    reg: &Value,
+    table_sha: &str,
+) -> Result<Option<Value>> {
+    let d = read(datum_path, datum_sha)?;
+    if d["actual_structural_table_sha256"] != table_sha
+        || d["structural_source_sha256"] != source.source_sha256
+        || d["structural_inventory_sha256"] != source.inventory_sha256
+        || !reg["source_sheet_comparisons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| {
+                r["source_id"] == "architectural"
+                    && r["source_sha256"] == d["architectural_source_sha256"]
+                    && r["inventory_sha256"] == d["architectural_inventory_sha256"]
+                    && r["comparison"]["nominal_mapping"].is_object()
+            })
+    {
+        return Err(bad("foundation owner datum source binding differs"));
+    }
+    let rows = d["paired_architectural_structural_datums"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["level_key"] == "floor_1"
+                && r["state"] == "nominal_source_datum_pair"
+                && r["architectural_elevation_mm"].is_number()
+                && r["structural_datum_mm"].is_number()
+        })
+        .collect::<Vec<_>>();
+    let [r] = rows.as_slice() else {
+        return Ok(None);
+    };
+    Ok(Some(
+        json!({"source_level_key":r["level_key"],"actual_architectural_datum_receipt_sha256":datum_sha,
+        "architectural_elevation_mm":r["architectural_elevation_mm"],"structural_datum_mm":r["structural_datum_mm"]}),
+    ))
+}
 /// Discover the foundation from the actual registered plan and the independent
 /// structural level table. Ground-slab geometry uses only an explicitly
 /// separate nominal concept when its own plan boundary is not established.
@@ -763,7 +844,8 @@ pub(crate) fn foundation_stage_request(
     registration_sha: &str,
     table: &Path,
     table_sha: &str,
-    datums: &Value,
+    datums: &Path,
+    datums_sha: &str,
     native: &Path,
     native_sha: &str,
     role: PlateRole,
@@ -810,13 +892,11 @@ pub(crate) fn foundation_stage_request(
     else {
         return Ok(None);
     };
-    let owner = datums["paired_architectural_structural_datums"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|v| v["source_level_key"] == "floor_1" || v["level_key"] == "floor_1");
-    let Some(owner_level) = owner
-        .and_then(|v| v["architectural_elevation_mm"].as_f64())
+    let Some(owner) = foundation_owner_pair(datums, datums_sha, &source, &reg, table_sha)? else {
+        return Ok(None);
+    };
+    let Some(owner_level) = owner["architectural_elevation_mm"]
+        .as_f64()
         .map(|v| v / 1000.)
     else {
         return Ok(None);
@@ -839,7 +919,7 @@ pub(crate) fn foundation_stage_request(
     Ok(Some(
         json!({"schema":"tomoai.dxf-explicit-source-plate-request/1","source":source,
         "registration":registration,"registration_sha256":registration_sha,"level_table":table,"level_table_sha256":table_sha,
-        "native":native,"native_sha256":native_sha,"allow_isolated_draft":true,"selections":selections}),
+        "native":native,"native_sha256":native_sha,"allow_isolated_draft":true,"architectural_datum_receipt":{"path":datums,"sha256":datums_sha},"selections":selections}),
     ))
 }
 /// Promote only the actual source raft (not a shared-boundary ground concept)
@@ -1065,7 +1145,7 @@ mod tests {
         let dp = digest_file(&datum, u64::MAX).unwrap();
         let pp = digest_file(&prior, u64::MAX).unwrap();
         let b = read(&beam, &bp).unwrap();
-        let d = read(&datum, &dp).unwrap();
+
         let before = read(&prior, &pp).unwrap();
         let s = &b["scoped_registration"];
         let source = s["inventories"]
@@ -1084,7 +1164,8 @@ mod tests {
                 s["registration_sha256"].as_str().unwrap(),
                 &path(&s["level_table_receipt"]["path"]),
                 s["level_table_receipt"]["sha256"].as_str().unwrap(),
-                &d,
+                &datum,
+                &dp,
                 &native,
                 sha,
                 role,
