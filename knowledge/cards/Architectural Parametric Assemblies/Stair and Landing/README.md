@@ -23,7 +23,7 @@
 
 ## 本地隔离与显式选档
 
-`cards-01.jsonl.review` 仍是原始 UTF-8 JSON Lines；末缀区分新增原创、待正式准入的参考卡和当前产品测试冻结的 20 份既有卷（568 卡）。不修改、混入或重新计数冻结卷。Rust 本地审阅从 stdin 接收原样字节，不依赖末缀。若宿主需要通过现有显式 `--batch ABS.jsonl` 选档，可在使用者的独立审阅目录复制原样字节为 `stairs.jsonl` 并核对 SHA；该动作仅供本地选择，不自动授予正式检索或建模权限。
+`cards-01.jsonl` 是原始 UTF-8 JSON Lines，可直接经现有显式 `--batch ABS.jsonl` 选入本地审阅。既有 20 卷测试仅固定旧样本；本专题单独检查卡与实际模型字节，不自动授予正式检索、建模或发布权限。
 
 ## 再生成及独立复核
 
@@ -32,7 +32,7 @@
 ```sh
 python generate.py
 python verify.py
-tomoai construction-knowledge-review-local --sha256 "$(sha256sum cards-01.jsonl.review | cut -d ' ' -f1)" < cards-01.jsonl.review
+tomoai construction-knowledge-review-local --sha256 "$(sha256sum cards-01.jsonl | cut -d ' ' -f1)" < cards-01.jsonl
 ```
 
 可在外部目录先试样，不写入旧资产。例如 `overrides.json` 内容：`{"parallel-asymmetric":{"counts":[11,10],"widths":[1250,1125],"h":160,"b":290,"finish":36,"seat":160,"landing_depth":1450,"upper_well":220}}`。

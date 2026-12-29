@@ -1,6 +1,6 @@
 {
   "schema": "tomoai.parametric-family-readback-index/1",
-  "card_jsonl": "cards-01.jsonl.review",
+  "card_jsonl": "cards-01.jsonl",
   "card_jsonl_sha256": "ea7d96ca7d172844d2ee7c0094b1afe37b6dc6869dd63da7a8a6e55e11433fec",
   "canonical_definition": "SHA-256 of compact UTF-8 JSON with recursively sorted keys from exact local card; not a formal indexed card receipt",
   "items": [

@@ -291,7 +291,7 @@ def main():
         counts=options.pop("counts",counts); widths=options.pop("widths",widths)
         f=Family(slug,counts,widths,**options); f.populate()
         card,proof=f.write(title,args.output); cards.append(card); setups[f.id]=proof
-    (args.output/"cards-01.jsonl.review").write_bytes(b"".join(encoded(c)+b"\n" for c in cards))
+    (args.output/"cards-01.jsonl").write_bytes(b"".join(encoded(c)+b"\n" for c in cards))
     dump(args.output/"fixtures.json",setups)
 
 if __name__=="__main__":

@@ -672,20 +672,33 @@ fn local_manifest_maker_accepts_explicit_real_volumes_and_refuses_stale_copy() {
     use tomoai_core::construction_knowledge::catalog::local_host::manifest_builder::{
         prepare_manifest_from_local_selection, SelectedCatalogFiles, VisibleSelection,
     };
-    fn collect(p: &Path, out: &mut Vec<PathBuf>) {
-        for e in std::fs::read_dir(p).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                collect(&p, out)
-            } else if p.extension().and_then(|x| x.to_str()) == Some("jsonl") {
-                out.push(p.canonicalize().unwrap());
-            }
-        }
-    }
-    // Test-only explicit enumerated selection of the repository's frozen fixture.
+    // Frozen published corpus; new parametric topics are tested separately.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards");
-    let mut paths = Vec::new();
-    collect(&root, &mut paths);
+    let mut paths: Vec<_> = [
+        "Architects Data/cards-01.jsonl",
+        "Architects Handbook of Construction Detailing/cards-01.jsonl",
+        "Architectural Detailing/cards-01.jsonl",
+        "Architectural Material Detail Structure/cards-01.jsonl",
+        "Building Construction Illustrated/cards-01.jsonl",
+        "Building Openings Construction Manual/cards-01.jsonl",
+        "Building Openings Construction Manual/cards-02.jsonl",
+        "Building Structures/cards-01.jsonl",
+        "Constructing Architecture/cards-01.jsonl",
+        "DETAIL/2022-06/cards-01.jsonl",
+        "DETAIL/2024-11/cards-01.jsonl",
+        "DETAIL/2025-01-02/cards-01.jsonl",
+        "Facade Construction Manual/cards-01.jsonl",
+        "Fundamentals of Building Construction/cards-01.jsonl",
+        "Interior Detailing/cards-01.jsonl",
+        "Structure Systems/cards-01.jsonl",
+        "Structure as Architecture/cards-01.jsonl",
+        "Structure as Space/cards-01.jsonl",
+        "建筑构造设计-上/cards-01.jsonl",
+        "构造设计-下/cards-01.jsonl",
+    ]
+    .iter()
+    .map(|p| root.join(p).canonicalize().unwrap())
+    .collect();
     paths.sort();
     assert_eq!(paths.len(), 20);
     let s = SelectedCatalogFiles {
