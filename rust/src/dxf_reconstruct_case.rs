@@ -51,6 +51,7 @@ struct Run {
     root: PathBuf,
     rows: Vec<Value>,
     design_confirmation_notices: Vec<Value>,
+    registration_selection: Option<Value>,
     reused: usize,
     stop_after: Option<String>,
     paused: bool,
@@ -222,10 +223,13 @@ impl Run {
         ifc: Option<(Value, PathBuf)>,
     ) -> Result<Value> {
         let ifc_export_performed = ifc.is_some();
-        let v = json!({"schema":"tomoai.dxf-reconstructed-case/1","state":if self.paused{"case_paused_at_completed_stage"}else if ifc.is_some(){"source_bound_partial_ifc_ready"}else if head.is_some(){"source_bound_native_candidate_ready"}else{"source_evidence_only"},
+        let mut v = json!({"schema":"tomoai.dxf-reconstructed-case/1","state":if self.registration_selection.as_ref().is_some_and(|v|v["state"]=="awaiting_owner_selection"){"case_registration_selection_required"}else if self.paused{"case_paused_at_completed_stage"}else if ifc.is_some(){"source_bound_partial_ifc_ready"}else if head.is_some(){"source_bound_native_candidate_ready"}else{"source_evidence_only"},
           "stages":self.rows,"reused_stage_count":self.reused,"design_confirmation_notices":self.design_confirmation_notices,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
           "ifc":ifc.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"receipt":v})),
           "ifc_export_performed":ifc_export_performed,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false,"independent_evaluation_performed":false,"official_score":null,"complete_reconstruction_claim":false});
+        if let Some(selection) = self.registration_selection {
+            v["registration_selection"] = selection;
+        }
         let summary = self.root.join(format!(
             "summary-{:04}-{}.json",
             self.rows.len(),
@@ -246,6 +250,29 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         return Err(bad("explicit isolated reconstructed case required"));
     }
     let root = path(&req["out"])?;
+    let selection = req.get("registration_selection");
+    if selection.is_some_and(|v| {
+        !root.exists()
+            || v.as_object().is_none_or(|o| {
+                o.is_empty()
+                    || o.keys()
+                        .any(|k| k != "reference_scope_id" && k != "source_successor")
+            })
+    }) {
+        return Err(bad("registration selection applies to a retained case with a scope or host source successor"));
+    }
+    let supplied_selection = selection
+        .and_then(|v| v.get("reference_scope_id"))
+        .map(|v| s(v).map(str::to_owned))
+        .transpose()?;
+    let supplied_successor = selection.and_then(|v| v.get("source_successor"));
+    if supplied_successor.is_some_and(|v| {
+        v.as_object().is_none_or(|o| {
+            o.len() != 2 || !v["case_result"].is_string() || !v["case_result_sha256"].is_string()
+        })
+    }) {
+        return Err(bad("host source successor requires result path and pin"));
+    }
     let native = path(&req["native"])?;
     let sha = s(&req["native_sha256"])?.to_owned();
     if !root.is_absolute() || pin(&native)? != sha {
@@ -307,6 +334,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("retry_family_exchange_profile");
+    identity_request
+        .as_object_mut()
+        .unwrap()
+        .remove("registration_selection");
     let identity = json!({"request":identity_request,"input_pins":inputs});
     if root.exists() {
         if read(&root.join("request.json"))? != identity {
@@ -320,6 +351,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         root,
         rows: vec![],
         design_confirmation_notices: vec![],
+        registration_selection: None,
         reused: 0,
         stop_after: req["stop_after_stage"].as_str().map(str::to_owned),
         paused: false,
@@ -333,7 +365,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             sources[k] = req[k].clone()
         }
     }
-    let Some((src, src_path)) = run.step("sources", "result.json", |out| {
+    let Some((mut src, mut src_path)) = run.step("sources", "result.json", |out| {
         sources["out"] = json!(out);
         crate::dxf_case_pipeline::run_case_sources(sources)
     })?
@@ -346,6 +378,153 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     if run.paused {
         return run.finish(None, None);
     }
+    let st = src["inventory_pins"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|x| x["source_id"] == "structural"))
+        .ok_or_else(|| bad("structure inventory"))?;
+    let (table, table_sha_owned) = if src["structural_level_table"]["state"] == "source_table_read"
+    {
+        (
+            path(&src["structural_level_table"]["receipt"])?,
+            s(&src["structural_level_table"]["receipt_sha256"])?.to_owned(),
+        )
+    } else {
+        let Some((_,p))=run.step("structural-levels","level-tables.json",|out|crate::dxf_level_tables::run_level_table_request(&raw(&json!({"schema":"tomoai.dxf-source-level-table-request/1","native":native,"native_sha256":sha,"out":out,"source":st}))?))?else{return run.finish(None,None)};
+        let pin = pin(&p)?;
+        (p, pin)
+    };
+    let table_sha = table_sha_owned.as_str();
+    let (reg, reg_result) = if src["registration_state"] == "nominal_candidates_ready" {
+        if supplied_selection.is_some() || supplied_successor.is_some() {
+            return Err(bad(
+                "registration already accepted; no replacement selection",
+            ));
+        }
+        (src.clone(), src_path.clone())
+    } else {
+        let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol}))?))? else{return run.finish(None,None)};
+        if reg["state"] == "nominal_candidates_ready" {
+            if supplied_selection.is_some() || supplied_successor.is_some() {
+                return Err(bad(
+                    "registration already accepted; no replacement selection",
+                ));
+            }
+            (reg, reg_result)
+        } else {
+            if run.paused {
+                return run.finish(None, None);
+            }
+            let binding_path = run.root.join("registration-source-successor.json");
+            let binding = if binding_path.exists() {
+                let v = read(&binding_path)?;
+                if supplied_successor.is_some_and(|p| p != &v) {
+                    return Err(bad("retained source successor differs"));
+                }
+                Some(v)
+            } else {
+                supplied_successor.cloned()
+            };
+            if let Some(binding) = &binding {
+                if !binding_path.exists()
+                    && run
+                        .root
+                        .join("registration-selection-decision.json")
+                        .exists()
+                {
+                    return Err(bad("registration already selected"));
+                }
+                let active = path(&binding["case_result"])?;
+                let next = crate::dxf_case_pipeline::verify_retained_source_successor(
+                    &src_path,
+                    &active,
+                    s(&binding["case_result_sha256"])?,
+                    &native,
+                    &sha,
+                )?;
+                if !binding_path.exists() {
+                    record(&binding_path, binding)?;
+                }
+                src = next;
+                src_path = active;
+            }
+            let offer_stage = if binding.is_some() {
+                "registration-selection-offer-successor"
+            } else {
+                "registration-selection-offer"
+            };
+            // Preserve the original unresolved registration receipt and marker.
+            // The actual choice catalog is a distinct immutable local stage.
+            // Keep the previous offer in the append-only summary as well.
+            if binding.is_some() && run.root.join("registration-selection-offer.json").exists() {
+                let _ = run.step("registration-selection-offer", "result.json", |_| {
+                    Err(bad("retained original offer missing"))
+                })?;
+            }
+            let Some((offer,_))=run.step(offer_stage,"result.json",|out|{
+                let evidence=crate::dxf_case_pipeline::inspect_case_registration_selection(&src_path,&pin(&src_path)?,&native,&sha)?;
+                let offer=json!({"schema":"tomoai.dxf-case-registration-selection-offer/1","state":"actual_retained_scope_candidates","previous_registration_sha256":pin(&reg_result)?,"active_case_source_sha256":pin(&src_path)?,"host_source_successor":binding,"reference_selection":evidence,"geometry_written":false,"provider_calls":0});
+                fs::create_dir(out).map_err(|_|bad("registration selection offer output"))?;
+                record(&out.join("result.json"),&offer)?;
+                Ok(offer)
+            })? else {return run.finish(None,None)};
+            let evidence = &offer["reference_selection"];
+            let compatible = evidence["owner_compatible_scope_ids"]
+                .as_array()
+                .ok_or_else(|| bad("actual registration candidate list"))?;
+            let auto = evidence["selected_scope_id"].as_str();
+            let decision_path = run.root.join("registration-selection-decision.json");
+            let decision = if decision_path.exists() {
+                let decision = read(&decision_path)?;
+                if supplied_selection
+                    .as_ref()
+                    .is_some_and(|id| decision["reference_scope_id"] != *id)
+                {
+                    return Err(bad("retained registration selection differs"));
+                }
+                decision
+            } else {
+                let choice = supplied_selection.as_deref().or(auto);
+                let Some(id) = choice else {
+                    run.registration_selection = Some(
+                        json!({"state":if evidence["owner_selection_required"]==true{"awaiting_owner_selection"}else{"no_owner_compatible_nominal_mapping"},"reference_selection":evidence,"project_write_authorized":false}),
+                    );
+                    return run.finish(None, None);
+                };
+                if !compatible.iter().any(|v| v == id) || auto.is_some_and(|actual| actual != id) {
+                    return Err(bad(
+                        "selection is not an actual owner-compatible nominal scope",
+                    ));
+                }
+                let decision = json!({"reference_scope_id":id,"basis":if supplied_selection.is_some(){"explicit_owner_selection"}else{"unique_actual_nominal_scope"}});
+                record(&decision_path, &decision)?;
+                decision
+            };
+            let id = s(&decision["reference_scope_id"])?;
+            let Some((next,next_path))=run.step("registration-selection","result.json",|out|{
+                let mut request=json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol});
+                if decision["basis"]=="explicit_owner_selection"{request["reference_scope_id"]=json!(id);}
+                crate::dxf_case_pipeline::resume_case_registration(&raw(&request)?)
+            })? else {return run.finish(None,None)};
+            run.registration_selection = Some(
+                json!({"state":next["state"],"decision":decision,"reference_selection":next["reference_selection"],"project_write_authorized":false}),
+            );
+            if next["state"] != "nominal_candidates_ready" {
+                return run.finish(None, None);
+            }
+            if next["reference_selection"]["selected_scope_id"] != id {
+                return Err(bad(
+                    "registration successor scope differs from the retained selection",
+                ));
+            }
+            if run.paused || run.stop_after.as_deref() == Some("registration") {
+                run.paused = true;
+                return run.finish(None, None);
+            }
+            (next, next_path)
+        }
+    };
+    // Active derived inventory follows the verified source successor, while
+    // the original structural level receipt remains retained.
     let input = src_path
         .parent()
         .unwrap()
@@ -362,27 +541,6 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .iter()
         .find(|x| x["source_id"] == "structural")
         .ok_or_else(|| bad("structure inventory"))?;
-    let (table, table_sha_owned) = if src["structural_level_table"]["state"] == "source_table_read"
-    {
-        (
-            path(&src["structural_level_table"]["receipt"])?,
-            s(&src["structural_level_table"]["receipt_sha256"])?.to_owned(),
-        )
-    } else {
-        let Some((_,p))=run.step("structural-levels","level-tables.json",|out|crate::dxf_level_tables::run_level_table_request(&raw(&json!({"schema":"tomoai.dxf-source-level-table-request/1","native":native,"native_sha256":sha,"out":out,"source":st}))?))?else{return run.finish(None,None)};
-        let pin = pin(&p)?;
-        (p, pin)
-    };
-    let table_sha = table_sha_owned.as_str();
-    let (reg, reg_result) = if src["registration_state"] == "nominal_candidates_ready" {
-        (src.clone(), src_path.clone())
-    } else {
-        let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol}))?))? else{return run.finish(None,None)};
-        if reg["state"] != "nominal_candidates_ready" {
-            return run.finish(None, None);
-        }
-        (reg, reg_result)
-    };
     let registration = reg_result
         .parent()
         .unwrap()
@@ -598,4 +756,169 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         }
     }
     run.finish(head, exported)
+}
+
+#[cfg(test)]
+mod registration_selection_tests {
+    use super::*;
+
+    // Actual self-authored two-sheet DXFs and a pinned native carrier; opt-in
+    // because the default library test does not provision external binaries.
+    #[test]
+    #[ignore = "requires local generic DXF pair and native carrier"]
+    fn actual_retained_registration_selection() {
+        let fixture = PathBuf::from(std::env::var_os("TOMOAI_CASE_RESUME_FIXTURE").unwrap());
+        let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_RESUME_OUT").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        fs::create_dir(&root).unwrap();
+        let owner = root.join("owner");
+        let case = owner.join("case");
+        fs::create_dir_all(case.join("input")).unwrap();
+        fs::copy(
+            fixture.join("user-selected-a.dxf"),
+            case.join("input/architecture.dxf"),
+        )
+        .unwrap();
+        fs::copy(
+            fixture.join("user-selected-b.dxf"),
+            case.join("input/structure.dxf"),
+        )
+        .unwrap();
+        let instruction="Drawing units: mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m.";
+        fs::write(case.join("instruction.md"), instruction).unwrap();
+        let out = owner.join("pipeline");
+        let req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,
+            "out":out,"native":native,"native_sha256":pin(&native).unwrap(),"axis_match_tolerance_mm":1.0,
+            "source_time_budget_seconds":120,"allow_isolated_draft":true});
+        let first = run_reconstructed_case_request(&raw(&req).unwrap()).unwrap();
+        assert_eq!(
+            first["state"], "case_registration_selection_required",
+            "{first}"
+        );
+        let old = read(&out.join("sources/result.json")).unwrap();
+        let mut prepared = serde_json::Map::new();
+        for row in old["source_results"].as_array().unwrap() {
+            prepared.insert(
+                row["source_sha256"].as_str().unwrap().to_owned(),
+                row["prepared_pages"].clone(),
+            );
+        }
+        let updated = owner.join("updated-derived-source");
+        crate::dxf_case_pipeline::run_case_sources(json!({"case_root":case,"native":native,"native_sha256":req["native_sha256"],"axis_match_tolerance_mm":1,"out":updated,"prepared_sources":prepared})).unwrap();
+        let old_markers = [
+            "sources.json",
+            "registration.json",
+            "registration-selection-offer.json",
+        ]
+        .map(|name| (out.join(name), pin(&out.join(name)).unwrap()));
+        let evidence = &first["registration_selection"]["reference_selection"];
+        let actual = evidence["owner_compatible_scope_candidates"]
+            .as_array()
+            .unwrap();
+        assert_eq!(actual.len(), 2);
+        let id = actual
+            .iter()
+            .find(|row| {
+                row["title_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["raw_text"] == "FIRST FLOOR PLAN")
+            })
+            .unwrap()["reference_scope_id"]
+            .clone();
+        let level_path = out.join("structural-levels/level-tables.json");
+        let old_level = if level_path.is_file() {
+            Some((level_path.clone(), pin(&level_path).unwrap()))
+        } else {
+            old["structural_level_table"]["receipt"].as_str().map(|p| {
+                (
+                    PathBuf::from(p),
+                    old["structural_level_table"]["receipt_sha256"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            })
+        };
+        let new_result = updated.join("result.json");
+        use crate::dxf_case_mcp::{DxfCaseBinding, DxfCaseSession, DxfCaseSource};
+        let source = |leaf| {
+            let path = case.join("input").join(leaf);
+            DxfCaseSource {
+                sha256: pin(&path).unwrap(),
+                path,
+            }
+        };
+        let mut session = DxfCaseSession::open(DxfCaseBinding {
+            architecture: source("architecture.dxf"),
+            structure: source("structure.dxf"),
+            instruction: instruction.to_owned(),
+            shared_units: None,
+            native: native.clone(),
+            native_sha256: pin(&native).unwrap(),
+            export_native: None,
+            out: owner,
+            axis_match_tolerance_mm: 1.0,
+            source_time_budget_seconds: 120,
+            adjustable_window_sill_concept_mm: None,
+            allow_isolated_draft: true,
+            allow_local_preview: false,
+        })
+        .unwrap();
+        // An untrusted model cannot send the ambiguous selector, and the
+        // trusted host still needs the explicit confirmation value.
+        assert!(session
+            .query(&json!({"operation":"continue","scope_id":id}))
+            .is_err());
+        assert!(session
+            .resume_registration_from_owner(id.as_str(), false, None)
+            .is_err());
+        let source_pin = pin(&new_result).unwrap();
+        let mut result = session
+            .resume_registration_from_owner(id.as_str(), true, Some((new_result, source_pin)))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        while result["state"] == "running" {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            result = session.host_status();
+        }
+        let second = &result["case_summary"];
+        assert_eq!(
+            result["registration_catalog"]["review"]["active_source"],
+            "verified_derived_source_successor"
+        );
+        assert_eq!(result["append_eligible"], false);
+        assert_eq!(result["project_write_authorized"], false);
+        assert_eq!(
+            second["state"], "case_paused_at_completed_stage",
+            "{second}"
+        );
+        assert_eq!(
+            second["registration_selection"]["state"],
+            "nominal_candidates_ready"
+        );
+        assert_eq!(
+            second["registration_selection"]["reference_selection"]["selected_scope_id"],
+            id
+        );
+        for (p, sha) in old_markers {
+            assert_eq!(pin(&p).unwrap(), sha);
+        }
+        assert!(out
+            .join("registration-selection-offer-successor.json")
+            .exists());
+        if let Some((p, sha)) = old_level {
+            assert_eq!(pin(&p).unwrap(), sha);
+        }
+        let actual_selected = read(&out.join("registration-selection/result.json")).unwrap();
+        assert!(
+            actual_selected["unique_nominal_mapping_count"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        assert!(out.join("registration-selection/result.json").exists());
+    }
 }
