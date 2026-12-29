@@ -204,6 +204,8 @@ pub mod dxf_case_envelope;
 #[cfg(not(target_arch = "wasm32"))]
 mod dxf_case_families;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_case_family_review;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_horizontal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_input;

@@ -74,3 +74,24 @@ source collection, and checkpoint pin must remain unchanged. It retains
 the old failed exchange and creates a new export receipt. No geometry
 fallback or arbitrary profile relaxation is provided. Independent
 cold-read is separate from successful native exchange.
+
+### Natural-language owner host
+
+An embedded local host can call
+`dxf_case_family_review::review_registered_case_families` with the natural
+language request and its pinned already-paused case summary. The host resolves
+the registered source catalog, source/native paths and current native head
+from the case's actual stage receipts; neither the user nor the model enters
+filesystem paths or family control JSON. The configured local compatible
+provider and explicit derived source permission remain mandatory.
+
+The returned `PendingCaseFamilyReview` owns a one-use MCP preparation.
+Its public review receipt shows the actual provider/MCP results and proposed
+adjustable parameters. `approve(false)` generates no native file.
+`approve(true)` consumes the proposal once, appends the verified isolated
+native stage to the existing case head, and attempts standard IFC exchange
+in a new owner-controlled directory. The prior summary, checkpoint and
+export remain unchanged; the native successor is retained even if exchange
+fails. This is an in-process host API for a confirmation UI, not yet a
+desktop button or cross-process recovery of an unapproved model proposal.
+No remote model request or active project Apply is authorized by it.
