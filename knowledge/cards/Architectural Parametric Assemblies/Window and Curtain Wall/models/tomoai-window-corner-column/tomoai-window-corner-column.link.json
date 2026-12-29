@@ -1,0 +1,1860 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-window-corner-column",
+  "card_canonical_sha256": "c0f9b1a9fffb3d453a9cedd8fb071e488375a91cacd929a5d6ce1b48947ef75f",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-window-corner-column-v1",
+    "source_sha256": "bf7a317a5790b6cd95ac227e6d9bea9ea2af17898c94cee059aa12b3b894f5ea",
+    "source_bytes": 591834,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "wing-x-left-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8ab2ec1c-bbf2-5f2f-8ba3-03189f65f0cc"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-x-right-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a07a71bf-5063-58a9-a644-d0e03cde8096"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-x-sill",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "43fa92f1-abc2-5708-8dae-0e932ee62b51"
+      },
+      "declared_layer": "SILL",
+      "card_component_role": "sill",
+      "role": "sill",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-x-lintel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "369ddd03-0e9e-54c9-a6d4-2e6b72403115"
+      },
+      "declared_layer": "LINTEL",
+      "card_component_role": "lintel",
+      "role": "head",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "wing-x-head-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "373fdea0-6fb6-5a2a-884f-57f6591e3d0f"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-x-rough-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c519e098-8777-5f95-8cbc-682b1ed9e117"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "wing-x-outer-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a9aa979c-4879-58e5-a603-0bcb70068b56"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-x-outer-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bb44b447-3d5b-5f34-b1fe-27311614c517"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-x-outer-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1c0eaeb9-36c6-52ec-9875-e4e10e62824f"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-x-outer-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "057ee024-115b-52d4-94ca-e22de949384e"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-x-seal-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5295c133-a4a2-51df-af74-f01b12ece8e1"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-x-seal-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5b990650-5e1f-5f8e-bf3f-475740c05c95"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-x-seal-head",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "998afb6e-4347-5ede-a52d-672dcf92631b"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-x-fit-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "029d3ce9-0aae-58ba-ab31-235d6ddb4d82"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-x-fit-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ed91844e-972f-5492-8612-2563df12c773"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "83492d54-8ab5-54a6-a370-9477ed86a5dd"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "783743d1-2731-55ce-bece-ebee87e65065"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e270b730-ac00-539b-af4a-4cbe7625e4db"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2e4f881a-a425-5c8a-b282-5c01822a5bf7"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ffaf78e4-69d4-56b0-ac64-ccc532e49535"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d28eec51-be98-5e78-ac46-3a803b61b867"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-x-sash-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ad9bbb9f-1128-5954-89fe-0b37506a7d59"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "wing-y-left-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2ad54ca8-0be4-5eae-9d10-c920d5384c74"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-y-right-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3a1e299a-74ee-51b8-95a0-bd2e88a2da91"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-y-sill",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "deb5c885-cd0b-5966-975c-a96eb33a98c3"
+      },
+      "declared_layer": "SILL",
+      "card_component_role": "sill",
+      "role": "sill",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-y-lintel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0be2dd34-e3a3-554a-bf58-7841c7f381cd"
+      },
+      "declared_layer": "LINTEL",
+      "card_component_role": "lintel",
+      "role": "head",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "wing-y-head-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cb5a0837-4eb2-5bc3-8529-6d8c662f0329"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "wing-y-rough-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "fb5b6b70-5b5e-5261-a4b0-d69792c47d82"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "wing-y-outer-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "75f2e80c-2a92-5cc8-b9bb-f5b61a10232a"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-y-outer-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "20c2376b-7309-5155-a6d0-dbe39479914e"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-y-outer-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d5671582-1b1f-5395-952b-f852c81e9432"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-y-outer-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4c672757-329a-5754-8d72-23674241dcc2"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "frame-envelope"
+    },
+    {
+      "key": "wing-y-seal-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6d78a1b3-892e-5064-90d7-0e160cd15a26"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-y-seal-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bb0e4bbb-1f6c-572d-a9f8-60699a3f6b91"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-y-seal-head",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "36c4dc1c-9bff-5bb8-9bf5-34452bb6eb60"
+      },
+      "declared_layer": "PERIMETER_SEAL",
+      "card_component_role": "perimeter-seal",
+      "role": "seal",
+      "declared_material_label": "compressible-joint-envelope"
+    },
+    {
+      "key": "wing-y-fit-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4ac3ccb4-2a1f-5405-bafe-19cf9b214b30"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-y-fit-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "25cca229-e91c-53e0-965a-3cc59393369b"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c5d24594-0b94-5438-97ed-c467826a0c22"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "473b91d9-fe4e-5cd0-a951-a079bccc67a8"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ef005e2b-c51d-58ca-a808-e6132a155563"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-top",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "af0df571-172e-545e-a740-e4746f0b2974"
+      },
+      "declared_layer": "SASH",
+      "card_component_role": "sash",
+      "role": "frame",
+      "declared_material_label": "sash-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-glass-block-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6f7d8506-d424-5ead-a5ef-8582880aeefc"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-glass-block-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0c0d7ae0-b7d2-59dc-b9d1-1501a287ccbd"
+      },
+      "declared_layer": "SETTING_BLOCK",
+      "card_component_role": "setting-block",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "wing-y-sash-1-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "282f14ce-807b-5a73-9e60-a972143622e6"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "corner-column",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9dfd663e-5686-56d2-bfc2-fbead173249a"
+      },
+      "declared_layer": "COLUMN",
+      "card_component_role": "column",
+      "role": "column",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "17f0733e-adda-58e2-9b44-81e8a2304c90"
+      },
+      "declared_layer": "FLOOR_SLAB",
+      "card_component_role": "floor-slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "floor-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b3ce925f-93ad-5e85-9d9e-610699002138"
+      },
+      "declared_layer": "FLOOR_FINISH",
+      "card_component_role": "floor-finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "ffl",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ac7b0e7b-bcf7-5a78-80bf-ea0fe81c88e0"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "column-joint-x",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "76ee2bfa-62fe-5b8d-b55f-3b051fbfe357"
+      },
+      "declared_layer": "CLEARANCE",
+      "card_component_role": "clearance",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "column-joint-y",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bb8b40b8-f740-5c79-b183-2bcb658cd448"
+      },
+      "declared_layer": "CLEARANCE",
+      "card_component_role": "clearance",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "wing-x-left-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-right-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-lintel",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-head-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-rough-opening",
+        "boundary_label": "left-jamb"
+      },
+      "b": {
+        "member": "wing-x-left-wall",
+        "boundary_label": "rough-opening-left-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-x-rough-opening",
+        "boundary_label": "right-jamb"
+      },
+      "b": {
+        "member": "wing-x-right-wall",
+        "boundary_label": "rough-opening-right-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-x-rough-opening",
+        "boundary_label": "head"
+      },
+      "b": {
+        "member": "wing-x-lintel",
+        "boundary_label": "rough-opening-head"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-x-rough-opening",
+        "boundary_label": "sill"
+      },
+      "b": {
+        "member": "wing-x-sill",
+        "boundary_label": "rough-opening-sill"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-outer-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-outer-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-outer-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-outer-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-seal-left",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "wing-x-outer-left",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-seal-right",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "wing-x-outer-right",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-top",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-seal-head",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-fit-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-fit-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-fit-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-fit-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sill",
+        "boundary_label": "rough-sill"
+      },
+      "b": {
+        "member": "wing-x-outer-bottom",
+        "boundary_label": "frame-underside"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-sash-1-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-sash-1-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-sash-1-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-x-sash-1-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-sash-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-sash-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-sash-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-x-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-left",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "wing-x-left-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "wing-x-outer-right",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "wing-x-right-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "wing-y-left-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-right-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-lintel",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-lintel",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-head-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-rough-opening",
+        "boundary_label": "left-jamb"
+      },
+      "b": {
+        "member": "wing-y-left-wall",
+        "boundary_label": "rough-opening-left-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-y-rough-opening",
+        "boundary_label": "right-jamb"
+      },
+      "b": {
+        "member": "wing-y-right-wall",
+        "boundary_label": "rough-opening-right-jamb"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-y-rough-opening",
+        "boundary_label": "head"
+      },
+      "b": {
+        "member": "wing-y-lintel",
+        "boundary_label": "rough-opening-head"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-y-rough-opening",
+        "boundary_label": "sill"
+      },
+      "b": {
+        "member": "wing-y-sill",
+        "boundary_label": "rough-opening-sill"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-outer-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-outer-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-outer-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-outer-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-seal-left",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "wing-y-outer-left",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-seal-right",
+        "boundary_label": "frame-contact"
+      },
+      "b": {
+        "member": "wing-y-outer-right",
+        "boundary_label": "outer-jamb-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-top",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-seal-head",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-fit-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-fit-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sill",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-fit-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-fit-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-outer-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sill",
+        "boundary_label": "rough-sill"
+      },
+      "b": {
+        "member": "wing-y-outer-bottom",
+        "boundary_label": "frame-underside"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "perimeter-joint",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-sash-1-bottom",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-sash-1-bottom",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-left",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-sash-1-top",
+        "boundary_label": "near-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-right",
+        "boundary_label": "inside-face"
+      },
+      "b": {
+        "member": "wing-y-sash-1-top",
+        "boundary_label": "far-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "frame-assembly",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-sash-1-glass-block-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-glass-block-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-sash-1-glass-block-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-sash-1-glass-block-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wing-y-sash-1-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-surfaces",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-left",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "wing-y-left-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "wing-y-outer-right",
+        "boundary_label": "frame-outside"
+      },
+      "b": {
+        "member": "wing-y-right-wall",
+        "boundary_label": "rough-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "a": {
+        "member": "floor",
+        "boundary_label": "structural-top"
+      },
+      "b": {
+        "member": "floor-finish",
+        "boundary_label": "finish-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finished-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "corner-column",
+        "boundary_label": "wing-x-column-face"
+      },
+      "b": {
+        "member": "wing-x-left-wall",
+        "boundary_label": "corner-end"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "corner-isolation",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "corner-column",
+        "boundary_label": "wing-x-column-face"
+      },
+      "b": {
+        "member": "wing-x-outer-left",
+        "boundary_label": "installed-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "corner-isolation",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "corner-column",
+        "boundary_label": "wing-y-column-face"
+      },
+      "b": {
+        "member": "wing-y-left-wall",
+        "boundary_label": "corner-end"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "corner-isolation",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "corner-column",
+        "boundary_label": "wing-y-column-face"
+      },
+      "b": {
+        "member": "wing-y-outer-left",
+        "boundary_label": "installed-jamb"
+      },
+      "intent": "no_volume_overlap",
+      "evidence_key": "corner-isolation",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "wing-x-rough-opening-width",
+      "value_um": 1280000,
+      "allowed_um": [
+        660000,
+        2050000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-x-rough-opening-height",
+      "value_um": 1260000,
+      "allowed_um": [
+        480000,
+        1600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-x-sill-above-finished-floor",
+      "value_um": 900000,
+      "allowed_um": [
+        650000,
+        1850000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "wing-x-lintel-soffit-above-finished-floor",
+      "value_um": 2160000,
+      "allowed_um": [
+        1600000,
+        2750000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-x-wall-depth",
+      "value_um": 300000,
+      "allowed_um": [
+        230000,
+        380000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-x-frame-recess-from-outside-face",
+      "value_um": 85000,
+      "allowed_um": [
+        40000,
+        160000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "wing-x-frame-depth",
+      "value_um": 86000,
+      "allowed_um": [
+        60000,
+        110000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "wing-x-rough-fit-joint",
+      "value_um": 18000,
+      "allowed_um": [
+        12000,
+        26000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "wing-x-lintel-bearing-length",
+      "value_um": 160000,
+      "allowed_um": [
+        120000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "wing-x-lintel-depth",
+      "value_um": 220000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "wing-y-rough-opening-width",
+      "value_um": 1060000,
+      "allowed_um": [
+        660000,
+        2050000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-y-rough-opening-height",
+      "value_um": 1260000,
+      "allowed_um": [
+        480000,
+        1600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-y-sill-above-finished-floor",
+      "value_um": 900000,
+      "allowed_um": [
+        650000,
+        1850000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "wing-y-lintel-soffit-above-finished-floor",
+      "value_um": 2160000,
+      "allowed_um": [
+        1600000,
+        2750000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-y-wall-depth",
+      "value_um": 300000,
+      "allowed_um": [
+        230000,
+        380000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rough-opening"
+    },
+    {
+      "key": "wing-y-frame-recess-from-outside-face",
+      "value_um": 85000,
+      "allowed_um": [
+        40000,
+        160000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "wing-y-frame-depth",
+      "value_um": 86000,
+      "allowed_um": [
+        60000,
+        110000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "frame-assembly"
+    },
+    {
+      "key": "wing-y-rough-fit-joint",
+      "value_um": 18000,
+      "allowed_um": [
+        12000,
+        26000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "perimeter-joint"
+    },
+    {
+      "key": "wing-y-lintel-bearing-length",
+      "value_um": 160000,
+      "allowed_um": [
+        120000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "wing-y-lintel-depth",
+      "value_um": 220000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-surfaces"
+    },
+    {
+      "key": "column-size",
+      "value_um": 300000,
+      "allowed_um": [
+        250000,
+        380000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "corner-isolation"
+    },
+    {
+      "key": "column-movement-joint-budget",
+      "value_um": 24000,
+      "allowed_um": [
+        15000,
+        40000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "corner-isolation"
+    },
+    {
+      "key": "column-to-return-wall-clear",
+      "value_um": 24000,
+      "allowed_um": [
+        15000,
+        175000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "corner-isolation"
+    },
+    {
+      "key": "finish-above-structure-top",
+      "value_um": 38000,
+      "allowed_um": [
+        20000,
+        65000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "structure-slab-depth",
+      "value_um": 205000,
+      "allowed_um": [
+        150000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    },
+    {
+      "key": "finish-above-structure-soffit",
+      "value_um": 243000,
+      "allowed_um": [
+        170000,
+        335000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finished-datum"
+    }
+  ],
+  "evidence_keys": [
+    "bearing-surfaces",
+    "corner-isolation",
+    "finished-datum",
+    "frame-assembly",
+    "perimeter-joint",
+    "rough-opening"
+  ]
+}

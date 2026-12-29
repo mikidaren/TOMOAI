@@ -1,0 +1,117 @@
+{
+  "tomoai-window-casement": {
+    "mode": "casement",
+    "openings": [
+      {
+        "key": "window",
+        "arm": "x",
+        "wall_from_mm": 0,
+        "width_mm": 1440,
+        "height_mm": 1280,
+        "start_mm": 400,
+        "head_mm": 2120,
+        "sill_mm": 840,
+        "wall_depth_mm": 285,
+        "frame_recess_mm": 88,
+        "frame_depth_mm": 82,
+        "rough_fit_gap_mm": 18,
+        "lintel_seat_mm": 155,
+        "panels": 2
+      }
+    ],
+    "finish_mm": 36,
+    "slab_mm": 196,
+    "view_x_mm": 880.0
+  },
+  "tomoai-window-high-awning": {
+    "mode": "high-awning",
+    "openings": [
+      {
+        "key": "window",
+        "arm": "x",
+        "wall_from_mm": 0,
+        "width_mm": 1040,
+        "height_mm": 620,
+        "start_mm": 400,
+        "head_mm": 2230,
+        "sill_mm": 1610,
+        "wall_depth_mm": 300,
+        "frame_recess_mm": 135,
+        "frame_depth_mm": 82,
+        "rough_fit_gap_mm": 18,
+        "lintel_seat_mm": 155,
+        "panels": 1
+      }
+    ],
+    "finish_mm": 35,
+    "slab_mm": 196,
+    "view_x_mm": 746.6666666666667
+  },
+  "tomoai-window-corner-column": {
+    "mode": "corner-column",
+    "openings": [
+      {
+        "key": "wing-x",
+        "arm": "x",
+        "wall_from_mm": 324,
+        "width_mm": 1280,
+        "height_mm": 1260,
+        "start_mm": 516,
+        "head_mm": 2160,
+        "sill_mm": 900,
+        "wall_depth_mm": 300,
+        "frame_recess_mm": 85,
+        "frame_depth_mm": 86,
+        "rough_fit_gap_mm": 18,
+        "lintel_seat_mm": 160,
+        "panels": 1
+      },
+      {
+        "key": "wing-y",
+        "arm": "y",
+        "wall_from_mm": 324,
+        "width_mm": 1060,
+        "height_mm": 1260,
+        "start_mm": 516,
+        "head_mm": 2160,
+        "sill_mm": 900,
+        "wall_depth_mm": 300,
+        "frame_recess_mm": 85,
+        "frame_depth_mm": 86,
+        "rough_fit_gap_mm": 18,
+        "lintel_seat_mm": 160,
+        "panels": 1
+      }
+    ],
+    "finish_mm": 38,
+    "slab_mm": 205,
+    "column_mm": 300,
+    "column_joint_mm": 24,
+    "view_x_mm": 942.6666666666667
+  },
+  "tomoai-window-stick-curtain-wall": {
+    "mode": "stick-curtain-wall",
+    "openings": [],
+    "finish_mm": 42,
+    "slab_mm": 205,
+    "view_x_mm": 725.0,
+    "mullion_pitch_mm": 1450,
+    "mullion_count": 4,
+    "modules": 3,
+    "storey_mm": 3300,
+    "rough_gap_mm": 112,
+    "seal_depth_mm": 110,
+    "frame_depth_mm": 173,
+    "frame_back_mm": 158,
+    "structure_edge_mm": 285,
+    "seal_start_mm": 3088,
+    "seal_end_mm": 3198,
+    "transom_datums_mm": [
+      0,
+      900,
+      3305,
+      4592
+    ],
+    "height_mm": 4650
+  }
+}

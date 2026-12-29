@@ -1,0 +1,612 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-window-high-awning",
+      "model_file": "tomoai-window-high-awning.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部图纸。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "high-awning",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：high-awning",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "wall": "WALL",
+        "sill": "SILL",
+        "lintel": "LINTEL",
+        "opening": "OPENING",
+        "frame": "FRAME",
+        "perimeter-seal": "PERIMETER_SEAL",
+        "setting-block": "SETTING_BLOCK",
+        "sash": "SASH",
+        "glazing": "GLAZING",
+        "floor-slab": "FLOOR_SLAB",
+        "floor-finish": "FLOOR_FINISH",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "faf891c3a50b7dfb23ba8d3ccd0edd781ece1e4fa32c743c326d11ac69ebd941",
+        "bytes": 306862,
+        "objects": 25,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 23,
+          "PolylineCurve": 1,
+          "LineCurve": 1
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "finish_to_structure_top_mm": 35,
+          "finish_to_structure_soffit_mm": 231,
+          "openings": [
+            {
+              "wing": "x",
+              "opening_width_mm": 1040,
+              "opening_height_mm": 620,
+              "sill_above_ffl_mm": 1610,
+              "lintel_soffit_above_ffl_mm": 2230,
+              "frame_external_recess_mm": 135,
+              "frame_wall_depth_mm": 82,
+              "rough_fit_gap_all_sides_mm": 18,
+              "lintel_end_seat_mm": 155
+            }
+          ]
+        },
+        "positive_volume_clash_pairs_checked": 253,
+        "checked_bearing_interfaces": [
+          {
+            "a": "window-left-wall",
+            "b": "window-lintel",
+            "area_mm2": 46500.0
+          },
+          {
+            "a": "window-right-wall",
+            "b": "window-lintel",
+            "area_mm2": 46500.0
+          },
+          {
+            "a": "window-lintel",
+            "b": "window-head-wall",
+            "area_mm2": 405000.0
+          },
+          {
+            "a": "window-sill",
+            "b": "window-fit-block-1",
+            "area_mm2": 1872.0
+          },
+          {
+            "a": "window-fit-block-1",
+            "b": "window-outer-bottom",
+            "area_mm2": 1872.0
+          },
+          {
+            "a": "window-sill",
+            "b": "window-fit-block-2",
+            "area_mm2": 1872.0
+          },
+          {
+            "a": "window-fit-block-2",
+            "b": "window-outer-bottom",
+            "area_mm2": 1872.0
+          },
+          {
+            "a": "window-sash-1-bottom",
+            "b": "window-sash-1-glass-block-1",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "window-sash-1-glass-block-1",
+            "b": "window-sash-1-glass",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "window-sash-1-bottom",
+            "b": "window-sash-1-glass-block-2",
+            "area_mm2": 648.0
+          },
+          {
+            "a": "window-sash-1-glass-block-2",
+            "b": "window-sash-1-glass",
+            "area_mm2": 648.0
+          }
+        ],
+        "checked_firestop_interfaces": [],
+        "checked_bracket_interfaces": [],
+        "object_details": [
+          {
+            "key": "window-left-wall",
+            "component_role": "wall",
+            "uuid": "10945267-d78d-5b72-88a0-7180655eed9c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -35.0
+              ],
+              [
+                400.0,
+                300.0,
+                2230.0
+              ]
+            ]
+          },
+          {
+            "key": "window-right-wall",
+            "component_role": "wall",
+            "uuid": "ea5f14d1-a45b-5caf-bcd8-fa06a3583df3",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1440.0,
+                0.0,
+                -35.0
+              ],
+              [
+                1835.0,
+                300.0,
+                2230.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sill",
+            "component_role": "sill",
+            "uuid": "b864b1b5-428e-5312-9a04-4e80f2c621f5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                400.0,
+                0.0,
+                -35.0
+              ],
+              [
+                1440.0,
+                300.0,
+                1610.0
+              ]
+            ]
+          },
+          {
+            "key": "window-lintel",
+            "component_role": "lintel",
+            "uuid": "f201fb00-d681-5e98-be1e-bbaa550b4f06",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                245.0,
+                0.0,
+                2230.0
+              ],
+              [
+                1595.0,
+                300.0,
+                2440.0
+              ]
+            ]
+          },
+          {
+            "key": "window-head-wall",
+            "component_role": "wall",
+            "uuid": "ded136fe-ca39-5543-bd39-089723a6b927",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                2440.0
+              ],
+              [
+                1835.0,
+                300.0,
+                2650.0
+              ]
+            ]
+          },
+          {
+            "key": "window-rough-opening",
+            "component_role": "opening",
+            "uuid": "d6559ff9-8509-5149-b182-82f060a420a9",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                400.0,
+                0.0,
+                1610.0
+              ],
+              [
+                1440.0,
+                0.0,
+                2230.0
+              ]
+            ]
+          },
+          {
+            "key": "window-outer-left",
+            "component_role": "frame",
+            "uuid": "b17fd874-41d0-50d3-9dca-13983d1cca77",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                418.0,
+                135.0,
+                1628.0
+              ],
+              [
+                464.0,
+                217.0,
+                2212.0
+              ]
+            ]
+          },
+          {
+            "key": "window-outer-right",
+            "component_role": "frame",
+            "uuid": "90e8fa57-80de-579d-97eb-492a08b9678f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1376.0,
+                135.0,
+                1628.0
+              ],
+              [
+                1422.0,
+                217.0,
+                2212.0
+              ]
+            ]
+          },
+          {
+            "key": "window-outer-bottom",
+            "component_role": "frame",
+            "uuid": "4ea5d6fb-59fc-51bd-9fc8-128ac604963e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                464.0,
+                135.0,
+                1628.0
+              ],
+              [
+                1376.0,
+                217.0,
+                1674.0
+              ]
+            ]
+          },
+          {
+            "key": "window-outer-top",
+            "component_role": "frame",
+            "uuid": "4d9630f5-3b00-5d32-a0cc-74e175000668",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                464.0,
+                135.0,
+                2166.0
+              ],
+              [
+                1376.0,
+                217.0,
+                2212.0
+              ]
+            ]
+          },
+          {
+            "key": "window-seal-left",
+            "component_role": "perimeter-seal",
+            "uuid": "efe03a76-a46d-5f78-a03f-efb84201073e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                400.0,
+                135.0,
+                1628.0
+              ],
+              [
+                418.0,
+                155.0,
+                2212.0
+              ]
+            ]
+          },
+          {
+            "key": "window-seal-right",
+            "component_role": "perimeter-seal",
+            "uuid": "d2d68aaa-0e09-56b6-9ec4-dc8c25486a89",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1422.0,
+                135.0,
+                1628.0
+              ],
+              [
+                1440.0,
+                155.0,
+                2212.0
+              ]
+            ]
+          },
+          {
+            "key": "window-seal-head",
+            "component_role": "perimeter-seal",
+            "uuid": "bd5ceb38-aa73-579c-9db0-b1c1fa8547b4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                418.0,
+                135.0,
+                2212.0
+              ],
+              [
+                1422.0,
+                155.0,
+                2230.0
+              ]
+            ]
+          },
+          {
+            "key": "window-fit-block-1",
+            "component_role": "setting-block",
+            "uuid": "0fbe40e5-c0e4-5242-b4d1-79e6b116000f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                488.0,
+                150.0,
+                1610.0
+              ],
+              [
+                524.0,
+                202.0,
+                1628.0
+              ]
+            ]
+          },
+          {
+            "key": "window-fit-block-2",
+            "component_role": "setting-block",
+            "uuid": "088e8330-7446-5e07-8b64-553a763218cb",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1316.0,
+                150.0,
+                1610.0
+              ],
+              [
+                1352.0,
+                202.0,
+                1628.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-left",
+            "component_role": "sash",
+            "uuid": "793d46d8-8e8d-5f54-9622-a501be857fa6",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                469.0,
+                147.0,
+                1679.0
+              ],
+              [
+                501.0,
+                205.0,
+                2161.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-right",
+            "component_role": "sash",
+            "uuid": "a3467b2a-7908-5888-8216-72f3c74777f0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1339.0,
+                147.0,
+                1679.0
+              ],
+              [
+                1371.0,
+                205.0,
+                2161.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-bottom",
+            "component_role": "sash",
+            "uuid": "aa03f058-f7a4-575f-b2eb-6ebe0ab08c53",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                501.0,
+                147.0,
+                1679.0
+              ],
+              [
+                1339.0,
+                205.0,
+                1711.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-top",
+            "component_role": "sash",
+            "uuid": "8174afd4-eb80-59e1-8645-225263b9f7e4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                501.0,
+                147.0,
+                2129.0
+              ],
+              [
+                1339.0,
+                205.0,
+                2161.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-glass-block-1",
+            "component_role": "setting-block",
+            "uuid": "ab0f7355-f58e-5046-a634-50bd9ed177f3",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                670.0,
+                167.0,
+                1711.0
+              ],
+              [
+                706.0,
+                185.0,
+                1718.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-glass-block-2",
+            "component_role": "setting-block",
+            "uuid": "d431a067-83d0-5d66-a392-bcba5d15ac51",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1134.0,
+                167.0,
+                1711.0
+              ],
+              [
+                1170.0,
+                185.0,
+                1718.0
+              ]
+            ]
+          },
+          {
+            "key": "window-sash-1-glass",
+            "component_role": "glazing",
+            "uuid": "7c52e63b-cb94-5aa1-9282-7482e22a4676",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                504.0,
+                167.0,
+                1718.0
+              ],
+              [
+                1336.0,
+                185.0,
+                2126.0
+              ]
+            ]
+          },
+          {
+            "key": "floor",
+            "component_role": "floor-slab",
+            "uuid": "568a3429-5b7b-5d11-b62f-5dcedc0611dc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                300.0,
+                -231.0
+              ],
+              [
+                1835.0,
+                1200.0,
+                -35.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-finish",
+            "component_role": "floor-finish",
+            "uuid": "9f0c761a-1f9b-5a20-9a96-46a232375b26",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                300.0,
+                -35.0
+              ],
+              [
+                1835.0,
+                1200.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "ffl",
+            "component_role": "datum",
+            "uuid": "73c281d8-6103-5427-a912-63907c9a1d38",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                540.0,
+                0.0
+              ],
+              [
+                1835.0,
+                540.0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-window-high-awning.link.json",
+      "sidecar_sha256": "5097427663c9030d90c8f636f8c65f082a5223874aec40a6b1e5f4a2947280f5",
+      "card_canonical_sha256": "08e77e6e14ab291a918f52a7c445d4144e562c2932fe0e48cadba4e34d7ea677",
+      "preview_file": "tomoai-window-high-awning-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-window-high-awning-axon.png",
+          "sha256": "e3ffe6f71ff616d31bf46aaa3ed7c8d80709abfcb883e8fb3cc645093307fc9d"
+        },
+        "section": {
+          "file": "tomoai-window-high-awning-section.png",
+          "sha256": "79d316a24f7cc6c514052157881c44861f3a50aff338ea45470422d0078eaa8f"
+        }
+      },
+      "model_use": "Editable independently authored construction geometry example; no approved structural or fire system.",
+      "unknown_geometry": [
+        "Rebar, anchor/fastener engineering, wet perimeter seal/drainage and verified firestop material system.",
+        "Glazing composition, edge cover, thermal anchors, installation clearances and operation based on manufacturer systems.",
+        "Complete adjacent walls/floors and project structural or clearance requirements."
+      ],
+      "assumptions": [
+        "Frames and glass represent editable envelope geometry, not exact manufacturer's profiles.",
+        "Allowed dimensions are model-regeneration ranges, not approved project tolerances.",
+        "Width, height, sash and offset are measured in the authored frame from true bounding substrate and frame surfaces.",
+        "The firestop is an interface envelope meeting two support boundaries, not a tested fire rating."
+      ]
+    }
+  ]
+}
