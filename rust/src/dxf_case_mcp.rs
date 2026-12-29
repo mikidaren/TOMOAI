@@ -545,8 +545,29 @@ fn registration_catalog(root: &Path, summary: &Value) -> Value {
                 .collect::<Vec<_>>());
             scopes.push(json!({"card":card,"evidence":evidence}));
         }
-        source_counts.push(json!({"source_id":source_id,"state":"pinned_inventory_ready","scope_count":scopes.len()-start,
-            "nominal_mapping_scope_count":scopes[start..].iter().filter(|v|v["card"]["nominal_mapping_available"]==true).count()}));
+        let local = &scopes[start..];
+        // A single real example per source in read; every other scope and its
+        // exact evidence remain available through the paged inspection.
+        let example = local.first().map(|v| {
+            let mut card = v["card"].clone();
+            let selected = v["evidence"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["kind"] == "located_axis_label")
+                .or_else(|| {
+                    v["evidence"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|e| e["kind"] == "native_axis_segment")
+                });
+            card["axis_evidence_example"] = json!(selected);
+            card
+        });
+        source_counts.push(json!({"source_id":source_id,"state":"pinned_inventory_ready","scope_count":local.len(),
+            "nominal_mapping_scope_count":local.iter().filter(|v|v["card"]["nominal_mapping_available"]==true).count(),
+            "scope_example":example}));
     }
     json!({"review":{"state":sources["registration_state"],"registration_receipt_state":registration["state"],
         "reference_selection":{"basis":selection["basis"],"eligible_nominal_candidate_count":selection["eligible_nominal_candidate_count"],
