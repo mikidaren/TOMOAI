@@ -1,0 +1,4 @@
+*.jsonl -text
+*.json -text
+*.3dm binary
+*.png binary

@@ -1,0 +1,300 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-cn-practice-window-sill",
+      "model_file": "tomoai-cn-practice-window-sill.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI 中国建筑标准做法原创参考",
+        "citation": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2022/art_17339_768499.html",
+        "edition": "原创可调样件 v1",
+        "figure_detail_id": "window-sill",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿：window-sill",
+        "publisher": null,
+        "year": 2026
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "wall": "WALL",
+        "sill": "SILL",
+        "frame": "FRAME",
+        "setting": "SETTING",
+        "glazing": "GLAZING",
+        "seal": "SEAL",
+        "datum": "DATUM"
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "card_canonical_sha256": "f146b29ebd45b3df3e61a10ce6d6c88ca40bdcfd3846a371250f5b7f57c5c024",
+      "sidecar_file": "tomoai-cn-practice-window-sill.link.json",
+      "sidecar_sha256": "e20f897f9f0aae5e7c83bf2fb0285d495cc44ad75d86f219702a317aba082a3b",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-window-sill-axon.png",
+          "sha256": "d74c8862b667bf439fa95d647ea4b6f7c633f7a8507df115dc67e242a73fc7e0"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-window-sill-section.png",
+          "sha256": "d3ef484c26b0b864e55194829ea1990f25292ee48c609629e82357a79be0b359"
+        }
+      },
+      "assumptions": [
+        "All non-normative input dimensions are original editable design assumptions.",
+        "Code value comparison is conditional to project applicability; no material or structural certification."
+      ],
+      "unknown_geometry": [
+        "Actual product specification, fastening, drainage network beyond the depicted detail and structural capacity.",
+        "Full engineering project and applicable local code conditions."
+      ],
+      "verification": {
+        "sha256": "ef272f4d23186c4edb04ece6dbf21a2947a4e742095815acd4801190ae17dd82",
+        "bytes": 137973,
+        "objects": 10,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 8,
+          "PolylineCurve": 2
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "sill_slope_percent": 6.0,
+          "rough_sill_mm": 850,
+          "sill_top_mm": 900.0,
+          "outer_projection_mm": 45,
+          "drip_open_width_mm": 10,
+          "drip_depth_mm": 8
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "wall-substrate",
+            "b": "flat-sill-seat",
+            "area_mm2": 174000.0
+          },
+          {
+            "a": "wall-substrate",
+            "b": "drip-sill",
+            "area_mm2": 126000.0
+          },
+          {
+            "a": "flat-sill-seat",
+            "b": "window-frame-bottom",
+            "area_mm2": 84000.0
+          },
+          {
+            "a": "window-frame-bottom",
+            "b": "glass-setting-0",
+            "area_mm2": 640.0
+          },
+          {
+            "a": "window-frame-bottom",
+            "b": "glass-setting-1",
+            "area_mm2": 640.0
+          },
+          {
+            "a": "glass-setting-0",
+            "b": "window-glass",
+            "area_mm2": 320.0
+          },
+          {
+            "a": "glass-setting-1",
+            "b": "window-glass",
+            "area_mm2": 320.0
+          }
+        ],
+        "plan_overlap_probe_count": 85,
+        "object_details": [
+          {
+            "key": "wall-substrate",
+            "uuid": "4c66f44e-32d9-52a3-b719-65439b6a672f",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                650.0
+              ],
+              [
+                1200.0,
+                250.0,
+                850.0
+              ]
+            ]
+          },
+          {
+            "key": "drip-sill",
+            "uuid": "215e128e-1d18-5603-885c-4b86b8263e6a",
+            "layer": "SILL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -45.0,
+                850.0
+              ],
+              [
+                1200.0,
+                105.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "flat-sill-seat",
+            "uuid": "6b46a6a6-27ff-5945-9609-163db7b2c4ef",
+            "layer": "SILL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                105.0,
+                850.0
+              ],
+              [
+                1200.0,
+                250.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "window-frame-bottom",
+            "uuid": "e31bade5-3451-5d8e-bd43-a149abcf551a",
+            "layer": "FRAME",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                105.0,
+                900.0
+              ],
+              [
+                1200.0,
+                175.0,
+                960.0
+              ]
+            ]
+          },
+          {
+            "key": "glass-setting-0",
+            "uuid": "ded082fc-659d-5a70-8470-245148300868",
+            "layer": "SETTING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                280.0,
+                132.0,
+                960.0
+              ],
+              [
+                320.0,
+                148.0,
+                968.0
+              ]
+            ]
+          },
+          {
+            "key": "glass-setting-1",
+            "uuid": "597c3283-3ec6-578a-bfc6-5fde69fcf1ff",
+            "layer": "SETTING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                880.0,
+                132.0,
+                960.0
+              ],
+              [
+                920.0,
+                148.0,
+                968.0
+              ]
+            ]
+          },
+          {
+            "key": "window-glass",
+            "uuid": "3e3af6b8-6cc9-5aca-a6f0-21d0b3d452fb",
+            "layer": "GLAZING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                40.0,
+                136.0,
+                968.0
+              ],
+              [
+                1160.0,
+                144.0,
+                1308.0
+              ]
+            ]
+          },
+          {
+            "key": "perimeter-seal",
+            "uuid": "4409073b-027e-5ec5-beba-629c8cac0f54",
+            "layer": "SEAL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                99.0,
+                899.64
+              ],
+              [
+                1200.0,
+                105.0,
+                910.0
+              ]
+            ]
+          },
+          {
+            "key": "sill-fall",
+            "uuid": "543a2452-694e-5b43-b3f4-67a30eb16458",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                600.0,
+                -45.0,
+                891.0
+              ],
+              [
+                600.0,
+                105.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "rough-sill",
+            "uuid": "d0f0c869-7945-53f6-b563-ef76e33bc840",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                -60.0,
+                0.0,
+                850.0
+              ],
+              [
+                1260.0,
+                0.0,
+                850.0
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

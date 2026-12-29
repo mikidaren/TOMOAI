@@ -1,0 +1,521 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-cn-practice-flat-roof",
+  "card_canonical_sha256": "0991a1d3f21afe26d06ff7c0b7af76009bda61f68310035226c1961ff61ed210",
+  "asset": {
+    "asset_id": "tomoai-cn-practice-flat-roof-v1",
+    "source_sha256": "3b661b136637053f92ee9b88449b0ff8004fb96255040449dca05c933b7da5b8",
+    "source_bytes": 193339,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "deck",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "02dfc164-879e-5eee-9b55-4e0a81ba2894"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "screed",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "88ea1d7a-1ad0-58ad-85aa-6bd0e0e22873"
+      },
+      "declared_layer": "SCREED",
+      "card_component_role": "screed",
+      "role": "finish",
+      "declared_material_label": "cement-based-slope-reference"
+    },
+    {
+      "key": "insulation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bf7be35b-6d2c-5879-8685-fe0b64091a91"
+      },
+      "declared_layer": "INSULATION",
+      "card_component_role": "insulation",
+      "role": "insulation",
+      "declared_material_label": "thermal-insulation-envelope"
+    },
+    {
+      "key": "substrate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "35b4a4d7-d488-53df-99dc-1dc0c8ef899f"
+      },
+      "declared_layer": "SCREED",
+      "card_component_role": "screed",
+      "role": "finish",
+      "declared_material_label": "cement-based-slope-reference"
+    },
+    {
+      "key": "roll",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9c8ff0cc-4d75-51ec-9acf-5178cfe384fd"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "coat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8326549d-bb08-5ae2-af57-eccccdb5cc8c"
+      },
+      "declared_layer": "SECOND_MEMBRANE",
+      "card_component_role": "second-membrane",
+      "role": "seal",
+      "declared_material_label": "secondary-waterproof-envelope"
+    },
+    {
+      "key": "membrane-upturn",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "370ab048-790a-5005-8de6-a2ac220bfac1"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "protection",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "018b6d01-d5de-54fd-ad29-4858f6db264c"
+      },
+      "declared_layer": "PROTECTION",
+      "card_component_role": "protection",
+      "role": "finish",
+      "declared_material_label": "protective-layer-envelope"
+    },
+    {
+      "key": "parapet",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "78e01724-d1ad-57f1-827d-04e5ce7ed546"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "structural-substrate-reference"
+    },
+    {
+      "key": "gutter-base",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "132dc736-2fae-5875-af16-198accbed79a"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "gutter-far-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "603d0edd-4ded-51a0-8d0c-b70ea8b5dcf5"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "gutter-side-left",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "895c065d-0825-5dd2-b836-986510d59ed5"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "gutter-side-right",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "284523a0-594d-525c-8740-1775107e81bf"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "roof-fall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e7498bbf-9b53-5913-b430-98e07dc61127"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "screed",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "screed",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "insulation",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "insulation",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "substrate",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "substrate",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "roll",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "roll",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "coat",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "coat",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "protection",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "parapet",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "coat",
+        "boundary_label": "high-edge-top"
+      },
+      "b": {
+        "member": "membrane-upturn",
+        "boundary_label": "bottom-strip"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "parapet",
+        "boundary_label": "inner-face"
+      },
+      "b": {
+        "member": "membrane-upturn",
+        "boundary_label": "back"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "gutter-base",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "gutter-base",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "gutter-far-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "gutter-base",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "gutter-side-left",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "gutter-base",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "gutter-side-right",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "run",
+      "value_um": 3000000,
+      "allowed_um": [
+        2200000,
+        5000000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "width",
+      "value_um": 1800000,
+      "allowed_um": [
+        1200000,
+        2500000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "fall",
+      "value_um": 75000,
+      "allowed_um": [
+        45000,
+        180000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "deck-thick",
+      "value_um": 180000,
+      "allowed_um": [
+        130000,
+        260000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "min-screed",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        70000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "thermal",
+      "value_um": 80000,
+      "allowed_um": [
+        50000,
+        180000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "substrate",
+      "value_um": 15000,
+      "allowed_um": [
+        10000,
+        35000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "roll",
+      "value_um": 4000,
+      "allowed_um": [
+        3000,
+        6000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "coat",
+      "value_um": 2000,
+      "allowed_um": [
+        1000,
+        5000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "protection",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        60000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "parapet-width",
+      "value_um": 200000,
+      "allowed_um": [
+        150000,
+        350000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "parapet-height",
+      "value_um": 1250000,
+      "allowed_um": [
+        700000,
+        1500000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "upturn",
+      "value_um": 250000,
+      "allowed_um": [
+        180000,
+        400000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "gutter-width",
+      "value_um": 200000,
+      "allowed_um": [
+        150000,
+        350000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    }
+  ],
+  "evidence_keys": [
+    "support-face",
+    "layer-interface",
+    "design-input"
+  ]
+}

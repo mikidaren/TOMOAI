@@ -1,0 +1,13 @@
+{
+  "schema":"tomoai.cn-sample-rule-crosswalk/1",
+  "purpose":"Generic original example comparisons only, not project admission",
+  "items":[
+    {"card_id":"tomoai-guard-stair-transition","rule_card_id":"cn-civil-guard","metric":"guard-min-height","observed_dimension_path":"verification.dimensions.rail_height_from_finished_mm","observed":1000,"unit":"mm","condition":"若承担民用建筑临空防护而不仅为握持扶手","reference":1100,"result":"conditional_minimum_not_met","design_note":"保留独立握持高度参数，另定义防护顶部；不能把两个功能混成一个约束。"},
+    {"card_id":"tomoai-guard-balcony-guard","rule_card_id":"cn-residential-guard-window","metric":"balcony-guard-height","observed_dimension_path":"verification.dimensions.rail_height_from_finished_mm","observed":1100,"unit":"mm","condition":"若用于现行住宅阳台","reference":1200,"result":"conditional_minimum_not_met","design_note":"可变更栏杆顶标高并重新计算立杆长度；保留净空和结构端接。"},
+    {"card_id":"tomoai-guard-balcony-guard","rule_card_id":"cn-residential-guard-window","metric":"balcony-gap","observed_dimension_path":"verification.dimensions.max_picket_clear_mm","observed":106.666667,"unit":"mm","condition":"若用于住宅阳台竖杆净距","reference":110,"result":"specific_dimension_within_limit","design_note":"净距为真实杆边，不等于总体防护合规。"},
+    {"card_id":"tomoai-roof-flat-parapet","rule_card_id":"cn-roof-drainage","metric":"flat-slope","observed_dimension_path":"verification.dimensions.roofing_fall_percent","observed":1.525,"unit":"percent","condition":"若用于中国规范所覆盖的平屋面工程","reference":2,"result":"conditional_minimum_not_met","design_note":"保留结构板标高与找坡层独立，按实际排水水平距离调整高低点；结构找坡另核3%。"},
+    {"card_id":"tomoai-roof-flat-parapet","rule_card_id":"cn-civil-guard","metric":"guard-min-height","observed_dimension_path":"verification.dimensions.parapet_above_high_ffl_mm","observed":724.07625,"unit":"mm","condition":"若该女儿墙作为民用上人屋面临空防护","reference":1100,"result":"conditional_minimum_not_met","design_note":"从真正完成面及可踏部位量防护，非上人屋面与住宅项目分开核。"},
+    {"card_id":"tomoai-window-casement","rule_card_id":"cn-residential-guard-window","metric":"window-trigger","observed_dimension_path":"verification.dimensions.openings.0.sill_above_ffl_mm","observed":840,"unit":"mm","condition":"住宅临空外窗且实际窗台净高等于模型粗窗台标高","reference":900,"result":"conditional_trigger_review","design_note":"先确定永久窗台/可登踏面净高；触发防护条件时另建防护，不自动裁定粗窗台等于完成面。"},
+    {"card_id":"tomoai-window-stick-curtain-wall","rule_card_id":"cn-fire-perimeter","metric":"curtain-storey-firestop","observed_dimension_path":"verification.dimensions.firestop_vertical_depth_mm","observed":110,"unit":"mm","condition":"各层楼板外沿的幕墙空腔封堵","reference":null,"result":"geometry_only_performance_unverified","design_note":"条款要求阻隔竖向延烧而非固定110mm数值。需要工程选择和实际耐火性能依据。"}
+  ]
+}

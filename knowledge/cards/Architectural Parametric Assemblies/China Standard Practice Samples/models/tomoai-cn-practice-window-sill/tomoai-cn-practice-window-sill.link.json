@@ -1,0 +1,431 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-cn-practice-window-sill",
+  "card_canonical_sha256": "f146b29ebd45b3df3e61a10ce6d6c88ca40bdcfd3846a371250f5b7f57c5c024",
+  "asset": {
+    "asset_id": "tomoai-cn-practice-window-sill-v1",
+    "source_sha256": "ef272f4d23186c4edb04ece6dbf21a2947a4e742095815acd4801190ae17dd82",
+    "source_bytes": 137973,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "wall-substrate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4c66f44e-32d9-52a3-b719-65439b6a672f"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "structural-substrate-reference"
+    },
+    {
+      "key": "drip-sill",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "215e128e-1d18-5603-885c-4b86b8263e6a"
+      },
+      "declared_layer": "SILL",
+      "card_component_role": "sill",
+      "role": "sill",
+      "declared_material_label": "sill-finish-reference"
+    },
+    {
+      "key": "flat-sill-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6b46a6a6-27ff-5945-9609-163db7b2c4ef"
+      },
+      "declared_layer": "SILL",
+      "card_component_role": "sill",
+      "role": "sill",
+      "declared_material_label": "sill-finish-reference"
+    },
+    {
+      "key": "window-frame-bottom",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e31bade5-3451-5d8e-bd43-a149abcf551a"
+      },
+      "declared_layer": "FRAME",
+      "card_component_role": "frame",
+      "role": "frame",
+      "declared_material_label": "window-frame-envelope"
+    },
+    {
+      "key": "glass-setting-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ded082fc-659d-5a70-8470-245148300868"
+      },
+      "declared_layer": "SETTING",
+      "card_component_role": "setting",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "glass-setting-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "597c3283-3ec6-578a-bfc6-5fde69fcf1ff"
+      },
+      "declared_layer": "SETTING",
+      "card_component_role": "setting",
+      "role": "fixing",
+      "declared_material_label": "setting-block-envelope"
+    },
+    {
+      "key": "window-glass",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3e3af6b8-6cc9-5aca-a6f0-21d0b3d452fb"
+      },
+      "declared_layer": "GLAZING",
+      "card_component_role": "glazing",
+      "role": "glazing",
+      "declared_material_label": "glass-envelope"
+    },
+    {
+      "key": "perimeter-seal",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4409073b-027e-5ec5-beba-629c8cac0f54"
+      },
+      "declared_layer": "SEAL",
+      "card_component_role": "seal",
+      "role": "seal",
+      "declared_material_label": "perimeter-seal-envelope"
+    },
+    {
+      "key": "sill-fall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "543a2452-694e-5b43-b3f4-67a30eb16458"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "rough-sill",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d0f0c869-7945-53f6-b563-ef76e33bc840"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "wall-substrate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flat-sill-seat",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "wall-substrate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "drip-sill",
+        "boundary_label": "seated-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "drip-sill",
+        "boundary_label": "interior-end"
+      },
+      "b": {
+        "member": "flat-sill-seat",
+        "boundary_label": "exterior-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "flat-sill-seat",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-frame-bottom",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-frame-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "glass-setting-0",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "window-frame-bottom",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "glass-setting-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "glass-setting-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "glass-setting-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "window-glass",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "drip-sill",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "perimeter-seal",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "perimeter-seal",
+        "boundary_label": "interior-face"
+      },
+      "b": {
+        "member": "window-frame-bottom",
+        "boundary_label": "exterior-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "width",
+      "value_um": 1200000,
+      "allowed_um": [
+        650000,
+        2400000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "wall-depth",
+      "value_um": 250000,
+      "allowed_um": [
+        220000,
+        350000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "projection",
+      "value_um": 45000,
+      "allowed_um": [
+        30000,
+        70000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "slope-run",
+      "value_um": 150000,
+      "allowed_um": [
+        110000,
+        190000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "fall",
+      "value_um": 9000,
+      "allowed_um": [
+        5000,
+        20000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "rough-top",
+      "value_um": 850000,
+      "allowed_um": [
+        650000,
+        1200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "sill-top",
+      "value_um": 900000,
+      "allowed_um": [
+        700000,
+        1300000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "frame-depth",
+      "value_um": 70000,
+      "allowed_um": [
+        50000,
+        100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "frame-height",
+      "value_um": 60000,
+      "allowed_um": [
+        45000,
+        100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "glazing-height",
+      "value_um": 340000,
+      "allowed_um": [
+        240000,
+        800000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "drip-width",
+      "value_um": 10000,
+      "allowed_um": [
+        8000,
+        18000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "drip-depth",
+      "value_um": 8000,
+      "allowed_um": [
+        4000,
+        14000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    }
+  ],
+  "evidence_keys": [
+    "support-face",
+    "layer-interface",
+    "design-input"
+  ]
+}

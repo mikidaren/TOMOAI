@@ -1,0 +1,164 @@
+{
+  "schema": "tomoai.cn-standard-practice-reference/1",
+  "items": [
+    {
+      "source_id": "23J909",
+      "topic": "地下工程防水",
+      "public_catalog_locator": "50、57、60–66",
+      "original_modeling_guidance": "由基层/结构侧、主防水层、保护构造、施工缝与穿管节点独立表示；不同底板、侧墙和顶板系统分开。",
+      "related_rule_card_ids": [
+        "cn-basement-waterproof"
+      ],
+      "related_family_ids": [
+        "tomoai-foundation-stepped-pad",
+        "tomoai-foundation-wall-strip",
+        "tomoai-foundation-piled-raft"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "23J909",
+      "topic": "楼地面工程做法",
+      "public_catalog_locator": "74、78–79",
+      "original_modeling_guidance": "楼面承重板、找平/隔声/保温与饰面不合并；湿区保留地漏、坡层与防水翻起，完成面与结构顶面为不同 datum。",
+      "related_rule_card_ids": [
+        "cn-residential-wet-room",
+        "cn-wet-room-waterproof"
+      ],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight",
+        "tomoai-foundation-stepped-pad",
+        "tomoai-foundation-wall-strip",
+        "tomoai-foundation-piled-raft"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "23J909",
+      "topic": "室外台阶、坡道",
+      "public_catalog_locator": "13、16、18、25",
+      "original_modeling_guidance": "从室外完成面至入口平台按连续路径表达，扶手与挡边另列；坡面坡向及排水收口作为可编辑属性。",
+      "related_rule_card_ids": [
+        "cn-civil-stair-clearance"
+      ],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "22J403-1",
+      "topic": "楼梯扶手转折与连接",
+      "public_catalog_locator": "20–22、23",
+      "original_modeling_guidance": "把斜向握持中心、水平段、端头、立柱和固定件分别建模，转角连续且有可量测净空。",
+      "related_rule_card_ids": [
+        "cn-civil-guard",
+        "cn-residential-stair"
+      ],
+      "related_family_ids": [
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "22G101-2",
+      "topic": "现浇板式楼梯",
+      "public_catalog_locator": "目录：梯板类型与支座构造",
+      "original_modeling_guidance": "区分梯段斜板、起止端平板、平台梁、滑动支座与抗震连接意图。无配筋与结构计算输入时不推断型号。",
+      "related_rule_card_ids": [],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "22G101-3",
+      "topic": "基础平法与构造",
+      "public_catalog_locator": "13、26、34、48、57、61",
+      "original_modeling_guidance": "识别独基、条基、筏板、桩承台和基础梁平面注记；结构顶底、埋置基准、钢筋保护层参数各自记录。",
+      "related_rule_card_ids": [],
+      "related_family_ids": [
+        "tomoai-foundation-stepped-pad",
+        "tomoai-foundation-wall-strip",
+        "tomoai-foundation-piled-raft"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "22J603-1",
+      "topic": "铝合金门窗安装",
+      "public_catalog_locator": "18–27及目录安装节点",
+      "original_modeling_guidance": "墙洞、附框、主框、开启扇、玻璃、密封与排水路径各自负责作用；热工与水密值不从型材外形猜。",
+      "related_rule_card_ids": [
+        "cn-window-water-management",
+        "cn-civil-low-window"
+      ],
+      "related_family_ids": [
+        "tomoai-window-casement",
+        "tomoai-window-high-awning",
+        "tomoai-window-corner-column",
+        "tomoai-window-stick-curtain-wall"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "12J201",
+      "topic": "平屋面材料及节点",
+      "public_catalog_locator": "12、15、21",
+      "original_modeling_guidance": "结构基层、找坡、保温、防水和保护层分角色，女儿墙、天沟、变形缝与出屋面构造单独回读；防水等级按新规范复核。",
+      "related_rule_card_ids": [
+        "cn-roof-drainage",
+        "cn-roof-waterproof"
+      ],
+      "related_family_ids": [
+        "tomoai-roof-flat-parapet",
+        "tomoai-roof-asymmetric-gable",
+        "tomoai-roof-access-attic"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "10J301",
+      "topic": "地下室防水细部",
+      "public_catalog_locator": "20、22、25、31–37、46、58、63–64",
+      "original_modeling_guidance": "墙底板转角、施工缝与穿墙管要连续封护且构件几何独立；旧规范图集的做法须与现行防水规范核对。",
+      "related_rule_card_ids": [
+        "cn-basement-waterproof"
+      ],
+      "related_family_ids": [
+        "tomoai-foundation-stepped-pad",
+        "tomoai-foundation-wall-strip",
+        "tomoai-foundation-piled-raft"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    },
+    {
+      "source_id": "25J827",
+      "topic": "无障碍设计图示",
+      "public_catalog_locator": "19、36、42、61、64",
+      "original_modeling_guidance": "无障碍流线、扶手、门和坡道按项目类型选取；不能以单个CAD样件外形替代完整连续通行审查。",
+      "related_rule_card_ids": [],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight",
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint"
+      ],
+      "evidence_scope": "publisher catalogue; original modelling guidance, not reconstruction of plate"
+    }
+  ]
+}

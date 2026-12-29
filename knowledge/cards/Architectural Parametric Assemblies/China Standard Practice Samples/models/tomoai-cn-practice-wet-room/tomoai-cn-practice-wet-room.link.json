@@ -1,0 +1,1450 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-cn-practice-wet-room",
+  "card_canonical_sha256": "95c6ecbbd09f4523c8c4a9959b2ca99efe9c431cab1d75e6b27e3fae43101730",
+  "asset": {
+    "asset_id": "tomoai-cn-practice-wet-room-v1",
+    "source_sha256": "387f197d14f5fb41885f83a5f70c89343e5c0e637087f8f8dc1c7ab627d880bd",
+    "source_bytes": 463028,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2dc6bf7d-2333-5196-bb8f-c05860d32089"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "screed",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2239fab9-76c0-5edc-bedc-0e65052491a9"
+      },
+      "declared_layer": "SCREED",
+      "card_component_role": "screed",
+      "role": "finish",
+      "declared_material_label": "cement-based-slope-reference"
+    },
+    {
+      "key": "floor-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "56ef0783-537e-5957-b382-e4a82d1cdf41"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "floor-bond",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5ada4d3b-5c32-5634-a6c8-838b04fa8201"
+      },
+      "declared_layer": "ADHESIVE",
+      "card_component_role": "adhesive",
+      "role": "finish",
+      "declared_material_label": "bonding-envelope"
+    },
+    {
+      "key": "floor-tile",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "36a7d647-f0e1-5c61-8b78-66b4a5eaa252"
+      },
+      "declared_layer": "TILE",
+      "card_component_role": "tile",
+      "role": "finish",
+      "declared_material_label": "tile-finish-envelope"
+    },
+    {
+      "key": "wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "15ceb857-058e-561b-8690-a1d692126065"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "structural-substrate-reference"
+    },
+    {
+      "key": "wall-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4645cc9f-07a5-5298-ae81-d2cb0d56b3ca"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "wall-tile",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a2e4a7df-953f-54aa-aac4-ed5f53864ad8"
+      },
+      "declared_layer": "TILE",
+      "card_component_role": "tile",
+      "role": "finish",
+      "declared_material_label": "tile-finish-envelope"
+    },
+    {
+      "key": "channel-base",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cc990dba-1c41-54ce-becb-e873de3efb00"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "channel-near",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8d0a3220-7f50-5c0b-b92c-3570eccec4bb"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "channel-far",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7afdf1e7-2c20-57bb-aac8-9cd56b1ab798"
+      },
+      "declared_layer": "DRAIN",
+      "card_component_role": "drain",
+      "role": "frame",
+      "declared_material_label": "drain-channel-envelope"
+    },
+    {
+      "key": "grate-00",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "601225dc-dfc1-5a84-b8e0-8ed9833a08f2"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-01",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a11137ef-0b8f-554a-aa7d-c81c3e85df12"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-02",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5f29a8c1-b10d-5271-b639-afaee5ea9990"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-03",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7ee46a75-c8da-59d8-833e-65ed5eb80f4d"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-04",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bc20cd9f-1bc7-574f-a98e-d08ab2c093e9"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-05",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0d735a42-b4d8-5323-9e78-93c496c5592c"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-06",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "68fb6df5-25e4-516f-8e0a-b5a93a3852e7"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-07",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "828b0984-a3e9-5d8a-846e-0cdd1b9c323f"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-08",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6309aa57-79e4-50be-b9d3-cd27c08c93b7"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-09",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d099439d-d748-5f24-a547-8e57eb91194a"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-10",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bde50d51-c017-5355-bb29-ad527c823eb3"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-11",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d9941f37-47db-58a2-9afe-2e52f7a596ee"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-12",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e6752234-9f74-5e94-8d30-684277ce7079"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-13",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "63e857d6-30c5-5f8c-852c-ec0bad23795c"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-14",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "703d550c-5cd5-574d-b731-173acf67f868"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-15",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "87bd91a7-bed1-548e-b938-282f60db8e3e"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-16",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e6243486-b27f-52a8-abba-1cb68d108698"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-17",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "68670a04-56be-5b68-b5fb-fce98a07c6ac"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-18",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3f4c79a4-6d12-5efa-8961-39d4f5766396"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "grate-19",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "59859f5e-af99-56be-b6bd-02ea9702b8e9"
+      },
+      "declared_layer": "GRATE",
+      "card_component_role": "grate",
+      "role": "frame",
+      "declared_material_label": "grate-envelope"
+    },
+    {
+      "key": "dry-slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "25e9c44d-60d8-59b8-a345-b4de5528a7ce"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "dry-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "96f9c2ed-0056-5fe2-b3ef-f8626295514f"
+      },
+      "declared_layer": "DRY_FINISH",
+      "card_component_role": "dry-finish",
+      "role": "finish",
+      "declared_material_label": "adjacent-floor-finish"
+    },
+    {
+      "key": "threshold-transition",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "84b0adce-3655-56c5-ba2f-3b556a33c209"
+      },
+      "declared_layer": "DRY_FINISH",
+      "card_component_role": "dry-finish",
+      "role": "finish",
+      "declared_material_label": "adjacent-floor-finish"
+    },
+    {
+      "key": "ffl-dry",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "83d64eb4-390c-5d88-a424-5d5c722f0378"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "ffl-wet",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "450d806e-ed49-545f-bc18-b49731592497"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "screed",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "screed",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "floor-membrane",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "floor-membrane",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "floor-bond",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "floor-bond",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "floor-tile",
+        "boundary_label": "slope-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "floor-membrane",
+        "boundary_label": "top-strip"
+      },
+      "b": {
+        "member": "wall-membrane",
+        "boundary_label": "sloping-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "wall",
+        "boundary_label": "finished-side"
+      },
+      "b": {
+        "member": "wall-membrane",
+        "boundary_label": "back"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wall-membrane",
+        "boundary_label": "front"
+      },
+      "b": {
+        "member": "wall-tile",
+        "boundary_label": "back"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "floor-tile",
+        "boundary_label": "top-strip"
+      },
+      "b": {
+        "member": "wall-tile",
+        "boundary_label": "sloping-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "channel-base",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-base",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "channel-near",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-base",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "channel-far",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-00",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-00",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-01",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-01",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-02",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-02",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-03",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-03",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-04",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-04",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-05",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-05",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-06",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-06",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-07",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-07",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-08",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-08",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-09",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-09",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-10",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-10",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-11",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-11",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-12",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-12",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-13",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-13",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-14",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-14",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-15",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-15",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-16",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-16",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-17",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-17",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-18",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-18",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-near",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-19",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "channel-far",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grate-19",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "dry-slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "dry-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "dry-slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "threshold-transition",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "threshold-transition",
+        "boundary_label": "low-end"
+      },
+      "b": {
+        "member": "floor-tile",
+        "boundary_label": "high-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "run",
+      "value_um": 1120000,
+      "allowed_um": [
+        800000,
+        2200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "width",
+      "value_um": 900000,
+      "allowed_um": [
+        700000,
+        1600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "drain-width",
+      "value_um": 80000,
+      "allowed_um": [
+        60000,
+        150000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "drop",
+      "value_um": 17000,
+      "allowed_um": [
+        10000,
+        50000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "floor-high-below-datum",
+      "value_um": 10000,
+      "allowed_um": [
+        0,
+        15000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "slab-top-below-datum",
+      "value_um": 100000,
+      "allowed_um": [
+        85000,
+        150000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "slab-thick",
+      "value_um": 180000,
+      "allowed_um": [
+        120000,
+        260000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "membrane",
+      "value_um": 2000,
+      "allowed_um": [
+        1000,
+        6000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "adhesive",
+      "value_um": 5000,
+      "allowed_um": [
+        3000,
+        10000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "tile",
+      "value_um": 10000,
+      "allowed_um": [
+        6000,
+        20000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "wall-thick",
+      "value_um": 120000,
+      "allowed_um": [
+        80000,
+        200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "wall-waterproof-height",
+      "value_um": 2050000,
+      "allowed_um": [
+        1800000,
+        2400000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "dry-finish",
+      "value_um": 40000,
+      "allowed_um": [
+        25000,
+        80000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    }
+  ],
+  "evidence_keys": [
+    "support-face",
+    "layer-interface",
+    "design-input"
+  ]
+}
