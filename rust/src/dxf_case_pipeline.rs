@@ -820,7 +820,7 @@ fn vertical_plan_title<'a>(scope: &'a Value, key: &str) -> Option<&'a Value> {
             || key == "roof"
                 && (raw.contains("\u{5c4b}\u{9762}")
                     || raw.contains("\u{5c4b}\u{9876}")
-                    || raw.to_ascii_lowercase().contains("roof plan"))
+                    || raw.to_ascii_lowercase().contains("roof"))
     };
     nearest
         .iter()
@@ -958,7 +958,11 @@ fn map_column_rect(points: &[[f64; 2]], scope: &Value) -> Option<RectMm> {
     }
     Some([lo, hi])
 }
-fn source_column_marks(inv: &Value, scope: &Value) -> Vec<SourceColumnMark> {
+fn source_column_marks(
+    inv: &Value,
+    scope: &Value,
+    catalog: &BTreeMap<String, [i64; 2]>,
+) -> Vec<SourceColumnMark> {
     let Some(bounds) = scope_bounds(scope) else {
         return vec![];
     };
@@ -968,7 +972,7 @@ fn source_column_marks(inv: &Value, scope: &Value) -> Vec<SourceColumnMark> {
     if unit <= 0. {
         return vec![];
     }
-    let mark=regex::Regex::new(r"(?i)^\s*([a-z][a-z0-9-]*[0-9][a-z0-9-]*)\s+(\d+(?:\.\d+)?)\s*[x\u{00d7}*]\s*(\d+(?:\.\d+)?)\s*$").unwrap();
+    let mark=regex::Regex::new(r"(?i)^\s*([a-z][a-z0-9-]*[0-9][a-z0-9-]*)(?:\s+(\d+(?:\.\d+)?)\s*[x\u{00d7}*]\s*(\d+(?:\.\d+)?))?\s*$").unwrap();
     let candidates = inv["semantic_records"]
         .as_array()
         .into_iter()
@@ -1006,10 +1010,26 @@ fn source_column_marks(inv: &Value, scope: &Value) -> Vec<SourceColumnMark> {
         if !within(anchor, bounds) {
             continue;
         }
-        let (Ok(a), Ok(b)) = (c[2].parse::<f64>(), c[3].parse::<f64>()) else {
+        let ty = c[1].to_ascii_uppercase();
+        let Some(section) = catalog.get(&ty) else {
             continue;
         };
-        let dims = [a * unit, b * unit];
+        let dims = [section[0] as f64 / 1000., section[1] as f64 / 1000.];
+        // A bare repeated type mark is valid only because the actual same
+        // source schedule declares that type and section. An explicit local
+        // section contradicting the schedule is not silently ignored.
+        if let (Some(a), Some(b)) = (c.get(2), c.get(3)) {
+            let (Ok(a), Ok(b)) = (a.as_str().parse::<f64>(), b.as_str().parse::<f64>()) else {
+                continue;
+            };
+            let actual = [a * unit, b * unit];
+            let eq = |v: f64, w: f64| (v - w).abs() <= 0.0005;
+            if !(eq(actual[0], dims[0]) && eq(actual[1], dims[1])
+                || eq(actual[0], dims[1]) && eq(actual[1], dims[0]))
+            {
+                continue;
+            }
+        }
         let mut hits = candidates
             .iter()
             .filter_map(|(row, rect, center, size)| {
@@ -1031,7 +1051,7 @@ fn source_column_marks(inv: &Value, scope: &Value) -> Vec<SourceColumnMark> {
                 continue;
             }
             let ty = c[1].to_ascii_uppercase();
-            found.entry(**rect).or_default().push(SourceColumnMark{rect:**rect,center:**center,type_mark:ty.clone(),evidence:json!({"type_mark":ty,"source_record_reference":row["source_record_reference"],"actual_source_label":label,"actual_label_offset_m":[anchor[0]-center[0],anchor[1]-center[1]],"nominal_world_rect_mm":rect})});
+            found.entry(**rect).or_default().push(SourceColumnMark{rect:**rect,center:**center,type_mark:ty.clone(),evidence:json!({"type_mark":ty,"actual_schedule_section_mm":section,"actual_local_label_declares_section":c.get(2).is_some(),"source_record_reference":row["source_record_reference"],"actual_source_label":label,"actual_label_offset_m":[anchor[0]-center[0],anchor[1]-center[1]],"nominal_world_rect_mm":rect})});
         }
     }
     found
@@ -1042,6 +1062,7 @@ fn source_column_marks(inv: &Value, scope: &Value) -> Vec<SourceColumnMark> {
 #[derive(Clone)]
 struct MemberSpan {
     type_mark: Option<String>,
+    section_mm: Option<[i64; 2]>,
     repeat_level: Option<String>,
     lower: i64,
     upper: i64,
@@ -1062,7 +1083,7 @@ fn actual_member_spans(inv: &Value, scope: &Value, table: &Value) -> Vec<MemberS
     let unit = (units.len() == 1).then(|| f64::from_bits(*units.iter().next().unwrap()));
     let range=regex::Regex::new(r"(?i)([+-]?\d+(?:\.\d+)?)\s*(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*([+-]?\d+(?:\.\d+)?)(?:\s*(mm|m)\b)?").unwrap();
     let ty = regex::Regex::new(
-        r"(?i)^\s*([a-z][a-z0-9-]*[0-9][a-z0-9-]*)\s+\d+(?:\.\d+)?\s*[x\u{00d7}*]\s*\d+(?:\.\d+)?",
+        r"(?i)^\s*([a-z][a-z0-9-]*[0-9][a-z0-9-]*)\s+(\d+(?:\.\d+)?)\s*[x\u{00d7}*]\s*(\d+(?:\.\d+)?)",
     )
     .unwrap();
     let floor=regex::Regex::new(r"(?i)([\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}\u{4e5d}\u{5341}0-9]+\u{5c42}|first|second|third|fourth|fifth|[0-9]+(?:st|nd|rd|th))").unwrap();
@@ -1108,6 +1129,19 @@ fn actual_member_spans(inv: &Value, scope: &Value, table: &Value) -> Vec<MemberS
             } else {
                 None
             };
+            let section_mm = if explicit {
+                ty.captures(text).and_then(|c| {
+                    let unit = inv["units"]["metres_per_source_unit"].as_f64()?;
+                    let mut s = [
+                        nominal_mm(c[2].parse::<f64>().ok()? * unit)?,
+                        nominal_mm(c[3].parse::<f64>().ok()? * unit)?,
+                    ];
+                    s.sort();
+                    (s[0] > 0).then_some(s)
+                })
+            } else {
+                None
+            };
             let repeat_level = if repeat {
                 floor
                     .captures(text)
@@ -1120,6 +1154,7 @@ fn actual_member_spans(inv: &Value, scope: &Value, table: &Value) -> Vec<MemberS
             }
             Some(MemberSpan {
                 type_mark,
+                section_mm,
                 repeat_level,
                 lower: lo,
                 upper: hi,
@@ -1205,18 +1240,6 @@ fn run_all_vertical_intervals(
             s["source_id"] == "structural" && s["comparison"]["nominal_mapping"].is_object()
         })
         .collect::<Vec<_>>();
-    let marks = available
-        .iter()
-        .map(|s| {
-            (
-                s["sheet_grid_candidate_id"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned(),
-                source_column_marks(&inv, s),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
     let schedules = available
         .iter()
         .filter(|s| explicit_column_plan(s))
@@ -1225,6 +1248,32 @@ fn run_all_vertical_intervals(
             (!spans.is_empty()).then_some((*s, spans))
         })
         .collect::<Vec<_>>();
+    let mut sections = BTreeMap::<String, std::collections::BTreeSet<[i64; 2]>>::new();
+    for (_, spans) in &schedules {
+        for span in spans {
+            if let (Some(ty), Some(size)) = (&span.type_mark, span.section_mm) {
+                sections.entry(ty.clone()).or_default().insert(size);
+            }
+        }
+    }
+    let catalog = sections
+        .into_iter()
+        .filter_map(|(ty, values)| {
+            (values.len() == 1).then(|| (ty, *values.iter().next().unwrap()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let marks = available
+        .iter()
+        .map(|s| {
+            (
+                s["sheet_grid_candidate_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
+                source_column_marks(&inv, s, &catalog),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let mut derived_table = table.clone();
     let mut member_rows = Vec::new();
     let mut evidence = Vec::new();
