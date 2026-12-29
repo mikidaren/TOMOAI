@@ -615,6 +615,30 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                 rows.len() + 1,
                 &req.source.source_sha256[..12]
             );
+            // Native seed identity depends on the normalized prototype key,
+            // not the layout building key. New foundation/ground roles must
+            // not reuse the previously appended ordinary slab seed.
+            let key = match selection.plate_role {
+                PlateRole::Slab => key,
+                PlateRole::FoundationRaft | PlateRole::GroundSlabSharedBoundaryConcept => {
+                    let role = if selection.plate_role == PlateRole::FoundationRaft {
+                        "raft"
+                    } else {
+                        "ground-concept"
+                    };
+                    let pin = crate::agent_loop::hash(
+                        &serde_json::to_vec(&json!([
+                            req.source.source_sha256,
+                            selection.scope_id,
+                            outer_ring.source_ref,
+                            selection.upper_level_key,
+                            role
+                        ]))
+                        .unwrap(),
+                    );
+                    format!("plate-{role}-{}", &pin[..16])
+                }
+            };
             let group = format!("source-plate-level-{}", selection.upper_level_key);
             let profile = json!({"outer_mm":local(&outer_ring.points),"holes_mm":holes.iter().map(|r|local(&r.points)).collect::<Vec<_>>()});
             prototypes.push(json!({"key":key,"local_min_mm":[0,0,0],"extent_mm":[hi[0]-lo[0],hi[1]-lo[1],depth],"parts":[{"key":"plate","role":"floor","material":"nominal","repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Actual registered closed source plate and explicit inner void loops with source label thickness. Gross nominal material, joint ownership not yet partitioned.","shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":profile,"depth_mm":depth}}],"protected_voids":[]}));
@@ -1019,13 +1043,14 @@ pub(crate) fn run_foundation_stage(
                 }
             }
             if other["class"] == "column"
+                && other["nominal_level_elevation_mm"] == row["nominal_level_elevation_mm"]
                 && (0..2).all(|k| b[0][k] < ob[1][k] && ob[0][k] < b[1][k])
                 && (0..2).any(|k| ob[0][k] < b[0][k] || ob[1][k] > b[1][k])
             {
                 notices.push(json!({"kind":"column_outline_extends_outside_source_raft_plan_boundary",
                     "classification":"source_geometry_review","foundation_component_id":row["component_id"],
                     "prior_column_component_id":other["component_id"],"actual_nominal_raft_bounds_mm":b,
-                    "actual_nominal_column_bounds_mm":ob,"requires_architect_confirmation":true,
+                    "actual_nominal_column_bounds_mm":ob,"actual_vertical_gap_mm":(ob[0][2]-b[1][2]).max(0),"requires_architect_confirmation":true,
                     "structural_support_verified":false,"action":"preserve_actual_source_dimensions"}));
             }
         }
