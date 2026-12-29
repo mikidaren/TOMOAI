@@ -129,8 +129,21 @@ struct Server {
     source_replacements: Option<crate::dxf_progressive_append::SourceReplacementSession>,
     #[cfg(not(target_arch = "wasm32"))]
     source_families: Option<crate::dxf_source_family_register::RegisteredSourceFamilySession>,
+    #[cfg(not(target_arch = "wasm32"))]
+    dxf_case: Option<crate::dxf_case_mcp::DxfCaseSession>,
 }
 impl Server {
+    fn dxf_case_tool_enabled(&self, name: &Value) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            name == crate::dxf_case_mcp::TOOL && self.dxf_case.is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = name;
+            false
+        }
+    }
     fn source_replacement_tool_enabled(&self, name: &Value) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -260,6 +273,7 @@ impl Server {
                                 && self.cad_region.is_some())
                             || (v["name"] == crate::public_research_mcp::TOOL
                                 && self.research.is_some())
+                            || self.dxf_case_tool_enabled(&v["name"])
                             || self.source_family_tool_enabled(&v["name"])
                             || self.source_replacement_tool_enabled(&v["name"])
                             || v["name"] == FAMILY_LAYOUT_TOOL
@@ -272,6 +286,23 @@ impl Server {
                             || v["name"] == DESKTOP_PLAN_TOOL)
                         && v["arguments"].is_object()
                 }) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if v["name"] == crate::dxf_case_mcp::TOOL {
+                        let body = match self
+                            .dxf_case
+                            .as_mut()
+                            .expect("host-bound case")
+                            .query(&v["arguments"])
+                        {
+                            Ok(r) => {
+                                json!({"content":[{"type":"text","text":"Actual isolated local deterministic source-case status; no project edit or measured claim."}],"structuredContent":r,"isError":false})
+                            }
+                            Err(e) => {
+                                json!({"content":[{"type":"text","text":e.message}],"isError":true})
+                            }
+                        };
+                        return Some(response(id, body));
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     if v["name"] == crate::dxf_source_family_register::TOOL {
                         let body = match self
@@ -557,6 +588,14 @@ impl Server {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if method == "tools/list" && self.dxf_case.is_some() {
+            if let Some(tools) = result["result"]["tools"].as_array_mut() {
+                tools.push(json!({"name":crate::dxf_case_mcp::TOOL,
+                    "description":"Start or continue the host-selected architectural and structural DXF reconstruction in an isolated native draft, or read actual stage status. Local deterministic engineering, no provider call, project write, source measurement or automatic approval. Start/continue returns while the local worker runs; read for results. Unknown source remains unknown.",
+                    "inputSchema":crate::dxf_case_mcp::tool_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}));
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if method == "tools/list" && self.source_families.is_some() {
             if let Some(tools) = result["result"]["tools"].as_array_mut() {
                 tools.push(json!({"name":crate::dxf_source_family_register::TOOL,"description":"Read host-bound actual DXF stair/railing catalog, inspect a source scope by ID, or prepare an explicit adjustable native family recipe and retain exact source binding. No source paths, CAD write, measured level or implicit guard/stair selection.","inputSchema":crate::dxf_source_family_register::tool_schema(),"annotations":{"readOnlyHint":true,"openWorldHint":false}}));
@@ -683,6 +722,22 @@ fn serve_frames(
 pub struct LocalAgentMcp(Server);
 impl LocalAgentMcp {
     #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_dxf_case(session: crate::dxf_case_mcp::DxfCaseSession) -> Self {
+        Self(Server {
+            dxf_case: Some(session),
+            ..Default::default()
+        })
+    }
+    /// The actual local host consumes the full source-case status and notices;
+    /// the protocol tool returns only the compact path-free model view.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dxf_case_host_status(&mut self) -> Option<Value> {
+        self.0
+            .dxf_case
+            .as_mut()
+            .map(|session| session.host_status())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_source_replacements(
         session: crate::dxf_progressive_append::SourceReplacementSession,
     ) -> Self {
@@ -793,6 +848,8 @@ impl LocalAgentMcp {
             source_families: None,
             #[cfg(not(target_arch = "wasm32"))]
             source_replacements: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            dxf_case: None,
         })
     }
     pub(crate) fn recheck_researched_assumption_sources(

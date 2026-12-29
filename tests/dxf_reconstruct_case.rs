@@ -316,3 +316,165 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
         );
     }
 }
+#[test]
+#[ignore = "real frozen native local carrier"]
+fn actual_host_bound_case_mcp_start_read_continue() {
+    use std::time::{Duration, Instant};
+    use tomoai_core::{
+        dxf_case_mcp::{DxfCaseBinding, DxfCaseSession, DxfCaseSource, TOOL},
+        mcp::LocalAgentMcp,
+    };
+    let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_AGENT_OUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let arch = root.join("selected-a.dxf");
+    let structure = root.join("selected-b.dxf");
+    fs::write(&arch, make_drawing(true)).unwrap();
+    fs::write(&structure, make_drawing(false)).unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+    let export_native = PathBuf::from(std::env::var_os("TOMOAI_IFC_NATIVE").unwrap());
+    let binding = || {
+        DxfCaseBinding {
+        architecture: DxfCaseSource { path: arch.clone(), sha256: hash(&arch) },
+        structure: DxfCaseSource { path: structure.clone(), sha256: hash(&structure) },
+        instruction: "Architectural DXF origin: (0, 0) mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m. First floor plan. Ground finished floor elevation: 0 m.".into(),
+        shared_units: Some("mm".into()),
+        native: native.clone(), native_sha256: hash(&native),
+        export_native: Some((export_native.clone(), hash(&export_native))),
+        out: root.join("isolated"), axis_match_tolerance_mm: 1.,
+        source_time_budget_seconds: 120,
+        adjustable_window_sill_concept_mm: Some(900),
+        allow_isolated_draft:true, allow_local_preview:true,
+    }
+    };
+    let rpc = |mcp: &mut LocalAgentMcp, id: u32, method: &str, params: Value| {
+        let raw =
+            serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+                .unwrap();
+        serde_json::from_slice::<Value>(
+            &mcp.exchange(&raw, Instant::now() + Duration::from_secs(30))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let initialize = |mcp: &mut LocalAgentMcp| {
+        rpc(
+            mcp,
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"local-source-case-test","version":"1"}}),
+        );
+        assert!(mcp
+            .exchange(
+                br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                Instant::now() + Duration::from_secs(30)
+            )
+            .unwrap()
+            .is_none());
+        rpc(mcp, 2, "tools/list", json!({}))
+    };
+    let mut unbound = LocalAgentMcp::default();
+    let list = initialize(&mut unbound);
+    assert!(!list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == TOOL));
+    let mut mcp = LocalAgentMcp::with_dxf_case(DxfCaseSession::open(binding()).unwrap());
+    let list = initialize(&mut mcp);
+    assert!(list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == TOOL));
+    let call = |mcp: &mut LocalAgentMcp, id, args| {
+        rpc(mcp, id, "tools/call", json!({"name":TOOL,"arguments":args}))
+    };
+    let refused = call(
+        &mut mcp,
+        3,
+        json!({"operation":"start","path":"not-a-host-source"}),
+    );
+    assert_eq!(refused["result"]["isError"], true);
+    let start = call(
+        &mut mcp,
+        4,
+        json!({"operation":"start","stop_after":"sources"}),
+    );
+    assert_eq!(start["result"]["structuredContent"]["state"], "running");
+    let wait = |mcp: &mut LocalAgentMcp, from: u32| {
+        let cutoff = Instant::now() + Duration::from_secs(180);
+        let mut id = from;
+        loop {
+            let response = call(mcp, id, json!({"operation":"read"}));
+            assert_eq!(response["result"]["isError"], false);
+            let v = response["result"]["structuredContent"].clone();
+            assert!(!v.to_string().contains("selected-a.dxf"));
+            assert!(!v.to_string().contains("checkpoint_path"));
+            if v["state"] != "running" {
+                return v;
+            }
+            assert!(Instant::now() < cutoff, "actual local case timed out");
+            id += 1;
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    };
+    let paused = wait(&mut mcp, 5);
+    assert_eq!(
+        paused["state"], "case_paused_at_completed_stage",
+        "{paused}"
+    );
+    let old = mcp.dxf_case_host_status().unwrap();
+    assert_eq!(old["case_summary"]["native_head"], Value::Null);
+    let source = &old["case_summary"]["stages"][0];
+    let source_path = PathBuf::from(source["receipt_path"].as_str().unwrap());
+    let source_sha = hash(&source_path);
+    drop(mcp);
+    // New agent session, same owner-bound copies and original stage receipt.
+    let mut mcp = LocalAgentMcp::with_dxf_case(DxfCaseSession::open(binding()).unwrap());
+    initialize(&mut mcp);
+    let resumed = call(&mut mcp, 3, json!({"operation":"continue"}));
+    assert_eq!(resumed["result"]["structuredContent"]["state"], "running");
+    let done = wait(&mut mcp, 4);
+    assert_eq!(done["state"], "source_bound_partial_ifc_ready", "{done}");
+    assert_eq!(done["provider_calls"], 0);
+    assert!(done["design_confirmation_notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["confirmation_required"] == true));
+    let host = mcp.dxf_case_host_status().unwrap();
+    assert_eq!(host["project_write_authorized"], false);
+    assert_eq!(host["append_eligible"], true);
+    assert!(host["case_summary"]["reused_stage_count"].as_u64().unwrap() >= 1);
+    assert_eq!(hash(&source_path), source_sha);
+    assert_eq!(
+        hash(
+            &root
+                .join("isolated")
+                .join(host["checkpoint_leaf"].as_str().unwrap())
+        ),
+        host["checkpoint_sha256"]
+    );
+    assert_eq!(host["native_preview_state"], "captured", "{host}");
+    assert_eq!(
+        hash(
+            &root
+                .join("isolated")
+                .join(host["preview_leaf"].as_str().unwrap())
+        ),
+        host["preview_sha256"]
+    );
+    assert_eq!(fs::read(&arch).unwrap(), make_drawing(true));
+    assert_eq!(fs::read(&structure).unwrap(), make_drawing(false));
+    fs::write(
+        root.join("host-status.json"),
+        serde_json::to_vec_pretty(&host).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("mcp-result.json"),
+        serde_json::to_vec_pretty(&done).unwrap(),
+    )
+    .unwrap();
+}

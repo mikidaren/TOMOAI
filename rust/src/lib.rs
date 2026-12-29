@@ -210,6 +210,8 @@ pub mod dxf_case_horizontal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_input;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_case_mcp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
