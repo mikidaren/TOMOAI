@@ -8,6 +8,7 @@ VARIANTS = (
     "self",
     "z80",
     "landing",
+    "detached",
     "axis",
     "split",
     "opening",
@@ -55,7 +56,10 @@ def build_model(variant="self"):
     project = root(
         "IfcProject", "Hall", RepresentationContexts=[context], UnitsInContext=units
     )
-    building = root("IfcBuilding", "Block", ObjectPlacement=placement(None))
+    site = root("IfcSite", "Site", ObjectPlacement=placement(None))
+    building = root(
+        "IfcBuilding", "Block", ObjectPlacement=placement(site.ObjectPlacement)
+    )
     z = 80 if variant == "z80" else 0
     storey = root(
         "IfcBuildingStorey",
@@ -63,7 +67,7 @@ def build_model(variant="self"):
         Elevation=float(z),
         ObjectPlacement=placement(building.ObjectPlacement, (0, 0, z)),
     )
-    for parent, child in ((project, building), (building, storey)):
+    for parent, child in ((project, site), (site, building), (building, storey)):
         root(
             "IfcRelAggregates",
             "contains " + child.Name,
@@ -176,13 +180,24 @@ def build_model(variant="self"):
                     RelatingOpeningElement=opening,
                     RelatedBuildingElement=filling,
                 )
-    block("IfcStairFlight", "Flight", (800, 1500, 0), (1800, 1000, 900))
-    block(
+    flight = block("IfcStairFlight", "Flight", (800, 1500, 0), (1800, 1000, 900))
+    landing = block(
         "IfcSlab",
         "Platform",
         (2600, 1500, 750),
         (1200, 1000, 150),
-        PredefinedType="FLOOR" if variant == "landing" else "LANDING",
+        PredefinedType="FLOOR" if variant in ("landing", "detached") else "LANDING",
+    )
+    stair = root("IfcStair", "Stair", ObjectPlacement=placement(storey.ObjectPlacement))
+    children = [flight] if variant == "detached" else [flight, landing]
+    for child in children:
+        elements.remove(child)
+    elements.append(stair)
+    root(
+        "IfcRelAggregates",
+        "Stair components",
+        RelatingObject=stair,
+        RelatedObjects=children,
     )
     block("IfcRailing", "Guard", (2600, 2400, 900), (1200, 100, 1000))
     if variant == "orphan":

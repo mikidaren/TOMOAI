@@ -125,6 +125,12 @@ def _classify(model, products, issue):
             chain.append(node)
         inherited = next((direct[j] for j in chain if direct[j]), None)
         key = direct[i]
+        if (
+            p.is_a("IfcSlab")
+            and key == "Stair"
+            and not any(products[j].is_a("IfcStair") for j in chain)
+        ):
+            issue("landing_owner", i, "LANDING needs an IfcStair aggregate parent")
         if p.is_a("IfcMember") or p.is_a("IfcPlate"):
             if not inherited:
                 issue(

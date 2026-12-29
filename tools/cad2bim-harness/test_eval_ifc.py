@@ -47,7 +47,11 @@ class BenchmarkTests(unittest.TestCase):
             self.assertLess(result["f1"], 1)
         self.assertEqual(rows["missing"]["total"], 87.5)
         self.assertEqual(rows["missing"]["classes"]["Window"]["recall"], 0)
-        landing = rows["landing"]
+        self.assertEqual(rows["landing"]["total"], 0)
+        self.assertIn(
+            "missing_landing", [i["code"] for i in rows["landing"]["candidate_issues"]]
+        )
+        landing = rows["detached"]
         self.assertIn("check_landing", [x["code"] for x in landing["candidate_issues"]])
         self.assertLess(landing["classes"]["Stair"]["recall"], 1)
         self.assertLess(landing["classes"]["Slab"]["precision"], 1)

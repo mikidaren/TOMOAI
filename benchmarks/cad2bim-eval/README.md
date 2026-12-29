@@ -16,7 +16,7 @@ Use private external paths. Each immediate case directory contains `reference.if
 ## What a score means
 
 - IfcOpenShell reads STEP geometry into world millimetres and subtracts explicit openings. Accepted header identifiers are IFC2X3 and IFC4. A single declared project length unit is required. The reader checks opposite edges and nonzero volume on each connected Body shell. Axis and FootPrint alone cannot score. An aggregate may be represented by its children. Member and plate geometry needs a classified aggregate ancestor.
-- The class order is beam, slab (including footing and roof), column, wall, door, window (including curtain wall), stair (including flights, LANDING and decomposed parts), railing. A slab under stairs without LANDING is an error. A detached slab replacing identical stair vertices in the reference produces a check_landing warning and changes the two classes. Names alone do not establish intent.
+- The class order is beam, slab (including footing and roof), column, wall, door, window (including curtain wall), stair (including flights, LANDING and decomposed parts), railing. A slab under stairs without LANDING or a LANDING without an IfcStair parent is an error. A detached slab replacing identical stair vertices in the reference produces a check_landing warning and changes the two classes. Names alone do not establish intent.
 - Each class uses a shared scan direction for both models. The transverse lattice samples cell centres at 25 mm by default (10 or 50 optional). Each ray integrates actual triangle intersections. Within a solid use even–odd parity, then union different products of the same class. A 96 × 96 tile plus a tolerance halo avoids a dense building-sized volume.
 - Precision measures candidate volume covered by a 50 mm spherical dilation of the reference. Recall reverses the direction. An attached structural end extending into support shared by both versions may receive up to 300 mm credit along the sweep axis. See SUPPORTS in geometry.py. The strict sampled IoU has neither allowance. F1 is the harmonic mean. Both absent count as 1, one absent as 0. The eight F1 values have equal weight. JSON ratios are in [0,1], total and raw_f1_percent in [0,100].
 - Hard candidate errors set total to zero while retaining diagnostic class scores. Invalid references and evaluation failures do not count as successful cases. A missing score prevents a batch mean. Validation-only has no score. Exit 0 means all cases processed without hard errors, 1 means inspect the report, 2 indicates invalid usage. elapsed_ms includes parsing and matching, excludes interpreter startup and report writing.
@@ -24,7 +24,7 @@ Use private external paths. Each immediate case directory contains `reference.if
 
 ## Reproduce perturbations
 
-The unittest suite generates the reference and nine controlled variants in temporary directories. To inspect a single pair, run from tools/cad2bim-harness with a private working output path.
+The unittest suite generates the reference and ten controlled variants in temporary directories. To inspect a single pair, run from tools/cad2bim-harness with a private working output path.
 
 ```sh
 python -c "from tempfile import mkdtemp; from pathlib import Path; from synthetic import write_model; p=Path(mkdtemp()); write_model(p/'reference.ifc'); write_model(p/'candidate.ifc','opening'); print(p)"

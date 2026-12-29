@@ -77,18 +77,16 @@ class ReaderTest(unittest.TestCase):
     def test_decomposed_stair(self):
         model = build_model("landing")
         slab = model.by_type("IfcSlab")[-1]
-        parent = model.create_entity("IfcStair", GlobalId=ifcopenshell.guid.new())
-        model.create_entity(
-            "IfcRelAggregates",
-            GlobalId=ifcopenshell.guid.new(),
-            RelatingObject=parent,
-            RelatedObjects=[slab],
-        )
         meshes, issues = self.read(model)
         self.assertEqual([i["code"] for i in issues], ["missing_landing"])
         self.assertEqual(len(meshes["Stair"]), 2)
         slab.PredefinedType = "LANDING"
         self.assertFalse(self.read(model)[1])
+
+    def test_detached_landing(self):
+        model = build_model("detached")
+        model.by_type("IfcSlab")[-1].PredefinedType = "LANDING"
+        self.assertEqual([i["code"] for i in self.read(model)[1]], ["landing_owner"])
 
     def test_member_plate_require_aggregate(self):
         model = build_model("orphan")
