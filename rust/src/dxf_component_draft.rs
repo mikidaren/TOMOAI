@@ -57,6 +57,8 @@ struct ScopedRegistration {
     #[serde(default)]
     support_component_receipts: Vec<LevelTablePin>,
     #[serde(default)]
+    source_plate_material_ownership: Option<LevelTablePin>,
+    #[serde(default)]
     trim_new_walls_against_verified_rectangular_supports: bool,
     #[serde(default)]
     review_alignment_proposals: Vec<ReviewAlignmentProposal>,
@@ -498,11 +500,17 @@ fn map_closed_ring_profile(
     Some((orthogonal::partition(world)?, residual))
 }
 
-type SolidBox = [[i64; 3]; 2];
-fn box_overlap(a: SolidBox, b: SolidBox) -> bool {
+pub(crate) type SolidBox = [[i64; 3]; 2];
+pub(crate) struct JointPlateCells {
+    pub scope_id: String,
+    pub top_mm: i64,
+    pub cells: Vec<SolidBox>,
+    pub evidence: Value,
+}
+pub(crate) fn box_overlap(a: SolidBox, b: SolidBox) -> bool {
     (0..3).all(|i| a[0][i].max(b[0][i]) < a[1][i].min(b[1][i]))
 }
-fn box_volume(a: SolidBox) -> i128 {
+pub(crate) fn box_volume(a: SolidBox) -> i128 {
     (0..3).map(|i| i128::from(a[1][i] - a[0][i])).product()
 }
 fn subtract_box(a: SolidBox, b: SolidBox) -> Vec<SolidBox> {
@@ -532,6 +540,35 @@ fn subtract_box(a: SolidBox, b: SolidBox) -> Vec<SolidBox> {
         box_volume(a)
     );
     pieces
+}
+/// Exact orthogonal source profile cells for intersection accounting only.
+pub(crate) fn joint_plate_cells(
+    outer: Vec<[i64; 2]>,
+    holes: Vec<Vec<[i64; 2]>>,
+    bottom: i64,
+    top: i64,
+) -> Option<Vec<SolidBox>> {
+    if top <= bottom {
+        return None;
+    }
+    let lift = |r: orthogonal::Rect| [[r[0][0], r[0][1], bottom], [r[1][0], r[1][1], top]];
+    let mut cells = orthogonal::partition(outer)?
+        .into_iter()
+        .map(lift)
+        .collect::<Vec<_>>();
+    for hole in holes {
+        for cut in orthogonal::partition(hole)?.into_iter().map(lift) {
+            let before = cells.iter().copied().map(box_volume).sum::<i128>();
+            cells = cells
+                .into_iter()
+                .flat_map(|c| subtract_box(c, cut))
+                .collect();
+            if before - cells.iter().copied().map(box_volume).sum::<i128>() != box_volume(cut) {
+                return None;
+            }
+        }
+    }
+    (!cells.is_empty()).then_some(cells)
 }
 fn receiving_priority(class: &str) -> u8 {
     match class {
@@ -852,9 +889,49 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut design_confirmation_notices = Vec::<Value>::new();
     let mut picked = Vec::<Pick>::new();
     let mut prior_wall_trim_cells = Vec::<(SolidBox, Value)>::new();
+    let mut source_joint_plate_owners = Vec::<JointPlateCells>::new();
+    let joint_requested = req
+        .scoped_registration
+        .as_ref()
+        .is_some_and(|s| s.source_plate_material_ownership.is_some());
     let mut pending = Vec::new();
     let mut group_by_z = BTreeMap::<i64, String>::new();
     if let Some(selected) = &req.scoped_registration {
+        if let Some(pin) = &selected.source_plate_material_ownership {
+            if !req.join_overlapping_material
+                || selected
+                    .selections
+                    .iter()
+                    .any(|s| s.allowed_classes != ["beam"])
+            {
+                return Err(bad(
+                    "source plate joint ownership is only for actual beam material stage",
+                ));
+            }
+            let table = selected
+                .level_table_receipt
+                .as_ref()
+                .ok_or_else(|| bad("source plate joint level receipt"))?;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                source_joint_plate_owners = crate::dxf_source_joint_material::plate_ownership(
+                    &pin.path,
+                    &pin.sha256,
+                    &selected.registration,
+                    &selected.registration_sha256,
+                    &table.path,
+                    &table.sha256,
+                    &selected.inventories,
+                    &req.native,
+                    &req.native_sha256,
+                )?;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (pin, table);
+                return Err(bad("source plate ownership requires native host"));
+            }
+        }
         if crate::reference_runner::digest_file(&selected.registration, 128 * 1024 * 1024)?
             != selected.registration_sha256
         {
@@ -974,6 +1051,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             })
             .transpose()?;
         let mut accepted_supports = Vec::<Value>::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut actual_support_receipts = Vec::new();
         for pin in &selected.support_component_receipts {
             if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256 {
                 return Err(bad("source slab support receipt pin differs"));
@@ -1005,6 +1084,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     .filter(|c| c["native_binding_verified"] == true)
                     .cloned(),
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            actual_support_receipts.push((pin.path.clone(), pin.sha256.clone(), d));
         }
         if selected.trim_new_walls_against_verified_rectangular_supports {
             if !req.join_overlapping_material {
@@ -1012,6 +1093,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     "prior wall material join requires explicit join policy",
                 ));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            prior_wall_trim_cells.extend(crate::dxf_source_joint_material::envelope_plate_cells(
+                &actual_support_receipts,
+            )?);
             for c in &accepted_supports {
                 if !matches!(c["class"].as_str(),Some("column"|"beam"|"slab")) ||
                     c["material_join_basis"]!="preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material" {
@@ -1678,6 +1763,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut parts_by_pick = vec![Vec::<SolidBox>::new(); picked.len()];
     let mut prior_trim_by_pick = vec![Vec::<Value>::new(); picked.len()];
     let mut prior_trim_volume_by_pick = vec![0i128; picked.len()];
+    let mut joint_trim_volume_by_pick = vec![0i128; picked.len()];
+    let mut joint_trim_evidence_by_pick = vec![Vec::<Value>::new(); picked.len()];
 
     if req.join_overlapping_material {
         let mut sorted = (0..picked.len()).collect::<Vec<_>>();
@@ -1756,6 +1843,40 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     parts = successor;
                 }
             }
+            if joint_requested && picked[i].class == "beam" {
+                let owners = source_joint_plate_owners
+                    .iter()
+                    .filter(|p| {
+                        Some(p.scope_id.as_str()) == picked[i].source_scope_id.as_deref()
+                            && p.top_mm == picked[i].maximum[2]
+                    })
+                    .collect::<Vec<_>>();
+                if owners.is_empty() {
+                    pending.push(unresolved(
+                        &picked[i].candidate,
+                        "actual_source_plate_joint_ownership_unresolved",
+                    ));
+                    continue;
+                }
+                for owner in owners {
+                    let mut removed_total = 0i128;
+                    let mut cuts = Vec::new();
+                    for cell in &owner.cells {
+                        let before = parts.iter().copied().map(box_volume).sum::<i128>();
+                        parts = parts
+                            .into_iter()
+                            .flat_map(|b| subtract_box(b, *cell))
+                            .collect();
+                        let removed = before - parts.iter().copied().map(box_volume).sum::<i128>();
+                        if removed > 0 {
+                            removed_total += removed;
+                            cuts.push(json!({"actual_plate_domain_cell_mm":cell,"removed_nominal_volume_mm3":removed.to_string()}));
+                        }
+                    }
+                    joint_trim_volume_by_pick[i] += removed_total;
+                    joint_trim_evidence_by_pick[i].push(json!({"actual_source_plate_owner":owner.evidence,"actual_intersected_cells":cuts,"removed_nominal_volume_mm3":removed_total.to_string()}));
+                }
+            }
             for existing in &occupied {
                 if parts.is_empty() {
                     break;
@@ -1789,6 +1910,17 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 parts_by_pick[i] = p.gross_parts.clone()
             }
         }
+    }
+    if joint_requested
+        && parts_by_pick.iter().flatten().any(|b| {
+            source_joint_plate_owners
+                .iter()
+                .any(|owner| owner.cells.iter().any(|c| box_overlap(*b, *c)))
+        })
+    {
+        return Err(bad(
+            "source beam plate joint still contains positive material overlap",
+        ));
     }
     let mut prototypes = Vec::new();
     let mut instances = Vec::new();
@@ -1866,6 +1998,12 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         entry["prior_verified_rectangular_material_trim_volume_mm3"] =
             json!(prior_trim_volume_by_pick[i].to_string());
         entry["prior_verified_rectangular_material_trim_evidence"] = json!(prior_trim_by_pick[i]);
+        if joint_requested {
+            entry["source_plate_joint_material_trim_volume_mm3"] =
+                json!(joint_trim_volume_by_pick[i].to_string());
+            entry["source_plate_joint_material_evidence"] = json!(joint_trim_evidence_by_pick[i]);
+            entry["gross_beam_nominal_parameters_preserved"] = json!(true);
+        }
     }
     let level_elevations_mm = group_by_z
         .iter()
@@ -1888,6 +2026,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"prior_rectangular_material_support_cell_count":prior_wall_trim_cells.len(),"prior_nonrectangular_clearance_verified":false,"design_confirmation_notices":design_confirmation_notices,"level_elevations_mm":level_elevations_mm,"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
         "planned_unique_definitions":prototypes.len(),"planned_logical_instances":instances.len(),"planned_native_material_parts":semantic.iter().map(|c|c["native_part_count"].as_u64().unwrap_or(0)).sum::<u64>(),"native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
+    if joint_requested {
+        result["joint_material_partition_verified"] = json!(false);
+        result["source_plate_joint_material_ownership"]=json!(source_joint_plate_owners.iter().map(|p|json!({"actual_source_owner":p.evidence,"actual_material_intersection_cells_mm":p.cells})).collect::<Vec<_>>());
+    }
     if !prototypes.is_empty() {
         let namespace = crate::agent_loop::hash(
             &serde_json::to_vec(
@@ -2012,6 +2154,11 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         result["native_checkpoint_sha256"] = json!(checkpoint_pin);
         result["native_geometry_written"] = native["actual_geometry_generated"].clone();
         result["native_result"] = native;
+        if joint_requested {
+            result["joint_material_partition_verified"] = json!(
+                result["native_geometry_written"] == true && !source_joint_plate_owners.is_empty()
+            );
+        }
     }
     save(&req.out.join("component-draft.json"), &result)?;
     Ok(result)
@@ -2138,6 +2285,78 @@ mod retained_beam_source_tests {
         assert_eq!(
             crate::reference_runner::digest_file(&p, u64::MAX).unwrap(),
             original
+        );
+    }
+}
+#[cfg(test)]
+mod joint_tests {
+    use super::*;
+    #[test]
+    fn actual_source_shape_cells_keep_hole_and_nonplate_beam_top() {
+        let outer = vec![[0, 0], [8000, 0], [8000, 6000], [0, 6000]];
+        let hole = vec![[3000, 2000], [3000, 4000], [5000, 4000], [5000, 2000]];
+        let cells = joint_plate_cells(outer, vec![hole], 2850, 3000).unwrap();
+        let gross = [[-1000, 2800, 2400], [9000, 3200, 3000]];
+        let mut remaining = vec![gross];
+        for c in &cells {
+            remaining = remaining
+                .into_iter()
+                .flat_map(|b| subtract_box(b, *c))
+                .collect();
+        }
+        assert!(remaining
+            .iter()
+            .all(|b| cells.iter().all(|c| !box_overlap(*b, *c))));
+        let removed = box_volume(gross) - remaining.iter().copied().map(box_volume).sum::<i128>();
+        assert_eq!(removed, 6000 * 400 * 150);
+        // Actual hole and both exterior beam-top zones retain their material.
+        for p in [[-500, 3000, 2950], [4000, 3000, 2950], [8500, 3000, 2950]] {
+            assert!(remaining
+                .iter()
+                .any(|r| (0..3).all(|k| p[k] > r[0][k] && p[k] < r[1][k])));
+        }
+    }
+    #[test]
+    #[ignore = "actual self-authored plate and beam joint native carrier"]
+    fn actual_generic_native_beam_plate_joint() {
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_GENERIC_JOINT_OUT").unwrap());
+        let outer = vec![[0, 0], [8000, 0], [8000, 6000], [0, 6000]];
+        let hole = vec![[3000, 2000], [3000, 4000], [5000, 4000], [5000, 2000]];
+        let cells = joint_plate_cells(outer.clone(), vec![hole.clone()], 2750, 3000).unwrap();
+        let gross = [[-1000, 2750, 2500], [9000, 3250, 3000]];
+        let mut material = vec![gross];
+        for c in &cells {
+            material = material
+                .into_iter()
+                .flat_map(|b| subtract_box(b, *c))
+                .collect();
+        }
+        let beam_parts=material.iter().enumerate().map(|(j,b)|json!({"key":format!("beam-part-{j}"),"role":"other","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual generic material partition of a nominal beam at the continuous plate, preserving nonplate region.","repeats":[],"shape":{"kind":"rect_prism","origin_mm":[b[0][0]+1000,b[0][1]-2750,b[0][2]-2500],"size_mm":[b[1][0]-b[0][0],b[1][1]-b[0][1],b[1][2]-b[0][2]]}})).collect::<Vec<_>>();
+        let layout = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"joint-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal","rgb":[200,200,200]}],"prototypes":[
+            {"key":"plate","local_min_mm":[0,0,0],"extent_mm":[8000,6000,250],"parts":[{"key":"plate","role":"floor","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Generic actual plate with inner hole.","repeats":[],"shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":{"outer_mm":outer,"holes_mm":[hole]},"depth_mm":250}}],"protected_voids":[]},
+            {"key":"beam","local_min_mm":[0,0,0],"extent_mm":[10000,500,500],"parts":beam_parts,"protected_voids":[]}],
+            "instances":[{"key":"plate","prototype":"plate","group":"level-joint","origin_mm":[0,0,2750]},{"key":"beam","prototype":"beam","group":"level-joint","origin_mm":[-1000,2750,2500]}]});
+        let plan = crate::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&layout).unwrap(),
+        )
+        .unwrap();
+        let result = crate::reference_runner::run_agent_draft(
+            &plan,
+            &json!({"kind":"generic_source_plate_beam_joint"}),
+            &native,
+            &crate::reference_runner::digest_file(&native, u64::MAX).unwrap(),
+            &out,
+        )
+        .unwrap();
+        assert_eq!(result["actual_geometry_generated"], true);
+        assert_eq!(
+            result["analytic_occurrence_proof"]["positive_material_overlap_count"],
+            0
+        );
+        assert_eq!(
+            result["actual_occurrence_bounds_checked"],
+            material.len() + 1
         );
     }
 }

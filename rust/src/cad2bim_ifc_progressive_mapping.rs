@@ -3,8 +3,8 @@
 //! geometry edits, guessed layer heights or reference-answer data.
 use crate::{
     cad2bim_ifc_mapping::{
-        fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json, required,
-        Cad2bimIfcMapping,
+        actual_explicit_plate_witness, fault, hash_file, prepare_cad2bim_ifc_factorized_mapping,
+        read_json, required, Cad2bimIfcMapping,
     },
     cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
@@ -145,6 +145,85 @@ struct StoreyClaim {
     nominal_mm: i64,
     pair: Option<DatumPair>,
 }
+// A plate's top belongs to a source structural interval. Its product
+// containment belongs to the actual occupied lower physical level.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PlateInterval {
+    registration: String,
+    source_id: String,
+    source_sha256: String,
+    inventory_sha256: String,
+    source_scope: String,
+    table_sha256: String,
+    top_key: String,
+    top_mm: i64,
+    lower_nominal_mm: i64,
+}
+
+fn plate_interval(c: &Value, collection: &Value) -> Option<PlateInterval> {
+    if !actual_explicit_plate_witness(c, collection) {
+        return None;
+    }
+    let source = &collection["source"];
+    let top = &c["actual_source_top_level"];
+    if top["state"] != "consistent_source_table_elevation"
+        || source["source_id"] != "structural"
+        || c["source_id"] != "structural"
+    {
+        return None;
+    }
+    let top_mm = top["nominal_elevation_m"].as_f64()? * 1000.0;
+    if !top_mm.is_finite() || (top_mm - top_mm.round()).abs() > 1e-6 {
+        return None;
+    }
+    Some(PlateInterval {
+        registration: collection["registration_sha256"].as_str()?.to_owned(),
+        source_id: source["source_id"].as_str()?.to_owned(),
+        source_sha256: source["source_sha256"].as_str()?.to_owned(),
+        inventory_sha256: source["inventory_sha256"].as_str()?.to_owned(),
+        source_scope: c["source_scope_id"].as_str()?.to_owned(),
+        table_sha256: collection["level_table_sha256"].as_str()?.to_owned(),
+        top_key: top["level_key"].as_str()?.to_owned(),
+        top_mm: top_mm.round() as i64,
+        lower_nominal_mm: c["nominal_level_elevation_mm"].as_i64()?,
+    })
+}
+
+fn horizontal_interval(c: &Value, claim: &StoreyClaim) -> Option<PlateInterval> {
+    if claim.role != "structural"
+        || c["logical_level_instance"]
+            .as_str()?
+            .strip_prefix("horizontal_")?
+            != claim.level.key
+    {
+        return None;
+    }
+    let evidence = &c["vertical_datum_evidence"];
+    if evidence["mode"] != "top_structure_level"
+        || evidence["lower"]["level_key"] != claim.level.key
+    {
+        return None;
+    }
+    let (source_id, source_sha256, inventory_sha256) = claim
+        .level
+        .sources
+        .iter()
+        .find(|(id, _, _)| id == "structural")?;
+    Some(PlateInterval {
+        registration: claim.level.registration.clone(),
+        source_id: source_id.clone(),
+        source_sha256: source_sha256.clone(),
+        inventory_sha256: inventory_sha256.clone(),
+        source_scope: c["source_scope_id"].as_str()?.to_owned(),
+        table_sha256: evidence["source_level_table_receipt_sha256"]
+            .as_str()?
+            .to_owned(),
+        top_key: evidence["upper"]["level_key"].as_str()?.to_owned(),
+        top_mm: evidence["upper"]["nominal_elevation_mm"].as_i64()?,
+        lower_nominal_mm: claim.nominal_mm,
+    })
+}
+
 fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> {
     let role = c["source_id"].as_str()?;
     let logical = c["logical_level_instance"].as_str()?;
@@ -555,6 +634,8 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut project = Value::Null;
     let mut spatial = Vec::<Value>::new();
     let mut storey_claims = BTreeMap::<String, StoreyClaim>::new();
+    let mut plate_storeys = BTreeMap::<String, PlateInterval>::new();
+    let mut horizontal_intervals = BTreeMap::<PlateInterval, Option<StoreyClaim>>::new();
     let mut prior_component_storey_claims = BTreeMap::<(String, String), StoreyClaim>::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
@@ -726,6 +807,16 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         );
         for c in rows(&actual_draft["accepted_component_candidates"])? {
             if let Some(claim) = actual_component_storey_claim(c, &collection, &inherited) {
+                if let Some(interval) = horizontal_interval(c, &claim) {
+                    horizontal_intervals
+                        .entry(interval)
+                        .and_modify(|old| {
+                            if old.as_ref() != Some(&claim) {
+                                *old = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(claim.clone()));
+                }
                 prior_component_storey_claims.insert(
                     (
                         stage.stage_id.clone(),
@@ -756,13 +847,23 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 &retired_ids,
                 &inherited,
             );
-            let same = if claim.is_none() {
+            let group = required(row, "name")?;
+            let mut plate_rows = rows(&actual_draft["accepted_component_candidates"])?
+                .iter()
+                .filter(|c| c["level_group"] == group);
+            let plate = plate_rows
+                .next()
+                .and_then(|c| plate_interval(c, &collection))
+                .filter(|first| {
+                    plate_rows.all(|c| plate_interval(c, &collection).as_ref() == Some(first))
+                });
+            let same = if claim.is_none() && plate.is_none() {
                 spatial.iter().find(|s| {
                     s["kind"] == "storey"
                         && s["world_frame"] == row["world_frame"]
-                        && s["id"]
-                            .as_str()
-                            .is_none_or(|id| !storey_claims.contains_key(id))
+                        && s["id"].as_str().is_none_or(|id| {
+                            !storey_claims.contains_key(id) && !plate_storeys.contains_key(id)
+                        })
                 })
             } else {
                 None
@@ -779,6 +880,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 spatial.push(row.clone());
                 if let Some(claim) = claim {
                     storey_claims.insert(id.to_owned(), claim);
+                }
+                if let Some(plate) = plate {
+                    plate_storeys.insert(id.to_owned(), plate);
                 }
                 id.to_owned()
             };
@@ -894,6 +998,25 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         return Err(err(
             "ordered append proof does not terminate at actual current checkpoint",
         ));
+    }
+    // Resolve after the complete ordered chain: exact source plate stage may
+    // precede the authentic horizontal interval stage.
+    for (id, interval) in plate_storeys {
+        if let Some(Some(claim)) = horizontal_intervals.get(&interval) {
+            for row in bindings
+                .iter_mut()
+                .filter(|b| b["cumulative_storey_id"] == id)
+            {
+                row["source_plate_interval_evidence"] = json!({
+                    "source_id":interval.source_id,"source_scope_id":interval.source_scope,
+                    "source_level_table_receipt_sha256":interval.table_sha256,
+                    "source_top_level_key":interval.top_key,"source_top_elevation_mm":interval.top_mm,
+                    "lower_physical_level_key":claim.level.key,"source_lower_nominal_mm":interval.lower_nominal_mm,
+                    "measurement_verified":false
+                });
+            }
+            storey_claims.insert(id, claim.clone());
+        }
     }
     coalesce_physical_storeys(
         &mut spatial,

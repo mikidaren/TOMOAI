@@ -130,6 +130,20 @@ fn references(scope: &Value, w: &Value, class: &str) -> Result<Vec<Value>> {
             append(v);
         }
         append(&p["far_edge_source_lines"]);
+        if w["actual_annotated_stair_controls"].is_object() {
+            let a = &c["actual_annotated_stair_controls"];
+            for f in a["flights"].as_array().into_iter().flatten() {
+                append(&f["actual_ascent_arrow_lines"]);
+            }
+            for key in [
+                "actual_section_first_flight",
+                "actual_section_second_flight",
+                "actual_section_underside_lines",
+                "actual_section_platform_edges",
+            ] {
+                append(&a["section"][key]);
+            }
+        }
     } else {
         let r = source["railing_path_candidates"]
             .as_array()
@@ -145,6 +159,13 @@ fn references(scope: &Value, w: &Value, class: &str) -> Result<Vec<Value>> {
             .ok_or_else(|| bad("actual rail source path missing"))?;
         append(&r["source_lines"]);
         append(&r["parallel_source_lines"]);
+        for b in r["actual_guard_controls"]["actual_detail_infill"]["actual_detail_bars"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            append(&b["source_lines"]);
+        }
         for v in r["end_source_lines"].as_array().into_iter().flatten() {
             append(v);
         }
@@ -256,7 +277,13 @@ fn verify_recipe_source(
             let length = fl["riser_count"]
                 .as_f64()
                 .zip(fl["tread_depth_mm"].as_f64())
-                .map(|(a, b)| a * b)
+                .map(|(a, b)| {
+                    (a - if fl["terminal_riser_at_landing"] == true {
+                        1.
+                    } else {
+                        0.
+                    }) * b
+                })
                 .ok_or_else(|| bad("flight run"))?;
             let width = fl["clear_width_mm"]
                 .as_f64()

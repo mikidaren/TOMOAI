@@ -148,6 +148,28 @@ pub(crate) fn review(
     save(&out.join("catalog.json"), &v)?;
     Ok(v)
 }
+/// Derived only from the actual registered source-family catalog; no model
+/// supplies source coordinates. The caller's isolated case grant permits a
+/// proposal, not automatic append before cross-material/opening proof.
+pub(crate) fn observed_isolated_decision(catalog: &Value, catalog_sha256: &str) -> Option<Value> {
+    let selections = catalog["scopes"]
+        .as_array()?
+        .iter()
+        .flat_map(|s| {
+            s["observed_source_family_selections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+        })
+        .collect::<Vec<_>>();
+    if selections.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"catalog_sha256":catalog_sha256,"isolated_draft_approved":true,"source_bound_isolated_proposal":true,"tool_arguments":{"operation":"prepare","recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"source-observed-stair-guard","evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal-stair-structure","rgb":[190,190,190]},{"key":"nominal-stair-finish","rgb":[214,210,204]},{"key":"nominal-guard-metal","rgb":[112,118,124]}],"prototypes":[],"instances":[]},"selections":selections},"append_eligible":false,"append_pending_reason":"actual upper floor opening, adjacent wall/plate material and terminal support contact require assembled native proof; no automatic project write"}),
+    )
+}
 pub(crate) fn execute(
     out: &Path,
     catalog: &Value,
@@ -184,7 +206,7 @@ pub(crate) fn execute(
     }
     // The owning host consumes the exact once-only prepared artifacts via the
     // normal bridge. It does not trust geometry supplied in the model call.
-    let result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
+    let mut result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
         &mut host,
         &crate::dxf_source_family_execute::SourceFamilyStageHost {
             native,
@@ -193,6 +215,11 @@ pub(crate) fn execute(
             isolated_draft_approved: true,
         },
     )?;
+    if decision["source_bound_isolated_proposal"] == true {
+        result["source_bound_isolated_proposal"] = json!(true);
+        result["append_eligible"] = json!(false);
+        result["append_pending_reason"] = decision["append_pending_reason"].clone();
+    }
     save(&out.join("result.json"), &result)?;
     Ok(result)
 }
@@ -314,4 +341,146 @@ pub(crate) fn rebind_planar_exchange(out: &Path, root: &Path, prior: &Path) -> R
     }
     save(&out.join("progressive-component-draft.json"), &progressive)?;
     Ok(progressive)
+}
+
+#[cfg(test)]
+mod observed_family_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained joint source envelope checkpoint and source-wall host correction"]
+    fn actual_existing_joint_envelope_host_correction() {
+        let prior =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_HOST_PRIOR_RECEIPT").unwrap());
+        let prior_sha = pin(&prior).unwrap();
+        assert_eq!(
+            prior_sha,
+            std::env::var("TOMOAI_ACTUAL_HOST_PRIOR_SHA").unwrap()
+        );
+        let p: Value = serde_json::from_slice(&fs::read(&prior).unwrap()).unwrap();
+        let cp = std::path::PathBuf::from(p["native_checkpoint_path"].as_str().unwrap());
+        let cp_sha = pin(&cp).unwrap();
+        assert_eq!(cp_sha, p["native_checkpoint_sha256"]);
+        let native =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_HOST_NATIVE").unwrap());
+        let native_sha = std::env::var("TOMOAI_ACTUAL_HOST_NATIVE_SHA").unwrap();
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_HOST_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let host = out.join("hosts");
+        let built=crate::dxf_source_wall_hosts::run_wall_request(&raw(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":prior,"prior_receipt_sha256":prior_sha,"native":native,"native_sha256":native_sha,"out":host})).unwrap()).unwrap();
+        let links = built["accepted_opening_bindings"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0);
+        println!("actual joint-envelope host links {links}");
+        assert!(links > 0);
+        assert_eq!(built["native_geometry_written"], true);
+        let d = host.join("component-draft.json");
+        let stage_cp = host.join("native/document/master.checkpoint.json");
+        let next = out.join("hosted");
+        let result=crate::dxf_progressive_append::run_append_request(&raw(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":next,"prior":{"receipt_path":prior,"receipt_sha256":prior_sha},"stages":[{"component_draft_path":d,"component_draft_sha256":pin(&d).unwrap(),"checkpoint_path":stage_cp,"checkpoint_sha256":pin(&stage_cp).unwrap()}]})).unwrap()).unwrap();
+        assert_eq!(result["native_graph_verified"], true);
+        assert_eq!(pin(&prior).unwrap(), prior_sha);
+        assert_eq!(pin(&cp).unwrap(), cp_sha);
+        type Box3 = [[i64; 3]; 2];
+        let retired = result["retired_components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["component_id"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut cells = Vec::<(String, Box3)>::new();
+        for stage in result["stages"].as_array().unwrap() {
+            let p = Path::new(stage["component_draft_path"].as_str().unwrap());
+            assert_eq!(pin(p).unwrap(), stage["component_draft_sha256"]);
+            let d: Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            for c in d["accepted_component_candidates"].as_array().unwrap() {
+                let id = c["component_id"].as_str().unwrap();
+                if retired.contains(id) {
+                    continue;
+                }
+                for b in c["actual_material_boxes_mm"]
+                    .as_array()
+                    .expect("actual exact material cell proof")
+                {
+                    cells.push((id.to_owned(), serde_json::from_value(b.clone()).unwrap()));
+                }
+            }
+        }
+        for i in 0..cells.len() {
+            for j in i + 1..cells.len() {
+                if cells[i].0 == cells[j].0 {
+                    continue;
+                }
+                let a = cells[i].1;
+                let b = cells[j].1;
+                assert!(
+                    !(0..3).all(|k| a[0][k].max(b[0][k]) < a[1][k].min(b[1][k])),
+                    "actual positive material conflict {} {}",
+                    cells[i].0,
+                    cells[j].0
+                );
+            }
+        }
+        println!(
+            "actual cross-logical material cells {} no positive intersections",
+            cells.len()
+        );
+    }
+    #[test]
+    #[ignore = "actual retained registered source inventories and native carrier, no source reparse"]
+    fn actual_retained_annotated_stair_and_guard_native_proposal() {
+        let req_path = std::path::PathBuf::from(
+            std::env::var_os("TOMOAI_ACTUAL_FAMILY_ENVELOPE_REQUEST").unwrap(),
+        );
+        let sha = pin(&req_path).unwrap();
+        assert_eq!(
+            sha,
+            std::env::var("TOMOAI_ACTUAL_FAMILY_ENVELOPE_SHA").unwrap()
+        );
+        let req: Value = serde_json::from_slice(&fs::read(&req_path).unwrap()).unwrap();
+        let scoped = &req["scoped_registration"];
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FAMILY_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let native = Path::new(req["native"].as_str().unwrap());
+        let native_sha = req["native_sha256"].as_str().unwrap();
+        let catalog_dir = out.join("review");
+        let catalog = review(
+            &catalog_dir,
+            native,
+            native_sha,
+            &scoped["inventories"],
+            Path::new(scoped["registration"].as_str().unwrap()),
+            scoped["registration_sha256"].as_str().unwrap(),
+            Path::new(scoped["level_table_receipt"]["path"].as_str().unwrap()),
+            scoped["level_table_receipt"]["sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let decision =
+            observed_isolated_decision(&catalog, &pin(&catalog_dir.join("catalog.json")).unwrap())
+                .expect("actual source-observed family choices");
+        save(&out.join("decision.json"), &decision).unwrap();
+        let expected: usize = std::env::var("TOMOAI_ACTUAL_FAMILY_EXPECT_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            decision["tool_arguments"]["selections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected
+        );
+        let result = execute(
+            &out.join("native-proposal"),
+            &catalog,
+            &decision,
+            native,
+            native_sha,
+        )
+        .unwrap();
+        assert_eq!(result["native_geometry_written"], true);
+        assert_eq!(result["append_eligible"], false);
+        assert_eq!(result["accepted_logical_component_count"], expected);
+        assert_eq!(pin(&req_path).unwrap(), sha);
+    }
 }

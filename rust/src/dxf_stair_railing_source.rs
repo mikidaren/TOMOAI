@@ -55,6 +55,15 @@ fn cardinal(l: &Line) -> Option<usize> {
     }
 }
 fn scan(inventory: &Value, role: &str, b: [f64; 4], tol: f64) -> Vec<Line> {
+    scan_role_lines(inventory, role, b, tol, true)
+}
+fn scan_role_lines(
+    inventory: &Value,
+    role: &str,
+    b: [f64; 4],
+    tol: f64,
+    cardinal_only: bool,
+) -> Vec<Line> {
     let mut lines = Vec::new();
     for row in inventory["semantic_records"]
         .as_array()
@@ -87,7 +96,7 @@ fn scan(inventory: &Value, role: &str, b: [f64; 4], tol: f64) -> Vec<Line> {
                 b: b0,
                 source: json!({"source_record_reference":row["source_record_reference"],"segment":seg["segment"],"native_curve_receipt_sha256":seg["native_curve_receipt_sha256"],"actual_line":seg["curve"]}),
             };
-            if cardinal(&line).is_some() {
+            if !cardinal_only || cardinal(&line).is_some() {
                 lines.push(line);
             }
         }
@@ -476,6 +485,620 @@ fn rail_strips(lines: &[Line]) -> Vec<Value> {
     out
 }
 
+// Source dimensions/arrow geometry augment—not replace—the existing finite
+// tread/landing candidate. A section's 13 risers are not 13 tread intervals.
+fn native_labels(inventory: &Value) -> impl Iterator<Item = (&Value, &str, [f64; 3])> {
+    inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            Some((
+                r,
+                r["native_row"]["display_text"].as_str()?,
+                serde_json::from_value(r["native_row"]["nominal_world_anchor_metres"].clone())
+                    .ok()?,
+            ))
+        })
+}
+fn endpoint_other(l: &Line, p: Point) -> Option<Point> {
+    if l.a == p {
+        Some(l.b)
+    } else if l.b == p {
+        Some(l.a)
+    } else {
+        None
+    }
+}
+fn arrow_evidence(
+    lines: &[Line],
+    axis: usize,
+    run: [i64; 2],
+    cross: [i64; 2],
+) -> Option<(i64, Vec<Value>)> {
+    let tr = 1 - axis;
+    let mut matches = Vec::new();
+    for shaft in lines.iter().filter(|l| {
+        cardinal(l) == Some(axis)
+            && (l.a[axis] - l.b[axis]).abs() * 2 > run[1] - run[0]
+            && (l.a[axis] - l.b[axis]).abs() < run[1] - run[0]
+            && l.a[tr] * 2 == cross[0] + cross[1]
+            && [l.a, l.b]
+                .iter()
+                .all(|p| run[0] <= p[axis] && p[axis] <= run[1])
+    }) {
+        for (tip, tail) in [(shaft.a, shaft.b), (shaft.b, shaft.a)] {
+            let d = (tip[axis] - tail[axis]).signum();
+            let wings = lines
+                .iter()
+                .filter_map(|l| {
+                    let other = endpoint_other(l, tip)?;
+                    let forward = (tip[axis] - other[axis]) * d;
+                    let side = other[tr] - tip[tr];
+                    (forward > 0
+                        && forward < (tip[axis] - tail[axis]).abs()
+                        && side != 0
+                        && other[tr] > cross[0]
+                        && other[tr] < cross[1])
+                        .then_some((forward, side, &l.source))
+                })
+                .collect::<Vec<_>>();
+            if wings.len() == 2 && wings[0].0 == wings[1].0 && wings[0].1 == -wings[1].1 {
+                matches.push((
+                    d,
+                    vec![shaft.source.clone(), wings[0].2.clone(), wings[1].2.clone()],
+                ));
+            }
+        }
+    }
+    (matches.len() == 1).then(|| matches.pop().unwrap())
+}
+fn step_chain(
+    lines: &[Line],
+    start: Point,
+    direction: i64,
+    risers: i64,
+    rise: i64,
+    tread: i64,
+) -> Option<(Point, Vec<Value>)> {
+    if !(2..=1000).contains(&risers) || rise <= 0 || tread <= 0 {
+        return None;
+    }
+    let mut p = start;
+    let mut refs = Vec::new();
+    for i in 0..risers {
+        let next = [p[0], p[1] + rise, p[2]];
+        let matches = lines
+            .iter()
+            .filter(|l| endpoint_other(l, p) == Some(next))
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return None;
+        }
+        refs.push(matches[0].source.clone());
+        p = next;
+        if i + 1 < risers {
+            let next = [p[0] + direction * tread, p[1], p[2]];
+            let matches = lines
+                .iter()
+                .filter(|l| endpoint_other(l, p) == Some(next))
+                .collect::<Vec<_>>();
+            if matches.len() != 1 {
+                return None;
+            }
+            refs.push(matches[0].source.clone());
+            p = next;
+        }
+    }
+    Some((p, refs))
+}
+fn section_evidence(
+    inventory: &Value,
+    risers: i64,
+    rise: i64,
+    tread: i64,
+    platform_run: i64,
+    tol: f64,
+) -> Option<Value> {
+    let all = scan_role_lines(inventory, "stair", [-1e9, -1e9, 1e9, 1e9], tol, false);
+    let mid_regex = regex::Regex::new(r"(?i)(?:平台|landing)\s*([+-]?\d+\.\d+)\s*(?:m)?$").ok()?;
+    let thickness_regex=regex::Regex::new(r"(?i)(?:板厚|slab thickness)\s*[:：=]?\s*(\d+)\s*(?:mm)?[^\d]*(?:面层|finish)\s*[:：=]?\s*(\d+)").ok()?;
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for l in &all {
+        if l.a[0] != l.b[0] || (l.a[1] - l.b[1]).abs() != rise {
+            continue;
+        }
+        let start = if l.a[1] < l.b[1] { l.a } else { l.b };
+        for d in [-1, 1] {
+            let Some((mid, first)) = step_chain(&all, start, d, risers, rise, tread) else {
+                continue;
+            };
+            let Some((top, second)) = step_chain(&all, mid, -d, risers, rise, tread) else {
+                continue;
+            };
+            if !seen.insert((start, d)) {
+                continue;
+            }
+            let far = [mid[0] + d * platform_run, mid[1], mid[2]];
+            let top_edge = all
+                .iter()
+                .filter(|l| endpoint_other(l, mid) == Some(far))
+                .collect::<Vec<_>>();
+            if top_edge.len() != 1 {
+                continue;
+            }
+            let slopes = |(a, b): (Point, Point)| {
+                all.iter()
+                    .filter_map(|l| {
+                        let (p, q) = if l.a[0] == a[0] && l.b[0] == b[0] {
+                            (l.a, l.b)
+                        } else if l.b[0] == a[0] && l.a[0] == b[0] {
+                            (l.b, l.a)
+                        } else {
+                            return None;
+                        };
+                        let z0 = p[1] - a[1];
+                        let z1 = q[1] - b[1];
+                        (p[2] == a[2] && q[2] == b[2] && z0 < 0 && z0 == z1)
+                            .then_some((z0, z1, &l.source))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (s1, s2) = (slopes((start, mid)), slopes((mid, top)));
+            if s1.len() != 1 || s2.len() != 1 {
+                continue;
+            }
+            let depth = -s1[0].1;
+            let bottom_a = [mid[0], mid[1] - depth, mid[2]];
+            let bottom_b = [far[0], far[1] - depth, far[2]];
+            let edges = [(mid, bottom_a), (far, bottom_b), (bottom_a, bottom_b)];
+            let platform_refs = edges
+                .iter()
+                .map(|(a, b)| {
+                    all.iter()
+                        .find(|l| endpoint_other(l, *a) == Some(*b))
+                        .map(|l| l.source.clone())
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(mut platform_refs) = platform_refs else {
+                continue;
+            };
+            platform_refs.push(top_edge[0].source.clone());
+            let lower_x = start[0].min(mid[0]).min(far[0]);
+            let upper_x = start[0].max(mid[0]).max(far[0]);
+            let mid_label = native_labels(inventory)
+                .filter_map(|(r, t, xy)| {
+                    let c = mid_regex.captures(t)?;
+                    let mm = (c.get(1)?.as_str().parse::<f64>().ok()? * 1000.).round() as i64;
+                    let p = [xy[0] * 1000., xy[1] * 1000.];
+                    ((p[0] >= mid[0].min(far[0]) as f64 && p[0] <= mid[0].max(far[0]) as f64)
+                        && (p[1] - mid[1] as f64).abs() <= tread as f64 * 2.)
+                        .then_some((mm, r))
+                })
+                .collect::<Vec<_>>();
+            let note = native_labels(inventory)
+                .filter_map(|(r, t, xy)| {
+                    let c = thickness_regex.captures(t)?;
+                    let thick = c.get(1)?.as_str().parse::<i64>().ok()?;
+                    let finish = c.get(2)?.as_str().parse::<i64>().ok()?;
+                    let p = [xy[0] * 1000., xy[1] * 1000.];
+                    (p[0] >= lower_x as f64
+                        && p[0] <= upper_x as f64
+                        && p[1] >= start[1] as f64
+                        && p[1] <= top[1] as f64)
+                        .then_some((thick, finish, r))
+                })
+                .collect::<Vec<_>>();
+            if mid_label.len() != 1 || note.len() != 1 {
+                continue;
+            }
+            out.push(json!({"basis":"actual_two_opposed_section_sequences_and_closed_landing_with_explicit_mid_level_and_thickness_note","lower_finished_level_mm":mid_label[0].0-risers*rise,"intermediate_finished_level_mm":mid_label[0].0,"upper_finished_level_mm":mid_label[0].0+risers*rise,"actual_mid_level_label":mid_label[0].1,"actual_thickness_label":note[0].2,"authored_board_thickness_mm":note[0].0,"authored_finish_thickness_mm":note[0].1,"drawn_platform_vertical_depth_mm":depth,"drawn_first_underside_endpoint_offsets_mm":[s1[0].0,s1[0].1],"drawn_second_underside_endpoint_offsets_mm":[s2[0].0,s2[0].1],"actual_section_first_flight":first,"actual_section_second_flight":second,"actual_section_underside_lines":[s1[0].2,s2[0].2],"actual_section_platform_edges":platform_refs,"thickness_and_finish_geometry_basis_requires_confirmation":note[0].0+note[0].1!=depth,"measurement_verified":false}));
+        }
+    }
+    (out.len() == 1).then(|| out.pop().unwrap())
+}
+fn annotate_return_candidates(
+    inventory: &Value,
+    scope: [f64; 4],
+    candidates: &mut [Value],
+    tol: f64,
+) {
+    let re = regex::Regex::new(
+        r"(?i)^(?:上|up)\s*(\d+)\s*R\s*[×x*]\s*(\d+)\s*/\s*(\d+)\s*T\s*[×x*]\s*(\d+)\s*$",
+    )
+    .unwrap();
+    let all = scan_role_lines(inventory, "stair", scope, tol, false);
+    for c in candidates {
+        let Some(axis) = c["run_axis"]
+            .as_u64()
+            .filter(|i| *i < 2)
+            .map(|i| i as usize)
+        else {
+            continue;
+        };
+        let Ok(runs) = serde_json::from_value::<[[i64; 2]; 2]>(c["run_spans_mm"].clone()) else {
+            continue;
+        };
+        let Ok(cross) = serde_json::from_value::<[[i64; 2]; 2]>(c["cross_spans_mm"].clone()) else {
+            continue;
+        };
+        let tr = 1 - axis;
+        let mut both = Vec::new();
+        let mut signs = Vec::new();
+        for i in 0..2 {
+            let marks = native_labels(inventory)
+                .filter_map(|(r, t, xy)| {
+                    let m = re.captures(t)?;
+                    let vals = (1..=4)
+                        .map(|j| m.get(j)?.as_str().parse::<i64>().ok())
+                        .collect::<Option<Vec<_>>>()?;
+                    let a = xy[axis] * 1000.;
+                    let b = xy[tr] * 1000.;
+                    (a >= runs[i][0] as f64
+                        && a <= runs[i][1] as f64
+                        && b >= cross[i][0] as f64
+                        && b <= cross[i][1] as f64
+                        && vals[0] == vals[2] + 1
+                        && vals[2]
+                            == c["planning_parameters"]["observed_spacing_intervals"][i]
+                                .as_i64()?
+                        && vals[3] == c["planning_parameters"]["tread_depths_mm"][i].as_i64()?)
+                    .then_some((vals, r))
+                })
+                .collect::<Vec<_>>();
+            if marks.len() != 1 {
+                break;
+            }
+            let Some((sign, refs)) = arrow_evidence(&all, axis, runs[i], cross[i]) else {
+                break;
+            };
+            signs.push(sign);
+            let (v, r) = &marks[0];
+            both.push(json!({"riser_count":v[0],"riser_height_mm":v[1],"tread_count":v[2],"tread_depth_mm":v[3],"actual_mark":r,"actual_ascent_arrow_lines":refs,"source_ascent_sign":sign}));
+        }
+        if both.len() != 2 || signs[0] == signs[1] {
+            continue;
+        }
+        let platforms = c["platform_outline_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, p)| p["actual_far_edge_continuous"] == true)
+            .collect::<Vec<_>>();
+        if platforms.len() != 1 {
+            continue;
+        }
+        let (index, p) = platforms[0];
+        let station = p["shared_station_mm"].as_i64().unwrap_or(i64::MIN);
+        let Some(first) = (0..2).find(|i| {
+            if signs[*i] > 0 {
+                runs[*i][1] == station
+            } else {
+                runs[*i][0] == station
+            }
+        }) else {
+            continue;
+        };
+        let a = &both[first];
+        let b = &both[1 - first];
+        if a["riser_count"] != b["riser_count"]
+            || a["riser_height_mm"] != b["riser_height_mm"]
+            || a["tread_depth_mm"] != b["tread_depth_mm"]
+        {
+            continue;
+        }
+        let Ok(box0) =
+            serde_json::from_value::<[i64; 4]>(p["nominal_platform_region_xy_mm"].clone())
+        else {
+            continue;
+        };
+        let plat = box0[axis + 2] - box0[axis];
+        let section = section_evidence(
+            inventory,
+            a["riser_count"].as_i64().unwrap(),
+            a["riser_height_mm"].as_i64().unwrap(),
+            a["tread_depth_mm"].as_i64().unwrap(),
+            plat,
+            tol,
+        );
+        c["actual_annotated_stair_controls"] = json!({"flights":both,"platform_candidate_index":index,"first_ascending_flight_index":first,"terminal_riser_at_landing":true,"section":section,"measurement_verified":false});
+    }
+}
+// Paired long rail edges can meet at a drawn post without an authored end cap.
+// Derive a nominal centreline only when actual square posts include both ends.
+fn source_path(c: &Value) -> Option<Vec<Point>> {
+    serde_json::from_value(c["nominal_source_path_xyz_mm"].clone()).ok()
+}
+fn square_post(c: &Value) -> Option<(Point, i64)> {
+    if c["closed"] != true {
+        return None;
+    }
+    let p = source_path(c)?;
+    if p.len() != 4 {
+        return None;
+    }
+    let lo = [p.iter().map(|p| p[0]).min()?, p.iter().map(|p| p[1]).min()?];
+    let hi = [p.iter().map(|p| p[0]).max()?, p.iter().map(|p| p[1]).max()?];
+    let size = hi[0] - lo[0];
+    if size <= 0
+        || hi[1] - lo[1] != size
+        || size % 2 != 0
+        || !p
+            .iter()
+            .all(|p| [lo[0], hi[0]].contains(&p[0]) && [lo[1], hi[1]].contains(&p[1]))
+    {
+        return None;
+    }
+    Some(([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, p[0][2]], size))
+}
+fn paired_post_rails(paths: &[Value]) -> Vec<Value> {
+    let posts = paths
+        .iter()
+        .filter_map(|c| square_post(c).map(|(p, s)| (p, s, c)))
+        .collect::<Vec<_>>();
+    let edges = paths
+        .iter()
+        .filter(|c| c["closed"] == false)
+        .filter_map(|c| {
+            let p = source_path(c)?;
+            if p.len() != 2 {
+                return None;
+            }
+            let ax = (0..2).find(|i| {
+                p[0][*i] != p[1][*i] && p[0][1 - *i] == p[1][1 - *i] && p[0][2] == p[1][2]
+            })?;
+            Some((p, ax, c))
+        })
+        .collect::<Vec<_>>();
+    let mut segments = Vec::<(Point, Point, i64, i64, Vec<Value>, Vec<Value>, i64)>::new();
+    for (i, (a, ax, ca)) in edges.iter().enumerate() {
+        let ax = *ax;
+        let tr = 1 - ax;
+        for (b, other, cb) in &edges[i + 1..] {
+            if *other != ax || a[0][2] != b[0][2] {
+                continue;
+            }
+            let lo = a[0][ax].min(a[1][ax]);
+            let hi = a[0][ax].max(a[1][ax]);
+            if lo != b[0][ax].min(b[1][ax]) || hi != b[0][ax].max(b[1][ax]) {
+                continue;
+            }
+            let width = (a[0][tr] - b[0][tr]).abs();
+            if width <= 0 || width % 2 != 0 {
+                continue;
+            }
+            let center = (a[0][tr] + b[0][tr]) / 2;
+            let mut on = posts
+                .iter()
+                .filter(|(p, size, _)| {
+                    p[tr] == center
+                        && p[2] == a[0][2]
+                        && p[ax] >= lo
+                        && p[ax] <= hi
+                        && *size <= width
+                })
+                .collect::<Vec<_>>();
+            on.sort_by_key(|(p, _, _)| p[ax]);
+            if on.len() < 2
+                || on[0].0[ax] != lo
+                || on.last().unwrap().0[ax] != hi
+                || on.iter().any(|p| p.1 != on[0].1)
+            {
+                continue;
+            }
+            let station_spacing = on
+                .windows(2)
+                .map(|w| w[1].0[ax] - w[0].0[ax])
+                .collect::<Vec<_>>();
+            if station_spacing.iter().any(|d| *d <= 0) {
+                continue;
+            }
+            let mut begin = [center, center, a[0][2]];
+            let mut end = begin;
+            begin[ax] = lo;
+            end[ax] = hi;
+            segments.push((
+                begin,
+                end,
+                width,
+                on[0].1,
+                vec![(*ca).clone(), (*cb).clone()],
+                on.iter().map(|p| p.2.clone()).collect(),
+                *station_spacing.iter().max().unwrap(),
+            ));
+        }
+    }
+    // A nonbranching pair of perpendicular centreline segments sharing an actual
+    // end post forms an L; disconnected segments are not silently joined.
+    let mut used = BTreeSet::new();
+    let mut result = Vec::new();
+    for i in 0..segments.len() {
+        if used.contains(&i) {
+            continue;
+        }
+        let a = &segments[i];
+        let links = (0..segments.len())
+            .filter(|j| {
+                *j != i
+                    && !used.contains(j)
+                    && segments[*j].2 == a.2
+                    && segments[*j].3 == a.3
+                    && [a.0, a.1]
+                        .iter()
+                        .any(|p| *p == segments[*j].0 || *p == segments[*j].1)
+            })
+            .collect::<Vec<_>>();
+        if links.len() > 1 {
+            continue;
+        }
+        let (points, edges, mut posts, spacing) = if let Some(j) = links.first() {
+            let b = &segments[*j];
+            let shared = if a.0 == b.0 || a.0 == b.1 { a.0 } else { a.1 };
+            let before = if a.0 == shared { a.1 } else { a.0 };
+            let after = if b.0 == shared { b.1 } else { b.0 };
+            if before == after {
+                continue;
+            }
+            used.insert(*j);
+            let mut e = a.4.clone();
+            e.extend(b.4.clone());
+            let mut p = a.5.clone();
+            p.extend(b.5.clone());
+            (vec![before, shared, after], e, p, a.6.max(b.6))
+        } else {
+            (vec![a.0, a.1], a.4.clone(), a.5.clone(), a.6)
+        };
+        used.insert(i);
+        posts.sort_by_key(|p| p["candidate_id"].to_string());
+        posts.dedup_by(|a, b| a["candidate_id"] == b["candidate_id"]);
+        let refs = edges
+            .iter()
+            .chain(posts.iter())
+            .flat_map(|c| c["source_lines"].as_array().into_iter().flatten().cloned())
+            .collect::<Vec<_>>();
+        result.push(json!({"candidate_id":id(&json!(["paired-post-rail",points,refs])),"family_id":"rectangular_railing/1","source_relationship":"actual_paired_rail_edges_and_end_post_centres","nominal_source_path_xyz_mm":points,"closed":false,"source_lines":refs,"actual_rail_edge_candidates":edges,"actual_post_candidates":posts,"actual_drawn_rail_width_mm":a.2,"actual_drawn_square_post_size_mm":a.3,"actual_max_post_station_spacing_mm":spacing,"physical_centerline_verified":false,"measurement_verified":false,"native_recipe_ready":false}));
+    }
+    result
+}
+fn annotated_guard(inventory: &Value, c: &Value) -> Option<Value> {
+    let path = source_path(c)?;
+    let x0 = path.iter().map(|p| p[0]).min()?;
+    let x1 = path.iter().map(|p| p[0]).max()?;
+    let y0 = path.iter().map(|p| p[1]).min()?;
+    let y1 = path.iter().map(|p| p[1]).max()?;
+    let prox = c["actual_max_post_station_spacing_mm"].as_i64()? as f64;
+    let local = native_labels(inventory)
+        .filter(|(_, _, xy)| {
+            xy[0] * 1000. >= x0 as f64 - prox
+                && xy[0] * 1000. <= x1 as f64 + prox
+                && xy[1] * 1000. >= y0 as f64 - prox
+                && xy[1] * 1000. <= y1 as f64 + prox
+        })
+        .collect::<Vec<_>>();
+    let excluded = local
+        .iter()
+        .filter(|(_, s, _)| s.contains("不上人") || s.contains("不设栏杆") || s.contains("投影"))
+        .map(|(r, _, _)| *r)
+        .collect::<Vec<_>>();
+    if !excluded.is_empty() {
+        return Some(
+            json!({"state":"excluded_projection_or_non_accessible_source_role","actual_exclusion_labels":excluded,"native_recipe_ready":false}),
+        );
+    }
+    let access_re =
+        regex::Regex::new(r"(?i)(?:上人露台|accessible terrace)\s*([+-]?\d+\.\d+)").ok()?;
+    let access = local
+        .iter()
+        .filter_map(|(r, t, _)| {
+            let m = access_re.captures(t)?;
+            Some((
+                (m.get(1)?.as_str().parse::<f64>().ok()? * 1000.).round() as i64,
+                *r,
+            ))
+        })
+        .collect::<Vec<_>>();
+    if access.len() != 1 {
+        return None;
+    }
+    let mark_re = regex::Regex::new(
+        r"(?i)^([A-Z][A-Z0-9_-]*\d[A-Z0-9_-]*)\s*(?:栏杆|guardrail|railing)\s*H\s*=?\s*(\d+)",
+    )
+    .ok()?;
+    let marks = local
+        .iter()
+        .filter_map(|(r, t, _)| {
+            let m = mark_re.captures(t)?;
+            Some((
+                m.get(1)?.as_str().to_owned(),
+                m.get(2)?.as_str().parse::<i64>().ok()?,
+                *r,
+            ))
+        })
+        .collect::<Vec<_>>();
+    if marks.len() != 1 {
+        return None;
+    }
+    let (mark, h, mark_ref) = &marks[0];
+    let detail_re=regex::Regex::new(r"(?i)(?:立柱|post)\s*(\d+)\s*[×x*]\s*(\d+).*?(?:扶手|handrail)\s*(\d+)\s*[×x*]\s*(\d+).*?(?:净距|clear gap)\s*(?:≤|<=|不大于)\s*(\d+)").ok()?;
+    let details = native_labels(inventory)
+        .filter_map(|(r, t, xy)| {
+            if !t.starts_with(mark) || !t.contains("栏杆") {
+                return None;
+            }
+            let m = detail_re.captures(t)?;
+            let vals = (1..=5)
+                .map(|i| m.get(i)?.as_str().parse::<i64>().ok())
+                .collect::<Option<Vec<_>>>()?;
+            Some((vals, r, xy))
+        })
+        .collect::<Vec<_>>();
+    if details.len() != 1 {
+        return None;
+    }
+    let (v, detail, xy) = &details[0];
+    if v[0] != v[1]
+        || v[0] != c["actual_drawn_square_post_size_mm"].as_i64()?
+        || v[2] != c["actual_drawn_rail_width_mm"].as_i64()?
+    {
+        return None;
+    }
+    // Detail geometry: actual repeated narrow rectangles with common vertical
+    // bounds. Width is observed, out-of-plane depth and a lower rail are not.
+    let lines = scan_role_lines(inventory, "railing", [-1e9, -1e9, 1e9, 1e9], 0.5, true);
+    let paths = rail_paths(&lines);
+    let mut groups = BTreeMap::<(i64, i64, i64), Vec<(i64, Value)>>::new();
+    for p in paths.iter().filter(|p| p["closed"] == true) {
+        let Some(q) = source_path(p) else {
+            continue;
+        };
+        if q.len() != 4 {
+            continue;
+        }
+        let lo = q.iter().map(|p| p[0]).min()?;
+        let hi = q.iter().map(|p| p[0]).max()?;
+        let y = q.iter().map(|p| p[1]).min()?;
+        let top_y = q.iter().map(|p| p[1]).max()?;
+        let width = hi - lo;
+        if width <= 0
+            || width >= v[0]
+            || top_y - y <= *h / 2
+            || top_y - y >= *h
+            || ((y + top_y) as f64 / 2. - xy[1] * 1000.).abs() > *h as f64 * 2.
+            || ((lo + hi) as f64 / 2. - xy[0] * 1000.).abs() > *h as f64 * 4.
+        {
+            continue;
+        }
+        groups
+            .entry((y, top_y, width))
+            .or_default()
+            .push((lo, p.clone()));
+    }
+    let mut bar_candidates = Vec::new();
+    for ((y, top, width), mut b) in groups {
+        b.sort_by_key(|x| x.0);
+        if b.len() < 3 {
+            continue;
+        }
+        let steps = b.windows(2).map(|w| w[1].0 - w[0].0).collect::<Vec<_>>();
+        if steps
+            .iter()
+            .any(|s| *s <= width || *s - width > v[4] || (*s - steps[0]).abs() > 1)
+        {
+            continue;
+        }
+        let bottom_clear = *h - v[3] - (top - y);
+        if bottom_clear < 0 {
+            continue;
+        }
+        bar_candidates.push(json!({"bar_width_mm":width,"actual_bar_clear_gap_mm":steps[0]-width,"actual_bar_bottom_clearance_mm":bottom_clear,"actual_detail_bars":b.into_iter().map(|x|x.1).collect::<Vec<_>>(),"depth_mm_unresolved":true,"lower_rail_unresolved":true}));
+    }
+    let infill = (bar_candidates.len() == 1).then(|| bar_candidates.pop().unwrap());
+    Some(
+        json!({"state":"actual_accessible_terrace_and_matching_guard_detail","nominal_base_elevation_mm":access[0].0,"actual_access_label":access[0].1,"actual_guard_mark_label":mark_ref,"actual_guard_detail_label":detail,"height_mm":h,"post_size_mm":v[0],"handrail_width_mm":v[2],"handrail_height_mm":v[3],"maximum_clear_gap_mm":v[4],"actual_detail_infill":infill,"measurement_verified":false}),
+    )
+}
 pub fn analyze_scope(
     inventory: &Value,
     scope_id: &str,
@@ -492,12 +1115,44 @@ pub fn analyze_scope(
     let stairs = scan(inventory, "stair", region, nominal_rounding_tolerance_mm);
     let rails = scan(inventory, "railing", region, nominal_rounding_tolerance_mm);
     let f = flights(&stairs);
+    let mut returns = return_flights(&f, &stairs);
+    annotate_return_candidates(
+        inventory,
+        region,
+        &mut returns,
+        nominal_rounding_tolerance_mm,
+    );
+    let mut rail_paths = rail_paths(&rails);
+    let mut paired = paired_post_rails(&rail_paths);
+    for c in &mut paired {
+        c["actual_guard_controls"] = json!(annotated_guard(inventory, c));
+        // Exclude the actual constituent paths of a projected/non-accessible
+        // guard as well; a manual selection cannot bypass the source role by
+        // choosing one of the two drawn sides or a post rectangle.
+        if c["actual_guard_controls"]["state"]
+            == "excluded_projection_or_non_accessible_source_role"
+        {
+            let ids = c["actual_rail_edge_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(c["actual_post_candidates"].as_array().into_iter().flatten())
+                .map(|p| p["candidate_id"].clone())
+                .collect::<Vec<_>>();
+            for p in &mut rail_paths {
+                if ids.contains(&p["candidate_id"]) {
+                    p["actual_guard_controls"] = c["actual_guard_controls"].clone();
+                }
+            }
+        }
+    }
+    rail_paths.extend(paired);
     Ok(
         json!({"schema":"tomoai.dxf-stair-railing-source/1","source_sha256":inventory["source_sha256"],"scope_id":scope_id,
        "region_xy_m":region,"nominal_rounding_tolerance_mm":nominal_rounding_tolerance_mm,
        "actual_cardinal_stair_lines":stairs.len(),"actual_cardinal_railing_lines":rails.len(),
        "stair_flight_candidates":f.iter().map(|x|flight_json(x,&stairs)).collect::<Vec<_>>(),
-       "straight_stair_family_candidates":landings(&f,&stairs),"parallel_return_flight_candidates":return_flights(&f,&stairs),"railing_path_candidates":rail_paths(&rails),"railing_strip_candidates":rail_strips(&rails),
+       "straight_stair_family_candidates":landings(&f,&stairs),"parallel_return_flight_candidates":returns,"railing_path_candidates":rail_paths,"railing_strip_candidates":rail_strips(&rails),
        "geometry_written":false,"measurement_verified":false,"provider_calls":0}),
     )
 }
@@ -598,7 +1253,6 @@ pub struct SwitchbackControls {
 pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Result<Value> {
     if candidate["source_relationship"]
         != "parallel_adjacent_equal_pitch_runs_with_shared_end_station"
-        || !c.source_intervals_interpreted_as_risers
         || c.first_ascending_flight_index > 1
         || c.source_basis_note.trim().is_empty()
         || !(0.0..=0.5).contains(&c.nominal_rounding_tolerance_mm)
@@ -611,6 +1265,24 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
         .get(c.platform_candidate_index)
         .filter(|p| p["actual_far_edge_continuous"] == true)
         .ok_or_else(|| bad("actual complete source platform outline required"))?;
+    let observed = (!c.source_intervals_interpreted_as_risers)
+        .then(|| &candidate["actual_annotated_stair_controls"]);
+    if let Some(a) = observed {
+        let sec = &a["section"];
+        if a["terminal_riser_at_landing"] != true
+            || a["platform_candidate_index"] != c.platform_candidate_index
+            || a["first_ascending_flight_index"] != c.first_ascending_flight_index
+            || sec["lower_finished_level_mm"] != c.lower_level_mm
+            || sec["upper_finished_level_mm"] != c.upper_level_mm
+            || sec["intermediate_finished_level_mm"].as_i64() != c.intermediate_level_mm
+            || sec["authored_board_thickness_mm"] != c.slab_vertical_thickness_mm
+            || sec["authored_finish_thickness_mm"] != c.finish_thickness_mm
+        {
+            return Err(bad(
+                "actual annotated stair section and finished-floor controls must agree",
+            ));
+        }
+    }
     let source_axis = candidate["run_axis"]
         .as_u64()
         .filter(|v| *v < 2)
@@ -656,6 +1328,19 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
     let p = &candidate["planning_parameters"];
     let counts: [i64; 2] = serde_json::from_value(p["observed_spacing_intervals"].clone())
         .map_err(|_| bad("source riser interpretation"))?;
+    let physical_counts = counts;
+    let counts = if let Some(a) = observed {
+        [
+            a["flights"][0]["riser_count"]
+                .as_i64()
+                .ok_or_else(|| bad("actual first riser count"))?,
+            a["flights"][1]["riser_count"]
+                .as_i64()
+                .ok_or_else(|| bad("actual second riser count"))?,
+        ]
+    } else {
+        counts
+    };
     let pitches: [i64; 2] = serde_json::from_value(p["tread_depths_mm"].clone())
         .map_err(|_| bad("source tread pitch"))?;
     let widths: [i64; 2] = serde_json::from_value(p["clear_widths_mm"].clone())
@@ -668,7 +1353,7 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
         raw[1 - source_axis] = crosses[i][0];
         raw[3 - source_axis] = crosses[i][1];
         boxes[i] = mapped(raw)?;
-        if counts[i].checked_mul(pitches[i]) != Some(boxes[i][1][axis] - boxes[i][0][axis])
+        if physical_counts[i].checked_mul(pitches[i]) != Some(boxes[i][1][axis] - boxes[i][0][axis])
             || widths[i] != boxes[i][1][cross] - boxes[i][0][cross]
         {
             return Err(bad("registered source footprint and tread spans differ"));
@@ -718,14 +1403,40 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
         let mut xy = [0, 0];
         xy[axis] = (if stage == 0 { begin } else { end }) - origin[axis];
         xy[cross] = b[0][cross] - origin[cross];
-        flights.push(json!({"direction":dir,"origin_xy_mm":xy,"rise_mm":if stage==0{r1}else{total-r1},"riser_count":counts[i],"tread_depth_mm":pitches[i],"clear_width_mm":widths[i]}));
+        let rise = if stage == 0 { r1 } else { total - r1 };
+        let mut flight = json!({"direction":dir,"origin_xy_mm":xy,"rise_mm":rise,"riser_count":counts[i],"tread_depth_mm":pitches[i],"clear_width_mm":widths[i]});
+        if let Some(a) = observed {
+            let sec = &a["section"];
+            let offsets: [i64; 2] = serde_json::from_value(
+                sec[if stage == 0 {
+                    "drawn_first_underside_endpoint_offsets_mm"
+                } else {
+                    "drawn_second_underside_endpoint_offsets_mm"
+                }]
+                .clone(),
+            )
+            .map_err(|_| bad("actual section underside endpoint offsets"))?;
+            let drawn = sec["drawn_platform_vertical_depth_mm"]
+                .as_i64()
+                .ok_or_else(|| bad("actual drawn platform depth"))?;
+            // The authored thickness+finish and the line-drawn gross depth may differ.
+            // Choose the explicit adjustable written dimensions, retaining source slope
+            // and reporting the offset rather than claiming graphic thickness equality.
+            let delta = c.slab_vertical_thickness_mm + c.finish_thickness_mm - drawn;
+            flight["terminal_riser_at_landing"] = json!(true);
+            flight["underside_endpoints_z_mm"] =
+                json!([offsets[0] - delta, rise + offsets[1] - delta]);
+        }
+        flights.push(flight);
     }
-    Ok(
-        json!({"family_id":"switchback_stair_plate/1","key":c.key,"flights":flights,
+    let mut family = json!({"family_id":"switchback_stair_plate/1","key":c.key,"flights":flights,
       "platform":{"origin_xy_mm":[landing[0][0]-origin[0],landing[0][1]-origin[1]],"size_xy_mm":[landing[1][0]-landing[0][0],landing[1][1]-landing[0][1]]},
       "slab_vertical_thickness_mm":c.slab_vertical_thickness_mm,"finish_thickness_mm":c.finish_thickness_mm,"structure_material":c.structure_material,"finish_material":c.finish_material,
-      "source_basis_note":c.source_basis_note,"occurrences":[{"key":c.key,"group":c.group,"origin_mm":[origin[0],origin[1],c.lower_level_mm]}]}),
-    )
+      "source_basis_note":c.source_basis_note,"occurrences":[{"key":c.key,"group":c.group,"origin_mm":[origin[0],origin[1],c.lower_level_mm]}]});
+    if observed.is_some() {
+        family["landing_vertical_thickness_mm"] = json!(c.slab_vertical_thickness_mm);
+    }
+    Ok(family)
 }
 
 /// A connected drawing path is not automatically a guard centerline; only
@@ -875,6 +1586,71 @@ pub fn run_source_request(raw: &[u8]) -> Result<Value> {
 mod tests {
     use super::*;
     use std::{fs, path::Path};
+    #[test]
+    fn true_terminal_steps_and_post_bound_rail_pairs() {
+        let line = |a: Point, b: Point| Line {
+            a,
+            b,
+            source: json!({"a":a,"b":b}),
+        };
+        let lines = vec![
+            line([0, 0, 0], [0, 150, 0]),
+            line([0, 150, 0], [250, 150, 0]),
+            line([250, 150, 0], [250, 300, 0]),
+            line([250, 300, 0], [500, 300, 0]),
+            line([500, 300, 0], [500, 450, 0]),
+        ];
+        let actual = step_chain(&lines, [0, 0, 0], 1, 3, 150, 250).unwrap();
+        assert_eq!(actual.0, [500, 450, 0]);
+        assert_eq!(actual.1.len(), 5);
+        assert!(step_chain(&lines, [0, 0, 0], 1, 4, 150, 250).is_none());
+        let path = |id: &str, pts: Vec<Point>, closed: bool| json!({"candidate_id":id,"nominal_source_path_xyz_mm":pts,"closed":closed,"source_lines":[{"actual_line_ref":id}]});
+        let post = |id: &str, x: i64, y: i64| {
+            path(
+                id,
+                vec![
+                    [x - 20, y - 20, 0],
+                    [x + 20, y - 20, 0],
+                    [x + 20, y + 20, 0],
+                    [x - 20, y + 20, 0],
+                ],
+                true,
+            )
+        };
+        let mut rails = vec![
+            path("a", vec![[0, -25, 0], [2000, -25, 0]], false),
+            path("b", vec![[0, 25, 0], [2000, 25, 0]], false),
+            path("c", vec![[1975, 0, 0], [1975, 1500, 0]], false),
+            path("d", vec![[2025, 0, 0], [2025, 1500, 0]], false),
+            post("p1", 0, 0),
+            post("p2", 1000, 0),
+            post("p3", 2000, 0),
+            post("p4", 2000, 750),
+            post("p5", 2000, 1500),
+        ];
+        let pair = paired_post_rails(&rails);
+        assert_eq!(pair.len(), 1);
+        assert_eq!(
+            pair[0]["nominal_source_path_xyz_mm"],
+            json!([[0, 0, 0], [2000, 0, 0], [2000, 1500, 0]])
+        );
+        assert_eq!(pair[0]["actual_max_post_station_spacing_mm"], 1000);
+        let inventory = json!({"native_label_evidence":{"labels":[{"native_row":{"display_text":"下层栏杆投影；本屋面不上人","nominal_world_anchor_metres":[1.9,1.2,0.]}}]}});
+        assert_eq!(
+            annotated_guard(&inventory, &pair[0]).unwrap()["state"],
+            "excluded_projection_or_non_accessible_source_role"
+        );
+        rails.pop();
+        assert_eq!(paired_post_rails(&rails).len(), 1);
+        assert_eq!(
+            paired_post_rails(&rails)[0]["nominal_source_path_xyz_mm"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
     #[test]
     fn return_recipe_uses_registered_source_spans_and_selected_platform() {
         // Reused source-family DTO shape; rotation demonstrates mapping source

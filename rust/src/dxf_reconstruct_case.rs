@@ -553,9 +553,30 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         if planned.is_file(){if let Some(d)=run.draft("vertical-native",read(&planned)?)?{if run.append("vertical-append",&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
     }
     if let Some((_,p))=run.step("horizontal-plan","horizontal-plan.json",|out|crate::dxf_case_horizontal::run_horizontal_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-horizontal-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"level_table":table,"level_table_sha256":table_sha,"inventories":inventories,"out":out,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"]}))?))?{
+        let beam_plan=p.parent().unwrap().join("beam-request.json");
+        let slab_plan=p.parent().unwrap().join("slab-request.json");
+        let joint_retained=run.root.join("horizontal-joint-native.json").exists();
+        let old_horizontal=run.root.join("beam-native.json").exists()||run.root.join("slab-native.json").exists();
+        // Reuse an already committed joint stage or ordinary historical
+        // horizontal chain. Do not silently replace prior accepted geometry.
+        let actual_joint=joint_retained||(!old_horizontal&&beam_plan.is_file()&&slab_plan.is_file()&&crate::dxf_source_joint_material::applicable(&read(&slab_plan)?)?);
+        if actual_joint{
+            let prior=head.as_ref().map(|(_,p)|Ok::<_,Fault>(json!({"receipt_path":p,"receipt_sha256":pin(p)?}))).transpose()?;
+            let beam=read(&beam_plan)?;let slab=read(&slab_plan)?;
+            if let Some(joint)=run.step("horizontal-joint-native","progressive-component-draft.json",|out|crate::dxf_source_joint_material::run_joint(&beam,&slab,out,prior))?{
+                if joint.0["actual_joint_beam_plate_verified"]==true&&joint.0["native_graph_verified"]==true{
+                    let root=joint.1.parent().unwrap();
+                    for leaf in ["plate/joint-admitted-component-draft.json","beam/component-draft.json"]{
+                        let path=root.join(leaf);supports.push(json!({"path":path,"sha256":pin(&path)?}));
+                    }
+                    head=Some(joint);
+                }
+            }
+        }else{
         for kind in ["beam","slab"]{
             let plan=p.parent().unwrap().join(format!("{kind}-request.json"));
             if plan.is_file(){let mut draft_req=read(&plan)?; if kind=="slab" {draft_req["scoped_registration"]["support_component_receipts"]=json!(supports);} if let Some(d)=run.draft(&format!("{kind}-native"),draft_req)?{if run.append(&format!("{kind}-append"),&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
+        }
         }
     }
     if let Some((_,p))=run.step("datums","source-vertical-datums.json",|out|crate::dxf_source_vertical_datums::run_vertical_datum_request(&raw(&json!({"schema":"tomoai.dxf-source-vertical-datums-request/1","native":native,"native_sha256":sha,"architectural":arch,"structural":st,"structural_level_table":table,"structural_level_table_sha256":table_sha,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"],"out":out}))?))?{
@@ -570,9 +591,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             }
         }
     }
-    // Optional local family discovery does not guess source semantics or
-    // introduce a paid provider. A host may stop for its explicit selection.
-    if req["review_source_families"] == true {
+    // With the existing isolated case grant, source-resolved family controls
+    // may produce an independent editable proposal. Explicit false opts out;
+    // unresolved hypotheses pause only when the owner requested review.
+    if req["review_source_families"] != false {
         if let Some((catalog, p)) = run.step("family-review", "catalog.json", |out| {
             crate::dxf_case_families::review(
                 out,
@@ -598,9 +620,20 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                         return Err(bad("previous family decision differs"));
                     }
                     decision
-                } else if run.paused || supplied.is_null() {
-                    run.paused = true;
+                } else if run.paused {
                     return run.finish(head, None);
+                } else if supplied.is_null() {
+                    if let Some(decision) =
+                        crate::dxf_case_families::observed_isolated_decision(&catalog, &pin(&p)?)
+                    {
+                        record(&decision_path, &decision)?;
+                        decision
+                    } else if req["review_source_families"] == true {
+                        run.paused = true;
+                        return run.finish(head, None);
+                    } else {
+                        json!({"skip":true,"reason":"no unique source-observed family controls"})
+                    }
                 } else {
                     if supplied["catalog_sha256"] != pin(&p)?
                         || (!supplied["skip"].as_bool().unwrap_or(false)
@@ -635,7 +668,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                             )
                         })?
                     };
-                    if let Some((result, _)) = result {
+                    if let Some((result, _)) =
+                        result.filter(|_| decision["source_bound_isolated_proposal"] != true)
+                    {
                         if let Some(p) = result["component_draft_path"].as_str() {
                             let p = PathBuf::from(p);
                             if pin(&p)? != s(&result["component_draft_sha256"])? {
