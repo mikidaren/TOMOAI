@@ -162,3 +162,179 @@ fn actual_cross_file_source_component_draft() {
     assert_eq!(fs::read(path_a).unwrap(), a);
     assert_eq!(fs::read(path_b).unwrap(), b);
 }
+
+#[test]
+#[ignore = "actual local native source carrier and explicit owner review; no provider"]
+fn actual_source_replacement_owner_confirmation_and_undo() {
+    let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+    let native_sha = hash(&fs::read(&native).unwrap());
+    let root = std::env::temp_dir().join(format!(
+        "tomoai-source-replacement-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let raw = |v: &Value| serde_json::to_vec(v).unwrap();
+    let draft = |name: &str, profiles: &[(&str, [[f64; 2]; 2])]| {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let a = dxf(4, &["GRID"], |p| p.map(|x| x * 1000.), &[], false);
+        let b = dxf(
+            6,
+            &["GRID", "S-COLUMN"],
+            |p| [-p[1] + 14., p[0] + 5.],
+            profiles,
+            false,
+        );
+        let pa = dir.join("a.dxf");
+        let pb = dir.join("b.dxf");
+        fs::write(&pa, &a).unwrap();
+        fs::write(&pb, &b).unwrap();
+        let out = dir.join("draft");
+        let d=tomoai_core::dxf_component_draft::run_draft_request(&raw(&json!({"schema":"tomoai.dxf-component-draft-request/1","native":native,"native_sha256":native_sha,"out":out,
+            "sources":[{"id":"architectural","path":pa,"sha256":hash(&a),"role":"architectural","layer_selection":["GRID"],"owner_nominal_level_m":0.},{"id":"structural","path":pb,"sha256":hash(&b),"role":"structural","layer_selection":["GRID"],"owner_nominal_level_m":0.}],
+            "vertical_rules":{"column":{"base_offset_mm":0,"height_mm":3000}},"allow_isolated_draft":true,"native_append_stage":name.starts_with("alternate")}))).unwrap();
+        assert_eq!(d["native_geometry_written"], true, "{d}");
+        let receipt = out.join("component-draft.json");
+        let cp = out.join("native/document/master.checkpoint.json");
+        let stage = json!({"component_draft_path":receipt,"component_draft_sha256":hash(&fs::read(&receipt).unwrap()),"checkpoint_path":cp,"checkpoint_sha256":hash(&fs::read(&cp).unwrap())});
+        (d, stage)
+    };
+    let (old, old_stage) = draft(
+        "old",
+        &[
+            ("S-COLUMN", [[1., 1.], [1.6, 1.6]]),
+            ("S-COLUMN", [[4., 4.], [4.6, 4.6]]),
+        ],
+    );
+    let (new, new_stage) = draft("alternate", &[("S-COLUMN", [[1.1, 1.1], [1.5, 1.5]])]);
+    let (other, other_stage) = draft("alternate-other", &[("S-COLUMN", [[4.1, 4.1], [4.5, 4.5]])]);
+    let other_cp = PathBuf::from(other_stage["checkpoint_path"].as_str().unwrap());
+    let other_receipt = PathBuf::from(other_stage["component_draft_path"].as_str().unwrap());
+    let other_before = fs::read(&other_cp).unwrap();
+    let other_receipt_before = fs::read(&other_receipt).unwrap();
+    let old_rows = old["accepted_component_candidates"].as_array().unwrap();
+    assert_eq!(old_rows.len(), 2);
+    let selected = old_rows
+        .iter()
+        .find(|r| r["nominal_world_bounds_mm"][0][0] == 1000)
+        .unwrap();
+    let retained = old_rows
+        .iter()
+        .find(|r| r["component_id"] != selected["component_id"])
+        .unwrap();
+    let replacement = &new["accepted_component_candidates"][0];
+    let prior_dir = root.join("prior");
+    let prior=tomoai_core::dxf_progressive_append::run_append_request(&raw(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,"out":prior_dir,"stages":[old_stage]}))).unwrap();
+    let prior_path = prior_dir.join("progressive-component-draft.json");
+    let old_cp = PathBuf::from(prior["native_checkpoint_path"].as_str().unwrap());
+    let before = fs::read(&old_cp).unwrap();
+    let review_dir = root.join("review");
+    let proposal=tomoai_core::dxf_progressive_append::run_replacement_prepare(&raw(&json!({"schema":"tomoai.source-replacement-prepare-request/1","out":review_dir,"selection":{"prior":{"receipt_path":prior_path,"receipt_sha256":hash(&fs::read(&prior_path).unwrap())},"replacement":new_stage,"old_component_id":selected["component_id"],"replacement_component_id":replacement["component_id"],"reason":"Independent source section outline disagrees with prior outline."}}))).unwrap();
+    assert_eq!(proposal["state"], "awaiting_explicit_owner_confirmation");
+    assert_eq!(fs::read(&old_cp).unwrap(), before);
+    let review = review_dir.join("source-replacement-review.json");
+    let out = root.join("confirmed");
+    let mut request = json!({"schema":"tomoai.source-replacement-apply-request/1","proposal":review,"proposal_sha256":hash(&fs::read(&review).unwrap()),"current_checkpoint_sha256":prior["native_checkpoint_sha256"],"current_revision":prior["native_revision"],"old_component_id":selected["component_id"],"replacement_component_id":replacement["component_id"],"owner_confirmed":false,"native":native,"native_sha256":native_sha,"out":out});
+    assert!(tomoai_core::dxf_progressive_append::run_replacement_apply(&raw(&request)).is_err());
+    assert!(!out.exists());
+    let catalog_dir = root.join("catalog");
+    let catalog=tomoai_core::dxf_progressive_append::run_replacement_catalog_prepare(&raw(&json!({"schema":"tomoai.source-replacement-catalog-prepare-request/1","out":catalog_dir,"selections":[proposal["selection"],{"prior":proposal["selection"]["prior"],"replacement":other_stage,"old_component_id":retained["component_id"],"replacement_component_id":other["accepted_component_candidates"][0]["component_id"],"reason":"Second independent outline discrepancy."}]}))).unwrap();
+    assert_eq!(catalog["candidate_count"], 2);
+    let catalog_path = catalog_dir.join("source-replacement-catalog.json");
+    let review_id = catalog["entries"][0]["review_id"].clone();
+    request = json!({"schema":"tomoai.source-replacement-catalog-apply-request/1","catalog":catalog_path,"catalog_sha256":hash(&fs::read(&catalog_path).unwrap()),"selected_review_id":review_id,"current_checkpoint_sha256":prior["native_checkpoint_sha256"],"current_revision":prior["native_revision"],"owner_confirmed":false,"native":native,"native_sha256":native_sha,"out":out});
+    assert!(
+        tomoai_core::dxf_progressive_append::run_replacement_catalog_apply(&raw(&request)).is_err()
+    );
+    assert!(!out.exists());
+    request["owner_confirmed"] = json!(true);
+    request["current_revision"] = json!(prior["native_revision"].as_u64().unwrap() + 1);
+    assert!(
+        tomoai_core::dxf_progressive_append::run_replacement_catalog_apply(&raw(&request)).is_err()
+    );
+    assert!(!out.exists());
+    request["current_revision"] = prior["native_revision"].clone();
+    let applied =
+        tomoai_core::dxf_progressive_append::run_replacement_catalog_apply(&raw(&request)).unwrap();
+    assert_eq!(
+        applied["retired_components"][0]["source_reclassification_evidence"]["source_review"]
+            ["review_catalog_selection"]["selected_review_id"],
+        review_id
+    );
+    assert_eq!(applied["stages"].as_array().unwrap().len(), 2);
+    assert_eq!(fs::read(&other_cp).unwrap(), other_before);
+    assert_eq!(fs::read(&other_receipt).unwrap(), other_receipt_before);
+    assert_eq!(applied["logical_component_count"], 2);
+    assert_eq!(
+        applied["retired_components"][0]["component_id"],
+        selected["component_id"]
+    );
+    assert_eq!(
+        applied["retired_components"][0]["source_reclassification_evidence"]["basis"],
+        "owner_confirmed_source_replacement"
+    );
+    assert_eq!(
+        applied["native_revision"].as_u64().unwrap(),
+        prior["native_revision"].as_u64().unwrap() + 2
+    );
+    let read_cp = |p: &PathBuf| serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap();
+    let graph = |cp: &Value| {
+        cp["edits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|r| r.get("document").filter(|d| d.is_object()))
+            .unwrap()
+            .clone()
+    };
+    let start = read_cp(&old_cp);
+    let mut head = PathBuf::from(applied["native_checkpoint_path"].as_str().unwrap());
+    let after = read_cp(&head);
+    let retained_root = &retained["native_occurrences"][0]["instance_path"][0];
+    let retained_instance = |g: &Value| {
+        g["instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == *retained_root)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        retained_instance(&graph(&start)),
+        retained_instance(&graph(&after))
+    );
+    for i in 0..2 {
+        let cp = read_cp(&head);
+        let batch = root.join(format!("undo-{i}.json"));
+        let undone = root.join(format!("undo-{i}.checkpoint.json"));
+        fs::write(&batch,raw(&json!({"schema":"tomo.cli.kernel-batch/1","expected_revision":cp["revision"],"commands":[{"type":"undo"}]}))).unwrap();
+        let o = std::process::Command::new(&native)
+            .args(["kernel", "apply", "--commands"])
+            .arg(&batch)
+            .arg("--checkpoint-in")
+            .arg(&head)
+            .arg("--checkpoint-out")
+            .arg(&undone)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        head = undone;
+    }
+    let undone = read_cp(&head);
+    // Undo cursor, not the final append edit, owns the live document.
+    let cursor = undone["cursor"].as_u64().unwrap() as usize;
+    let restored = undone["edits"].as_array().unwrap()[..cursor]
+        .iter()
+        .rev()
+        .find_map(|r| r.get("document").filter(|d| d.is_object()))
+        .unwrap();
+    assert_eq!(*restored, graph(&start));
+    assert_eq!(fs::read(&old_cp).unwrap(), before);
+    println!("actual owner source replacement proof {}", root.display());
+}

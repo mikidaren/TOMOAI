@@ -2692,6 +2692,26 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_source_wall_hosts::run_wall_request,
         ),
+        Some("dxf-source-replacement-case-export") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_case_successor_export,
+        ),
+        Some("dxf-source-replacement-catalog-prepare") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_replacement_catalog_prepare,
+        ),
+        Some("dxf-source-replacement-catalog-apply") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_replacement_catalog_apply,
+        ),
+        Some("dxf-source-replacement-prepare") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_replacement_prepare,
+        ),
+        Some("dxf-source-replacement-apply") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_progressive_append::run_replacement_apply,
+        ),
         Some("dxf-progressive-append") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_progressive_append::run_append_request,

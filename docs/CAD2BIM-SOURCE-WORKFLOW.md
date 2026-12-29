@@ -132,3 +132,90 @@ Set `TOMOAI_CAD_ARCH_NATIVE` to the actual supported carrier. These tests
 exercise source cache/registration, source schedule and native aperture
 transaction, and source roof/structural column receiving geometry. They do not
 assert a competition score, and do not contact remote models.
+
+## Explicit source alternative review
+
+When a different source-supported outline conflicts with an existing component,
+generate one independent native alternative stage with `native_append_stage: true`
+in the component draft request. Keep the original cumulative model and source
+receipts. Do not append unselected alternatives.
+
+- `dxf-source-replacement-prepare` accepts
+  `tomoai.source-replacement-prepare-request/1`, with `out` and a
+  `selection` containing the pinned prior progressive receipt, pinned
+  independent replacement stage (component draft and checkpoint paths/SHA256),
+  the old and alternative logical IDs, and the review reason. Its read-only
+  review receipt includes both source/native component bindings, current
+  checkpoint hash/revision and the expected two native undo steps.
+- After the owner chooses that exact alternative,
+  `dxf-source-replacement-apply` accepts
+  `tomoai.source-replacement-apply-request/1` with the review path/SHA256,
+  current checkpoint SHA256/revision, the same old and replacement logical IDs,
+  explicit `owner_confirmed: true`, pinned native executable and fresh output.
+  This confirmation is a trusted host/operator action, not a model permission.
+  A stale or different selection cannot be applied.
+
+The existing native retirement and append transactions create an isolated
+successor, preserving unselected native IDs, original history and the retired
+logical/source lineage. The old checkpoint is unchanged. The current native
+implementation requires **two Undo operations**, not a single native edit; the
+successor is not automatically written to an open project. This initial route
+accepts one logical alternative per stage. Multiple alternative candidates must
+be prepared separately, rather than silently appending unapproved products.
+
+For several independent alternative stages, use
+`dxf-source-replacement-catalog-prepare` with
+`tomoai.source-replacement-catalog-prepare-request/1`, a list of the same
+typed selections (all sharing one pinned prior receipt), and a fresh `out`.
+The resulting `source-replacement-catalog.json` has an actual review ID for
+each alternative. Display them together for inspection without editing either
+the current model or any candidate.
+
+Use `dxf-source-replacement-catalog-apply` with
+`tomoai.source-replacement-catalog-apply-request/1`, the catalog path and SHA,
+one explicit `selected_review_id`, current checkpoint SHA/revision, trusted
+`owner_confirmed: true`, native path/SHA and fresh output. Only that alternative
+is applied. The catalog and chosen review identity are retained in the
+retirement lineage. After a successful replacement, remaining alternatives
+must be reviewed against the new head; this route intentionally does not
+promise an atomic multi-choice transaction.
+
+For an already reconstructed case, the confirmed successor can be re-exported
+without running the source/modeling pipeline again:
+
+`dxf-source-replacement-case-export` uses
+`tomoai.source-replacement-case-export-request/1` with
+`prior_summary`, `prior_summary_sha256` (the previously completed case
+summary), `successor: {receipt_path, receipt_sha256}` (the newly confirmed
+progressive receipt), `export_native`, `export_native_sha256`, and a fresh
+`out`. It validates the prior native head and the actual single-choice
+two-revision correction/append lineage, then invokes the same standard
+progressive IFC export boundary as the case orchestrator. It never replays
+source preparation, modeling or the old case journal. A returned
+`case-successor.json` identifies the new native head and IFC result while the
+old case stays immutable. Unapproved original heads or stale summary pins
+are not accepted as corrected successors. Subsequent host actions can
+consume that pinned new head instead of reconstructing the case.
+
+### Host-bound natural-language review
+
+The local agent host can open `SourceReplacementSession` from the pinned
+catalog and trusted current native checkpoint hash/revision, then bind it
+with `LocalAgentMcp::with_source_replacements`. Only that host-bound
+session exposes `tomoai_review_source_replacements`:
+
+- `catalog` enumerates compact old/new candidate identities and bounds.
+- `inspect` rechecks the selected review ID and returns actual source/native
+  occurrence evidence, without exposing local source paths.
+- `prepare` rechecks one chosen review ID and returns an explicit
+  `awaiting_explicit_owner_confirmation` result. No source or native write
+  occurs. The host consumes the local typed pending approval once through
+  `take_pending_source_replacement`; only the host knows the catalog path.
+
+The actor cannot supply a path, approval, native command, or Apply argument.
+After genuine owner confirmation, the host can use the pending catalog pin,
+selected review ID and current checkpoint pin/revision with the existing
+catalog-apply request, followed by the corrected-case IFC export if wanted.
+The pending selection alone never authorizes that execution. The actual
+local JSON-RPC proof uses independent generic native source proposals, not a
+live model or provider.
