@@ -132,14 +132,26 @@ impl Run {
         draft: &(Value, PathBuf),
         prior: &mut Option<(Value, PathBuf)>,
     ) -> Result<bool> {
+        self.append_bound(id, draft, prior, None)
+    }
+    fn append_bound(
+        &mut self,
+        id: &str,
+        draft: &(Value, PathBuf),
+        prior: &mut Option<(Value, PathBuf)>,
+        explicit_checkpoint: Option<&Path>,
+    ) -> Result<bool> {
         if draft.0["native_geometry_written"] != true {
             return Ok(false);
         }
-        let cp = draft
-            .1
-            .parent()
-            .ok_or_else(|| bad("draft owner"))?
-            .join("native/document/master.checkpoint.json");
+        let cp = match explicit_checkpoint {
+            Some(p) => p.to_path_buf(),
+            None => draft
+                .1
+                .parent()
+                .ok_or_else(|| bad("draft owner"))?
+                .join("native/document/master.checkpoint.json"),
+        };
         let cp_pin = s(&draft.0["native_checkpoint_sha256"])?;
         if pin(&cp)? != cp_pin {
             return Err(bad("native stage checkpoint changed"));
@@ -243,6 +255,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("retry_failed_ifc");
+    identity_request
+        .as_object_mut()
+        .unwrap()
+        .remove("family_decision");
     let identity = json!({"request":identity_request,"input_pins":inputs});
     if root.exists() {
         if read(&root.join("request.json"))? != identity {
@@ -343,6 +359,70 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                     let id=leaf.strip_suffix("-request.json").ok_or_else(||bad("envelope stage identity"))?;
                     if let Some(d)=run.draft(&format!("envelope-{id}"),read(&planned)?)?{run.append(&format!("append-envelope-{id}"),&d,&mut head)?;}
                     if let Some(leaf)=row["separate_adjustable_window_proposal_request_leaf"].as_str(){let _=run.draft(&format!("concept-{id}"),read(&ep.parent().unwrap().join(leaf))?)?;}
+                }
+            }
+        }
+    }
+    // Optional local family discovery does not guess source semantics or
+    // introduce a paid provider. A host may stop for its explicit selection.
+    if req["review_source_families"] == true {
+        if let Some((catalog, p)) = run.step("family-review", "catalog.json", |out| {
+            crate::dxf_case_families::review(
+                out,
+                &native,
+                &sha,
+                &inventories,
+                &registration,
+                reg_sha,
+                &table,
+                table_sha,
+            )
+        })? {
+            if catalog["actual_mapped_candidate_count"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0
+            {
+                let decision_path = run.root.join("family-decision.json");
+                let supplied = &req["family_decision"];
+                let decision = if decision_path.exists() {
+                    let decision = read(&decision_path)?;
+                    if !supplied.is_null() && supplied != &decision {
+                        return Err(bad("previous family decision differs"));
+                    }
+                    decision
+                } else if run.paused || supplied.is_null() {
+                    run.paused = true;
+                    return run.finish(head, None);
+                } else {
+                    if supplied["catalog_sha256"] != pin(&p)?
+                        || (!supplied["skip"].as_bool().unwrap_or(false)
+                            && supplied["isolated_draft_approved"] != true)
+                    {
+                        return Err(bad(
+                            "actual catalog pin and explicit family approval required",
+                        ));
+                    }
+                    record(&decision_path, supplied)?;
+                    supplied.clone()
+                };
+                if decision["skip"] != true {
+                    if let Some((result, _)) = run.step("family-native", "result.json", |out| {
+                        crate::dxf_case_families::execute(out, &catalog, &decision, &native, &sha)
+                    })? {
+                        if let Some(p) = result["component_draft_path"].as_str() {
+                            let p = PathBuf::from(p);
+                            if pin(&p)? != s(&result["component_draft_sha256"])? {
+                                return Err(bad("family draft receipt changed"));
+                            }
+                            let d = (read(&p)?, p);
+                            let cp = path(&result["checkpoint_path"])?;
+                            if pin(&cp)? != s(&result["checkpoint_sha256"])? {
+                                return Err(bad("family checkpoint changed"));
+                            }
+                            run.append_bound("family-append", &d, &mut head, Some(&cp))?;
+                        }
+                    }
                 }
             }
         }

@@ -202,6 +202,8 @@ pub mod dwg_reference_set;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_envelope;
 #[cfg(not(target_arch = "wasm32"))]
+mod dxf_case_families;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_horizontal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_input;
@@ -216,17 +218,17 @@ pub mod dxf_reconstruct_case;
 pub mod dxf_reference_collection;
 mod dxf_reference_title_association;
 pub mod dxf_semantic_inventory;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dxf_stair_railing_source;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dxf_source_family_stage;
+pub mod dxf_sheet_registration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_register;
-pub mod dxf_sheet_registration;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_family_stage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_spatial_roi_candidates;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_stair_railing_source;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod explicit_ifc_export;
 mod local_cad_region;

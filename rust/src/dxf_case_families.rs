@@ -1,0 +1,198 @@
+//! Optional registered source family choices in the isolated DXF case host.
+//! Model-facing MCP arguments contain only typed choices, never local paths.
+use crate::{
+    dxf_source_family_register::{RegisteredSourceFamilySession, TOOL},
+    mcp::LocalAgentMcp,
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn raw(v: &Value) -> Result<Vec<u8>> {
+    serde_json::to_vec(v).map_err(|_| bad("family stage JSON"))
+}
+fn save(p: &Path, v: &Value) -> Result<()> {
+    fs::write(p, raw(v)?).map_err(|_| bad("source family receipt publication"))
+}
+fn pin(p: &Path) -> Result<String> {
+    digest_file(p, u64::MAX)
+}
+fn rpc(host: &mut LocalAgentMcp, id: u64, method: &str, params: Value) -> Result<Value> {
+    let q = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+    let r = host
+        .exchange(&raw(&q)?, Instant::now() + Duration::from_secs(60))?
+        .ok_or_else(|| bad("MCP source family response missing"))?;
+    serde_json::from_slice(&r).map_err(|_| bad("source family RPC result"))
+}
+fn bind(req: &Value) -> Result<LocalAgentMcp> {
+    let session = RegisteredSourceFamilySession::open(&raw(req)?)?;
+    let mut host = LocalAgentMcp::with_registered_source_families(session);
+    let init = rpc(
+        &mut host,
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tomoai-local-dxf-case-host","version":"1"}}),
+    )?;
+    if !init["result"].is_object() {
+        return Err(bad("family MCP initialization"));
+    }
+    host.exchange(
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        Instant::now() + Duration::from_secs(60),
+    )?;
+    let list = rpc(&mut host, 2, "tools/list", json!({}))?;
+    if !list["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|x| x["name"] == TOOL)
+    {
+        return Err(bad("bound family MCP unavailable"));
+    }
+    Ok(host)
+}
+fn call(host: &mut LocalAgentMcp, id: u64, args: Value) -> Result<Value> {
+    let r = rpc(
+        host,
+        id,
+        "tools/call",
+        json!({"name":TOOL,"arguments":args}),
+    )?;
+    if r["result"]["isError"] != false {
+        return Err(bad("registered source family MCP call refused"));
+    }
+    Ok(r)
+}
+/// Host-only source root and exact inventory/registration/table pins; the
+/// following compact catalog is built by the ordinary registered-family MCP.
+pub(crate) fn review(
+    out: &Path,
+    native: &Path,
+    native_sha: &str,
+    inventories: &Value,
+    registration: &Path,
+    registration_sha: &str,
+    level_table: &Path,
+    level_table_sha: &str,
+) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh family review directory"))?;
+    let mut reviews = vec![];
+    for (index, source) in inventories
+        .as_array()
+        .ok_or_else(|| bad("family inventory pins"))?
+        .iter()
+        .enumerate()
+    {
+        let evidence = crate::dxf_stair_railing_source::run_source_request(&raw(
+            &json!({"schema":"tomoai.dxf-stair-railing-request/1","source":source,"native":native,"native_sha256":native_sha,"nominal_rounding_tolerance_mm":0.5}),
+        )?)?;
+        let p = out.join(format!("source-{index:03}-review.json"));
+        save(&p, &evidence)?;
+        reviews.push(json!({"path":p,"sha256":pin(&p)?}));
+    }
+    let req = json!({"schema":"tomoai.dxf-source-family-registration-request/1","source_reviews":reviews,"registration":{"path":registration,"sha256":registration_sha},"level_table":{"path":level_table,"sha256":level_table_sha},"out":out.join("catalog-host")});
+    let mut host = bind(&req)?;
+    let mut pages = vec![];
+    let mut scopes = vec![];
+    let mut offset = 0;
+    let mut id = 3;
+    let mut source_audit = Value::Null;
+    let mut intervals = Value::Null;
+    loop {
+        let result = call(
+            &mut host,
+            id,
+            json!({"operation":"catalog","offset":offset,"limit":64}),
+        )?;
+        let p = &result["result"]["structuredContent"];
+        if source_audit.is_null() {
+            source_audit = p["source_evidence_sha256"].clone();
+            intervals = p["actual_structural_interval_candidates"].clone();
+        }
+        if source_audit != p["source_evidence_sha256"] {
+            return Err(bad("family catalog pin changed"));
+        }
+        scopes.extend(
+            p["scopes"]
+                .as_array()
+                .ok_or_else(|| bad("family catalog scopes"))?
+                .clone(),
+        );
+        pages.push(result);
+        let next = pages
+            .last()
+            .and_then(|v| v["result"]["structuredContent"]["next_offset"].as_u64());
+        let Some(next) = next else { break };
+        if next <= offset {
+            return Err(bad("family catalog next offset"));
+        }
+        offset = next;
+        id += 1;
+    }
+    let actual_mapped_candidate_count = scopes
+        .iter()
+        .filter(|s| s["nominal_registration_state"] == "actual_nominal_mapping")
+        .map(|s| {
+            s["railing_candidates"].as_array().map_or(0, Vec::len)
+                + s["stair_return_candidates"].as_array().map_or(0, Vec::len)
+        })
+        .sum::<usize>();
+    let v = json!({"schema":"tomoai.dxf-case-family-catalog/1","state":"source_family_catalog_ready","host_request":req,"source_evidence_sha256":source_audit,"actual_mapped_candidate_count":actual_mapped_candidate_count,"scopes":scopes,"actual_structural_interval_candidates":intervals,"actual_catalog_mcp_responses":pages,"native_geometry_written":false,"provider_calls":0,"project_write_authorized":false});
+    save(&out.join("catalog.json"), &v)?;
+    Ok(v)
+}
+pub(crate) fn execute(
+    out: &Path,
+    catalog: &Value,
+    decision: &Value,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Value> {
+    if decision["isolated_draft_approved"] != true
+        || decision["tool_arguments"]["operation"] != "prepare"
+    {
+        return Err(bad("explicit isolated family choice approval required"));
+    }
+    fs::create_dir(out).map_err(|_| bad("fresh family execution directory"))?;
+    let mut host_req = catalog["host_request"].clone();
+    host_req["out"] = json!(out.join("execute-host"));
+    let mut host = bind(&host_req)?;
+    let cat = call(&mut host, 3, json!({"operation":"catalog","limit":1}))?;
+    if cat["result"]["structuredContent"]["source_evidence_sha256"]
+        != catalog["source_evidence_sha256"]
+    {
+        return Err(bad("selected family evidence differs"));
+    }
+    let prepared = call(&mut host, 4, decision["tool_arguments"].clone())?;
+    save(&out.join("actual-prepare-mcp-response.json"), &prepared)?;
+    let prepared_result = &prepared["result"]["structuredContent"];
+    if prepared_result["receipt"]["explicit_accepted_family_count"]
+        .as_u64()
+        .unwrap_or(0)
+        == 0
+    {
+        let v = json!({"state":"source_family_choices_unresolved","actual_prepare":prepared_result,"native_geometry_written":false});
+        save(&out.join("result.json"), &v)?;
+        return Ok(v);
+    }
+    // The owning host consumes the exact once-only prepared artifacts via the
+    // normal bridge. It does not trust geometry supplied in the model call.
+    let result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
+        &mut host,
+        &crate::dxf_source_family_execute::SourceFamilyStageHost {
+            native,
+            native_sha256: native_sha,
+            out: &out.join("draft"),
+            isolated_draft_approved: true,
+        },
+    )?;
+    save(&out.join("result.json"), &result)?;
+    Ok(result)
+}
