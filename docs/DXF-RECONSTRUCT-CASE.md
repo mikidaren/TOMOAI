@@ -50,3 +50,27 @@ envelope states can remain unresolved; the corresponding actual evidence
 and any independent concept proposal remain available as stage receipts.
 A final native head is still retained if exchange fails. Inspect the
 summary and the native/IFC receipts before any external delivery.
+
+
+## Optional source-family approval
+
+Set `review_source_families: true` to expose actual registered stair and
+railing candidates through the local host MCP. If a mapped candidate is
+available, the case pauses with its existing native head and
+`family-review/catalog.json`. The owner may resume the same case with
+`family_decision` containing that catalog's SHA-256 and either
+`skip: true` or `isolated_draft_approved: true` plus the ordinary typed
+`registered_source_families` prepare arguments. Local source paths are
+owned by the host, not supplied as tool arguments. This authorization is
+only for an isolated native draft; no active project Apply happens.
+
+A known failed family receipt may be explicitly resumed with
+`retry_failed_family_receipt: true` using the retained native result and
+the actual original MCP preparation. Where an already verified planar
+family received the wrong exchange profile, an explicit
+`retry_family_exchange_profile: true` rebinds only that profile from the
+same actual native receipt: every other field, occurrence identity,
+source collection, and checkpoint pin must remain unchanged. It retains
+the old failed exchange and creates a new export receipt. No geometry
+fallback or arbitrary profile relaxation is provided. Independent
+cold-read is separate from successful native exchange.

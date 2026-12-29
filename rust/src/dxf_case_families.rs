@@ -233,3 +233,85 @@ pub(crate) fn recover_receipt(out: &Path, previous: &Path) -> Result<Value> {
     save(&out.join("result.json"), &v)?;
     Ok(v)
 }
+
+// Rebind only the explicit source-family exchange profile. Validate the new
+// binder output against the already admitted draft, preserving native IDs,
+// original graph, source evidence, append proof and all original files.
+pub(crate) fn rebind_planar_exchange(out: &Path, root: &Path, prior: &Path) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh profile review directory"))?;
+    let retained = recover_receipt(&out.join("family-receipt"), &root.join("family-native"))?;
+    let new_path = std::path::PathBuf::from(
+        retained["component_draft_path"]
+            .as_str()
+            .ok_or_else(|| bad("retained family receipt path"))?,
+    );
+    let mut new: Value =
+        serde_json::from_slice(&fs::read(&new_path).map_err(|_| bad("new family receipt"))?)
+            .map_err(|_| bad("new family receipt JSON"))?;
+    let mut progressive: Value =
+        serde_json::from_slice(&fs::read(prior).map_err(|_| bad("previous progressive receipt"))?)
+            .map_err(|_| bad("previous progressive receipt JSON"))?;
+    let stages = progressive["stages"]
+        .as_array_mut()
+        .ok_or_else(|| bad("progressive stages"))?;
+    let mut changed = 0;
+    for stage in stages {
+        if stage["checkpoint_sha256"] != retained["checkpoint_sha256"] {
+            continue;
+        }
+        let old_path = std::path::PathBuf::from(
+            stage["component_draft_path"]
+                .as_str()
+                .ok_or_else(|| bad("previous family receipt path"))?,
+        );
+        if pin(&old_path)? != stage["component_draft_sha256"] {
+            return Err(bad("previous family receipt changed"));
+        }
+        let old: Value = serde_json::from_slice(
+            &fs::read(&old_path).map_err(|_| bad("previous family receipt"))?,
+        )
+        .map_err(|_| bad("previous family receipt JSON"))?;
+        let previous = old["accepted_component_candidates"]
+            .as_array()
+            .ok_or_else(|| bad("prior accepted family"))?;
+        let updated = new["accepted_component_candidates"]
+            .as_array_mut()
+            .ok_or_else(|| bad("new accepted family"))?;
+        if previous.len() != updated.len() {
+            return Err(bad("family candidate count differs"));
+        }
+        for (a, b) in previous.iter().zip(updated.iter_mut()) {
+            if a["class"] != "railing" && a["class"] != "stair" {
+                return Err(bad("not a witnessed planar family"));
+            }
+            if b["ifc_geometry_profile"] != "planar_facets" {
+                return Err(bad("new planar profile missing"));
+            }
+            b["ifc_geometry_profile"] = a["ifc_geometry_profile"].clone();
+        }
+        if new != old {
+            return Err(bad(
+                "replacement family receipt differs beyond exchange profile",
+            ));
+        }
+        if stage["source_collection_sha256"] != new["source_collection_sha256"] {
+            return Err(bad("source collection changed"));
+        }
+        stage["component_draft_path"] = json!(new_path);
+        stage["component_draft_sha256"] = json!(pin(&new_path)?);
+        changed += 1;
+    }
+    if changed != 1 {
+        return Err(bad("expected one exact retained family stage"));
+    }
+    let cp = std::path::PathBuf::from(
+        progressive["native_checkpoint_path"]
+            .as_str()
+            .ok_or_else(|| bad("progressive checkpoint"))?,
+    );
+    if pin(&cp)? != progressive["native_checkpoint_sha256"] {
+        return Err(bad("progressive checkpoint changed"));
+    }
+    save(&out.join("progressive-component-draft.json"), &progressive)?;
+    Ok(progressive)
+}

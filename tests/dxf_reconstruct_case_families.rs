@@ -178,11 +178,23 @@ fn actual_source_family_owner_confirmation_and_append() {
     req["family_decision"] = json!({"catalog_sha256":hash(&catalog_p),"isolated_draft_approved":true,"tool_arguments":{"operation":"prepare","recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"owner-family-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"steel","rgb":[110,110,110]}],"prototypes":[],"instances":[]},"selections":[{"kind":"railing","source_id":scope["source_id"],"scope_id":scope["scope_id"],"candidate_id":candidate["candidate_id"],"basis_note":"Owner explicitly accepts adjustable guard centerline and nominal ground datum; height and members are proposed, not measured.","controls":{"key":"guard","group":"level_0","source_path_interpreted_as_centerline":true,"registered_origin_mm":[0,0,0],"base_mm":0,"height_mm":1100,"max_post_spacing_mm":1200,"post_size_mm":60,"handrail_width_mm":70,"handrail_height_mm":45,"post_material":"steel","handrail_material":"steel","edge_role":"other_edge","infill":{"kind":"none"}}}]}});
     if retained {
         req["retry_failed_family_receipt"] = json!(true);
+        if fs::read_dir(root.join("pipeline"))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("ifc-successor-")
+                    && e.path().extension().is_some_and(|x| x == "json")
+            })
+        {
+            req["retry_family_exchange_profile"] = json!(true);
+        }
     }
     let final_result = run(&req);
     fs::write(
         root.join(if retained {
-            "recovered-final.json"
+            "profile-recovered-final.json"
         } else {
             "final.json"
         }),

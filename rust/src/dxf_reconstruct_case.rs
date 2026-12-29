@@ -263,6 +263,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("retry_failed_family_receipt");
+    identity_request
+        .as_object_mut()
+        .unwrap()
+        .remove("retry_family_exchange_profile");
     let identity = json!({"request":identity_request,"input_pins":inputs});
     if root.exists() {
         if read(&root.join("request.json"))? != identity {
@@ -469,6 +473,22 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             run.append(&format!("wall-hosts-append{suffix}"),&d,&mut head)?;
         }
     }
+    let mut profile_retry = false;
+    if let Some((_, prior)) = head.clone() {
+        if run.root.join("family-profile-rebind.json").exists()
+            || req["retry_family_exchange_profile"] == true
+        {
+            let root = run.root.clone();
+            if let Some(next) = run.step(
+                "family-profile-rebind",
+                "progressive-component-draft.json",
+                |out| crate::dxf_case_families::rebind_planar_exchange(out, &root, &prior),
+            )? {
+                head = Some(next);
+                profile_retry = true;
+            }
+        }
+    }
     let mut exported = None;
     if let Some((v, p)) = head.as_ref() {
         let export_native = if req["export_native"].is_null() {
@@ -506,7 +526,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         let old_result = run.root.join(ifc_stage).join("result.json");
         let changed = old_result.exists()
             && read(&old_result)?["source_checkpoint_sha256"] != v["native_checkpoint_sha256"];
-        let stage = if changed {
+        let stage = if profile_retry {
+            format!("ifc-profile-retry-{}", &pin(p)?[..12])
+        } else if changed {
             format!(
                 "{ifc_stage}-successor-{}",
                 &s(&v["native_checkpoint_sha256"])?[..12]
