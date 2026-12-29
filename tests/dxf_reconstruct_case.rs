@@ -541,7 +541,7 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
-        for n in 0..7 {
+        for n in 0..if visual { 8 } else { 7 } {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(60)))
@@ -590,19 +590,34 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
             let ops = frame["offers"][0]["inputSchema"]["properties"]["operation"]["enum"]
                 .as_array()
                 .unwrap();
-            assert_eq!(ops.iter().any(|v| v == "source_scope_image"), visual);
-            assert_eq!(ops.iter().any(|v| v == "native_preview_image"), visual);
+            let actual = &frame["actual_case_status"];
+            assert_eq!(ops.iter().any(|v| v == "start"), n == 0);
+            let paused = if visual {
+                matches!(n, 1 | 2)
+            } else {
+                matches!(n, 1 | 2)
+            };
+            assert_eq!(ops.iter().any(|v| v == "continue"), paused);
+            assert_eq!(
+                ops.iter().any(|v| v == "source_scope_image"),
+                visual && n > 0
+            );
+            assert_eq!(
+                ops.iter().any(|v| v == "native_preview_image"),
+                visual && n >= 3
+            );
             let latest = &frame["latest_tool_result"];
-            let expect_image = visual && matches!(n, 3 | 5);
+            let expect_image = visual && matches!(n, 1 | 3);
             assert_eq!(images.len(), if expect_image { 1 } else { 0 });
             if expect_image {
-                let pin = latest["image"]["image_sha256"].as_str().unwrap();
-                let name = if n == 3 {
+                let observation = &frame["visual_observations"][0];
+                let pin = observation["image"]["image_sha256"].as_str().unwrap();
+                let name = if n == 1 {
                     "source-roi.png"
                 } else {
                     "preview.png"
                 };
-                let prefix = if n == 3 {
+                let prefix = if n == 1 {
                     "source-scope-visual-"
                 } else {
                     "preview-"
@@ -622,43 +637,61 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
                     decode(images[0]["image_url"]["url"].as_str().unwrap()),
                     fs::read(path).unwrap()
                 );
-                assert_eq!(latest["provider_delivery_verified"], false);
-                assert_eq!(latest["measurement_verified"], false);
+                assert_eq!(observation["provider_delivery_verified"], false);
+                assert_eq!(observation["measurement_verified"], false);
+                if n == 1 {
+                    assert_eq!(observation["image"]["kind"], "source_scope_raster");
+                    assert!(
+                        observation["image"]["rasterized_curve_count"]
+                            .as_u64()
+                            .unwrap()
+                            > 0
+                    );
+                    assert!(!observation["image"]["label_legend"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty());
+                } else {
+                    assert_eq!(observation["image"]["kind"], "native_draft_preview");
+                }
             }
+            // A scripted localhost model intentionally repeats the actual
+            // failed Kimi start action. The stage-aware scheduler should
+            // still continue real work when the state allows, then stop
+            // rather than pay for another duplicate cycle.
             let answer = if visual {
                 match n {
                     0 => {
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"start","stop_after":"sources"}})
                     }
                     1 => {
-                        assert_eq!(latest["state"], "case_paused_at_completed_stage");
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"registration_catalog","source_id":"architectural"}})
+                        assert_eq!(actual["state"], "case_paused_at_completed_stage");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
                     }
                     2 => {
-                        let card = &latest["rows"][0];
-                        assert_eq!(card["source_id"], "architectural");
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"source_scope_image","source_id":card["source_id"],"scope_id":card["scope_id"]}})
-                    }
-                    3 => {
-                        assert_eq!(latest["image"]["kind"], "source_scope_raster");
-                        assert!(latest["image"]["rasterized_curve_count"].as_u64().unwrap() > 0);
-                        assert!(!latest["image"]["label_legend"]
-                            .as_array()
-                            .unwrap()
-                            .is_empty());
+                        assert_eq!(latest["state"], "case_tool_refused");
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"continue"}})
                     }
+                    3 => {
+                        assert_eq!(actual["state"], "source_bound_partial_ifc_ready");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
+                    }
                     4 => {
-                        assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"native_preview_image"}})
+                        assert_eq!(latest["state"], "case_tool_refused");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
                     }
                     5 => {
-                        assert_eq!(latest["image"]["kind"], "native_draft_preview");
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
+                        assert_eq!(latest["state"], "no_new_case_evidence");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"registration_catalog","source_id":"architectural"}})
+                    }
+                    6 => {
+                        assert_eq!(latest["state"], "read_only_source_evidence");
+                        assert_eq!(actual["state"], "source_bound_partial_ifc_ready");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
                     }
                     _ => {
-                        assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
-                        json!({"type":"stop","reason":"Actual source image and native preview reviewed by scripted transport; independent engineering verification pending."})
+                        assert_eq!(latest["state"], "no_new_case_evidence");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"start"}})
                     }
                 }
             } else {
@@ -667,29 +700,29 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"start","stop_after":"sources"}})
                     }
                     1 => {
-                        assert_eq!(latest["state"], "case_paused_at_completed_stage");
-                        let scope = &latest["registration_review"]["sources"][0]["scope_example"];
+                        assert_eq!(actual["state"], "case_paused_at_completed_stage");
+                        let scope = &actual["registration_review"]["sources"][0]["scope_example"];
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"source_scope_image","source_id":scope["source_id"],"scope_id":scope["scope_id"]}})
                     }
                     2 => {
                         assert_eq!(latest["state"], "case_tool_refused");
-                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
-                    }
-                    3 => {
-                        assert_eq!(latest["state"], "case_paused_at_completed_stage");
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"continue"}})
                     }
-                    4 => {
-                        assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
+                    3 => {
+                        assert_eq!(actual["state"], "source_bound_partial_ifc_ready");
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"native_preview_image"}})
                     }
-                    5 => {
+                    4 => {
                         assert_eq!(latest["state"], "case_tool_refused");
                         json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
                     }
-                    _ => {
+                    5 => {
                         assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
-                        json!({"type":"stop","reason":"Partial isolated draft with actual pending source evidence."})
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
+                    }
+                    _ => {
+                        assert_eq!(latest["state"], "no_new_case_evidence");
+                        json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
                     }
                 }
             };
@@ -772,10 +805,16 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
         status["cli_reported_state"],
         "source_bound_partial_ifc_ready"
     );
-    assert_eq!(status["case_agent_state"], "case_agent_stopped");
+    assert_eq!(
+        status["case_agent_state"],
+        "case_agent_stopped_no_new_evidence"
+    );
     assert_eq!(status["provider_mode"], "loopback_response");
-    assert_eq!(status["provider_boundary_attempts"], 7);
-    assert_eq!(status["reported_tokens"], 910);
+    assert_eq!(
+        status["provider_boundary_attempts"],
+        if visual { 8 } else { 7 }
+    );
+    assert_eq!(status["reported_tokens"], if visual { 1040 } else { 910 });
     assert_eq!(status["actual_remote_model_calls"], 0);
     assert_eq!(status["project_write_authorized"], false);
     assert_eq!(status["append_eligible"], true);
@@ -811,7 +850,7 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
             .iter()
             .filter(|r| r["actor"] == "model")
             .count(),
-        6
+        5
     );
     assert_eq!(
         report["mcp_receipts"]
@@ -821,6 +860,21 @@ fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
             .filter(|r| r["actor"] == "host_progress")
             .count(),
         2
+    );
+    let scheduler = report["scheduler_events"].as_array().unwrap();
+    assert_eq!(
+        scheduler.iter().filter(|v| v["terminated"] == true).count(),
+        1
+    );
+    assert_eq!(scheduler.len(), if visual { 3 } else { 2 });
+    assert_eq!(
+        report["mcp_receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["actor"] == "host_visual_context")
+            .count(),
+        if visual { 2 } else { 0 }
     );
     let provider = report["provider_http_receipts"].as_array().unwrap();
     let images = provider

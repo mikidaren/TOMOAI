@@ -1,6 +1,7 @@
 use super::*;
-use crate::dxf_case_mcp::{DxfCaseSession, TOOL};
+use crate::dxf_case_mcp::{model_status, DxfCaseSession, TOOL};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -28,6 +29,172 @@ impl DxfCaseAgentReview {
 pub struct DxfCaseVisualGrant {
     pub source_images: bool,
     pub native_preview_images: bool,
+}
+
+// Model-facing action affordances describe the actual worker, not the
+// original requested task. A completed source-only case cannot be started again.
+fn available_case_ops(
+    current: &Value,
+    source_images: bool,
+    preview_images: bool,
+) -> Vec<&'static str> {
+    let mut ops = vec!["read"];
+    match current["state"].as_str() {
+        Some("source_case_ready") => ops.push("start"),
+        Some("case_paused_at_completed_stage") => ops.push("continue"),
+        _ => {}
+    }
+    if current["registration_catalog"]["scopes"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty())
+    {
+        ops.extend(["registration_catalog", "registration_inspect"]);
+        if source_images {
+            ops.push("source_scope_image");
+        }
+    }
+    if preview_images && current["native_preview_state"] == "captured" {
+        ops.push("native_preview_image");
+    }
+    ops
+}
+
+fn progress_key(current: &Value) -> String {
+    let stages = current["case_summary"]["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| json!([r["stage"], r["state"], r["receipt_sha256"]]))
+        .collect::<Vec<_>>();
+    hash(
+        &serde_json::to_vec(&json!([
+            current["state"],
+            stages,
+            current["checkpoint_sha256"],
+            current["case_summary"]["registration_selection"]["state"]
+        ]))
+        .unwrap_or_default(),
+    )
+}
+
+#[derive(Default)]
+struct CaseProgressMemo {
+    epoch: String,
+    args: BTreeSet<String>,
+    results: BTreeSet<String>,
+    duplicate_notice: bool,
+}
+impl CaseProgressMemo {
+    fn update(&mut self, current: &Value) {
+        let next = progress_key(current);
+        if next != self.epoch {
+            *self = Self {
+                epoch: next,
+                ..Default::default()
+            };
+        }
+    }
+    fn key(args: &Value, allowed: &[&str]) -> String {
+        let op = args["operation"].as_str().unwrap_or("invalid_operation");
+        // Normalize only real optional defaults; all actual distinct scopes and
+        // pages remain independently queryable. Invalid start/continue variants
+        // do not become new evidence by changing an unsupported argument.
+        if !allowed.contains(&op) {
+            return format!("unavailable:{op}");
+        }
+        let key = match op {
+            "read" | "native_preview_image" => json!([op]),
+            "start" | "continue" => json!([op, args["stop_after"].as_str().unwrap_or("complete")]),
+            "registration_catalog" | "registration_inspect" => json!([
+                op,
+                args["source_id"],
+                args["scope_id"],
+                args["offset"].as_u64().unwrap_or(0),
+                args["limit"].as_u64().unwrap_or(12)
+            ]),
+            "source_scope_image" => json!([op, args["source_id"], args["scope_id"]]),
+            _ => args.clone(),
+        };
+        key.to_string()
+    }
+    fn report_duplicate(&mut self) -> bool {
+        if self.duplicate_notice {
+            true
+        } else {
+            self.duplicate_notice = true;
+            false
+        }
+    }
+    fn mark_result(&mut self, result: &Value) -> bool {
+        if matches!(
+            result["state"].as_str(),
+            Some("case_tool_refused" | "invalid_case_decision")
+        ) {
+            return false;
+        }
+        let key = hash(&serde_json::to_vec(result).unwrap_or_default());
+        if self.results.insert(key) {
+            self.duplicate_notice = false;
+            false
+        } else {
+            true
+        }
+    }
+}
+fn duplicate_feedback(current: &Value, ops: &[&str]) -> Value {
+    json!({"state":"no_new_case_evidence","case_state":current["state"],"available_operations":ops,
+        "message":"This actual case state/observation has already been processed. Do not repeat an unchanged operation. Choose a genuinely new available source scope/page if needed; otherwise report the actual partial outcome or owner/source evidence required."})
+}
+
+struct CaseImage {
+    path: PathBuf,
+    pin: String,
+    model: Value,
+}
+fn bound_case_image(current: &Value, model: &Value) -> Result<CaseImage> {
+    let local = &current["latest_visual"];
+    if local["visual_receipt_id"] != model["visual_receipt_id"]
+        || local["image_sha256"] != model["image"]["image_sha256"]
+    {
+        return Err(err(ErrorCode::Stale, "selected case image receipt differs"));
+    }
+    let path = PathBuf::from(
+        local["image_path"]
+            .as_str()
+            .ok_or_else(|| err(ErrorCode::Unknown, "bound case image unavailable"))?,
+    );
+    let pin = local["image_sha256"]
+        .as_str()
+        .ok_or_else(|| err(ErrorCode::Unknown, "bound case image pin unavailable"))?
+        .to_owned();
+    Ok(CaseImage {
+        path,
+        pin,
+        model: model.clone(),
+    })
+}
+fn auto_source_args(current: &Value) -> Option<Value> {
+    let id = current["registration_catalog"]["review"]["reference_selection"]["selected_scope_id"]
+        .as_str()?;
+    let rows = current["registration_catalog"]["scopes"].as_array()?;
+    let matches = rows
+        .iter()
+        .filter(|r| {
+            r["card"]["source_id"] == "architectural"
+                && r["card"]["scope_id"] == id
+                && r["card"]["nominal_mapping_available"] == true
+        })
+        .collect::<Vec<_>>();
+    (matches.len() == 1).then(
+        || json!({"operation":"source_scope_image","source_id":"architectural","scope_id":id}),
+    )
+}
+fn visual_scope_key(model: &Value) -> String {
+    if model["image"]["kind"] == "source_scope_raster" {
+        json!([model["image"]["source_id"], model["image"]["scope_id"]]).to_string()
+    } else {
+        json!(["native_preview", model["image"]["checkpoint_sha256"]]).to_string()
+    }
 }
 
 impl CompatibleHost {
@@ -96,18 +263,15 @@ impl CompatibleHost {
             deadline,
         )?;
         let catalog = rpc(self, 2, "tools/list", json!({}), deadline)?;
-        let mut offer = catalog["tools"]
+        let offer = catalog["tools"]
             .as_array()
             .and_then(|rows| rows.iter().find(|r| r["name"] == TOOL))
             .ok_or_else(|| err(ErrorCode::InvalidIntent, "bound DXF case tool unavailable"))?
             .clone();
-        if let Some(ops) = offer["inputSchema"]["properties"]["operation"]["enum"].as_array_mut() {
-            ops.retain(|v| {
-                (v != "source_scope_image" || source_images)
-                    && (v != "native_preview_image" || preview_images)
-            });
-        }
         let mut receipts = Vec::new();
+        let mut scheduler_events = Vec::new();
+        let mut memo = CaseProgressMemo::default();
+        let mut visual_attempted = BTreeSet::new();
         let mut latest = Value::Null;
         let mut fault = Value::Null;
         let mut stop_reason = Value::Null;
@@ -145,20 +309,22 @@ impl CompatibleHost {
                 if self.cancel.is_cancelled() || Instant::now() >= deadline {
                     break;
                 }
-                let current = self.mcp.dxf_case_host_status().unwrap_or(Value::Null);
+                let mut current = self.mcp.dxf_case_host_status().unwrap_or(Value::Null);
                 progress(&current);
-                let frame = json!({"schema":"tomoai.dxf-case-agent-turn/1","original":prompt,
-                    "offers":[{"tool":offer["name"],"description":offer["description"],"inputSchema":offer["inputSchema"]}],
-                    "latest_tool_result":latest,"visual_request_grants":{"source_scope_image":source_images,"native_preview_image":preview_images},
-                    "instruction":"Use the bound case tool only. Start the actual local deterministic source engine or read its actual status; continue only a completed paused source stage. For unresolved source registration, inspect the actual catalog and a relevant scope before reporting the blocker. A uniquely supported nominal registration is selected by the local engine; multiple owner-compatible scopes require the owner to confirm one. Do not invent a transform or retry an unchanged unresolved case. Confirm unknown drawing evidence and distinguish an isolated partial native candidate from a complete measured reconstruction. No paths or arbitrary source lookup. The model cannot Apply, authorize CAD writes or supply unverified geometry. When granted, request source_scope_image only with an actual catalog source_id/scope_id or native_preview_image only after actual preview capture. A requested image is attached to the next turn once; raster pixels are not measurements. Do not request unavailable or unauthorized images. Stop when the local candidate or a genuine unresolved outcome is established.",
-                    "reply_contract":{"exactly_one_json_object":[{"type":"call","tool":TOOL,"arguments":"use offered schema"},{"type":"stop","reason":"brief outcome or unresolved evidence"}]}});
-                let raw = serde_json::to_vec(&frame)
-                    .map_err(|_| err(ErrorCode::InvalidIntent, "case frame encoding"))?;
-                // Model-visible latest tool result contains no file path; the
-                // exact local payload is retrieved only from the owning session.
-                let visual_request =
-                    latest["state"] == "actual_pinned_image_ready_for_next_authorized_request";
-                if visual_request {
+                memo.update(&current);
+                let allowed = available_case_ops(&current, source_images, preview_images);
+                let mut turn_offer = offer.clone();
+                if let Some(ops) =
+                    turn_offer["inputSchema"]["properties"]["operation"]["enum"].as_array_mut()
+                {
+                    ops.retain(|v| v.as_str().is_some_and(|op| allowed.contains(&op)));
+                }
+                let mut images = Vec::<CaseImage>::new();
+                let mut visual_notes = Vec::<Value>::new();
+                // Explicit model-selected crops are still supported; actual
+                // selected source and current native preview also become
+                // available once without making the model discover an image tool.
+                if latest["state"] == "actual_pinned_image_ready_for_next_authorized_request" {
                     let kind = latest["image"]["kind"].as_str().unwrap_or("");
                     if !((kind == "source_scope_raster" && source_images)
                         || (kind == "native_draft_preview" && preview_images))
@@ -168,30 +334,82 @@ impl CompatibleHost {
                             "image request is not host granted",
                         ));
                     }
-                    let local = &current["latest_visual"];
-                    if local["visual_receipt_id"] != latest["visual_receipt_id"]
-                        || local["image_sha256"] != latest["image"]["image_sha256"]
-                    {
-                        return Err(err(ErrorCode::Stale, "selected case image receipt differs"));
+                    visual_attempted.insert(visual_scope_key(&latest));
+                    images.push(bound_case_image(&current, &latest)?);
+                }
+                let mut automatic = Vec::<(String, Value)>::new();
+                if source_images
+                    && !images
+                        .iter()
+                        .any(|i| i.model["image"]["kind"] == "source_scope_raster")
+                {
+                    if let Some(args) = auto_source_args(&current) {
+                        let key = json!([args["source_id"], args["scope_id"]]).to_string();
+                        automatic.push((key, args));
                     }
-                    let path =
-                        PathBuf::from(local["image_path"].as_str().ok_or_else(|| {
-                            err(ErrorCode::Unknown, "bound case image unavailable")
-                        })?);
-                    let pin = local["image_sha256"]
-                        .as_str()
-                        .ok_or_else(|| err(ErrorCode::Unknown, "bound case image pin unavailable"))?
-                        .to_owned();
-                    self.local_reference_images =
-                        Some(local_images::LocalImages::load(prompt, &[(path, pin)])?);
+                }
+                if preview_images
+                    && current["native_preview_state"] == "captured"
+                    && !images
+                        .iter()
+                        .any(|i| i.model["image"]["kind"] == "native_draft_preview")
+                {
+                    automatic.push((
+                        json!(["native_preview", current["checkpoint_sha256"]]).to_string(),
+                        json!({"operation":"native_preview_image"}),
+                    ));
+                }
+                for (key, args) in automatic {
+                    if !visual_attempted.insert(key) {
+                        continue;
+                    }
+                    let model = case_call(
+                        self,
+                        &mut next_id,
+                        &args,
+                        "host_visual_context",
+                        &mut receipts,
+                        deadline,
+                    )?;
+                    current = self.mcp.dxf_case_host_status().unwrap_or(Value::Null);
+                    if model["state"] == "actual_pinned_image_ready_for_next_authorized_request" {
+                        let image = bound_case_image(&current, &model)?;
+                        if !images.iter().any(|v| v.pin == image.pin) {
+                            images.push(image);
+                        }
+                    } else {
+                        visual_notes.push(model);
+                    }
+                }
+                let frame = json!({"schema":"tomoai.dxf-case-agent-turn/1","original":prompt,
+                    "offers":[{"tool":turn_offer["name"],"description":turn_offer["description"],"inputSchema":turn_offer["inputSchema"]}],
+                    "actual_case_status":model_status(&current),"latest_tool_result":latest,
+                    "visual_observations":images.iter().map(|i|&i.model).collect::<Vec<_>>(),"visual_notes":visual_notes,
+                    "visual_request_grants":{"source_scope_image":source_images,"native_preview_image":preview_images},
+                    "instruction":"Use only actions offered for the current actual case state, never restart a completed case. Read source scope evidence when useful; a unique nominal selected source crop and current native preview are attached automatically when explicitly granted and available. Request a different actual scope only if useful. Pixels and text anchor markers are not measurements. Stop with the genuine partial result when remaining work needs new source data or owner confirmation; do not repeat unchanged actions. No source paths, guessed transforms, Apply, or project writes.",
+                    "reply_contract":{"exactly_one_json_object":[{"type":"call","tool":TOOL,"arguments":"use offered schema"},{"type":"stop","reason":"brief outcome or unresolved evidence"}]}});
+                let raw = serde_json::to_vec(&frame)
+                    .map_err(|_| err(ErrorCode::InvalidIntent, "case frame encoding"))?;
+                if !images.is_empty() {
+                    self.local_reference_images = Some(local_images::LocalImages::load(
+                        prompt,
+                        &images
+                            .iter()
+                            .map(|i| (i.path.clone(), i.pin.clone()))
+                            .collect::<Vec<_>>(),
+                    )?);
                 }
                 let before = self.receipts.len();
                 let inferred = self.infer(&raw, deadline, MAX_REPLY);
                 self.local_reference_images = None;
-                if visual_request {
+                if !images.is_empty() {
                     if let Some(r) = self.receipts.get_mut(before) {
-                        r["case_visual_receipt_id"] = latest["visual_receipt_id"].clone();
-                        r["case_visual_kind"] = latest["image"]["kind"].clone();
+                        r["case_visual_receipts"]=json!(images.iter().map(|i|json!({"visual_receipt_id":i.model["visual_receipt_id"],"kind":i.model["image"]["kind"],"image_sha256":i.pin})).collect::<Vec<_>>());
+                        if images.len() == 1 {
+                            r["case_visual_receipt_id"] =
+                                images[0].model["visual_receipt_id"].clone();
+                            r["case_visual_kind"] = images[0].model["image"]["kind"].clone();
+                        }
                     }
                 }
                 let response = match inferred {
@@ -211,6 +429,30 @@ impl CompatibleHost {
                         break;
                     }
                     Some(Decision::Call { tool, arguments }) if tool == TOOL => {
+                        let args_key = CaseProgressMemo::key(&arguments, &allowed);
+                        let visual_key = match arguments["operation"].as_str() {
+                            Some("source_scope_image") if source_images => Some(
+                                json!([arguments["source_id"], arguments["scope_id"]]).to_string(),
+                            ),
+                            Some("native_preview_image") if preview_images => Some(
+                                json!(["native_preview", current["checkpoint_sha256"]]).to_string(),
+                            ),
+                            _ => None,
+                        };
+                        let already_visual = visual_key
+                            .as_ref()
+                            .is_some_and(|k| visual_attempted.contains(k));
+                        if already_visual || !memo.args.insert(args_key) {
+                            let terminated = memo.report_duplicate();
+                            scheduler_events.push(json!({"kind":"duplicate_action_no_state_progress","operation":arguments["operation"],"case_state":current["state"],"terminated":terminated}));
+                            latest = duplicate_feedback(&current, &allowed);
+                            if terminated {
+                                state = "case_agent_stopped_no_new_evidence";
+                                stop_reason=json!("No new actual case evidence or executable stage; repeated unchanged action.");
+                                break;
+                            }
+                            continue;
+                        }
                         match case_call(
                             self,
                             &mut next_id,
@@ -222,6 +464,17 @@ impl CompatibleHost {
                             Ok(v) => latest = v,
                             Err(e) => {
                                 fault = json!(e);
+                                break;
+                            }
+                        }
+                        if memo.mark_result(&latest) {
+                            let terminated = memo.report_duplicate();
+                            scheduler_events.push(json!({"kind":"duplicate_result_no_state_progress","operation":arguments["operation"],"case_state":current["state"],"terminated":terminated}));
+                            latest = duplicate_feedback(&current, &allowed);
+                            if terminated {
+                                state = "case_agent_stopped_no_new_evidence";
+                                stop_reason =
+                                    json!("No new actual case evidence; repeated observation.");
                                 break;
                             }
                         }
@@ -250,7 +503,18 @@ impl CompatibleHost {
                         }
                     }
                     _ => {
-                        latest = json!({"state":"invalid_case_decision","message":"Only an offered case call or stop is accepted."})
+                        if !memo.args.insert("invalid_decision".to_owned()) {
+                            let terminated = memo.report_duplicate();
+                            scheduler_events.push(json!({"kind":"repeated_invalid_decision","case_state":current["state"],"terminated":terminated}));
+                            if terminated {
+                                state = "case_agent_stopped_no_new_evidence";
+                                stop_reason = json!(
+                                    "Repeated invalid decisions without new actual case evidence."
+                                );
+                                break;
+                            }
+                        }
+                        latest = json!({"state":"invalid_case_decision","message":"Only an offered current case call or stop is accepted."});
                     }
                 }
             }
@@ -278,7 +542,7 @@ impl CompatibleHost {
             "reported_tokens":if !attempted{Some(0)}else{self.receipts.iter().any(|r|r["reported_usage"].is_object()).then_some(self.total_tokens)},
             "token_usage_complete":self.receipts.iter().all(|r|r["usage_complete"]==true),
             "actual_remote_model_calls":if self.config.provider.is_local()||!attempted{json!(0)}else{Value::Null},
-            "mcp_receipts":receipts,"visual_request_grants":{"source_images":source_images,"native_preview_images":preview_images,"configured_vision_capable":vision_capable},"last_tool_result":latest,"stop_reason":stop_reason,"fault":fault,
+            "mcp_receipts":receipts,"scheduler_events":scheduler_events,"visual_request_grants":{"source_images":source_images,"native_preview_images":preview_images,"configured_vision_capable":vision_capable},"last_tool_result":latest,"stop_reason":stop_reason,"fault":fault,
             "case_status":actual,"project_write_authorized":false,"automatic_replay_authorized":false});
         Ok(DxfCaseAgentReview {
             receipt,

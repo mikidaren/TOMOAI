@@ -566,7 +566,7 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
 
 // The provider sees only the actual stage state and compact notice summaries.
 // Actual paths, source text, full receipt and checkpoint remain host-only.
-fn model_status(status: &Value) -> Value {
+pub(crate) fn model_status(status: &Value) -> Value {
     let summary = &status["case_summary"];
     let stages = summary["stages"].as_array().into_iter().flatten()
         .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
@@ -1097,9 +1097,17 @@ fn compact_component_evidence(root: &Path, path: &Path, receipt: &Value) -> Valu
 fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     let mut unresolved = Vec::new();
     let mut horizontal = Value::Null;
+    let mut vertical = Value::Null;
+    let mut envelope = Value::Null;
     for row in summary["stages"].as_array().into_iter().flatten() {
         let has_unresolved = row["unresolved_candidate_count"].as_u64().unwrap_or(0) > 0;
-        if row["state"] != "completed" || !(has_unresolved || row["stage"] == "horizontal-plan") {
+        if row["state"] != "completed"
+            || !(has_unresolved
+                || matches!(
+                    row["stage"].as_str(),
+                    Some("horizontal-plan" | "vertical-plan" | "envelope-plan")
+                ))
+        {
             continue;
         }
         let artifact = row["receipt_path"]
@@ -1110,6 +1118,14 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
                 "source_details_state":"pinned_artifact_unavailable"}));
             continue;
         };
+        if row["stage"] == "vertical-plan" {
+            let intervals=artifact["source_selections"].as_array().into_iter().flatten().map(|v|json!({"interval_key":v["source_interval_key"],"state":v["state"],"candidate_count":v["candidate_count"]})).collect::<Vec<_>>();
+            vertical = json!({"receipt_state":artifact["state"],"source_interval_count":artifact["source_interval_count"],"selected_interval_count":artifact["selected_interval_count"],"intervals":intervals});
+        }
+        if row["stage"] == "envelope-plan" {
+            let levels=artifact["actual_source_level_selections"].as_array().into_iter().flatten().map(|v|json!({"level_key":v["level_key"],"state":v["state"],"candidate_scope_count":v["candidate_scope_count"],"actual_structural_interval_count":v["actual_structural_interval_count"],"actual_architectural_datum_present":!v["actual_architectural_datum"].is_null()})).collect::<Vec<_>>();
+            envelope = json!({"receipt_state":artifact["state"],"ready_stage_count":artifact["ready_stage_count"],"levels":levels});
+        }
         if row["stage"] == "horizontal-plan"
             && artifact["schema"] == "tomoai.dxf-case-horizontal-plan/1"
         {
@@ -1134,7 +1150,7 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
             unresolved.push(detail);
         }
     }
-    json!({"component_review":unresolved,"horizontal_source_plan":horizontal})
+    json!({"component_review":unresolved,"horizontal_source_plan":horizontal,"vertical_source_plan":vertical,"envelope_source_plan":envelope})
 }
 
 #[cfg(test)]
