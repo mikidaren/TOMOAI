@@ -555,7 +555,7 @@ impl CompatibleHost {
         let cp = pinned(
             &candidate.checkpoint,
             &candidate.checkpoint_sha256,
-            128 * 1024 * 1024,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
         )?;
         let receipt_bytes = pinned(
             &candidate.preview_receipt,

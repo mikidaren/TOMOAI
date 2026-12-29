@@ -2,7 +2,7 @@ use crate::{
     component_layout_analytic::prepare_analytic_component_layout,
     dxf_prepared_pages::{PreparedDxfPagePin, PreparedDxfPages},
     dxf_sheet_registration::{load_inventory, InventoryPin},
-    reference_runner::{digest_file, run_agent_draft},
+    reference_runner::{digest_file, read_checkpoint, run_agent_draft},
     types::{ErrorCode, Fault, Result},
 };
 use serde::Deserialize;
@@ -635,8 +635,11 @@ pub fn run_roof_request(raw: &[u8]) -> Result<Value> {
         &req.out.join("native"),
     )?;
     let cp_path = req.out.join("native/document/master.checkpoint.json");
-    let cp_pin = digest_file(&cp_path, 128 * 1024 * 1024)?;
-    let cp = read(&cp_path, &cp_pin)?;
+    let cp_pin = digest_file(
+        &cp_path,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )?;
+    let cp = read_checkpoint(&cp_path, &cp_pin)?;
     let graph = cp["edits"]
         .as_array()
         .and_then(|a| {
@@ -761,7 +764,10 @@ fn receiving_beams(
             .join("native/document/master.checkpoint.json");
         if draft["native_geometry_written"] != true
             || draft["native_result"]["native_document"]["native_graph_verified"] != true
-            || digest_file(&cp, 128 * 1024 * 1024)? != st(&draft["native_checkpoint_sha256"])?
+            || digest_file(
+                &cp,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )? != st(&draft["native_checkpoint_sha256"])?
         {
             return Err(bad("actual receiving beam native pin"));
         }
@@ -866,7 +872,10 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
         .parent()
         .ok_or_else(|| bad("roof draft owner"))?
         .join("native/document/master.checkpoint.json");
-    if digest_file(&cp_path, 128 * 1024 * 1024)? != st(&roof["native_checkpoint_sha256"])?
+    if digest_file(
+        &cp_path,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )? != st(&roof["native_checkpoint_sha256"])?
         || roof["native_result"]["native_document"]["native_graph_verified"] != true
     {
         return Err(bad("roof source native checkpoint pin"));
@@ -1034,8 +1043,11 @@ pub fn run_roof_columns_request(raw: &[u8]) -> Result<Value> {
         &req.out.join("native"),
     )?;
     let cp_path = req.out.join("native/document/master.checkpoint.json");
-    let cp_pin = digest_file(&cp_path, 128 * 1024 * 1024)?;
-    let cp = read(&cp_path, &cp_pin)?;
+    let cp_pin = digest_file(
+        &cp_path,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )?;
+    let cp = read_checkpoint(&cp_path, &cp_pin)?;
     let graph = cp["edits"]
         .as_array()
         .and_then(|a| {
@@ -1136,7 +1148,10 @@ pub fn run_roof_beams_request(raw: &[u8]) -> Result<Value> {
         .ok_or_else(|| bad("roof owner"))?
         .join("native/document/master.checkpoint.json");
     if roof["native_result"]["native_document"]["native_graph_verified"] != true
-        || digest_file(&cp, 128 * 1024 * 1024)? != st(&roof["native_checkpoint_sha256"])?
+        || digest_file(
+            &cp,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        )? != st(&roof["native_checkpoint_sha256"])?
     {
         return Err(bad("roof native support pin"));
     }
@@ -1414,8 +1429,11 @@ pub fn run_roof_beam_material_request(raw: &[u8]) -> Result<Value> {
         &req.out.join("native"),
     )?;
     let cp_path = req.out.join("native/document/master.checkpoint.json");
-    let cp_pin = digest_file(&cp_path, 128 * 1024 * 1024)?;
-    let cp = read(&cp_path, &cp_pin)?;
+    let cp_pin = digest_file(
+        &cp_path,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )?;
+    let cp = read_checkpoint(&cp_path, &cp_pin)?;
     let graph = cp["edits"]
         .as_array()
         .and_then(|a| {

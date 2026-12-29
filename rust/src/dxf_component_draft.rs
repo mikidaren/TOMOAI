@@ -990,8 +990,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             if d["schema"] != "tomoai.dxf-component-draft/1"
                 || d["native_geometry_written"] != true
                 || d["native_result"]["native_document"]["native_graph_verified"] != true
-                || crate::reference_runner::digest_file(&cp, 128 * 1024 * 1024)?
-                    != d["native_checkpoint_sha256"].as_str().unwrap_or("")
+                || crate::reference_runner::digest_file(
+                    &cp,
+                    crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+                )? != d["native_checkpoint_sha256"].as_str().unwrap_or("")
             {
                 return Err(bad("source slab support checkpoint binding differs"));
             }
@@ -1904,7 +1906,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             &req.out.join("native"),
         )?;
         let checkpoint = req.out.join("native/document/master.checkpoint.json");
-        let checkpoint_pin = crate::reference_runner::digest_file(&checkpoint, 128 * 1024 * 1024)?;
+        let checkpoint_pin = crate::reference_runner::digest_file(
+            &checkpoint,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        )?;
         if native["native_document"]["native_checkpoint_sha256"] != checkpoint_pin
             || native["actual_occurrence_bounds_checked"]
                 != semantic

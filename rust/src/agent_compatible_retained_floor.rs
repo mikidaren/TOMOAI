@@ -218,9 +218,17 @@ pub fn load_retained_floor_review(
     {
         return Err(refusal("retained verified native stage differs"));
     }
-    checked_file(&original_cp, 128 * 1024 * 1024, cp_pin)?;
+    checked_file(
+        &original_cp,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        cp_pin,
+    )?;
     checked_file(&original_png, 24 * 1024 * 1024, png_pin)?;
-    checked_file(&cp, 128 * 1024 * 1024, cp_pin)?;
+    checked_file(
+        &cp,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        cp_pin,
+    )?;
     checked_file(&png, 24 * 1024 * 1024, png_pin)?;
     let preview_receipt = png.with_file_name("complete.json");
     // Preview complete is canonical serialized receipt from actual native capture;

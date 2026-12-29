@@ -153,7 +153,10 @@ impl LocalImages {
         {
             return Err(bad());
         }
-        let cp = read("native/document/master.checkpoint.json", 128 * 1024 * 1024)?;
+        let cp = read(
+            "native/document/master.checkpoint.json",
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
+        )?;
         if draft["native_document"]["native_checkpoint_sha256"] != hash(&cp)
             || preview["checkpoint_sha256"] != hash(&cp)
         {
@@ -264,7 +267,10 @@ impl LocalImages {
         {
             return Err(bad());
         }
-        let cp = read("checkpoint.json", 128 * 1024 * 1024)?;
+        let cp = read(
+            "checkpoint.json",
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES,
+        )?;
         if c["checkpoint_sha256"] != hash(&cp) {
             return Err(bad());
         }
