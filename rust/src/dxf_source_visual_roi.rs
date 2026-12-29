@@ -7,6 +7,7 @@ use crate::{
     types::{ErrorCode, Fault, Result},
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
 fn bad(s: &str) -> Fault {
@@ -333,7 +334,21 @@ pub fn capture_dxf_source_scope(
                 continue;
             };
             if let Some(pixel) = raster.anchor(a) {
-                labels.push(json!({"anchor_xy_m":a,"anchor_pixel":pixel,"raw_text":l["raw_text"],"display_text":l["display_text"],"source":l["source"],"occurrence_path":l["occurrence_path"],"layer":l["effective_layer"],"page_sha256":p["sha256"]}));
+                let identity = json!([
+                    source.source_sha256,
+                    p["sha256"],
+                    l["source"],
+                    l["occurrence_path"],
+                    a,
+                    l["raw_text"]
+                ]);
+                let evidence_id = Sha256::digest(
+                    serde_json::to_vec(&identity).map_err(|_| bad("label evidence identity"))?,
+                )
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+                labels.push(json!({"label_evidence_id":evidence_id,"anchor_normalized":[pixel[0] as f64/width as f64,pixel[1] as f64/height as f64],"anchor_xy_m":a,"anchor_pixel":pixel,"raw_text":l["raw_text"],"display_text":l["display_text"],"source":l["source"],"occurrence_path":l["occurrence_path"],"layer":l["effective_layer"],"page_sha256":p["sha256"]}));
             } else {
                 label_outside += 1;
             }
@@ -364,11 +379,37 @@ pub fn capture_dxf_source_scope(
         serde_json::to_vec(&legend).map_err(|_| bad("source crop legend encoding"))?,
     )
     .map_err(|_| bad("source crop legend output"))?;
+    // A small actual label projection for the multimodal planning frame.
+    // Prioritize the source's associated title and axis locators, not inferred
+    // semantics. The complete pinned legend remains available to the host.
+    let mut priority = Vec::new();
+    for t in scope["title_candidates"].as_array().into_iter().flatten() {
+        priority.push(json!([t["source"], t["occurrence_path"]]));
+    }
+    for group in scope["located_axis_labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        for o in group["occurrences"].as_array().into_iter().flatten() {
+            priority.push(json!([
+                o["source"]["source"],
+                o["source"]["occurrence_path"]
+            ]));
+        }
+    }
+    let mut short: Vec<_> = labels.iter().collect();
+    short.sort_by_key(|row| !priority.contains(&json!([row["source"], row["occurrence_path"]])));
+    let compact=short.into_iter().take(64).map(|r|{
+        let text=r["display_text"].as_str().or_else(||r["raw_text"].as_str()).unwrap_or("");
+        let excerpt=text.chars().take(96).collect::<String>();
+        json!({"label_evidence_id":r["label_evidence_id"],"anchor_normalized":r["anchor_normalized"],"anchor_pixel":r["anchor_pixel"],"text":excerpt,"text_truncated":text.chars().count()>96,"layer":r["layer"],"source":r["source"],"occurrence_path":r["occurrence_path"],"page_sha256":r["page_sha256"]})
+    }).collect::<Vec<_>>();
     let receipt = json!({"schema":"tomoai.dxf-source-roi-visual/1","state":"source_scope_raster_ready","source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"native_sha256":carrier_sha,"prepared_index_sha256":pages.pin.index_sha256,
         "scope_id":approved_scope_id,"scope_basis":scope_basis,"scope_bounds_xy_m":grid,"region_xy":region,"source_units":pages.index["resolved_units"],"native_page_pins":{"geometry":geometry_pins,"labels":label_pins},
         "pixel_mapping":{"world_anchor_xy_m":raster.center,"anchor_pixel":[width as f64*0.5,height as f64*0.5],"pixels_per_metre":raster.scale,"x_right":true,"y_up":true},"width":width,"height":height,"png_sha256":digest_file(&png,16*1024*1024)?,"raster_basis":"TOMOAI read-only XY raster of pinned native DXF source pages, not native authored-model renderer","legend_sha256":digest_file(&legend_path,u64::MAX)?,
         "actual_curve_count":count,"rasterized_curve_count":visible.len(),"rasterized_kind_counts":kinds,"outside_region_curve_count":outside,"unsupported_or_invalid_curve_counts_global":omitted,"native_unadmitted_record_count":inv["native_unadmitted_records"],
-        "actual_label_anchor_count":labels.len(),"outside_region_label_count":label_outside,"unlocated_label_count":unlocated,"text_glyphs_rendered":false,"label_rendering":"red crosses at actual native anchors; exact decoded raw/display text in pinned legend, font/layout not rendered",
+        "actual_label_anchor_count":labels.len(),"compact_label_legend":{"rows":compact,"total_actual_anchors":labels.len(),"returned":compact.len(),"remaining_in_pinned_legend":labels.len().saturating_sub(compact.len()),"normalized_pixel_origin":"top_left"},"outside_region_label_count":label_outside,"unlocated_label_count":unlocated,"text_glyphs_rendered":false,"label_rendering":"red crosses at actual native anchors; exact decoded raw/display text in pinned legend, font/layout not rendered",
         "rasterized_curve_scope":"actual admitted source XY strokes; analytic curves tessellated for display only; no fill or reconstruction","native_source_reparse":false,"measurement_verified":false,"sheet_identity_verified":false,"physical_registration_verified":false,"project_write_authorized":false});
     fs::write(
         out.join("receipt.json"),
