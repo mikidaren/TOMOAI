@@ -101,6 +101,132 @@ struct LevelTablePin {
     path: PathBuf,
     sha256: String,
 }
+/// A host-supplied cross-view association, scoped to one plan occurrence and
+/// one storey. The evidence is pinned, not a measurement or an inferred match.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SourceWindowSillBinding {
+    source_record: Value,
+    occurrence_path: Vec<Value>,
+    sill_mm: i64,
+    facade_evidence: LevelTablePin,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceWindowSillEvidence {
+    schema: String,
+    source_sha256: String,
+    source_scope_id: String,
+    nominal_level_mm: i64,
+    source_record: Value,
+    occurrence_path: Vec<Value>,
+    nominal_sill_mm: i64,
+    nominal_head_mm: i64,
+    facade_geometry_evidence: Value,
+    datum_marker_evidence: Value,
+}
+fn resolve_bound_window_sill(
+    binding: &SourceWindowSillBinding,
+    inventory: &Value,
+    scope: &str,
+    level_mm: i64,
+    unresolved: &[Value],
+) -> Result<Value> {
+    let matches = unresolved
+        .iter()
+        .filter(|row| {
+            let label = &row["actual_instance_label"]["native_row"];
+            row["class"] == "window"
+                && row["reason"] == "window_sill_not_resolved_from_source_note_and_code"
+                && row["actual_opening_footprint_basis"] == "actual_source_wall_jamb_pair"
+                && label["source"] == binding.source_record
+                && label["occurrence_path"] == json!(binding.occurrence_path)
+        })
+        .collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return Err(bad(
+            "source window sill requires one actual unresolved window jamb occurrence",
+        ));
+    }
+    let candidate = matches[0];
+    let height = candidate["source_schedule"]["height_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("source window sill requires actual schedule height"))?;
+    if binding.sill_mm < 0 || height <= 0 {
+        return Err(bad(
+            "source window sill and schedule height must be nonnegative/positive",
+        ));
+    }
+    if fs::metadata(&binding.facade_evidence.path)
+        .map_err(|_| bad("source window facade evidence metadata"))?
+        .len()
+        > 128 * 1024 * 1024
+    {
+        return Err(bad("source window facade evidence too large"));
+    }
+    let raw = fs::read(&binding.facade_evidence.path)
+        .map_err(|_| bad("source window facade evidence read"))?;
+    if raw.len() > 128 * 1024 * 1024
+        || crate::agent_loop::hash(&raw) != binding.facade_evidence.sha256
+    {
+        return Err(bad("source window facade evidence pin differs"));
+    }
+    let proof: SourceWindowSillEvidence =
+        serde_json::from_slice(&raw).map_err(|_| bad("source window facade evidence JSON"))?;
+    if proof.schema != "tomoai.dxf-window-cross-view-sill-evidence/1"
+        || inventory["source_sha256"] != proof.source_sha256
+        || proof.source_scope_id != scope
+        || proof.nominal_level_mm != level_mm
+        || proof.source_record != binding.source_record
+        || proof.occurrence_path != binding.occurrence_path
+        || proof.nominal_sill_mm != binding.sill_mm
+        || binding.sill_mm.checked_add(height) != Some(proof.nominal_head_mm)
+        || !proof.facade_geometry_evidence["native_curve_references"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+        || !proof.datum_marker_evidence["native_datum_references"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+    {
+        return Err(bad(
+            "source window facade evidence identity, level or height differs",
+        ));
+    }
+    let mut c = candidate.clone();
+    let label = &candidate["actual_instance_label"]["native_row"];
+    c["component_candidate_id"] = json!(crate::agent_loop::hash(
+        &serde_json::to_vec(&json!([
+            inventory["source_sha256"],
+            label["source"],
+            label["occurrence_path"],
+            candidate["class"]
+        ]))
+        .unwrap()
+    ));
+    c["semantic_candidates"] = json!([candidate["class"]]);
+    c["geometry_basis"] = json!("schedule_and_native_opening_symbol");
+    c["opening_schedule"] = candidate["source_schedule"].clone();
+    c["opening_height_mm"] = json!(height);
+    c["opening_sill_offset_mm"] = json!(binding.sill_mm);
+    c["opening_vertical_evidence"] = json!({
+        "basis":"host_bound_nominal_drawing_cross_view_window_sill",
+        "nominal_sill_mm":binding.sill_mm,
+        "nominal_head_mm":proof.nominal_head_mm,
+        "facade_evidence_sha256":binding.facade_evidence.sha256,
+        "source_scope_id":scope,
+        "source_record":binding.source_record,
+        "occurrence_path":binding.occurrence_path,
+        "nominal_level_mm":level_mm,
+        "facade_geometry_evidence":proof.facade_geometry_evidence,
+        "datum_marker_evidence":proof.datum_marker_evidence,
+        "source_identity_binding_verified":true,
+        "facade_semantic_association_independently_verified_by_compiler":false,
+        "measurement_verified":false
+    });
+    c["semantic_verified"] = json!(false);
+    c["measurement_verified"] = json!(false);
+    Ok(c)
+}
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LevelBinding {
@@ -195,6 +321,9 @@ struct ScopeSelection {
     /// jambs and finite adjacent edges; ordinary wall selection is unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     derive_source_opening_adjacent_wall_faces: bool,
+    /// Explicit nominal cross-view evidence keyed by the actual plan mark.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_window_sill_bindings: Vec<SourceWindowSillBinding>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -654,9 +783,13 @@ fn collect_picks(
             pending.push(unresolved(row, "source_vertical_interval_not_positive"));
             continue;
         }
-        if row["opening_vertical_evidence"]["basis"]
-            == "explicit_adjustable_concept_window_sill_not_source_verified"
-            && levels.is_some_and(|l| top > l.upper_mm)
+        if matches!(
+            row["opening_vertical_evidence"]["basis"].as_str(),
+            Some(
+                "explicit_adjustable_concept_window_sill_not_source_verified"
+                    | "host_bound_nominal_drawing_cross_view_window_sill"
+            )
+        ) && levels.is_some_and(|l| top > l.upper_mm)
         {
             pending.push(unresolved(
                 row,
@@ -1095,15 +1228,55 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                             selected_openings.push(c);
                         }
                     }
+                    if !sel.source_window_sill_bindings.is_empty() {
+                        if req.adjustable_window_sill_concept_mm.is_some() {
+                            return Err(bad("source window sill bindings cannot mix with general adjustable sill concept"));
+                        }
+                        let level_mm = mm(sel.owner_nominal_level_m)
+                            .ok_or_else(|| bad("source window sill requires nominal storey datum"))?
+                            .0;
+                        let unresolved = openings["unresolved_candidates"]
+                            .as_array()
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let mut ids = BTreeSet::new();
+                        for binding in &sel.source_window_sill_bindings {
+                            let c = resolve_bound_window_sill(
+                                binding,
+                                &inventory,
+                                &sel.sheet_grid_candidate_id,
+                                level_mm,
+                                unresolved,
+                            )?;
+                            let id = c["component_candidate_id"].as_str().unwrap().to_owned();
+                            if !ids.insert(id) {
+                                return Err(bad(
+                                    "duplicate source window sill binding in one scope",
+                                ));
+                            }
+                            selected_openings.push(c);
+                        }
+                    }
                     candidates["connected_line_candidates"]
                         .as_array_mut()
                         .expect("source connected candidates")
-                        .extend(selected_openings);
+                        .extend(selected_openings.iter().cloned());
                     pending.extend(
                         openings["unresolved_candidates"]
                             .as_array()
                             .into_iter()
                             .flatten()
+                            .filter(|row| {
+                                let label = &row["actual_instance_label"]["native_row"];
+                                !sel.source_window_sill_bindings.iter().any(|binding| {
+                                    row["reason"]
+                                        == "window_sill_not_resolved_from_source_note_and_code"
+                                        && row["class"] == "window"
+                                        && label["source"] == binding.source_record
+                                        && label["occurrence_path"]
+                                            == json!(binding.occurrence_path)
+                                })
+                            })
                             .cloned(),
                     );
                     if sel.derive_source_opening_adjacent_wall_faces {
@@ -1112,11 +1285,17 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                                 "source jamb wall supplement requires explicit wall-only selection",
                             ));
                         }
+                        let mut wall_openings = openings.clone();
+                        // Preserve the legacy default. Explicit cross-view bindings
+                        // admit those same selected openings into the wall-only route.
+                        if !sel.source_window_sill_bindings.is_empty() {
+                            wall_openings["accepted_candidates"] = json!(selected_openings);
+                        }
                         candidates["parallel_band_candidates"] = json!(
                             crate::dxf_semantic_inventory::source_opening_adjacent_wall_faces(
                                 &inventory,
                                 bounds,
-                                &openings,
+                                &wall_openings,
                                 req.nominal_quantization_max_residual_mm * 0.001
                             )
                         );
@@ -1839,4 +2018,65 @@ pub(crate) fn scoped_roof_beam_evidence(
     Ok(
         json!({"source_beam_plan_candidates":rows,"actual_width_evidence":widths,"native_geometry_written":false}),
     )
+}
+
+#[cfg(test)]
+mod source_window_sill_tests {
+    use super::*;
+    #[test]
+    fn actual_occurrence_sill_binding_retains_nominal_source_evidence() {
+        let path = std::env::temp_dir().join(format!(
+            "tomoai-window-sill-evidence-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = json!({"handle":"AB","line":12});
+        let occurrence_path = vec![json!({"handle":"1A"})];
+        let inventory = json!({"source_sha256":"source"});
+        let candidate = json!({
+            "class":"window",
+            "reason":"window_sill_not_resolved_from_source_note_and_code",
+            "actual_opening_footprint_basis":"actual_source_wall_jamb_pair",
+            "actual_instance_label":{"native_row":{"source":source,"occurrence_path":occurrence_path}},
+            "source_schedule":{"height_mm":1200}
+        });
+        let proof = json!({
+            "schema":"tomoai.dxf-window-cross-view-sill-evidence/1",
+            "source_sha256":"source","source_scope_id":"plan","nominal_level_mm":3000,
+            "source_record":source,"occurrence_path":occurrence_path,
+            "nominal_sill_mm":800,"nominal_head_mm":2000,
+            "facade_geometry_evidence":{"native_curve_references":[{"handle":"F1"}]},
+            "datum_marker_evidence":{"native_datum_references":[{"handle":"D1"}]}
+        });
+        let raw = serde_json::to_vec(&proof).unwrap();
+        fs::write(&path, &raw).unwrap();
+        let mut b = SourceWindowSillBinding {
+            source_record: source,
+            occurrence_path,
+            sill_mm: 800,
+            facade_evidence: LevelTablePin {
+                path: path.clone(),
+                sha256: crate::agent_loop::hash(&raw),
+            },
+        };
+        let rows = [candidate];
+        let c = resolve_bound_window_sill(&b, &inventory, "plan", 3000, &rows).unwrap();
+        assert_eq!(c["opening_sill_offset_mm"], 800);
+        assert_eq!(
+            c["opening_vertical_evidence"]["measurement_verified"],
+            false
+        );
+        assert_eq!(
+            c["opening_vertical_evidence"]
+                ["facade_semantic_association_independently_verified_by_compiler"],
+            false
+        );
+        assert!(resolve_bound_window_sill(&b, &inventory, "plan", 6000, &rows).is_err());
+        b.sill_mm = 900;
+        assert!(resolve_bound_window_sill(&b, &inventory, "plan", 3000, &rows).is_err());
+        fs::remove_file(path).unwrap();
+    }
 }
