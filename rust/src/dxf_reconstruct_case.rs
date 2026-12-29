@@ -50,6 +50,7 @@ fn record(p: &Path, v: &Value) -> Result<()> {
 struct Run {
     root: PathBuf,
     rows: Vec<Value>,
+    design_confirmation_notices: Vec<Value>,
     reused: usize,
     stop_after: Option<String>,
     paused: bool,
@@ -57,6 +58,42 @@ struct Run {
     native_sha: String,
 }
 impl Run {
+    // A component receipt is already read and verified by step(), including
+    // on continuation. Preserve its source fields; this is a notice, not an
+    // owner approval or a native correction.
+    fn collect_design_notices(&mut self, stage: &str, receipt: &Value) {
+        if receipt["schema"] != "tomoai.dxf-component-draft/1" {
+            return;
+        }
+        for notice in receipt["design_confirmation_notices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n.is_object())
+        {
+            let mut notice = notice.clone();
+            if notice["confirmation_required"].is_null() {
+                notice["confirmation_required"] =
+                    json!(notice["requires_architect_confirmation"] == true);
+            }
+            if !notice["notice"].is_string() {
+                notice["notice"] = json!(match notice["kind"].as_str() {
+                    Some("adjustable_window_sill_concept") => format!(
+                        "Window sill elevation is unresolved in the source. Proposed adjustable sill: {} mm; confirm before engineering use.",
+                        notice["nominal_sill_mm"]
+                    ),
+                    Some("explicit_adjustable_nominal_alignment_proposal") =>
+                        "The proposed nominal source alignment is unverified; confirm before engineering use.".to_owned(),
+                    Some("opening_and_prior_structural_material_clash") =>
+                        "The source opening candidate conflicts with retained structural material. Review both; neither a drawing inconsistency nor an AI error has been verified.".to_owned(),
+                    _ => "Review the retained source evidence and proposed values before applying.".to_owned(),
+                });
+            }
+            notice["source_stage"] = json!(stage);
+            self.design_confirmation_notices.push(notice);
+        }
+    }
+
     fn step(
         &mut self,
         id: &str,
@@ -78,9 +115,11 @@ impl Run {
                 if pin(&artifact)? != s(&row["receipt_sha256"])? {
                     return Err(bad("case stage receipt changed"));
                 }
+                let receipt = read(&artifact)?;
+                self.collect_design_notices(id, &receipt);
                 self.rows.push(row);
                 self.reused += 1;
-                return Ok(Some((read(&artifact)?, artifact)));
+                return Ok(Some((receipt, artifact)));
             }
             self.rows.push(row);
             self.reused += 1;
@@ -99,11 +138,12 @@ impl Run {
                 let receipt = read(&artifact)?;
                 let row = json!({"stage":id,"state":"completed","receipt_path":artifact,"receipt_sha256":pin(&artifact)?,"receipt_state":receipt["state"],"native_geometry_written":receipt["native_geometry_written"],"unresolved_candidate_count":receipt["unresolved_component_candidates"].as_array().map(Vec::len)});
                 record(&marker, &row)?;
+                self.collect_design_notices(id, &receipt);
                 self.rows.push(row);
                 if self.stop_after.as_deref() == Some(id) {
                     self.paused = true;
                 }
-                Ok(Some((read(&artifact)?, artifact)))
+                Ok(Some((receipt, artifact)))
             }
             Ok(v) => {
                 let row = json!({"stage":id,"state":"unresolved","detail":v});
@@ -183,7 +223,7 @@ impl Run {
     ) -> Result<Value> {
         let ifc_export_performed = ifc.is_some();
         let v = json!({"schema":"tomoai.dxf-reconstructed-case/1","state":if self.paused{"case_paused_at_completed_stage"}else if ifc.is_some(){"source_bound_partial_ifc_ready"}else if head.is_some(){"source_bound_native_candidate_ready"}else{"source_evidence_only"},
-          "stages":self.rows,"reused_stage_count":self.reused,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
+          "stages":self.rows,"reused_stage_count":self.reused,"design_confirmation_notices":self.design_confirmation_notices,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
           "ifc":ifc.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"receipt":v})),
           "ifc_export_performed":ifc_export_performed,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false,"independent_evaluation_performed":false,"official_score":null,"complete_reconstruction_claim":false});
         let summary = self.root.join(format!(
@@ -279,6 +319,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     let mut run = Run {
         root,
         rows: vec![],
+        design_confirmation_notices: vec![],
         reused: 0,
         stop_after: req["stop_after_stage"].as_str().map(str::to_owned),
         paused: false,
