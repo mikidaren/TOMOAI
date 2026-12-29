@@ -53,7 +53,11 @@ fn pin(path: &Path) -> Result<String> {
 
 pub fn tool_schema() -> Value {
     json!({"type":"object","properties":{
-        "operation":{"enum":["start","read","continue"]},
+        "operation":{"enum":["start","read","continue","registration_catalog","registration_inspect"],"description":"If source registration is unresolved, read registration_catalog to list actual scoped evidence, then registration_inspect to examine a single source_id/scope_id. Both are read-only, including after a source-only outcome. No paths or invented transforms. Continue remains limited to a paused completed stage."},
+        "source_id":{"enum":["architectural","structural"]},
+        "scope_id":{"type":"string"},
+        "offset":{"type":"integer","minimum":0},
+        "limit":{"type":"integer","minimum":1,"maximum":32},
         "stop_after":{"enum":["sources","registration","vertical-append","complete"]}
     },"required":["operation"],"additionalProperties":false})
 }
@@ -227,8 +231,12 @@ impl DxfCaseSession {
 
     pub fn query(&mut self, args: &Value) -> Result<Value> {
         if args.as_object().is_none_or(|o| {
-            o.keys()
-                .any(|k| !matches!(k.as_str(), "operation" | "stop_after"))
+            o.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "operation" | "stop_after" | "source_id" | "scope_id" | "offset" | "limit"
+                )
+            })
         }) {
             return Err(bad("only case operation and stage boundary are accepted"));
         }
@@ -236,6 +244,17 @@ impl DxfCaseSession {
         let operation = args["operation"]
             .as_str()
             .ok_or_else(|| bad("source case operation required"))?;
+        if matches!(operation, "registration_catalog" | "registration_inspect") {
+            return registration_query(&state, args);
+        }
+        if ["source_id", "scope_id", "offset", "limit"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
+        {
+            return Err(bad(
+                "registration selectors require a registration inspection operation",
+            ));
+        }
         if operation == "read" {
             if args.get("stop_after").is_some() {
                 return Err(bad("read does not select a stage boundary"));
@@ -310,12 +329,13 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
         return Err(bad("actual source case summary required"));
     }
     let evidence = compact_case_evidence(out, &summary);
+    let registration = registration_catalog(out, &summary);
     let mut status = json!({"state":summary["state"],"phase":"terminal",
         "geometry_kind":"dxf_reconstructed_case","provider_mode":"local_deterministic",
         "actual_remote_model_calls":0,"provider_boundary_attempts":0,"reported_tokens":0,
         "design_confirmation_notices":summary["design_confirmation_notices"],
         "project_write_authorized":false,"append_eligible":false,"native_preview_state":"not_started",
-        "case_summary":summary,"compact_source_evidence":evidence});
+        "case_summary":summary,"compact_source_evidence":evidence,"registration_catalog":registration});
     let head = &status["case_summary"]["native_head"];
     if head.is_object() {
         let cp = PathBuf::from(
@@ -376,7 +396,8 @@ fn model_status(status: &Value) -> Value {
         "stages":if status["state"]=="running"{status["completed_stage_receipts"].clone()}else{json!(stages)},
         "logical_component_count":summary["native_head"]["logical_component_count"],
         "native_occurrence_count":summary["native_head"]["native_occurrence_count"],
-        "design_confirmation_notices":notices,"compact_source_evidence":status["compact_source_evidence"],"native_preview_state":status["native_preview_state"],
+        "design_confirmation_notices":notices,"compact_source_evidence":status["compact_source_evidence"],
+        "registration_review":status["registration_catalog"]["review"],"native_preview_state":status["native_preview_state"],
         "measurement_verified":false,"physical_registration_verified":false,
         "complete_reconstruction_claim":false,"project_write_authorized":false,
         "owner_append_confirmation_required":true})
@@ -392,6 +413,229 @@ fn pinned_case_json(root: &Path, path: &Path, expected: &Value) -> Option<Value>
         return None;
     }
     read(&actual).ok()
+}
+
+// Registration is a read-only projection of completed source receipts. The
+// inventory pin authenticates the actual locators, without re-reading every
+// native page on each provider turn. No transform or source coordinates leave
+// this projection; actual selection remains the source engine's responsibility.
+fn registration_catalog(root: &Path, summary: &Value) -> Value {
+    let artifact = |stage: &str| {
+        let row = summary["stages"]
+            .as_array()?
+            .iter()
+            .find(|r| r["stage"] == stage && r["state"] == "completed")?;
+        pinned_case_json(
+            root,
+            Path::new(row["receipt_path"].as_str()?),
+            &row["receipt_sha256"],
+        )
+    };
+    let Some(sources) = artifact("sources") else {
+        return json!({"review":{"state":"source_receipt_unavailable"},"scopes":[]});
+    };
+    let registration = artifact("registration").unwrap_or(Value::Null);
+    let selection = registration
+        .get("reference_selection")
+        .unwrap_or(&sources["reference_selection"]);
+    let owner = pinned_case_json(
+        root,
+        &root.join("pipeline/sources/case-input/case-inputs.json"),
+        &sources["case_input_sha256"],
+    )
+    .unwrap_or(Value::Null);
+    let hints = &owner["owner_hints"];
+    let count = |v: &Value| v.as_array().map(Vec::len);
+    let mut scopes = Vec::new();
+    let mut source_counts = Vec::new();
+    for p in sources["inventory_pins"].as_array().into_iter().flatten() {
+        let Some(source_id) = p["source_id"]
+            .as_str()
+            .filter(|id| matches!(*id, "architectural" | "structural"))
+        else {
+            continue;
+        };
+        let inv = p["inventory"]
+            .as_str()
+            .and_then(|path| pinned_case_json(root, Path::new(path), &p["inventory_sha256"]));
+        let Some(inv) = inv.filter(|v| {
+            v["schema"] == "tomoai.dxf-semantic-inventory/1"
+                && v["source_id"] == source_id
+                && v["source_sha256"] == p["source_sha256"]
+                && v["native_sha256"] == sources["native_sha256"]
+                && v["all_native_pages_read"] == true
+        }) else {
+            source_counts
+                .push(json!({"source_id":source_id,"state":"pinned_inventory_unavailable"}));
+            continue;
+        };
+        let start = scopes.len();
+        for scope in inv["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(scope_id) = scope["sheet_grid_candidate_id"].as_str() else {
+                continue;
+            };
+            let opaque = |v: &Value| {
+                crate::agent_loop::hash(
+                    &serde_json::to_vec(&json!([p["inventory_sha256"], scope_id, v]))
+                        .unwrap_or_default(),
+                )
+            };
+            let mut evidence = Vec::new();
+            for title in scope["title_candidates"].as_array().into_iter().flatten() {
+                let text = title["raw_text"]
+                    .as_str()
+                    .filter(|v| !v.contains('\\') && !v.contains("://"))
+                    .map(|v| {
+                        v.chars()
+                            .filter(|c| !c.is_control())
+                            .take(120)
+                            .collect::<String>()
+                    });
+                let owner_match = selection["owner_reference_plan_hint"]["level_key"]
+                    .as_str()
+                    .is_some_and(|key| {
+                        crate::dxf_case_input::actual_plan_title_matches(
+                            title["raw_text"].as_str().unwrap_or(""),
+                            key,
+                        )
+                    });
+                evidence.push(json!({"kind":"title_candidate","text":text,"owner_plan_title_matches":owner_match,"evidence_id":opaque(title)}));
+            }
+            for label in scope["located_axis_labels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                for occurrence in label["occurrences"].as_array().into_iter().flatten() {
+                    let text = label["label"]
+                        .as_str()
+                        .filter(|v| !v.contains('\\') && !v.contains("://"))
+                        .map(|v| {
+                            v.chars()
+                                .filter(|c| !c.is_control())
+                                .take(32)
+                                .collect::<String>()
+                        });
+                    evidence.push(json!({"kind":"located_axis_label","label":text,"evidence_id":opaque(occurrence)}));
+                }
+            }
+            for axis in scope["actual_axis_references"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                evidence.push(json!({"kind":"native_axis_segment","evidence_id":opaque(axis)}));
+            }
+            let eligible = scope["nominal_mapping"]["linear_matrix"].is_array();
+            let title_count = count(&scope["title_candidates"]);
+            let located_count = count(&scope["located_axis_labels"]);
+            let mut card = json!({"source_id":source_id,"source_role":if source_id=="architectural" {"architecture"} else {"structure"},
+                "scope_id":scope_id,"native_axis_segment_count":scope["native_axis_segment_count"],
+                "located_axis_label_count":located_count,"title_candidate_count":title_count,
+                "nominal_mapping_available":eligible,"owner_reference_eligible":selection["eligible_scope_ids"].as_array().is_some_and(|ids|ids.iter().any(|id|id==scope_id)),
+                "sheet_identity_verified":false,"physical_registration_verified":false});
+            card["title_examples"] = json!(evidence
+                .iter()
+                .filter(|v| v["kind"] == "title_candidate")
+                .take(2)
+                .collect::<Vec<_>>());
+            scopes.push(json!({"card":card,"evidence":evidence}));
+        }
+        source_counts.push(json!({"source_id":source_id,"state":"pinned_inventory_ready","scope_count":scopes.len()-start,
+            "nominal_mapping_scope_count":scopes[start..].iter().filter(|v|v["card"]["nominal_mapping_available"]==true).count()}));
+    }
+    json!({"review":{"state":sources["registration_state"],"registration_receipt_state":registration["state"],
+        "reference_selection":{"basis":selection["basis"],"eligible_nominal_candidate_count":selection["eligible_nominal_candidate_count"],
+        "owner_origin_candidate_count":selection["owner_origin_candidate_count"],"title_matching_candidate_count":selection["title_matching_candidate_count"],
+        "selected_scope_id":selection["selected_scope_id"],"owner_reference_plan_level":selection["owner_reference_plan_hint"]["level_key"],"owner_reference_plan_role":selection["owner_reference_plan_hint"]["role"]},
+        "owner_hint_counts":{"source_origins":count(&hints["source_origin_candidates"]),"axis_directions":count(&hints["axis_direction_candidates"]),
+        "explicit_axis_spans":count(&hints["explicit_axis_pair_spans"]),"finished_levels":count(&hints["finished_level_elevations"])},
+        "sources":source_counts,"scope_count":scopes.len(),"inspection_operations":["registration_catalog","registration_inspect"],"selection_supported":false},
+        "scopes":scopes})
+}
+
+fn registration_query(status: &Value, args: &Value) -> Result<Value> {
+    if args.get("stop_after").is_some() {
+        return Err(bad(
+            "registration inspection does not select a stage boundary",
+        ));
+    }
+    let catalog = &status["registration_catalog"];
+    let scopes = catalog["scopes"]
+        .as_array()
+        .ok_or_else(|| bad("completed pinned source catalog unavailable"))?;
+    let offset = args
+        .get("offset")
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| bad("invalid registration page offset"))
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let limit = args
+        .get("limit")
+        .map(|v| {
+            v.as_u64()
+                .filter(|n| (1..=32).contains(n))
+                .ok_or_else(|| bad("invalid registration page limit"))
+        })
+        .transpose()?
+        .unwrap_or(12) as usize;
+    let source = args
+        .get("source_id")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| matches!(*s, "architectural" | "structural"))
+                .ok_or_else(|| bad("unknown bound source identity"))
+        })
+        .transpose()?;
+    let mut rows = scopes
+        .iter()
+        .filter(|v| source.is_none_or(|s| v["card"]["source_id"] == s))
+        .collect::<Vec<_>>();
+    let inspect = args["operation"] == "registration_inspect";
+    let card = if inspect {
+        let source = source.ok_or_else(|| bad("source identity required"))?;
+        let scope = args["scope_id"]
+            .as_str()
+            .ok_or_else(|| bad("scope identity required"))?;
+        let row = scopes
+            .iter()
+            .find(|r| r["card"]["source_id"] == source && r["card"]["scope_id"] == scope)
+            .ok_or_else(|| bad("scope not present in pinned source catalog"))?;
+        let card = row["card"].clone();
+        rows = row["evidence"].as_array().into_iter().flatten().collect();
+        card
+    } else {
+        if args.get("scope_id").is_some() {
+            return Err(bad("scope identity requires registration_inspect"));
+        }
+        Value::Null
+    };
+    let total = rows.len();
+    let page = rows
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|r| {
+            if inspect {
+                (*r).clone()
+            } else {
+                r["card"].clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let next = offset.saturating_add(page.len());
+    Ok(
+        json!({"schema":"tomoai.dxf-case-registration-review/1","state":"read_only_source_evidence",
+        "registration_review":catalog["review"],"scope":card,"rows":page,"total":total,"next_offset":(next<total).then_some(next),
+        "measurement_verified":false,"project_write_authorized":false}),
+    )
 }
 
 fn source_segment_ids(row: &Value) -> BTreeSet<String> {
@@ -658,6 +902,86 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
 #[cfg(test)]
 mod compact_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "actual retained source-only and successful generic receipts; no replay"]
+    fn actual_retained_registration_catalog() {
+        for (env, failure) in [
+            ("TOMOAI_CASE_REGISTRATION_FAILED_ROOT", true),
+            ("TOMOAI_CASE_COMPACT_ROOT", false),
+        ] {
+            let root = PathBuf::from(std::env::var_os(env).unwrap());
+            let terminal = read(&root.join("terminal-status.json")).unwrap();
+            let out = root.join("run");
+            let source = out.join("pipeline/sources/result.json");
+            let old_pin = pin(&source).unwrap();
+            let host = project_host_status(&out, terminal["case_summary"].clone()).unwrap();
+            let model = model_status(&host);
+            let review = &model["registration_review"];
+            let total = review["scope_count"].as_u64().unwrap();
+            assert!(total > 0);
+            assert_eq!(review["selection_supported"], false);
+            if failure {
+                assert_eq!(model["state"], "source_evidence_only");
+                assert_eq!(
+                    review["registration_receipt_state"],
+                    "unresolved_reference_scope"
+                );
+                assert_eq!(
+                    review["reference_selection"]["eligible_nominal_candidate_count"],
+                    0
+                );
+            } else {
+                assert!(
+                    review["reference_selection"]["eligible_nominal_candidate_count"]
+                        .as_u64()
+                        .unwrap()
+                        > 0
+                );
+            }
+            let page = registration_query(
+                &host,
+                &json!({"operation":"registration_catalog","limit":1}),
+            )
+            .unwrap();
+            assert_eq!(page["total"], total);
+            assert_eq!(page["rows"].as_array().unwrap().len(), 1);
+            let card = &page["rows"][0];
+            let inspection = registration_query(&host,&json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":card["scope_id"],"limit":32})).unwrap();
+            assert_eq!(inspection["scope"], *card);
+            assert!(inspection["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["kind"] == "native_axis_segment"));
+            if failure {
+                assert_eq!(card["located_axis_label_count"], 0);
+                assert_eq!(card["nominal_mapping_available"], false);
+            } else {
+                assert!(inspection["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["kind"] == "located_axis_label"));
+            }
+            assert!(registration_query(&host,&json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":"missing"})).is_err());
+            for value in [model, page, inspection] {
+                let encoded = serde_json::to_string(&value).unwrap();
+                for forbidden in [
+                    "receipt_path",
+                    "checkpoint_path",
+                    "source_sha256",
+                    "linear_matrix",
+                    "grid_bounds_xy_m",
+                    "architecture.dxf",
+                    "structure.dxf",
+                ] {
+                    assert!(!encoded.contains(forbidden));
+                }
+            }
+            assert_eq!(pin(&source).unwrap(), old_pin);
+        }
+    }
 
     #[test]
     fn exact_scope_and_source_segments_not_equal_opening_codes_control_coalescing() {
