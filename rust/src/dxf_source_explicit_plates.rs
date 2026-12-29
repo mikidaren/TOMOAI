@@ -352,7 +352,7 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             .iter()
             .filter(|(id, (_, is_void))| {
                 *is_void
-                    && curves.get(id).is_some_and(|rs| {
+                    && curves.get(*id).is_some_and(|rs| {
                         rs.iter().any(|(c, _)| {
                             xyz(&c["curve"]["start"]).is_some_and(|p| {
                                 p[0] >= bounds[0]
@@ -437,7 +437,7 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             );
             let group = format!("source-plate-level-{}", selection.upper_level_key);
             let profile = json!({"outer_mm":local(&outer_ring.points),"holes_mm":holes.iter().map(|r|local(&r.points)).collect::<Vec<_>>()});
-            prototypes.push(json!({"key":key,"local_min_mm":[0,0,0],"extent_mm":[hi[0]-lo[0],hi[1]-lo[1],depth],"parts":[{"key":"plate","role":"slab","material":"nominal","repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Actual registered closed source plate and explicit inner void loops with source label thickness. Gross nominal material, joint ownership not yet partitioned.","shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":profile,"depth_mm":depth}}],"protected_voids":[]}));
+            prototypes.push(json!({"key":key,"local_min_mm":[0,0,0],"extent_mm":[hi[0]-lo[0],hi[1]-lo[1],depth],"parts":[{"key":"plate","role":"floor","material":"nominal","repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Actual registered closed source plate and explicit inner void loops with source label thickness. Gross nominal material, joint ownership not yet partitioned.","shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":profile,"depth_mm":depth}}],"protected_voids":[]}));
             instances.push(json!({"key":key,"prototype":key,"group":group,"origin_mm":origin}));
             levels.push(json!({"level_group":group,"elevation_mm":mm(selection.owner_nominal_level_m),"basis":"owner_nominal_source_level"}));
             let refs = outer_ring
