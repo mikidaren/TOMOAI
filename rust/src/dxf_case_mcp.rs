@@ -1032,12 +1032,19 @@ fn review_items(rows: &[Value], scopes: &[(usize, Value)]) -> Vec<ReviewItem> {
         .collect()
 }
 
-fn compact_component_evidence(root: &Path, path: &Path, receipt: &Value) -> Value {
+fn compact_component_evidence(
+    root: &Path,
+    path: &Path,
+    receipt: &Value,
+    visual_index: &mut BTreeMap<(String, String), Value>,
+    stage: &Value,
+) -> Value {
     let rows = receipt["unresolved_component_candidates"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let mut scopes = Vec::new();
+    let mut selections = BTreeMap::new();
     if let Some(parent) = path.parent() {
         if let Some(leaf) = receipt["source_collection"].as_str() {
             if let Some(collection) = pinned_case_json(
@@ -1052,13 +1059,16 @@ fn compact_component_evidence(root: &Path, path: &Path, receipt: &Value) -> Valu
                     .enumerate()
                     .filter_map(|(i, row)| {
                         let p = parent.join(format!("scope-{:03}-candidate.json", i + 1));
-                        pinned_case_json(root, &p, &row["component_candidates_sha256"])
-                            .map(|v| (i, v))
+                        pinned_case_json(root, &p, &row["component_candidates_sha256"]).map(|v| {
+                            selections.insert(i, row["scope"].clone());
+                            (i, v)
+                        })
                     })
                     .collect();
             }
         }
     }
+    add_scope_review(visual_index, &scopes, &selections, receipt, stage);
     let items = review_items(rows, &scopes);
     // Keep every class/reason count. Examples are only a bounded readable
     // projection; the exact original candidate rows stay in their receipt.
@@ -1094,11 +1104,138 @@ fn compact_component_evidence(root: &Path, path: &Path, receipt: &Value) -> Valu
         "exact_shared_native_evidence_coalesced_rows":rows.len().saturating_sub(items.len()),"groups":groups})
 }
 
+// A selected source scope is not a missing-data diagnosis. Keep the role/level
+// index separate from exact component-review matches, and never assign a
+// stage-wide unresolved count to every selected sheet.
+fn add_visual_scope(
+    index: &mut BTreeMap<(String, String), Value>,
+    selection: &Value,
+    role: &str,
+    level: &Value,
+) {
+    let (Some(source), Some(scope)) = (
+        selection["source_id"].as_str(),
+        selection["sheet_grid_candidate_id"].as_str(),
+    ) else {
+        return;
+    };
+    let entry = index
+        .entry((source.to_owned(), scope.to_owned()))
+        .or_insert_with(|| {
+            json!({
+                "source_id":source,"scope_id":scope,"selected_roles":[],"source_binding_review":[]
+            })
+        });
+    let role = json!({"role":role,"level_key":level});
+    let roles = entry["selected_roles"].as_array_mut().unwrap();
+    if !roles.contains(&role) {
+        roles.push(role);
+    }
+}
+
+fn add_scope_review(
+    index: &mut BTreeMap<(String, String), Value>,
+    scopes: &[(usize, Value)],
+    selections: &BTreeMap<usize, Value>,
+    receipt: &Value,
+    stage: &Value,
+) {
+    let mut candidate_scopes = BTreeMap::<String, BTreeSet<usize>>::new();
+    for (i, candidate) in scopes {
+        for key in [
+            "connected_line_candidates",
+            "parallel_band_candidates",
+            "actual_closed_drawn_centerline_candidates",
+            "actual_planar_face_outline_candidates",
+        ] {
+            for row in candidate[key].as_array().into_iter().flatten() {
+                if let Some(id) = row["component_candidate_id"].as_str() {
+                    candidate_scopes
+                        .entry(id.to_owned())
+                        .or_default()
+                        .insert(*i);
+                }
+            }
+        }
+        for row in candidate["opening_source_evidence"]["unresolved_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = row["component_candidate_id"].as_str() {
+                candidate_scopes
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert(*i);
+            }
+        }
+    }
+    // Only evidence lookup failures for which inspecting the real plan/labels
+    // can help. Native construction failures and owner-only dimensional rules
+    // are not visual proof of missing data.
+    let actionable = |reason: &str| {
+        matches!(
+            reason,
+            "opening_requires_actual_schedule_symbol_or_host_evidence"
+                | "vertical_dimension_requires_adjustable_rule"
+                | "window_sill_not_resolved_from_source_note_and_code"
+        )
+    };
+    for row in receipt["unresolved_component_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(reason) = row["reason"].as_str().filter(|r| actionable(r)) else {
+            continue;
+        };
+        let Some(id) = row["component_candidate_id"].as_str() else {
+            continue;
+        };
+        let Some(matching) = candidate_scopes.get(id) else {
+            continue;
+        };
+        if matching.len() != 1 {
+            continue;
+        }
+        let Some(sel) = matching.iter().next().and_then(|i| selections.get(i)) else {
+            continue;
+        };
+        let (Some(source), Some(scope)) = (
+            sel["source_id"].as_str(),
+            sel["sheet_grid_candidate_id"].as_str(),
+        ) else {
+            continue;
+        };
+        // Only the same actual selected plan scope, not another occurrence
+        // of the candidate or an invented placement.
+        let Some(item) = index.get_mut(&(source.to_owned(), scope.to_owned())) else {
+            continue;
+        };
+        let review = item["source_binding_review"].as_array_mut().unwrap();
+        let class = candidate_class(row);
+        let level = &sel["logical_level_instance"];
+        if let Some(existing) = review.iter_mut().find(|v| {
+            v["stage"] == *stage
+                && v["class"] == class
+                && v["reason"] == reason
+                && v["logical_level_instance"] == *level
+        }) {
+            existing["raw_candidate_rows"] =
+                json!(existing["raw_candidate_rows"].as_u64().unwrap_or(0) + 1);
+        } else {
+            review.push(json!({"stage":stage,"class":class,"reason":reason,"logical_level_instance":level,"raw_candidate_rows":1,
+            "classification":"source_binding_unresolved","source_absence_verified":false,"geometry_error_verified":false}));
+        }
+    }
+}
+
 fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     let mut unresolved = Vec::new();
     let mut horizontal = Value::Null;
     let mut vertical = Value::Null;
     let mut envelope = Value::Null;
+    let mut visual_index = BTreeMap::new();
     for row in summary["stages"].as_array().into_iter().flatten() {
         let has_unresolved = row["unresolved_candidate_count"].as_u64().unwrap_or(0) > 0;
         if row["state"] != "completed"
@@ -1119,16 +1256,58 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
             continue;
         };
         if row["stage"] == "vertical-plan" {
+            for v in artifact["source_selections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add_visual_scope(
+                    &mut visual_index,
+                    &v["selection"],
+                    "column",
+                    &v["source_interval_key"],
+                );
+            }
             let intervals=artifact["source_selections"].as_array().into_iter().flatten().map(|v|json!({"interval_key":v["source_interval_key"],"state":v["state"],"candidate_count":v["candidate_count"]})).collect::<Vec<_>>();
             vertical = json!({"receipt_state":artifact["state"],"source_interval_count":artifact["source_interval_count"],"selected_interval_count":artifact["selected_interval_count"],"intervals":intervals});
         }
         if row["stage"] == "envelope-plan" {
+            for v in artifact["actual_source_level_selections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add_visual_scope(
+                    &mut visual_index,
+                    &v["actual_scope"],
+                    "envelope",
+                    &v["level_key"],
+                );
+            }
             let levels=artifact["actual_source_level_selections"].as_array().into_iter().flatten().map(|v|json!({"level_key":v["level_key"],"state":v["state"],"candidate_scope_count":v["candidate_scope_count"],"actual_structural_interval_count":v["actual_structural_interval_count"],"actual_architectural_datum_present":!v["actual_architectural_datum"].is_null()})).collect::<Vec<_>>();
             envelope = json!({"receipt_state":artifact["state"],"ready_stage_count":artifact["ready_stage_count"],"levels":levels});
         }
         if row["stage"] == "horizontal-plan"
             && artifact["schema"] == "tomoai.dxf-case-horizontal-plan/1"
         {
+            for v in artifact["source_plane_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add_visual_scope(
+                    &mut visual_index,
+                    &v["beam_selection"],
+                    "beam",
+                    &v["interval_key"],
+                );
+                add_visual_scope(
+                    &mut visual_index,
+                    &v["slab_selection"],
+                    "slab",
+                    &v["interval_key"],
+                );
+            }
             let planes = artifact["source_plane_candidates"]
                 .as_array()
                 .into_iter()
@@ -1145,18 +1324,49 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
                 root,
                 Path::new(row["receipt_path"].as_str().unwrap()),
                 &artifact,
+                &mut visual_index,
+                &row["stage"],
             );
             detail["stage"] = row["stage"].clone();
             unresolved.push(detail);
         }
     }
-    json!({"component_review":unresolved,"horizontal_source_plan":horizontal,"vertical_source_plan":vertical,"envelope_source_plan":envelope})
+    json!({"component_review":unresolved,"horizontal_source_plan":horizontal,"vertical_source_plan":vertical,"envelope_source_plan":envelope,
+        "selected_visual_scopes":visual_index.into_values().collect::<Vec<_>>(),
+        "review_distinction":"Unresolved source binding is not proof the drawing lacks data. Confirmed source conflicts are separately listed as design notices; native execution states are separate from source recognition."})
 }
 
 #[cfg(test)]
 mod compact_tests {
     use super::*;
 
+    #[test]
+    #[ignore = "actual retained authored case, no provider/native replay"]
+    fn actual_retained_selected_stage_visual_scope_index() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_STAGE_VISUAL_ROOT").unwrap());
+        let terminal = read(&root.join("terminal-status.json")).unwrap();
+        let out = root.join("run");
+        let summary = &terminal["case_summary"];
+        let result = compact_case_evidence(&out, summary);
+        let rows = result["selected_visual_scopes"].as_array().unwrap();
+        assert!(rows.len() > 1);
+        let identities = rows
+            .iter()
+            .map(|r| json!([r["source_id"], r["scope_id"]]).to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(identities.len(), rows.len());
+        assert!(rows
+            .iter()
+            .any(|v| v["selected_roles"].as_array().unwrap().len() > 1));
+        assert!(rows.iter().any(|v| v["source_binding_review"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["class"] == "beam" && r["source_absence_verified"] == false)));
+        let encoded = serde_json::to_string(&result["selected_visual_scopes"]).unwrap();
+        assert!(!encoded.contains("receipt_path"));
+        assert!(!encoded.contains("source_sha256"));
+    }
     #[test]
     #[ignore = "actual retained source-only and successful generic receipts; no replay"]
     fn actual_retained_registration_catalog() {

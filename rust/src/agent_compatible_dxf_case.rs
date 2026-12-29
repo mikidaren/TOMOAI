@@ -189,6 +189,18 @@ fn auto_source_args(current: &Value) -> Option<Value> {
         || json!({"operation":"source_scope_image","source_id":"architectural","scope_id":id}),
     )
 }
+// The page must be an actual, uniquely catalogued selected scope with
+// an exact pinned unresolved component witness. Do not cycle through all
+// floors merely because they have an image.
+fn stage_source_args(current: &Value, attempted: &BTreeSet<String>) -> Option<Value> {
+    let scopes = current["compact_source_evidence"]["selected_visual_scopes"].as_array()?;
+    let catalog = current["registration_catalog"]["scopes"].as_array()?;
+    scopes.iter().filter(|row|row["source_binding_review"].as_array().is_some_and(|v|!v.is_empty()))
+        .filter(|row|!attempted.contains(&json!([row["source_id"],row["scope_id"]]).to_string()))
+        .find(|row|catalog.iter().filter(|v|v["card"]["source_id"]==row["source_id"] && v["card"]["scope_id"]==row["scope_id"] && v["card"]["nominal_mapping_available"]==true).count()==1)
+        .map(|row|json!({"operation":"source_scope_image","source_id":row["source_id"],"scope_id":row["scope_id"]}))
+}
+
 fn visual_scope_key(model: &Value) -> String {
     if model["image"]["kind"] == "source_scope_raster" {
         json!([model["image"]["source_id"], model["image"]["scope_id"]]).to_string()
@@ -272,6 +284,8 @@ impl CompatibleHost {
         let mut scheduler_events = Vec::new();
         let mut memo = CaseProgressMemo::default();
         let mut visual_attempted = BTreeSet::new();
+        let mut automatic_source_epochs = BTreeSet::new();
+        let mut delivered_visual_scopes = BTreeSet::new();
         let mut latest = Value::Null;
         let mut fault = Value::Null;
         let mut stop_reason = Value::Null;
@@ -343,9 +357,22 @@ impl CompatibleHost {
                         .iter()
                         .any(|i| i.model["image"]["kind"] == "source_scope_raster")
                 {
-                    if let Some(args) = auto_source_args(&current) {
-                        let key = json!([args["source_id"], args["scope_id"]]).to_string();
-                        automatic.push((key, args));
+                    // At most one automatic source observation for a genuine
+                    // new completed-stage state, never another round solely
+                    // to send another sheet. Explicit new scope requests remain.
+                    let epoch = progress_key(&current);
+                    if !automatic_source_epochs.contains(&epoch) {
+                        let initial = auto_source_args(&current).filter(|args| {
+                            !visual_attempted
+                                .contains(&json!([args["source_id"], args["scope_id"]]).to_string())
+                        });
+                        if let Some(args) =
+                            initial.or_else(|| stage_source_args(&current, &visual_attempted))
+                        {
+                            let key = json!([args["source_id"], args["scope_id"]]).to_string();
+                            automatic_source_epochs.insert(epoch);
+                            automatic.push((key, args));
+                        }
                     }
                 }
                 if preview_images
@@ -386,7 +413,8 @@ impl CompatibleHost {
                     "actual_case_status":model_status(&current),"latest_tool_result":latest,
                     "visual_observations":images.iter().map(|i|&i.model).collect::<Vec<_>>(),"visual_notes":visual_notes,
                     "visual_request_grants":{"source_scope_image":source_images,"native_preview_image":preview_images},
-                    "instruction":"Use only actions offered for the current actual case state, never restart a completed case. Read source scope evidence when useful; a unique nominal selected source crop and current native preview are attached automatically when explicitly granted and available. Request a different actual scope only if useful. Pixels and text anchor markers are not measurements. Stop with the genuine partial result when remaining work needs new source data or owner confirmation; do not repeat unchanged actions. No source paths, guessed transforms, Apply, or project writes.",
+                    "previous_visual_provider_reply_scope_keys":delivered_visual_scopes,
+                    "instruction":"Use only actions offered for the current actual case state, never restart a completed case. Read source scope evidence when useful; a unique nominal selected source crop and current native preview are attached automatically when explicitly granted and available. A selected role scope with a pinned unresolved source binding may be attached on an existing next turn. Unresolved binding does not prove the drawing lacks data. Source conflict notices and native execution failures are separate. Request a different actual scope only if useful. Pixels and text anchor markers are not measurements. Stop with the genuine partial result when remaining work needs new source data or owner confirmation; do not repeat unchanged actions. No source paths, guessed transforms, Apply, or project writes.",
                     "reply_contract":{"exactly_one_json_object":[{"type":"call","tool":TOOL,"arguments":"use offered schema"},{"type":"stop","reason":"brief outcome or unresolved evidence"}]}});
                 let raw = serde_json::to_vec(&frame)
                     .map_err(|_| err(ErrorCode::InvalidIntent, "case frame encoding"))?;
@@ -405,6 +433,16 @@ impl CompatibleHost {
                 if !images.is_empty() {
                     if let Some(r) = self.receipts.get_mut(before) {
                         r["case_visual_receipts"]=json!(images.iter().map(|i|json!({"visual_receipt_id":i.model["visual_receipt_id"],"kind":i.model["image"]["kind"],"image_sha256":i.pin})).collect::<Vec<_>>());
+                        if r["state"] == "valid_reply" {
+                            for image in &images {
+                                if r["request_image_sha256"]
+                                    .as_array()
+                                    .is_some_and(|pins| pins.iter().any(|p| p == &image.pin))
+                                {
+                                    delivered_visual_scopes.insert(visual_scope_key(&image.model));
+                                }
+                            }
+                        }
                         if images.len() == 1 {
                             r["case_visual_receipt_id"] =
                                 images[0].model["visual_receipt_id"].clone();
@@ -628,5 +666,27 @@ fn wait_case(host: &mut CompatibleHost, deadline: Instant, progress: &mut impl F
             break;
         }
         thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod stage_visual_tests {
+    use super::*;
+
+    #[test]
+    fn only_unseen_bound_actionable_scope_is_automatic() {
+        let scope = |id: &str, review: Value| {
+            json!({"source_id":"structural","scope_id":id,"source_binding_review":review,
+            "selected_roles":[{"role":"beam","level_key":"floor_1"},{"role":"slab","level_key":"floor_1"}]})
+        };
+        let card = |id: &str| json!({"card":{"source_id":"structural","scope_id":id,"nominal_mapping_available":true}});
+        let review = json!([{"classification":"source_binding_unresolved","raw_candidate_rows":2}]);
+        let current = json!({"compact_source_evidence":{"selected_visual_scopes":[scope("seen",review.clone()),scope("unbound",review.clone()),scope("complete",json!([])),scope("wanted",review)]},
+            "registration_catalog":{"scopes":[card("seen"),card("complete"),card("wanted")]}});
+        let mut seen = BTreeSet::from([json!(["structural", "seen"]).to_string()]);
+        let next = stage_source_args(&current, &seen).unwrap();
+        assert_eq!(next["scope_id"], "wanted");
+        seen.insert(json!(["structural", "wanted"]).to_string());
+        assert!(stage_source_args(&current, &seen).is_none());
     }
 }
