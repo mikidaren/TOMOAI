@@ -1,0 +1,649 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-foundation-wall-strip",
+  "card_canonical_sha256": "112cbe7a45c38735d9011a76513c3017b61427c31fdfe8bb74981aa4644c1b11",
+  "asset": {
+    "asset_id": "tomoai-foundation-wall-strip-v1",
+    "source_sha256": "e70706171e47363884ca65a8944b61c27c99c79fbad5e5698424625414290750",
+    "source_bytes": 227142,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "footing-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "78c2ac2a-8b38-5dba-a2b5-dbe238671210"
+      },
+      "role": "foundation",
+      "declared_layer": "FOUNDATION_BLINDING",
+      "card_component_role": "foundation-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "strip-footing",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0995f481-fcfb-5bab-ae2b-7849d0ff234e"
+      },
+      "role": "foundation",
+      "declared_layer": "PAD",
+      "card_component_role": "pad",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "foundation-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "57ee1ac1-449e-5b3d-8865-e366faf57211"
+      },
+      "role": "wall",
+      "declared_layer": "STEM_WALL",
+      "card_component_role": "stem-wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "ring-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e4204573-ca45-5c7c-9600-24b8a2bf9f39"
+      },
+      "role": "beam",
+      "declared_layer": "RING_BEAM",
+      "card_component_role": "ring-beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "dpc",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4ae50efd-661a-5124-8eeb-e6b13f888e9d"
+      },
+      "role": "seal",
+      "declared_layer": "DPC",
+      "card_component_role": "dpc",
+      "declared_material_label": "damp-proof-course-envelope"
+    },
+    {
+      "key": "upper-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "061e9d28-1c4c-5c6f-9581-b94ed7199dac"
+      },
+      "role": "wall",
+      "declared_layer": "WALL_ABOVE",
+      "card_component_role": "wall-above",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "sleeve-edge",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4f46900c-a731-50ae-acaf-8ccd47b872a1"
+      },
+      "role": "reference",
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    },
+    {
+      "key": "left-floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "90e09a03-d45c-5532-b060-35be0bff68d8"
+      },
+      "role": "slab",
+      "declared_layer": "FLOOR",
+      "card_component_role": "floor",
+      "declared_material_label": "slab-envelope"
+    },
+    {
+      "key": "left-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a1c05dd2-284c-502c-8dc3-ef1df468f9c6"
+      },
+      "role": "finish",
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "declared_material_label": "finish-build-up-envelope"
+    },
+    {
+      "key": "left-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5daa44d7-9d5e-5012-98d6-9a33b9bc5e08"
+      },
+      "role": "seal",
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "declared_material_label": "damp-proof-membrane-envelope"
+    },
+    {
+      "key": "left-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5328613a-99b4-502d-9ac6-9a09aed46f93"
+      },
+      "role": "foundation",
+      "declared_layer": "SUBFLOOR_BLINDING",
+      "card_component_role": "subfloor-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "right-floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6a2551f3-7e29-59b1-8475-3885c7f801ff"
+      },
+      "role": "slab",
+      "declared_layer": "FLOOR",
+      "card_component_role": "floor",
+      "declared_material_label": "slab-envelope"
+    },
+    {
+      "key": "right-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "45572cb2-bc57-576c-ae8e-d5e63bdf3b3e"
+      },
+      "role": "finish",
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "declared_material_label": "finish-build-up-envelope"
+    },
+    {
+      "key": "right-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d5b43195-740c-5011-aaca-0030f203befe"
+      },
+      "role": "seal",
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "declared_material_label": "damp-proof-membrane-envelope"
+    },
+    {
+      "key": "right-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "aa623c5b-a769-5777-9406-d0b2c3aba908"
+      },
+      "role": "foundation",
+      "declared_layer": "SUBFLOOR_BLINDING",
+      "card_component_role": "subfloor-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "left-joint-datum",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4f5a5508-7567-5ca9-828f-63e3c9a8b883"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    },
+    {
+      "key": "right-joint-datum",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6a7b225e-fcab-5dcf-a04c-c95965c8d0f5"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    },
+    {
+      "key": "zero",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e075b2e8-74f0-5f59-8452-daa9401f6b6d"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "footing-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "strip-footing",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "strip-footing",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "foundation-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "foundation-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ring-beam",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "ring-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "dpc",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "dpc",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "upper-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "sleeve-edge",
+        "boundary_label": "visible-sleeve-perimeter"
+      },
+      "b": {
+        "member": "foundation-wall",
+        "boundary_label": "through-trim"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "left-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "left-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "left-membrane",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "left-floor",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "left-floor",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "left-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "levels",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "right-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "right-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "right-membrane",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "right-floor",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "right-floor",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "right-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "levels",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "upper-wall",
+        "boundary_label": "wall-face"
+      },
+      "b": {
+        "member": "left-floor",
+        "boundary_label": "independent-floor-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "opening-and-isolation",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "upper-wall",
+        "boundary_label": "wall-face"
+      },
+      "b": {
+        "member": "right-floor",
+        "boundary_label": "independent-floor-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "opening-and-isolation",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "strip-width",
+      "value_um": 1110000,
+      "allowed_um": [
+        850000,
+        1500000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "strip-thickness",
+      "value_um": 355000,
+      "allowed_um": [
+        265000,
+        485000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "stem-wall-width",
+      "value_um": 295000,
+      "allowed_um": [
+        230000,
+        390000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "ring-beam-width",
+      "value_um": 365000,
+      "allowed_um": [
+        310000,
+        460000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "ring-beam-depth",
+      "value_um": 335000,
+      "allowed_um": [
+        250000,
+        420000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "sleeve-width",
+      "value_um": 290000,
+      "allowed_um": [
+        170000,
+        450000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "sleeve-height",
+      "value_um": 179000,
+      "allowed_um": [
+        125000,
+        255000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "floor-wall-separation",
+      "value_um": 29000,
+      "allowed_um": [
+        18000,
+        48000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "dpc-envelope-thickness",
+      "value_um": 7000,
+      "allowed_um": [
+        4000,
+        12000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    },
+    {
+      "key": "strip-base-depth-below-zero",
+      "value_um": 1700000,
+      "allowed_um": [
+        1300000,
+        2180000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "ring-beam-top-depth-below-zero",
+      "value_um": 325000,
+      "allowed_um": [
+        230000,
+        420000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "ring-beam-soffit-depth-below-zero",
+      "value_um": 660000,
+      "allowed_um": [
+        480000,
+        840000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "port-bottom-depth-below-zero",
+      "value_um": 1100000,
+      "allowed_um": [
+        920000,
+        1350000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 44000,
+      "allowed_um": [
+        25000,
+        85000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "structural-floor-depth",
+      "value_um": 174000,
+      "allowed_um": [
+        120000,
+        530000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "ffl-to-structure-soffit",
+      "value_um": 218000,
+      "allowed_um": [
+        145000,
+        605000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "membrane-envelope-thickness",
+      "value_um": 6000,
+      "allowed_um": [
+        3000,
+        11000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    },
+    {
+      "key": "blinding-thickness",
+      "value_um": 85000,
+      "allowed_um": [
+        60000,
+        130000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    }
+  ],
+  "evidence_keys": [
+    "beam-end",
+    "bearing",
+    "levels",
+    "moisture-layers",
+    "opening-and-isolation"
+  ]
+}

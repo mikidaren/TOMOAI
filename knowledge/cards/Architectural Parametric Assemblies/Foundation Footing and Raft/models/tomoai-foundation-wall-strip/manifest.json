@@ -1,0 +1,456 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-foundation-wall-strip",
+      "model_file": "tomoai-foundation-wall-strip.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "wall-strip",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：wall-strip",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "foundation-blinding": "FOUNDATION_BLINDING",
+        "pad": "PAD",
+        "stem-wall": "STEM_WALL",
+        "ring-beam": "RING_BEAM",
+        "dpc": "DPC",
+        "wall-above": "WALL_ABOVE",
+        "opening": "OPENING",
+        "floor": "FLOOR",
+        "finish": "FINISH",
+        "membrane": "MEMBRANE",
+        "subfloor-blinding": "SUBFLOOR_BLINDING",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "e70706171e47363884ca65a8944b61c27c99c79fbad5e5698424625414290750",
+        "bytes": 227142,
+        "objects": 18,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 14,
+          "PolylineCurve": 1,
+          "LineCurve": 3
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "project_zero_mm": 0,
+          "finished_floor_mm": 0,
+          "structural_floor_top_mm": -44,
+          "structural_floor_soffit_mm": -218,
+          "finish_to_structural_top_mm": 44,
+          "finish_to_soffit_mm": 218,
+          "membrane_below_structure_mm": 6,
+          "blinding_bottom_outside_penetrations_mm": -309,
+          "strip_base_mm": -1700,
+          "wall_foot_mm": -1345,
+          "ring_beam_soffit_mm": -660,
+          "ring_beam_top_mm": -325,
+          "dpc_top_mm": -318,
+          "sleeve_clear_width_mm": 290.0,
+          "sleeve_clear_height_mm": 179,
+          "sleeve_sill_mm": -1100,
+          "sleeve_clear_ray_count": 9,
+          "floor_wall_clear_each_mm": 29,
+          "measured_signed_elevations_um": {
+            "project_zero_um": 0,
+            "finished_floor_um": 0,
+            "structural_floor_top_um": -44000,
+            "structural_floor_soffit_um": -218000,
+            "blinding_bottom_outside_penetrations_um": -309000,
+            "strip_base_um": -1700000,
+            "wall_foot_um": -1345000,
+            "ring_beam_soffit_um": -660000,
+            "ring_beam_top_um": -325000,
+            "dpc_top_um": -318000,
+            "sleeve_sill_um": -1100000
+          }
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "strip-footing",
+            "b": "foundation-wall",
+            "area_mm2": 1410100.0,
+            "method": "planar face loops, actual holes excluded"
+          },
+          {
+            "a": "foundation-wall",
+            "b": "ring-beam",
+            "area_mm2": 1410100.0,
+            "method": "planar face loops, actual holes excluded"
+          }
+        ],
+        "object_details": [
+          {
+            "key": "footing-blinding",
+            "role": "foundation-blinding",
+            "object_uuid": "78c2ac2a-8b38-5dba-a2b5-dbe238671210",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -645.0,
+                -1785.0
+              ],
+              [
+                4780.0,
+                645.0,
+                -1700.0
+              ]
+            ]
+          },
+          {
+            "key": "strip-footing",
+            "role": "pad",
+            "object_uuid": "0995f481-fcfb-5bab-ae2b-7849d0ff234e",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -555.0,
+                -1700.0
+              ],
+              [
+                4780.0,
+                555.0,
+                -1345.0
+              ]
+            ]
+          },
+          {
+            "key": "foundation-wall",
+            "role": "stem-wall",
+            "object_uuid": "57ee1ac1-449e-5b3d-8865-e366faf57211",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -147.5,
+                -1345.0
+              ],
+              [
+                4780.0,
+                147.5,
+                -660.0
+              ]
+            ]
+          },
+          {
+            "key": "ring-beam",
+            "role": "ring-beam",
+            "object_uuid": "e4204573-ca45-5c7c-9600-24b8a2bf9f39",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -182.5,
+                -660.0
+              ],
+              [
+                4780.0,
+                182.5,
+                -325.0
+              ]
+            ]
+          },
+          {
+            "key": "dpc",
+            "role": "dpc",
+            "object_uuid": "4ae50efd-661a-5124-8eeb-e6b13f888e9d",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -147.5,
+                -325.0
+              ],
+              [
+                4780.0,
+                147.5,
+                -318.0
+              ]
+            ]
+          },
+          {
+            "key": "upper-wall",
+            "role": "wall-above",
+            "object_uuid": "061e9d28-1c4c-5c6f-9581-b94ed7199dac",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -147.5,
+                -318.0
+              ],
+              [
+                4780.0,
+                147.5,
+                710.0
+              ]
+            ]
+          },
+          {
+            "key": "sleeve-edge",
+            "role": "opening",
+            "object_uuid": "4f46900c-a731-50ae-acaf-8ccd47b872a1",
+            "type": "PolylineCurve",
+            "exact_bounds_mm": [
+              [
+                2245.0,
+                -147.5,
+                -1100.0
+              ],
+              [
+                2535.0,
+                -147.5,
+                -921.0
+              ]
+            ]
+          },
+          {
+            "key": "left-floor",
+            "role": "floor",
+            "object_uuid": "90e09a03-d45c-5532-b060-35be0bff68d8",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -1440.0,
+                -218.0
+              ],
+              [
+                4780.0,
+                -176.5,
+                -44.0
+              ]
+            ]
+          },
+          {
+            "key": "left-finish",
+            "role": "finish",
+            "object_uuid": "a1c05dd2-284c-502c-8dc3-ef1df468f9c6",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -1440.0,
+                -44.0
+              ],
+              [
+                4780.0,
+                -176.5,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "left-membrane",
+            "role": "membrane",
+            "object_uuid": "5daa44d7-9d5e-5012-98d6-9a33b9bc5e08",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -1440.0,
+                -224.0
+              ],
+              [
+                4780.0,
+                -176.5,
+                -218.0
+              ]
+            ]
+          },
+          {
+            "key": "left-blinding",
+            "role": "subfloor-blinding",
+            "object_uuid": "5328613a-99b4-502d-9ac6-9a09aed46f93",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -1440.0,
+                -309.0
+              ],
+              [
+                4780.0,
+                -176.5,
+                -224.0
+              ]
+            ]
+          },
+          {
+            "key": "right-floor",
+            "role": "floor",
+            "object_uuid": "6a2551f3-7e29-59b1-8475-3885c7f801ff",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                176.5,
+                -218.0
+              ],
+              [
+                4780.0,
+                1440.0,
+                -44.0
+              ]
+            ]
+          },
+          {
+            "key": "right-finish",
+            "role": "finish",
+            "object_uuid": "45572cb2-bc57-576c-ae8e-d5e63bdf3b3e",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                176.5,
+                -44.0
+              ],
+              [
+                4780.0,
+                1440.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "right-membrane",
+            "role": "membrane",
+            "object_uuid": "d5b43195-740c-5011-aaca-0030f203befe",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                176.5,
+                -224.0
+              ],
+              [
+                4780.0,
+                1440.0,
+                -218.0
+              ]
+            ]
+          },
+          {
+            "key": "right-blinding",
+            "role": "subfloor-blinding",
+            "object_uuid": "aa623c5b-a769-5777-9406-d0b2c3aba908",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                176.5,
+                -309.0
+              ],
+              [
+                4780.0,
+                1440.0,
+                -224.0
+              ]
+            ]
+          },
+          {
+            "key": "left-joint-datum",
+            "role": "datum",
+            "object_uuid": "4f5a5508-7567-5ca9-828f-63e3c9a8b883",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                -176.5,
+                -44.0
+              ],
+              [
+                4780.0,
+                -176.5,
+                -44.0
+              ]
+            ]
+          },
+          {
+            "key": "right-joint-datum",
+            "role": "datum",
+            "object_uuid": "6a7b225e-fcab-5dcf-a04c-c95965c8d0f5",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                176.5,
+                -44.0
+              ],
+              [
+                4780.0,
+                176.5,
+                -44.0
+              ]
+            ]
+          },
+          {
+            "key": "zero",
+            "role": "datum",
+            "object_uuid": "e075b2e8-74f0-5f59-8452-daa9401f6b6d",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                1160.0,
+                0.0
+              ],
+              [
+                4780.0,
+                1160.0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-foundation-wall-strip.link.json",
+      "sidecar_sha256": "40b3bddde9f11a6f1e0d68e4a017c3dd5203e5e7243f34f8f9362babde598c44",
+      "card_canonical_sha256": "112cbe7a45c38735d9011a76513c3017b61427c31fdfe8bb74981aa4644c1b11",
+      "preview_file": "tomoai-foundation-wall-strip-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-foundation-wall-strip-axon.png",
+          "sha256": "c83e94bda8ac510798f2073a59864bb59282317963b0a1bbd9c3e3dc9e878738"
+        },
+        "section": {
+          "file": "tomoai-foundation-wall-strip-section.png",
+          "sha256": "be9c074e27471d23ea927d0d0b82fce0e2a10b2dc78e019ef02503a62ac912b1"
+        }
+      },
+      "model_use": "Original foundation geometry/reference assembly. Does not authorize engineering or excavation.",
+      "assumptions": [
+        "Project zero is the ground-floor finished plane; basement FFL has its own negative Z.",
+        "Depth keys in the sidecar are positive magnitudes below project zero; manifest readings and card Z ranges preserve signs.",
+        "Representative exact bearing interfaces use source +Z; not assessed for strength or load.",
+        "Concrete, bedding, floor finish and moisture arrangements are editable exact envelopes only."
+      ],
+      "unknown_geometry": [
+        "Soil and water levels, load/settlement design, piles below stated cut, structural steel/reinforcement, and anchors.",
+        "Cap penetration waterproofing, sleeves and trims, laps and actual project materials.",
+        "Ring beam corners, grade beam far termination, foundation geotechnical and project service design."
+      ]
+    }
+  ]
+}

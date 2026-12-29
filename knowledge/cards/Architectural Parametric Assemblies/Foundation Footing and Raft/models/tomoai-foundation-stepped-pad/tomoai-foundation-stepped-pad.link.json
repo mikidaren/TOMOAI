@@ -1,0 +1,574 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-foundation-stepped-pad",
+  "card_canonical_sha256": "4ea7a35b4239030ccbeb033644070abc45c3640d5e2d642364f4b924b4ab6940",
+  "asset": {
+    "asset_id": "tomoai-foundation-stepped-pad-v1",
+    "source_sha256": "655a7b7d4957e0dd01ccde8196ee18415ccc9d22348bc64453191b97f1529be0",
+    "source_bytes": 203760,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "footing-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "74726011-1cb0-5aaa-9f4a-f87b41d3f4e0"
+      },
+      "role": "foundation",
+      "declared_layer": "FOUNDATION_BLINDING",
+      "card_component_role": "foundation-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "lower-step",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d80c4097-75d0-5853-aa44-e34b31a17183"
+      },
+      "role": "foundation",
+      "declared_layer": "PAD",
+      "card_component_role": "pad",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "upper-step",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "8632ed61-2735-5f2a-a91e-f589680992a1"
+      },
+      "role": "foundation",
+      "declared_layer": "PEDESTAL",
+      "card_component_role": "pedestal",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "column",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bbae1d84-ffa0-5898-bb31-5977ed46bc3c"
+      },
+      "role": "column",
+      "declared_layer": "COLUMN",
+      "card_component_role": "column",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "grade-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "70b0bfe9-363f-508f-9131-1fa6d185abee"
+      },
+      "role": "foundation",
+      "declared_layer": "GRADE_SEAT",
+      "card_component_role": "grade-seat",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "grade-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9d54b3cc-459f-5174-bb42-4f15c8078d4c"
+      },
+      "role": "beam",
+      "declared_layer": "GRADE_BEAM",
+      "card_component_role": "grade-beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "ground-floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "550e5baa-8287-55ce-b557-1678219242ee"
+      },
+      "role": "slab",
+      "declared_layer": "FLOOR",
+      "card_component_role": "floor",
+      "declared_material_label": "slab-envelope"
+    },
+    {
+      "key": "ground-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "10763285-0eb0-5a00-9d4a-b51509f3dc1c"
+      },
+      "role": "finish",
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "declared_material_label": "finish-build-up-envelope"
+    },
+    {
+      "key": "ground-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d68d71b5-53af-5f25-9795-9c7f0fc70918"
+      },
+      "role": "seal",
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "declared_material_label": "damp-proof-membrane-envelope"
+    },
+    {
+      "key": "ground-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "09ffcdaa-7830-53c8-b6eb-02a99e7a7638"
+      },
+      "role": "foundation",
+      "declared_layer": "SUBFLOOR_BLINDING",
+      "card_component_role": "subfloor-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "column-isolation-boundary",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f35f64e3-35e5-5615-bc83-3db033952085"
+      },
+      "role": "reference",
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    },
+    {
+      "key": "zero",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5f6b7eec-bf3a-5aa2-bdc3-5039194556c1"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "footing-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "lower-step",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "lower-step",
+        "boundary_label": "cast-seat"
+      },
+      "b": {
+        "member": "upper-step",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "upper-step",
+        "boundary_label": "pedestal-top"
+      },
+      "b": {
+        "member": "column",
+        "boundary_label": "column-base"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "upper-step",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grade-seat",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "grade-seat",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "grade-beam",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "column",
+        "boundary_label": "positive-x-column-face"
+      },
+      "b": {
+        "member": "grade-beam",
+        "boundary_label": "adjacent-beam-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "beam-end",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "ground-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ground-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "ground-membrane",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ground-floor",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "ground-floor",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ground-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "levels",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "column",
+        "boundary_label": "column-edge"
+      },
+      "b": {
+        "member": "ground-floor",
+        "boundary_label": "through-isolation-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "column-isolation-boundary",
+        "boundary_label": "true-boundary-on-structure-top"
+      },
+      "b": {
+        "member": "ground-floor",
+        "boundary_label": "top-inner-trim"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "grade-beam",
+        "boundary_label": "grade-beam-top"
+      },
+      "b": {
+        "member": "ground-floor",
+        "boundary_label": "ground-slab-soffit"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "beam-end",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "pad-width-x",
+      "value_um": 1860000,
+      "allowed_um": [
+        1450000,
+        2250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pad-width-y",
+      "value_um": 1700000,
+      "allowed_um": [
+        1300000,
+        2150000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pedestal-width-x",
+      "value_um": 1000000,
+      "allowed_um": [
+        790000,
+        1240000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pedestal-width-y",
+      "value_um": 890000,
+      "allowed_um": [
+        690000,
+        1150000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pad-lower-step-height",
+      "value_um": 345000,
+      "allowed_um": [
+        260000,
+        470000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pad-upper-step-height",
+      "value_um": 340000,
+      "allowed_um": [
+        260000,
+        470000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "column-width-x",
+      "value_um": 450000,
+      "allowed_um": [
+        350000,
+        600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "column-width-y",
+      "value_um": 430000,
+      "allowed_um": [
+        340000,
+        590000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "grade-beam-seat-length",
+      "value_um": 220000,
+      "allowed_um": [
+        155000,
+        285000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "grade-beam-width",
+      "value_um": 370000,
+      "allowed_um": [
+        290000,
+        450000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "grade-beam-depth",
+      "value_um": 410000,
+      "allowed_um": [
+        300000,
+        510000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "column-isolation-clear",
+      "value_um": 32000,
+      "allowed_um": [
+        18000,
+        55000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "pad-bottom-depth-below-zero",
+      "value_um": 1950000,
+      "allowed_um": [
+        1550000,
+        2450000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "column-foot-depth-below-zero",
+      "value_um": 1265000,
+      "allowed_um": [
+        700000,
+        1900000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "grade-beam-top-depth-below-zero",
+      "value_um": 650000,
+      "allowed_um": [
+        420000,
+        900000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "grade-beam-soffit-depth-below-zero",
+      "value_um": 1060000,
+      "allowed_um": [
+        720000,
+        1410000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "beam-end"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 46000,
+      "allowed_um": [
+        25000,
+        85000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "structural-floor-depth",
+      "value_um": 164000,
+      "allowed_um": [
+        120000,
+        530000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "ffl-to-structure-soffit",
+      "value_um": 210000,
+      "allowed_um": [
+        145000,
+        605000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "membrane-envelope-thickness",
+      "value_um": 6000,
+      "allowed_um": [
+        3000,
+        11000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    },
+    {
+      "key": "blinding-thickness",
+      "value_um": 90000,
+      "allowed_um": [
+        60000,
+        130000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    }
+  ],
+  "evidence_keys": [
+    "beam-end",
+    "bearing",
+    "levels",
+    "moisture-layers",
+    "opening-and-isolation"
+  ]
+}
