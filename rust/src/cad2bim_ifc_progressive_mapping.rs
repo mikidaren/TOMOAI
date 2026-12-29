@@ -3,14 +3,14 @@
 //! geometry edits, guessed layer heights or reference-answer data.
 use crate::{
     cad2bim_ifc_mapping::{
-        fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json, required,
-        Cad2bimIfcMapping,
+        Cad2bimIfcMapping, fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json,
+        required,
     },
-    cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
+    cad2bim_ifc_opening_exchange::{OpeningIfcExport, export_bound},
     types::{ErrorCode, Result},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -122,6 +122,245 @@ fn strings(v: &Value) -> Result<Vec<String>> {
         })
         .collect()
 }
+// A stage-local "level-1" is an allocation label, not physical building
+// identity. Only the paired-source pipeline's actual selected scope and datum
+// evidence can supply a shared source-level key.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PhysicalLevel {
+    registration: String,
+    sources: Vec<(String, String, String)>,
+    key: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DatumPair {
+    receipt_sha256: String,
+    architectural_mm: i64,
+    structural_mm: i64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StoreyClaim {
+    level: PhysicalLevel,
+    role: String,
+    basis: String,
+    nominal_mm: i64,
+    pair: Option<DatumPair>,
+}
+fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> {
+    let role = c["source_id"].as_str()?;
+    let logical = c["logical_level_instance"].as_str()?;
+    let basis = c["nominal_level_basis"].as_str()?;
+    let nominal_mm = c["nominal_level_elevation_mm"].as_i64()?;
+    let scope_id = c["source_scope_id"].as_str()?;
+    // The accepted source selection, not a generated name alone, owns this key.
+    let scopes = collection["selected_actual_scopes"].as_array()?;
+    let matching = scopes
+        .iter()
+        .map(|s| &s["scope"])
+        .filter(|s| {
+            s["source_id"] == role
+                && s["sheet_grid_candidate_id"] == scope_id
+                && s["logical_level_instance"] == logical
+                && s["nominal_level_basis"] == basis
+        })
+        .collect::<Vec<_>>();
+    let scope = *matching.first()?;
+    let registration = collection["registration_sha256"].as_str()?.to_owned();
+    let mut sources = collection["source_inventories"]
+        .as_array()?
+        .iter()
+        .map(|s| {
+            Some((
+                s["source_id"].as_str()?.to_owned(),
+                s["source_sha256"].as_str()?.to_owned(),
+                s["inventory_sha256"].as_str()?.to_owned(),
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    sources.sort();
+    let structural = sources.iter().find(|(id, _, _)| id == "structural")?;
+    sources.iter().find(|(id, _, _)| id == "architectural")?;
+    if c["vertical_datum_evidence"]["table_source_id"] != "structural"
+        || c["vertical_datum_evidence"]["table_source_sha256"] != structural.1.as_str()
+    {
+        return None;
+    }
+    let (key, pair) = match role {
+        "architectural" if basis == "source_architectural_finished_floor_candidate" => {
+            let key = scope["architectural_level_key"].as_str()?;
+            if logical != format!("architectural_{key}")
+                || matching.iter().any(|s| s["architectural_level_key"] != key)
+            {
+                return None;
+            }
+            let e = &c["architectural_datum_evidence"];
+            let sha = e["actual_architectural_datum_receipt_sha256"].as_str()?;
+            if e["source_level_key"] != key
+                || e["architectural_elevation_mm"].as_i64()? != nominal_mm
+                || collection["architectural_datum_receipt"]["sha256"] != sha
+            {
+                return None;
+            }
+            (
+                key,
+                Some(DatumPair {
+                    receipt_sha256: sha.to_owned(),
+                    architectural_mm: nominal_mm,
+                    structural_mm: e["structural_datum_mm"].as_i64()?,
+                }),
+            )
+        }
+        "structural"
+            if matches!(
+                basis,
+                "source_structural_interval_lower" | "owner_finished_floor"
+            ) =>
+        {
+            // These prefixes are emitted by the actual structural interval and
+            // horizontal planners. Member-specific endpoint keys may differ
+            // legitimately; do not infer a storey from the member's minimum Z.
+            let key = logical
+                .strip_prefix("interval_")
+                .or_else(|| logical.strip_prefix("horizontal_"))?;
+            if key.is_empty() || scope["vertical_level_binding"].is_null() {
+                return None;
+            }
+            (key, None)
+        }
+        _ => return None,
+    };
+    Some(StoreyClaim {
+        level: PhysicalLevel {
+            registration,
+            sources,
+            key: key.to_owned(),
+        },
+        role: role.to_owned(),
+        basis: basis.to_owned(),
+        nominal_mm,
+        pair,
+    })
+}
+
+fn stage_storey_claim(
+    group: &str,
+    actual_draft: &Value,
+    collection: &Value,
+    retired: &BTreeSet<&str>,
+) -> Option<StoreyClaim> {
+    let mut components = actual_draft["accepted_component_candidates"]
+        .as_array()?
+        .iter()
+        .filter(|c| {
+            c["level_group"] == group
+                && !c["component_id"]
+                    .as_str()
+                    .is_some_and(|id| retired.contains(id))
+        });
+    let first = component_storey_claim(components.next()?, collection)?;
+    components
+        .all(|c| component_storey_claim(c, collection).as_ref() == Some(&first))
+        .then_some(first)
+}
+
+fn shared_level_datum(claims: &[&StoreyClaim]) -> Option<(i64, Option<DatumPair>)> {
+    let first = *claims.first()?;
+    let pair = claims.iter().find_map(|c| c.pair.as_ref());
+    if let Some(pair) = pair {
+        // Nominal pair identity is exact; an owner finished floor can already
+        // use the architectural datum, but structural source datum is retained.
+        let compatible = claims.iter().all(|c| match c.role.as_str() {
+            "architectural" => {
+                c.pair.as_ref() == Some(pair) && c.nominal_mm == pair.architectural_mm
+            }
+            "structural" if c.basis == "owner_finished_floor" => {
+                c.nominal_mm == pair.architectural_mm
+            }
+            "structural" => c.nominal_mm == pair.structural_mm,
+            _ => false,
+        });
+        compatible.then_some((pair.architectural_mm, Some(pair.clone())))
+    } else {
+        // Source-only same-role stages of the same key at exactly the same
+        // datum share a storey. No cross-role merge without a paired source.
+        claims
+            .iter()
+            .all(|c| c.role == first.role && c.nominal_mm == first.nominal_mm)
+            .then_some((first.nominal_mm, None))
+    }
+}
+
+fn coalesce_physical_storeys(
+    spatial: &mut Vec<Value>,
+    occurrences: &mut [Value],
+    bindings: &mut [Value],
+    claims: &BTreeMap<String, StoreyClaim>,
+) {
+    let mut groups = BTreeMap::<PhysicalLevel, Vec<(usize, String, &StoreyClaim)>>::new();
+    for (i, row) in spatial.iter().enumerate() {
+        if let Some(id) = row["id"].as_str() {
+            if let Some(claim) = claims.get(id) {
+                groups
+                    .entry(claim.level.clone())
+                    .or_default()
+                    .push((i, id.to_owned(), claim));
+            }
+        }
+    }
+    let mut aliases = BTreeMap::<String, String>::new();
+    let mut evidence = BTreeMap::<String, Value>::new();
+    for (level, group) in &groups {
+        let cs = group.iter().map(|(_, _, c)| *c).collect::<Vec<_>>();
+        // If actual paired statements conflict, do not merge the candidates.
+        let Some((z, pair)) = shared_level_datum(&cs) else {
+            for (i, _, claim) in group {
+                spatial[*i]["name"] = json!(format!(
+                    "{} ({} datum {} mm)",
+                    level.key, claim.role, claim.nominal_mm
+                ));
+            }
+            continue;
+        };
+        let (i, first, _) = &group[0];
+        // Keep earliest stage storey GUID/id/aggregation for stable successors.
+        // Native occurrence world matrices are not edited; the native IFC
+        // writer computes local placements relative to the new storey frame.
+        spatial[*i]["name"] = json!(level.key);
+        spatial[*i]["world_frame"]["origin"]["z"] = json!(z as f64 / 1000.0);
+        let ev = json!({"physical_level_key":level.key,
+            "ifc_storey_elevation_mm":z,
+            "storey_binding_basis":if pair.is_some() {"actual_nominal_architectural_structural_datum_pair"} else {"same_actual_source_level_and_nominal_datum"},
+            "source_datum_pair":pair.as_ref().map(|p|json!({"actual_architectural_datum_receipt_sha256":p.receipt_sha256,
+                "architectural_elevation_mm":p.architectural_mm,"structural_datum_mm":p.structural_mm,"measurement_verified":false}))});
+        for (_, id, _) in group {
+            if id != first {
+                aliases.insert(id.clone(), first.clone());
+            }
+            evidence.insert(id.clone(), ev.clone());
+        }
+    }
+    for row in occurrences {
+        if let Some(id) = row["storey_id"].as_str() {
+            if let Some(alias) = aliases.get(id) {
+                row["storey_id"] = json!(alias);
+            }
+        }
+    }
+    for row in bindings {
+        let Some(id) = row["cumulative_storey_id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if let Some(ev) = evidence.get(&id) {
+            for (key, value) in ev.as_object().unwrap() {
+                row[key] = value.clone();
+            }
+        }
+        if let Some(alias) = aliases.get(&id) {
+            row["cumulative_storey_id"] = json!(alias);
+        }
+    }
+    spatial.retain(|s| !s["id"].as_str().is_some_and(|id| aliases.contains_key(id)));
+}
+
 type OccurrenceKey = (String, String, Vec<String>);
 fn verify_stage_occurrences(
     stage: &ProgressiveSourceStage,
@@ -250,6 +489,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut prior_revision = 0;
     let mut project = Value::Null;
     let mut spatial = Vec::<Value>::new();
+    let mut storey_claims = BTreeMap::<String, StoreyClaim>::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
     let mut native_occurrences = Vec::new();
@@ -394,10 +634,25 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 || actual_roots != retired.actual_removed_root_ids.iter().cloned().collect()
                 || retired.source_reclassification_evidence.is_null()
             {
-                return Err(err("retired component does not bind actual original parts/root identities and source evidence"));
+                return Err(err(
+                    "retired component does not bind actual original parts/root identities and source evidence",
+                ));
             }
             retired_roots.extend(actual_roots);
         }
+        let actual_draft = read_json(&draft)?;
+        let collection = read_json(
+            &draft
+                .parent()
+                .unwrap_or(dir)
+                .join(required(&actual_draft, "source_collection")?),
+        )?;
+        let retired_ids = r
+            .retired_components
+            .iter()
+            .filter(|x| x.stage_id == stage.stage_id)
+            .map(|x| x.component_id.as_str())
+            .collect::<BTreeSet<_>>();
         let mut storey_ids = BTreeMap::<String, String>::new();
         if i == 0 {
             project = b.manifest["mapping"]["project"].clone();
@@ -410,11 +665,25 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 }
                 continue;
             }
-            // All stage storeys carry an explicit accepted nominal coordinate.
-            // Merge only identical frames, never derive a floor from geometry.
-            let same = spatial
-                .iter()
-                .find(|s| s["kind"] == "storey" && s["world_frame"] == row["world_frame"]);
+            // Keep source-keyed stage identities separate until the paired
+            // datum pass. Older unkeyed drafts retain exact-frame grouping.
+            let claim = stage_storey_claim(
+                required(row, "name")?,
+                &actual_draft,
+                &collection,
+                &retired_ids,
+            );
+            let same = if claim.is_none() {
+                spatial.iter().find(|s| {
+                    s["kind"] == "storey"
+                        && s["world_frame"] == row["world_frame"]
+                        && s["id"]
+                            .as_str()
+                            .is_none_or(|id| !storey_claims.contains_key(id))
+                })
+            } else {
+                None
+            };
             let final_id = if let Some(s) = same {
                 required(s, "id")?.to_owned()
             } else {
@@ -425,6 +694,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                     return Err(err("different actual storeys have colliding identity"));
                 }
                 spatial.push(row.clone());
+                if let Some(claim) = claim {
+                    storey_claims.insert(id.to_owned(), claim);
+                }
                 id.to_owned()
             };
             storey_ids.insert(id.to_owned(), final_id);
@@ -439,9 +711,11 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 return Err(err("duplicate appended native part identity"));
             }
             let mut row = s.clone();
-            row["storey_id"] = json!(storey_ids
-                .get(required(s, "storey_id")?)
-                .ok_or_else(|| err("stage storey not mapped"))?);
+            row["storey_id"] = json!(
+                storey_ids
+                    .get(required(s, "storey_id")?)
+                    .ok_or_else(|| err("stage storey not mapped"))?
+            );
             occurrences.push(row);
         }
         profiles.extend(rows(&b.manifest["profiles"])?.iter().cloned());
@@ -463,12 +737,13 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             p["progressive_stage_id"] = json!(stage.stage_id);
             p["source_stage_collection_sha256"] = json!(stage.source_collection_sha256);
             p["source_stage_checkpoint_sha256"] = json!(stage.checkpoint_sha256);
-            p["cumulative_storey_id"] = json!(storey_ids
-                .get(required(stage_part, "storey_id")?)
-                .ok_or_else(|| err("stage part storey missing"))?);
+            p["cumulative_storey_id"] = json!(
+                storey_ids
+                    .get(required(stage_part, "storey_id")?)
+                    .ok_or_else(|| err("stage part storey missing"))?
+            );
             bindings.push(p);
         }
-        let actual_draft = read_json(&draft)?;
         if let Some(os) = actual_draft["accepted_opening_bindings"].as_array() {
             opening_rows.extend(os.iter().cloned());
         }
@@ -541,6 +816,12 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             "ordered append proof does not terminate at actual current checkpoint",
         ));
     }
+    coalesce_physical_storeys(
+        &mut spatial,
+        &mut occurrences,
+        &mut bindings,
+        &storey_claims,
+    );
     let manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":r.native_revision,"mapping":{"project":project,"spatial":spatial,"materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"fills":[],"source_occurrences":native_occurrences,"logical_products":logical});
     let mut unlinked_fillings = BTreeMap::new();
     for b in &bindings {
@@ -578,4 +859,116 @@ pub fn export_cad2bim_ifc_progressive(
         .cloned()
         .unwrap_or_default();
     export_bound(receipt, checkpoint, native_cli, pin, out, base, &intents)
+}
+
+#[cfg(test)]
+mod physical_storey_tests {
+    use super::*;
+    fn claim(key: &str, role: &str, nominal_mm: i64, pair: Option<DatumPair>) -> StoreyClaim {
+        StoreyClaim {
+            level: PhysicalLevel {
+                registration: "common-registration".into(),
+                sources: vec![
+                    ("architectural".into(), "a".into(), "a-inventory".into()),
+                    ("structural".into(), "s".into(), "s-inventory".into()),
+                ],
+                key: key.into(),
+            },
+            role: role.into(),
+            basis: if role == "structural" {
+                "source_structural_interval_lower"
+            } else {
+                "source_architectural_finished_floor_candidate"
+            }
+            .into(),
+            nominal_mm,
+            pair,
+        }
+    }
+    #[test]
+    fn source_pair_coalesces_containment_without_grouping_same_name_or_nearby_z() {
+        let pair = DatumPair {
+            receipt_sha256: "actual-pair".into(),
+            architectural_mm: 3200,
+            structural_mm: 3050,
+        };
+        let claims = BTreeMap::from([
+            (
+                "structural-row".into(),
+                claim("upper", "structural", 3050, None),
+            ),
+            (
+                "architectural-row".into(),
+                claim("upper", "architectural", 3200, Some(pair.clone())),
+            ),
+            (
+                "separate-row".into(),
+                claim("other", "structural", 3200, None),
+            ),
+            (
+                "conflict-structural".into(),
+                claim("conflict", "structural", 3049, None),
+            ),
+            (
+                "conflict-architectural".into(),
+                claim("conflict", "architectural", 3200, Some(pair)),
+            ),
+        ]);
+        let mut spatial = claims
+            .iter()
+            .map(|(id, c)| {
+                json!({
+                    "id":id,"kind":"storey","name":"level-1","uuid":id,"aggregation_uuid":id,
+                    "world_frame":{"origin":{"z": c.nominal_mm as f64 / 1000.0}}
+                })
+            })
+            .collect::<Vec<_>>();
+        // The first stage identity survives, not the sorted key.
+        spatial.sort_by_key(|s| if s["id"] == "structural-row" { 0 } else { 1 });
+        let mut occurrences = spatial
+            .iter()
+            .map(|r| {
+                json!({"storey_id":r["id"],
+            "uuid":r["id"],"world_identity_unchanged":true})
+            })
+            .collect::<Vec<_>>();
+        let before_occurrences = occurrences.clone();
+        let mut bindings = spatial.iter().map(|r|json!({
+            "cumulative_storey_id":r["id"],"nominal_elevation_mm":claims[r["id"].as_str().unwrap()].nominal_mm
+        })).collect::<Vec<_>>();
+        coalesce_physical_storeys(&mut spatial, &mut occurrences, &mut bindings, &claims);
+        assert_eq!(spatial.len(), 4);
+        let storey = spatial
+            .iter()
+            .find(|s| s["id"] == "structural-row")
+            .unwrap();
+        assert_eq!(storey["uuid"], "structural-row");
+        assert_eq!(storey["name"], "upper");
+        assert_eq!(storey["world_frame"]["origin"]["z"], 3.2);
+        for (new, old) in occurrences.iter().zip(before_occurrences) {
+            assert_eq!(new["uuid"], old["uuid"]);
+            assert_eq!(
+                new["world_identity_unchanged"],
+                old["world_identity_unchanged"]
+            );
+            if old["storey_id"] == "architectural-row" {
+                assert_eq!(new["storey_id"], "structural-row");
+            } else {
+                assert_eq!(new["storey_id"], old["storey_id"]);
+            }
+        }
+        assert_eq!(bindings[0]["nominal_elevation_mm"], 3050);
+        assert_eq!(bindings[0]["ifc_storey_elevation_mm"], 3200);
+        assert_eq!(
+            bindings[0]["source_datum_pair"]["structural_datum_mm"],
+            3050
+        );
+        assert!(
+            spatial
+                .iter()
+                .any(|s| s["id"] == "separate-row" && s["name"] == "other")
+        );
+        assert!(spatial.iter().any(|s| s["id"] == "conflict-structural"));
+        assert!(spatial.iter().any(|s| s["id"] == "conflict-architectural"));
+    }
 }
