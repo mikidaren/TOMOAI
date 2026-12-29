@@ -1,0 +1,850 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-stair-three-flight",
+  "card_canonical_sha256": "8b7b1e4b014923bd0e680d8ac2dff174f4a101c5ae49b613717765206b1582f0",
+  "asset": {
+    "asset_id": "tomoai-stair-three-flight-v1",
+    "source_sha256": "e424c19c90e3e06d7c3dc58ee664c5a7476ecd1f16ce720334976b7d73d60564",
+    "source_bytes": 792227,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "lower-floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6f8b0beb-38f8-5fcc-9bd0-0cb81be5f99e"
+      },
+      "declared_layer": "FLOOR_HEAD",
+      "role": "slab",
+      "card_component_role": "floor-head",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "lower-floor-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "631ec312-90f9-5d1d-ba51-ee451199653f"
+      },
+      "declared_layer": "FLOOR_FINISH",
+      "role": "finish",
+      "card_component_role": "floor-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "flight-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3f6cd88c-028f-5deb-9fc1-e2594a2838ad"
+      },
+      "declared_layer": "FLIGHT_WAIST",
+      "role": "slab",
+      "card_component_role": "flight-waist",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-1-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "43e2b64c-e06a-57c7-a8c1-07f879d1bce5"
+      },
+      "declared_layer": "FLIGHT_FINISH",
+      "role": "finish",
+      "card_component_role": "flight-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "flight-1-lower-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "664590a2-c8f9-5963-86c4-2ed0cda82a41"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-1-upper-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d7d2aa42-8b79-56bb-ba1a-ecfba715f1f1"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "landing-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "94da8203-77c2-53ac-b974-dfcaa5f83bb6"
+      },
+      "declared_layer": "LANDING",
+      "role": "slab",
+      "card_component_role": "landing",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "landing-1-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f1a3a5ca-eedf-5da6-a4c1-aa23fbd2ee43"
+      },
+      "declared_layer": "LANDING_FINISH",
+      "role": "finish",
+      "card_component_role": "landing-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "landing-1-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "783d2663-b74e-57d4-b309-58e86939790e"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3b1d331f-6c2a-5141-8203-287249e999d3"
+      },
+      "declared_layer": "FLIGHT_WAIST",
+      "role": "slab",
+      "card_component_role": "flight-waist",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-2-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e40bb953-f146-5814-88d7-0dfd3713eddb"
+      },
+      "declared_layer": "FLIGHT_FINISH",
+      "role": "finish",
+      "card_component_role": "flight-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "flight-2-lower-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b17d1313-eed1-5fcf-843c-9789c02abd41"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-2-upper-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6835499e-db44-502a-9923-13396becd3fa"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "landing-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "be494586-8c6d-52ff-9bd7-6f8f41ad2b1f"
+      },
+      "declared_layer": "LANDING",
+      "role": "slab",
+      "card_component_role": "landing",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "landing-2-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4c154169-7c8b-5ce0-bd9d-e3004a033630"
+      },
+      "declared_layer": "LANDING_FINISH",
+      "role": "finish",
+      "card_component_role": "landing-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "landing-2-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b49fbac3-0c24-5cfd-bb9a-544539f655ab"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "271cd145-d271-58c6-b65d-fddb20a4d6ed"
+      },
+      "declared_layer": "FLIGHT_WAIST",
+      "role": "slab",
+      "card_component_role": "flight-waist",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-3-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "79a3c9db-c4ed-5b32-b326-08b754ee4757"
+      },
+      "declared_layer": "FLIGHT_FINISH",
+      "role": "finish",
+      "card_component_role": "flight-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "flight-3-lower-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "20a4d353-2a85-50de-9f63-15f136493b4a"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "flight-3-upper-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2e493a70-f4f1-5cac-b3d4-fbd5ae2bfb7c"
+      },
+      "declared_layer": "END_BEAM",
+      "role": "beam",
+      "card_component_role": "end-beam",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "upper-floor",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "76fb5e75-33a0-5ac8-a25c-c8210d782854"
+      },
+      "declared_layer": "FLOOR_HEAD",
+      "role": "slab",
+      "card_component_role": "floor-head",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "upper-floor-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4db2bfdc-a8d4-5f48-9177-a83f08373b6d"
+      },
+      "declared_layer": "FLOOR_FINISH",
+      "role": "finish",
+      "card_component_role": "floor-finish",
+      "declared_material_label": "finish-build-up"
+    },
+    {
+      "key": "well-control",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cd28988a-9330-5c2a-8d65-22940ff81869"
+      },
+      "declared_layer": "WELL_CLEARANCE",
+      "role": "reference",
+      "card_component_role": "well-clearance",
+      "declared_material_label": null
+    },
+    {
+      "key": "upper-slab-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "93ba410b-81fa-59d4-849e-99e273b1753c"
+      },
+      "declared_layer": "OPENING",
+      "role": "reference",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "lower-floor",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "lower-floor-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-1",
+        "boundary_label": "stepped-top"
+      },
+      "b": {
+        "member": "flight-1-finish",
+        "boundary_label": "stepped-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-1-lower-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-1",
+        "boundary_label": "lower-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-1-upper-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-1",
+        "boundary_label": "upper-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-1",
+        "boundary_label": "lower-end-edge"
+      },
+      "b": {
+        "member": "lower-floor",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-1-finish",
+        "boundary_label": "lower-finish-edge"
+      },
+      "b": {
+        "member": "lower-floor-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "landing-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "landing-1-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "landing-1-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "landing-1",
+        "boundary_label": "horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-2",
+        "boundary_label": "stepped-top"
+      },
+      "b": {
+        "member": "flight-2-finish",
+        "boundary_label": "stepped-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-2-lower-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-2",
+        "boundary_label": "lower-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-2-upper-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-2",
+        "boundary_label": "upper-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "landing-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "landing-2-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "landing-2-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "landing-2",
+        "boundary_label": "horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-3",
+        "boundary_label": "stepped-top"
+      },
+      "b": {
+        "member": "flight-3-finish",
+        "boundary_label": "stepped-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-3-lower-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-3",
+        "boundary_label": "lower-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-3-upper-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "flight-3",
+        "boundary_label": "upper-horizontal-seat-bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing-seat",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "upper-floor",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "upper-floor-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "flight-1",
+        "boundary_label": "upper-end-edge"
+      },
+      "b": {
+        "member": "landing-1",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-1-finish",
+        "boundary_label": "upper-finish-edge"
+      },
+      "b": {
+        "member": "landing-1-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-2",
+        "boundary_label": "lower-end-edge"
+      },
+      "b": {
+        "member": "landing-1",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-2-finish",
+        "boundary_label": "lower-finish-edge"
+      },
+      "b": {
+        "member": "landing-1-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-2",
+        "boundary_label": "upper-end-edge"
+      },
+      "b": {
+        "member": "landing-2",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-2-finish",
+        "boundary_label": "upper-finish-edge"
+      },
+      "b": {
+        "member": "landing-2-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-3",
+        "boundary_label": "lower-end-edge"
+      },
+      "b": {
+        "member": "landing-2",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-3-finish",
+        "boundary_label": "lower-finish-edge"
+      },
+      "b": {
+        "member": "landing-2-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-3",
+        "boundary_label": "upper-end-edge"
+      },
+      "b": {
+        "member": "upper-floor",
+        "boundary_label": "receiving-structure-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "a": {
+        "member": "flight-3-finish",
+        "boundary_label": "upper-finish-edge"
+      },
+      "b": {
+        "member": "upper-floor-finish",
+        "boundary_label": "receiving-finish-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "flight-1",
+        "boundary_label": "inside-long-edge"
+      },
+      "b": {
+        "member": "flight-3",
+        "boundary_label": "inside-long-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "well-clearance"
+    },
+    {
+      "a": {
+        "member": "upper-slab-opening",
+        "boundary_label": "head-boundary"
+      },
+      "b": {
+        "member": "upper-floor",
+        "boundary_label": "head-opening-edge"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edges"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "riser-height",
+      "value_um": 165000,
+      "allowed_um": [
+        150000,
+        185000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "tread-rule"
+    },
+    {
+      "key": "going",
+      "value_um": 280000,
+      "allowed_um": [
+        250000,
+        320000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "tread-rule"
+    },
+    {
+      "key": "comfort-index",
+      "value_um": 610000,
+      "allowed_um": [
+        570000,
+        690000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "tread-rule"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        50000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "riser-finish-offset",
+      "value_um": 12000,
+      "allowed_um": [
+        8000,
+        20000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "finish-to-structural-soffit",
+      "value_um": 210000,
+      "allowed_um": [
+        160000,
+        290000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "waist-vertical-depth",
+      "value_um": 180000,
+      "allowed_um": [
+        140000,
+        240000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-seat"
+    },
+    {
+      "key": "bearing-seat-depth",
+      "value_um": 180000,
+      "allowed_um": [
+        120000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing-seat"
+    },
+    {
+      "key": "flight-1-width",
+      "value_um": 1200000,
+      "allowed_um": [
+        950000,
+        1550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "key": "flight-2-width",
+      "value_um": 1200000,
+      "allowed_um": [
+        950000,
+        1550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "key": "flight-3-width",
+      "value_um": 1200000,
+      "allowed_um": [
+        950000,
+        1550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "key": "landing-one-depth",
+      "value_um": 1200000,
+      "allowed_um": [
+        950000,
+        1550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "key": "landing-two-depth",
+      "value_um": 1200000,
+      "allowed_um": [
+        950000,
+        1550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edges"
+    },
+    {
+      "key": "well-clear-width",
+      "value_um": 2040000,
+      "allowed_um": [
+        1550000,
+        2600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "well-clearance"
+    }
+  ],
+  "evidence_keys": [
+    "bearing-seat",
+    "finish-datum",
+    "opening-edges",
+    "tread-rule",
+    "well-clearance"
+  ]
+}

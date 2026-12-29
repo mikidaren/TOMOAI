@@ -1,0 +1,434 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-stair-parallel-asymmetric",
+      "model_file": "tomoai-stair-parallel-asymmetric.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用几何与说明；无外部图纸或参考页码。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "parallel-asymmetric",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：parallel-asymmetric",
+        "publisher": null,
+        "year": null
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "floor-head": "FLOOR_HEAD",
+        "floor-finish": "FLOOR_FINISH",
+        "flight-waist": "FLIGHT_WAIST",
+        "flight-finish": "FLIGHT_FINISH",
+        "end-beam": "END_BEAM",
+        "landing": "LANDING",
+        "landing-finish": "LANDING_FINISH",
+        "well-clearance": "WELL_CLEARANCE",
+        "opening": "OPENING"
+      },
+      "card_canonical_sha256": "883e491f47cea5f7f606c40c7ee88effb48f00a3101d99f85cbb6aee4f3a80f0",
+      "source_sha256": "94681167c904ae1e345196ce69bbf38472cc9861250c2c9c08530f3704b8609e",
+      "source_bytes": 686187,
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar": "tomoai-stair-parallel-asymmetric.link.json",
+      "sidecar_sha256": "0e08fab9350745642ae644304fb06dc6266e18154b992b31567121e2af097bf4",
+      "previews": {
+        "axon": {
+          "file": "tomoai-stair-parallel-asymmetric-axon.png",
+          "sha256": "60bc4591503bebcca51a8e76420f15fbfea752a7670d0677e8fdc81168780209"
+        },
+        "section": {
+          "file": "tomoai-stair-parallel-asymmetric-section.png",
+          "sha256": "94b68888a59335ef07071e7b5ebd9d5c6f1a4f15cf7ab85b4173edd5fb05802c"
+        }
+      },
+      "assumptions": [
+        "All dimensions are original, adjustable modeling assumptions, not prescriptive or verified construction dimensions.",
+        "Horizontal end seats transfer bearing toward +Z in this source frame; structural capacity is unverified.",
+        "Relative offsets are vertical; inclined plate true-normal thickness is not the stated vertical depth.",
+        "Finishes are generic solid envelopes, not a material spec; FFL starts at Z=0."
+      ],
+      "unknown_geometry": [
+        "Rebar, anchors, construction joints and structural bearings beyond the modeled members.",
+        "Complete floor perimeter; local upper floor segment and proposed opening control curve only.",
+        "Project headroom superstructure, edge guards and fire/egress review."
+      ],
+      "verification": {
+        "sha256": "94681167c904ae1e345196ce69bbf38472cc9861250c2c9c08530f3704b8609e",
+        "bytes": 686187,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "independent_readback": true,
+        "tomo3d_tested": false,
+        "previews_from_reopened_geometry": true,
+        "type_counts": {
+          "Brep": 15,
+          "LineCurve": 1,
+          "PolylineCurve": 1
+        },
+        "objects": 17,
+        "flight_sections": [
+          {
+            "risers": 10,
+            "goings": 9,
+            "riser_mm": 165,
+            "going_mm": 280,
+            "width_mm": 1200,
+            "lower_finish_mm": 0,
+            "upper_finish_mm": 1650,
+            "seat_face_area_each_mm2": 216000,
+            "lower_soffit_mm": -210,
+            "upper_soffit_mm": 1440
+          },
+          {
+            "risers": 10,
+            "goings": 9,
+            "riser_mm": 165,
+            "going_mm": 280,
+            "width_mm": 1050,
+            "lower_finish_mm": 1650,
+            "upper_finish_mm": 3300,
+            "seat_face_area_each_mm2": 189000,
+            "lower_soffit_mm": 1440,
+            "upper_soffit_mm": 3090
+          }
+        ],
+        "solid_breps": 15,
+        "lower_finish_to_upper_finish_mm": 3300,
+        "comfort_index_mm": 610,
+        "finish_to_structural_top_mm": 30,
+        "finish_to_structural_soffit_mm": 210,
+        "upper_opening_bounds_mm": [
+          [
+            -180,
+            0,
+            3270
+          ],
+          [
+            4050,
+            2450,
+            3270
+          ]
+        ],
+        "well_clear_width_mm": 200.0,
+        "bearing_contacts_checked": 5,
+        "per_object": [
+          {
+            "member": "lower-floor",
+            "uuid": "623e1863-74a7-55af-8b88-b944d77432ee",
+            "role": "floor-head",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -1030,
+                0,
+                -210
+              ],
+              [
+                -180,
+                1200,
+                -30
+              ]
+            ]
+          },
+          {
+            "member": "lower-floor-finish",
+            "uuid": "d532a879-4155-5bab-bed4-2a65050f58aa",
+            "role": "floor-finish",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -1030,
+                0,
+                -30
+              ],
+              [
+                -180,
+                1200,
+                0
+              ]
+            ]
+          },
+          {
+            "member": "flight-1",
+            "uuid": "8571865e-7900-5a70-ba5c-cb6ccf99aa06",
+            "role": "flight-waist",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                0,
+                -210
+              ],
+              [
+                2700,
+                1200,
+                1620
+              ]
+            ]
+          },
+          {
+            "member": "flight-1-finish",
+            "uuid": "8c01f481-255c-5aa9-9b33-663a87f288a1",
+            "role": "flight-finish",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                0,
+                -30
+              ],
+              [
+                2700,
+                1200,
+                1650
+              ]
+            ]
+          },
+          {
+            "member": "flight-1-lower-beam",
+            "uuid": "57f5f1e8-9378-5c16-9ef6-6534133c5345",
+            "role": "end-beam",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                0,
+                -530
+              ],
+              [
+                0,
+                1200,
+                -210
+              ]
+            ]
+          },
+          {
+            "member": "flight-1-upper-beam",
+            "uuid": "830efc86-b840-567d-bb38-9764d2000b56",
+            "role": "end-beam",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                2520,
+                0,
+                1120
+              ],
+              [
+                2700,
+                1200,
+                1440
+              ]
+            ]
+          },
+          {
+            "member": "landing-1",
+            "uuid": "dbaad0a7-e4cb-58d3-b77d-1bdc9ab02594",
+            "role": "landing",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                2520,
+                0,
+                1440
+              ],
+              [
+                4050,
+                2450,
+                1620
+              ]
+            ]
+          },
+          {
+            "member": "landing-1-finish",
+            "uuid": "ade4ad5a-e2db-559c-a3e0-ad394c52d003",
+            "role": "landing-finish",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                2520,
+                0,
+                1620
+              ],
+              [
+                4050,
+                2450,
+                1650
+              ]
+            ]
+          },
+          {
+            "member": "landing-1-beam",
+            "uuid": "39691385-b029-5abb-a60e-7dc6d8e52598",
+            "role": "end-beam",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3870,
+                0,
+                1120
+              ],
+              [
+                4050,
+                2450,
+                1440
+              ]
+            ]
+          },
+          {
+            "member": "flight-2",
+            "uuid": "558e002e-f558-5200-b726-6db8482de018",
+            "role": "flight-waist",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                1400,
+                1440
+              ],
+              [
+                2700,
+                2450,
+                3270
+              ]
+            ]
+          },
+          {
+            "member": "flight-2-finish",
+            "uuid": "1cdef464-cc59-561f-8e97-c311fabb5837",
+            "role": "flight-finish",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                1400,
+                1620
+              ],
+              [
+                2700,
+                2450,
+                3300
+              ]
+            ]
+          },
+          {
+            "member": "flight-2-lower-beam",
+            "uuid": "ab57bf48-f24f-563c-a9a7-ce859f724b2b",
+            "role": "end-beam",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                2520,
+                1400,
+                1120
+              ],
+              [
+                2700,
+                2450,
+                1440
+              ]
+            ]
+          },
+          {
+            "member": "flight-2-upper-beam",
+            "uuid": "ebfcbb15-142b-57cc-9076-1b0e89b452c9",
+            "role": "end-beam",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -180,
+                1400,
+                2770
+              ],
+              [
+                0,
+                2450,
+                3090
+              ]
+            ]
+          },
+          {
+            "member": "upper-floor",
+            "uuid": "b34434b0-4ef4-5604-a658-15c70c43f118",
+            "role": "floor-head",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -1030,
+                1400,
+                3090
+              ],
+              [
+                -180,
+                2450,
+                3270
+              ]
+            ]
+          },
+          {
+            "member": "upper-floor-finish",
+            "uuid": "9875e92d-4cc5-5141-8458-b1ecc1574967",
+            "role": "floor-finish",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -1030,
+                1400,
+                3270
+              ],
+              [
+                -180,
+                2450,
+                3300
+              ]
+            ]
+          },
+          {
+            "member": "well-control",
+            "uuid": "0cd044df-f325-5d24-9210-31ea4409847f",
+            "role": "well-clearance",
+            "geometry": "LineCurve",
+            "bounds_mm": [
+              [
+                1260,
+                1200,
+                1650
+              ],
+              [
+                1260,
+                1400,
+                1650
+              ]
+            ]
+          },
+          {
+            "member": "upper-slab-opening",
+            "uuid": "b67fca49-ece2-5a72-a173-0d7420c8d494",
+            "role": "opening",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                -180,
+                0,
+                3270
+              ],
+              [
+                4050,
+                2450,
+                3270
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

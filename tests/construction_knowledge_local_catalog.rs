@@ -23,12 +23,33 @@ fn collect(p: &Path, ext: &str, files: &mut Vec<PathBuf>) {
     }
 }
 fn cards() -> Vec<(Vec<u8>, String)> {
-    let mut paths = vec![];
-    collect(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards"),
-        "jsonl",
-        &mut paths,
-    );
+    // Frozen original-book fixture, independent of later authored families.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards");
+    let mut paths: Vec<_> = [
+        "Architects Data/cards-01.jsonl",
+        "Architects Handbook of Construction Detailing/cards-01.jsonl",
+        "Architectural Detailing/cards-01.jsonl",
+        "Architectural Material Detail Structure/cards-01.jsonl",
+        "Building Construction Illustrated/cards-01.jsonl",
+        "Building Openings Construction Manual/cards-01.jsonl",
+        "Building Openings Construction Manual/cards-02.jsonl",
+        "Building Structures/cards-01.jsonl",
+        "Constructing Architecture/cards-01.jsonl",
+        "DETAIL/2022-06/cards-01.jsonl",
+        "DETAIL/2024-11/cards-01.jsonl",
+        "DETAIL/2025-01-02/cards-01.jsonl",
+        "Facade Construction Manual/cards-01.jsonl",
+        "Fundamentals of Building Construction/cards-01.jsonl",
+        "Interior Detailing/cards-01.jsonl",
+        "Structure Systems/cards-01.jsonl",
+        "Structure as Architecture/cards-01.jsonl",
+        "Structure as Space/cards-01.jsonl",
+        "建筑构造设计-上/cards-01.jsonl",
+        "构造设计-下/cards-01.jsonl",
+    ]
+    .iter()
+    .map(|p| root.join(p))
+    .collect();
     paths.sort();
     paths
         .iter()
@@ -72,18 +93,28 @@ fn all_actual_original_cards_and_models_are_locally_bound_without_formal_authori
     for (raw, _) in &b {
         assert!(KnowledgeIndex::ingest_jsonl(raw).is_err());
     }
-    let mut manifests = vec![];
-    collect(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards"),
-        "json",
-        &mut manifests,
-    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("knowledge/cards");
+    let manifests = [
+        "Architects Handbook of Construction Detailing/models/manifest.json",
+        "Architectural Detailing/models/manifest.json",
+        "Architectural Material Detail Structure/models/manifest.json",
+        "Building Construction Illustrated/models/manifest.json",
+        "Building Openings Construction Manual/models/manifest.json",
+        "Building Structures/models/manifest.json",
+        "Constructing Architecture/models/manifest.json",
+        "DETAIL/2022-06/models/manifest.json",
+        "DETAIL/2024-11/models/manifest.json",
+        "DETAIL/2025-01-02/models/manifest.json",
+        "Facade Construction Manual/models/manifest.json",
+        "Fundamentals of Building Construction/models/manifest.json",
+        "Interior Detailing/models/manifest.json",
+        "Structure as Space/models/manifest.json",
+        "建筑构造设计-上/models/manifest.json",
+        "构造设计-下/models/manifest.json",
+    ];
     let mut n = 0;
     let mut schematic = 0;
-    for p in manifests
-        .into_iter()
-        .filter(|p| p.file_name().unwrap() == "manifest.json")
-    {
+    for p in manifests.iter().map(|p| root.join(p)) {
         let m = std::fs::read(&p).unwrap();
         let sha = digest(&m);
         let v: Value = serde_json::from_slice(&m).unwrap();
@@ -383,4 +414,129 @@ fn local_tools_scope_exact_multilingual_tags_and_selected_actual_model_bytes() {
         2
     );
     assert!(refused.is_empty());
+}
+
+// The authored families extend the corpus without changing frozen book statistics.
+// Exercise every published topic's real cards, manifests, sidecars and asset bytes.
+#[test]
+fn independently_authored_families_bind_actual_cards_and_sidecar_bytes() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use tomoai_core::construction_cad_sidecar::quarantine_local;
+    use tomoai_core::construction_knowledge::local_review::review_local_cards;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("knowledge/cards/Architectural Parametric Assemblies");
+    let mut volumes = Vec::new();
+    collect(&root, "jsonl", &mut volumes);
+    volumes.sort();
+    assert!(volumes
+        .iter()
+        .any(|p| p == &root.join("Stair and Landing/cards-01.jsonl")));
+    let mut all_ids = BTreeSet::new();
+    for path in volumes {
+        let topic = path.parent().unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        let pin = digest(&raw);
+        let reviewed = review_local_cards(&raw, &pin).unwrap();
+        let cards: BTreeMap<String, Value> = raw
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(|line| {
+                let v: Value = serde_json::from_slice(line).unwrap();
+                let id = v["card_id"].as_str().unwrap().to_owned();
+                assert!(all_ids.insert(id.clone()));
+                (id, v)
+            })
+            .collect();
+        assert!(!cards.is_empty());
+        let reviewed = serde_json::to_value(reviewed).unwrap();
+        assert_eq!(reviewed["cards"], cards.len());
+        assert_eq!(reviewed["formal_library_admitted"], false);
+        let catalog = LocalCatalog::from_pinned_batches(&[PinnedBatch {
+            bytes: &raw,
+            sha256: &pin,
+        }])
+        .unwrap();
+        assert_eq!(catalog.card_count(), cards.len());
+        let mut manifests = Vec::new();
+        collect(&topic.join("models"), "json", &mut manifests);
+        let mut bound = BTreeSet::new();
+        for path in manifests
+            .iter()
+            .filter(|p| p.file_name().unwrap() == "manifest.json")
+        {
+            let dir = path.parent().unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let manifest_pin = digest(&bytes);
+            let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+            for item in manifest["items"].as_array().unwrap() {
+                let id = item["card_id"].as_str().unwrap();
+                assert!(bound.insert(id.to_owned()));
+                let card = &cards[id];
+                let asset = std::fs::read(dir.join(item["model_file"].as_str().unwrap())).unwrap();
+                let asset_pin = digest(&asset);
+                assert_eq!(item["verification"]["sha256"], asset_pin);
+                assert_eq!(item["verification"]["bytes"], asset.len());
+                let binding = catalog
+                    .bind_model(
+                        id,
+                        PinnedBatch {
+                            bytes: &bytes,
+                            sha256: &manifest_pin,
+                        },
+                        PinnedBatch {
+                            bytes: &asset,
+                            sha256: &asset_pin,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(binding["selected_model_sha256"], asset_pin);
+                assert_eq!(binding["native_readback_verified"], false);
+                assert_eq!(binding["execution_authorized"], false);
+                let link_bytes = std::fs::read(
+                    dir.join(
+                        item["sidecar"]
+                            .as_str()
+                            .or_else(|| item["sidecar_file"].as_str())
+                            .unwrap(),
+                    ),
+                )
+                .unwrap();
+                assert_eq!(item["sidecar_sha256"], digest(&link_bytes));
+                let link: Value = serde_json::from_slice(&link_bytes).unwrap();
+                let receipt = quarantine_local(&link_bytes, &asset).unwrap();
+                assert_eq!(receipt["state"], "quarantined_card_reference_unverified");
+                assert_eq!(receipt["card_id"], id);
+                assert_eq!(receipt["asset_sha256"], asset_pin);
+                assert_eq!(receipt["execution_authorized"], false);
+                assert_eq!(link["asset"]["origin"], "independently_authored");
+                assert_eq!(
+                    link["card_canonical_sha256"],
+                    digest(&serde_json::to_vec(card).unwrap())
+                );
+                let roles: BTreeSet<_> = card["components"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["role"].as_str().unwrap())
+                    .collect();
+                let members = link["members"].as_array().unwrap();
+                assert_eq!(
+                    members.len(),
+                    item["verification"]["objects"].as_u64().unwrap() as usize
+                );
+                for member in members {
+                    assert!(roles.contains(member["card_component_role"].as_str().unwrap()));
+                    assert!(member["selector"]["object_uuid"].as_str().is_some());
+                }
+                for view in ["axon", "section"] {
+                    let preview = &item["previews"][view];
+                    let image = std::fs::read(dir.join(preview["file"].as_str().unwrap())).unwrap();
+                    assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
+                    assert_eq!(preview["sha256"], digest(&image));
+                }
+            }
+        }
+        assert_eq!(bound, cards.keys().cloned().collect());
+    }
 }
