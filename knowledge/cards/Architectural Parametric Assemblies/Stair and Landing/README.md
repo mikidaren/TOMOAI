@@ -21,6 +21,10 @@
 
 `unknown_geometry` 与各族 `assumptions` 位于 manifest；侧车使用严格已实现的 schema，不扩展未知字段。卡片是本地隔离审阅材料，未获正式知识库准入。侧车的卡摘要来自原始卡对象的递归键排序紧凑 UTF-8 JSON（区别于整份原始 JSONL 字节摘要及正式索引 receipt）；模型标记 `independently_authored`。预览均从重新打开的实际几何边与剖切线生成，无外部图像像素。
 
+## 本地隔离与显式选档
+
+`cards-01.jsonl.review` 仍是原始 UTF-8 JSON Lines；末缀区分新增原创、待正式准入的参考卡和当前产品测试冻结的 20 份既有卷（568 卡）。不修改、混入或重新计数冻结卷。Rust 本地审阅从 stdin 接收原样字节，不依赖末缀。若宿主需要通过现有显式 `--batch ABS.jsonl` 选档，可在使用者的独立审阅目录复制原样字节为 `stairs.jsonl` 并核对 SHA；该动作仅供本地选择，不自动授予正式检索或建模权限。
+
 ## 再生成及独立复核
 
 从本目录执行（Python 3.12，`rhino3dm==8.17.0`、`matplotlib==3.11.2`）：
@@ -28,7 +32,7 @@
 ```sh
 python generate.py
 python verify.py
-tomoai construction-knowledge-review-local --sha256 "$(sha256sum cards-01.jsonl | cut -d ' ' -f1)" < cards-01.jsonl
+tomoai construction-knowledge-review-local --sha256 "$(sha256sum cards-01.jsonl.review | cut -d ' ' -f1)" < cards-01.jsonl.review
 ```
 
 可在外部目录先试样，不写入旧资产。例如 `overrides.json` 内容：`{"parallel-asymmetric":{"counts":[11,10],"widths":[1250,1125],"h":160,"b":290,"finish":36,"seat":160,"landing_depth":1450,"upper_well":220}}`。

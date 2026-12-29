@@ -217,7 +217,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path,default=ROOT)
     ROOT=parser.parse_args().output
-    card_file=ROOT/"cards-01.jsonl"; raw=card_file.read_bytes()
+    card_file=ROOT/"cards-01.jsonl.review"; raw=card_file.read_bytes()
     cards={c["card_id"]:c for c in map(json.loads,raw.splitlines())}
     data=read(ROOT/"fixtures.json"); items=[]
     for key,c in cards.items():
@@ -243,7 +243,7 @@ def main():
               "Finishes are generic solid envelopes, not a material spec; FFL starts at Z=0."],
             verification=dict(reader="rhino3dm "+r.__version__,archive_version=80,independent_readback=True,
               tomo3d_tested=False,previews_from_reopened_geometry=True,**proof)))
-    manifest=dict(schema="tomoai.original-model-sidecar/1",card_jsonl="cards-01.jsonl",card_jsonl_sha256=sha(raw),
+    manifest=dict(schema="tomoai.original-model-sidecar/1",card_jsonl="cards-01.jsonl.review",card_jsonl_sha256=sha(raw),
         canonical_definition="SHA-256 of compact UTF-8 JSON with recursively sorted keys from exact local card; not a formal indexed card receipt",
         items=items)
     (ROOT/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")

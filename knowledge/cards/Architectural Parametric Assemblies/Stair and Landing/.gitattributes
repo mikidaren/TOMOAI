@@ -1,4 +1,5 @@
 *.jsonl -text
+*.jsonl.review -text
 *.link.json -text
 fixtures.json -text
 manifest.json -text
