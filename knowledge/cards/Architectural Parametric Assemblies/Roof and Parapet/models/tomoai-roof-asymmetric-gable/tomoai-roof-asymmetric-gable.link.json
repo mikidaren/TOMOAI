@@ -1,0 +1,667 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-roof-asymmetric-gable",
+  "card_canonical_sha256": "77ecd2e30a9ea59ab4a624bc683003af4def3da5c0476001c588f41f22f26ef9",
+  "asset": {
+    "asset_id": "tomoai-roof-asymmetric-gable-v1",
+    "source_sha256": "768b644e9d167c6188c7e68fd33c0f413f4afdb81c8b80aa9e3a05a9fcbb9e80",
+    "source_bytes": 305331,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "west-slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e751cf8a-56a0-5f28-a3c1-768840e4874e"
+      },
+      "declared_layer": "DECK",
+      "card_component_role": "deck",
+      "role": "slab",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "west-insulation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "71829b02-180b-5860-8d21-358dfbfd8fbc"
+      },
+      "declared_layer": "INSULATION",
+      "card_component_role": "insulation",
+      "role": "insulation",
+      "declared_material_label": "insulation-envelope"
+    },
+    {
+      "key": "west-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9d88800d-ba2c-5509-a21a-5a35130f95eb"
+      },
+      "declared_layer": "WEATHER_FINISH",
+      "card_component_role": "weather-finish",
+      "role": "finish",
+      "declared_material_label": "roof-finish-envelope"
+    },
+    {
+      "key": "east-slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3ccdb4b3-8205-58c5-bb7f-b40f46d7e6a1"
+      },
+      "declared_layer": "DECK",
+      "card_component_role": "deck",
+      "role": "slab",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "east-insulation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "89dc47cf-e391-53d8-aed1-379d02afc6f1"
+      },
+      "declared_layer": "INSULATION",
+      "card_component_role": "insulation",
+      "role": "insulation",
+      "declared_material_label": "insulation-envelope"
+    },
+    {
+      "key": "east-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "49dd5be5-8bc5-545e-a476-f0c88db52898"
+      },
+      "declared_layer": "WEATHER_FINISH",
+      "card_component_role": "weather-finish",
+      "role": "finish",
+      "declared_material_label": "roof-finish-envelope"
+    },
+    {
+      "key": "ridge-cover",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c0cc76b6-2f26-5c36-8192-17f7e89b1910"
+      },
+      "declared_layer": "RIDGE_COVER",
+      "card_component_role": "ridge-cover",
+      "role": "head",
+      "declared_material_label": "ridge-flashing-envelope"
+    },
+    {
+      "key": "ridge-line",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "47c63c31-689d-5f55-8126-da2864865a87"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "ridge-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6b024088-e20f-5f62-8289-f61790afa2cc"
+      },
+      "declared_layer": "RIDGE_BEAM",
+      "card_component_role": "ridge-beam",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "ridge-west-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "56b0b55a-b692-5717-abcd-26990ecfc583"
+      },
+      "declared_layer": "SEAT",
+      "card_component_role": "seat",
+      "role": "slab",
+      "declared_material_label": "bearing-adapter-envelope"
+    },
+    {
+      "key": "ridge-east-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f90cc8ec-d836-52b7-b7c1-afb45da70d7f"
+      },
+      "declared_layer": "SEAT",
+      "card_component_role": "seat",
+      "role": "slab",
+      "declared_material_label": "bearing-adapter-envelope"
+    },
+    {
+      "key": "west-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c4cb87a2-6acc-5fe3-b28c-51f49121c8d0"
+      },
+      "declared_layer": "GABLE_WALL",
+      "card_component_role": "gable-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "west-eave-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "db2edb50-df81-584d-b3f0-79fa95a425b6"
+      },
+      "declared_layer": "EDGE_BEAM",
+      "card_component_role": "edge-beam",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "west-eave-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "62175b00-5561-5483-8af3-43b66e295ae4"
+      },
+      "declared_layer": "SEAT",
+      "card_component_role": "seat",
+      "role": "slab",
+      "declared_material_label": "bearing-adapter-envelope"
+    },
+    {
+      "key": "east-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b9059475-913e-5ba7-8515-cf7bc2b4a6d4"
+      },
+      "declared_layer": "GABLE_WALL",
+      "card_component_role": "gable-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "east-eave-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9be59d28-85cd-5228-998d-03311ed30f6b"
+      },
+      "declared_layer": "EDGE_BEAM",
+      "card_component_role": "edge-beam",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "east-eave-seat",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2374984d-bf40-5187-83b4-7ec7a7caa2b1"
+      },
+      "declared_layer": "SEAT",
+      "card_component_role": "seat",
+      "role": "slab",
+      "declared_material_label": "bearing-adapter-envelope"
+    },
+    {
+      "key": "front-gable",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "64543268-f1a9-5d25-b264-81ddad2a292b"
+      },
+      "declared_layer": "GABLE_WALL",
+      "card_component_role": "gable-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "rear-gable",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "68dfdf97-679a-5693-95b7-9a5c777c2dc4"
+      },
+      "declared_layer": "GABLE_WALL",
+      "card_component_role": "gable-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "west-slab",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "west-insulation",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "west-insulation",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "west-finish",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "east-slab",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "east-insulation",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "east-insulation",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "east-finish",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "west-slab",
+        "boundary_label": "ridge-vertical-face"
+      },
+      "b": {
+        "member": "east-slab",
+        "boundary_label": "ridge-vertical-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "west-finish",
+        "boundary_label": "ridge-side-finish"
+      },
+      "b": {
+        "member": "ridge-cover",
+        "boundary_label": "west-flange-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "east-finish",
+        "boundary_label": "ridge-side-finish"
+      },
+      "b": {
+        "member": "ridge-cover",
+        "boundary_label": "east-flange-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "ridge-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ridge-west-seat",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "ridge-west-seat",
+        "boundary_label": "wedge-top"
+      },
+      "b": {
+        "member": "west-slab",
+        "boundary_label": "sloped-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "ridge-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "ridge-east-seat",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "ridge-east-seat",
+        "boundary_label": "wedge-top"
+      },
+      "b": {
+        "member": "east-slab",
+        "boundary_label": "sloped-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "west-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "west-eave-beam",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "west-eave-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "west-eave-seat",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "west-eave-seat",
+        "boundary_label": "wedge-top"
+      },
+      "b": {
+        "member": "west-slab",
+        "boundary_label": "sloped-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "east-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "east-eave-beam",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "east-eave-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "east-eave-seat",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "east-eave-seat",
+        "boundary_label": "wedge-top"
+      },
+      "b": {
+        "member": "east-slab",
+        "boundary_label": "sloped-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "a": {
+        "member": "front-gable",
+        "boundary_label": "ridge-pocket-seat"
+      },
+      "b": {
+        "member": "ridge-beam",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "front-gable",
+        "boundary_label": "west-slope-closure"
+      },
+      "b": {
+        "member": "west-slab",
+        "boundary_label": "soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "gable-closure"
+    },
+    {
+      "a": {
+        "member": "front-gable",
+        "boundary_label": "east-slope-closure"
+      },
+      "b": {
+        "member": "east-slab",
+        "boundary_label": "soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "gable-closure"
+    },
+    {
+      "a": {
+        "member": "rear-gable",
+        "boundary_label": "ridge-pocket-seat"
+      },
+      "b": {
+        "member": "ridge-beam",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "rear-gable",
+        "boundary_label": "west-slope-closure"
+      },
+      "b": {
+        "member": "west-slab",
+        "boundary_label": "soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "gable-closure"
+    },
+    {
+      "a": {
+        "member": "rear-gable",
+        "boundary_label": "east-slope-closure"
+      },
+      "b": {
+        "member": "east-slab",
+        "boundary_label": "soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "gable-closure"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "left-run",
+      "value_um": 2700000,
+      "allowed_um": [
+        2200000,
+        3600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "key": "right-run",
+      "value_um": 3500000,
+      "allowed_um": [
+        2400000,
+        4100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "key": "left-rise",
+      "value_um": 1060000,
+      "allowed_um": [
+        660000,
+        1450000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "key": "right-rise",
+      "value_um": 880000,
+      "allowed_um": [
+        560000,
+        1300000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "ridge-interface"
+    },
+    {
+      "key": "eave-overhang",
+      "value_um": 440000,
+      "allowed_um": [
+        270000,
+        650000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "gable-closure"
+    },
+    {
+      "key": "gable-verge-overhang",
+      "value_um": 125000,
+      "allowed_um": [
+        80000,
+        230000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "gable-closure"
+    },
+    {
+      "key": "ridge-seat-width",
+      "value_um": 240000,
+      "allowed_um": [
+        175000,
+        330000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "roof-slab-vertical-depth",
+      "value_um": 180000,
+      "allowed_um": [
+        140000,
+        250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-above-structure-top",
+      "value_um": 143000,
+      "allowed_um": [
+        90000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-above-structure-soffit",
+      "value_um": 323000,
+      "allowed_um": [
+        230000,
+        470000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    }
+  ],
+  "evidence_keys": [
+    "bearing",
+    "gable-closure",
+    "ridge-interface",
+    "roof-layers"
+  ]
+}

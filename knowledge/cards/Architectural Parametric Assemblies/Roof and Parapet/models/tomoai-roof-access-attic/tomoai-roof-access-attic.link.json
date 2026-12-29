@@ -1,0 +1,761 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-roof-access-attic",
+  "card_canonical_sha256": "42432a1ed33241edeac57733c61ad0a1abfe21ff9a4beb64d07a33598dab24ba",
+  "asset": {
+    "asset_id": "tomoai-roof-access-attic-v1",
+    "source_sha256": "ed45099c9985d71b27fb14ac8fd179ac4fcd257a24fecee46e8764556d737ef3",
+    "source_bytes": 281353,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "deck",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "480c3033-2fb5-5a72-aebf-27d914456589"
+      },
+      "declared_layer": "DECK",
+      "card_component_role": "deck",
+      "role": "slab",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "roof-insulation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6cc151d7-7399-5c3e-85b3-7b7509f0baf4"
+      },
+      "declared_layer": "INSULATION",
+      "card_component_role": "insulation",
+      "role": "insulation",
+      "declared_material_label": "insulation-envelope"
+    },
+    {
+      "key": "roof-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "38791ad8-6b01-5f9e-a959-d5b2191163cc"
+      },
+      "declared_layer": "WEATHER_FINISH",
+      "card_component_role": "weather-finish",
+      "role": "finish",
+      "declared_material_label": "roof-finish-envelope"
+    },
+    {
+      "key": "attic-ceiling",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d1afec0f-9f3c-54e1-89b5-793135c7ed36"
+      },
+      "declared_layer": "ATTIC_CEILING",
+      "card_component_role": "attic-ceiling",
+      "role": "finish",
+      "declared_material_label": "ceiling-envelope"
+    },
+    {
+      "key": "west-opening-trimmer",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2938f1f0-ca13-5e4e-bf26-63848ff7138c"
+      },
+      "declared_layer": "TRIMMER",
+      "card_component_role": "trimmer",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "west-enclosure-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "fd29b5d2-950d-50a1-9f48-29b5cc44adf5"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "east-opening-trimmer",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "3e95099a-84dc-5215-bd3c-69190f4cdd5f"
+      },
+      "declared_layer": "TRIMMER",
+      "card_component_role": "trimmer",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "east-enclosure-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4d876b21-bf02-5b9e-9717-7c733184e5a0"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "back-enclosure-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e5e56fd1-a138-54bb-a196-cfe9ec1850dc"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "door-left-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "74e52175-7194-5691-9c08-85fa0c6e0d71"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "door-right-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f47bb109-cd99-56e0-a368-9bd581e3c415"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "door-lintel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "24c65586-93e7-546b-aa6a-c9eb6f415b47"
+      },
+      "declared_layer": "DOOR_HEAD",
+      "card_component_role": "door-head",
+      "role": "head",
+      "declared_material_label": "lintel-envelope"
+    },
+    {
+      "key": "above-door-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a54abc1a-ddcc-5952-af4d-b86fcfb279d5"
+      },
+      "declared_layer": "ACCESS_WALL",
+      "card_component_role": "access-wall",
+      "role": "wall",
+      "declared_material_label": "wall-substrate"
+    },
+    {
+      "key": "threshold",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "24e715b9-924c-5d9b-86dc-68b096da2800"
+      },
+      "declared_layer": "THRESHOLD",
+      "card_component_role": "threshold",
+      "role": "sill",
+      "declared_material_label": "threshold-envelope"
+    },
+    {
+      "key": "inner-landing",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "94a820ce-a067-5725-8a3d-3de4fc9dce31"
+      },
+      "declared_layer": "LANDING_FINISH",
+      "card_component_role": "landing-finish",
+      "role": "finish",
+      "declared_material_label": "raised-landing-envelope"
+    },
+    {
+      "key": "machine-room-cap",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cc4e6c40-e6ad-51e5-bed8-2262c5581f7b"
+      },
+      "declared_layer": "ACCESS_CAP",
+      "card_component_role": "access-cap",
+      "role": "slab",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "roof-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "007b0959-2ccc-5d91-963f-9cd455847c94"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "attic-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f3161b8c-fcd3-5f7c-a88d-b76411bf2636"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "entry-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "efe823c2-d0f4-5d8d-abeb-9d74f8b96d98"
+      },
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "structural-top-outside-enclosure"
+      },
+      "b": {
+        "member": "roof-insulation",
+        "boundary_label": "insulation-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "roof-insulation",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "roof-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "attic-ceiling",
+        "boundary_label": "ceiling-surface"
+      },
+      "b": {
+        "member": "deck",
+        "boundary_label": "roof-soffit"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "opening-edge",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "west-opening-trimmer",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "deck",
+        "boundary_label": "opening-edge-soffit-west"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "ring-top"
+      },
+      "b": {
+        "member": "west-enclosure-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "east-opening-trimmer",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "deck",
+        "boundary_label": "opening-edge-soffit-east"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "ring-top"
+      },
+      "b": {
+        "member": "east-enclosure-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "ring-top"
+      },
+      "b": {
+        "member": "back-enclosure-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "entry-ring-top"
+      },
+      "b": {
+        "member": "door-left-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "door-left-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "door-lintel",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "entry-ring-top"
+      },
+      "b": {
+        "member": "door-right-wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "door-right-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "door-lintel",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "door-lintel",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "above-door-wall",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "solid-entry-strip"
+      },
+      "b": {
+        "member": "threshold",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "solid-entry-strip"
+      },
+      "b": {
+        "member": "inner-landing",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "threshold",
+        "boundary_label": "inner-end-face"
+      },
+      "b": {
+        "member": "inner-landing",
+        "boundary_label": "approach-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "entry-level",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "roof-finish",
+        "boundary_label": "outer-finish-cut"
+      },
+      "b": {
+        "member": "threshold",
+        "boundary_label": "threshold-front"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "entry-level",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "west-enclosure-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "machine-room-cap",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "east-enclosure-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "machine-room-cap",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "back-enclosure-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "machine-room-cap",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "above-door-wall",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "machine-room-cap",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "roof-opening",
+        "boundary_label": "roof-shaft-perimeter"
+      },
+      "b": {
+        "member": "deck",
+        "boundary_label": "inner-trim-top"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "a": {
+        "member": "attic-opening",
+        "boundary_label": "attic-shaft-perimeter"
+      },
+      "b": {
+        "member": "attic-ceiling",
+        "boundary_label": "inner-trim-top"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "a": {
+        "member": "entry-opening",
+        "boundary_label": "entry-head-line"
+      },
+      "b": {
+        "member": "door-lintel",
+        "boundary_label": "lintel-soffit"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "a": {
+        "member": "entry-opening",
+        "boundary_label": "entry-bottom-line"
+      },
+      "b": {
+        "member": "threshold",
+        "boundary_label": "threshold-top"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-edge"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "roof-slab-depth",
+      "value_um": 220000,
+      "allowed_um": [
+        170000,
+        275000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "roof-finish-offset",
+      "value_um": 148000,
+      "allowed_um": [
+        110000,
+        220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "roof-finish-to-structural-soffit",
+      "value_um": 368000,
+      "allowed_um": [
+        280000,
+        495000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "threshold-rise-above-roof",
+      "value_um": 36000,
+      "allowed_um": [
+        20000,
+        65000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "entry-level"
+    },
+    {
+      "key": "raised-landing-level",
+      "value_um": 184000,
+      "allowed_um": [
+        130000,
+        285000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "entry-level"
+    },
+    {
+      "key": "entry-rough-width",
+      "value_um": 970000,
+      "allowed_um": [
+        790000,
+        1220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "entry-level"
+    },
+    {
+      "key": "entry-clear-headroom",
+      "value_um": 2060000,
+      "allowed_um": [
+        1920000,
+        2280000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "entry-level"
+    },
+    {
+      "key": "roof-opening-width",
+      "value_um": 1840000,
+      "allowed_um": [
+        1450000,
+        2250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "key": "roof-opening-length",
+      "value_um": 1370000,
+      "allowed_um": [
+        1000000,
+        1800000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "key": "solid-landing-depth",
+      "value_um": 910000,
+      "allowed_um": [
+        800000,
+        1220000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "entry-level"
+    },
+    {
+      "key": "attic-ceiling-drop",
+      "value_um": 510000,
+      "allowed_um": [
+        410000,
+        650000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    }
+  ],
+  "evidence_keys": [
+    "bearing",
+    "entry-level",
+    "opening-edge",
+    "roof-layers"
+  ]
+}

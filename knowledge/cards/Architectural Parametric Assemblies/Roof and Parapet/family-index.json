@@ -1,0 +1,23 @@
+{
+  "schema": "tomoai.original-roof-family-index/1",
+  "card_jsonl": "cards-01.jsonl",
+  "raw_card_sha256": "fe9d49224fc893b3844fb9f4ba7483681663ccf7b623dbf3cca1b1c4afd8f75b",
+  "canonical_definition": "Compact UTF-8 JSON recursively sorted keys, quarantine only.",
+  "items": [
+    {
+      "card_id": "tomoai-roof-flat-parapet",
+      "manifest": "models/tomoai-roof-flat-parapet/manifest.json",
+      "manifest_sha256": "a7ced1f223f9aab0ba16d753c49363c20e94fef6353f6d742af923b6c8d5089a"
+    },
+    {
+      "card_id": "tomoai-roof-asymmetric-gable",
+      "manifest": "models/tomoai-roof-asymmetric-gable/manifest.json",
+      "manifest_sha256": "d20481a00679c495418adb02173c8d49048ba00ae100e809bfb77a326c0b092d"
+    },
+    {
+      "card_id": "tomoai-roof-access-attic",
+      "manifest": "models/tomoai-roof-access-attic/manifest.json",
+      "manifest_sha256": "3f248daa187e2fd41481af7226ce285c05b650c72ca44160c398c28adc92535d"
+    }
+  ]
+}
