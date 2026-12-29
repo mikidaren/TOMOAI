@@ -2315,8 +2315,8 @@ mod joint_tests {
         let out = PathBuf::from(std::env::var_os("TOMOAI_GENERIC_JOINT_OUT").unwrap());
         let outer = vec![[0, 0], [8000, 0], [8000, 6000], [0, 6000]];
         let hole = vec![[3000, 2000], [3000, 4000], [5000, 4000], [5000, 2000]];
-        let cells = joint_plate_cells(outer.clone(), vec![hole.clone()], 2850, 3000).unwrap();
-        let gross = [[-1000, 2800, 2400], [9000, 3200, 3000]];
+        let cells = joint_plate_cells(outer.clone(), vec![hole.clone()], 2750, 3000).unwrap();
+        let gross = [[-1000, 2750, 2500], [9000, 3250, 3000]];
         let mut material = vec![gross];
         for c in &cells {
             material = material
@@ -2324,11 +2324,11 @@ mod joint_tests {
                 .flat_map(|b| subtract_box(b, *c))
                 .collect();
         }
-        let beam_parts=material.iter().enumerate().map(|(j,b)|json!({"key":format!("beam-part-{j}"),"role":"other","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual generic material partition of a nominal beam at the continuous plate, preserving nonplate region.","repeats":[],"shape":{"kind":"rect_prism","origin_mm":[b[0][0]+1000,b[0][1]-2800,b[0][2]-2400],"size_mm":[b[1][0]-b[0][0],b[1][1]-b[0][1],b[1][2]-b[0][2]]}})).collect::<Vec<_>>();
+        let beam_parts=material.iter().enumerate().map(|(j,b)|json!({"key":format!("beam-part-{j}"),"role":"other","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Actual generic material partition of a nominal beam at the continuous plate, preserving nonplate region.","repeats":[],"shape":{"kind":"rect_prism","origin_mm":[b[0][0]+1000,b[0][1]-2750,b[0][2]-2500],"size_mm":[b[1][0]-b[0][0],b[1][1]-b[0][1],b[1][2]-b[0][2]]}})).collect::<Vec<_>>();
         let layout = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"joint-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal","rgb":[200,200,200]}],"prototypes":[
-            {"key":"plate","local_min_mm":[0,0,0],"extent_mm":[8000,6000,150],"parts":[{"key":"plate","role":"floor","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Generic actual plate with inner hole.","repeats":[],"shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":{"outer_mm":outer,"holes_mm":[hole]},"depth_mm":150}}],"protected_voids":[]},
-            {"key":"beam","local_min_mm":[0,0,0],"extent_mm":[10000,400,600],"parts":beam_parts,"protected_voids":[]}],
-            "instances":[{"key":"plate","prototype":"plate","group":"level-joint","origin_mm":[0,0,2850]},{"key":"beam","prototype":"beam","group":"level-joint","origin_mm":[-1000,2800,2400]}]});
+            {"key":"plate","local_min_mm":[0,0,0],"extent_mm":[8000,6000,250],"parts":[{"key":"plate","role":"floor","material":"nominal","basis":"explicit_concept_assumption","photo_region_note":"Generic actual plate with inner hole.","repeats":[],"shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":{"outer_mm":outer,"holes_mm":[hole]},"depth_mm":250}}],"protected_voids":[]},
+            {"key":"beam","local_min_mm":[0,0,0],"extent_mm":[10000,500,500],"parts":beam_parts,"protected_voids":[]}],
+            "instances":[{"key":"plate","prototype":"plate","group":"level-joint","origin_mm":[0,0,2750]},{"key":"beam","prototype":"beam","group":"level-joint","origin_mm":[-1000,2750,2500]}]});
         let plan = crate::component_layout_analytic::prepare_analytic_component_layout(
             &serde_json::to_vec(&layout).unwrap(),
         )
