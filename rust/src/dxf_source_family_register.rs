@@ -344,8 +344,17 @@ pub fn run_registered_source_family_request(raw: &[u8]) -> Result<Value> {
                 Err(error)=>rejected.push(json!({"source_id":s.source_id,"scope_id":s.scope_id,"candidate_id":s.candidate_id,"kind":s.kind,"reason":error.message})),
             }
         }
-        base["switchback_stair_families"] = json!(stairs);
-        base["railing_families"] = json!(rails);
+        let obj = base.as_object_mut().expect("validated recipe base");
+        if stairs.is_empty() {
+            obj.remove("switchback_stair_families");
+        } else {
+            obj.insert("switchback_stair_families".into(), json!(stairs));
+        }
+        if rails.is_empty() {
+            obj.remove("railing_families");
+        } else {
+            obj.insert("railing_families".into(), json!(rails));
+        }
     } else if !req.selections.is_empty() {
         return Err(bad("family selections require explicit recipe base"));
     }
@@ -368,12 +377,20 @@ pub fn run_registered_source_family_request(raw: &[u8]) -> Result<Value> {
 /// Only an owning local host can bind real source review/registration pins.
 /// Agent tool arguments carry IDs and adjustable controls, never file paths.
 pub const TOOL: &str = "registered_source_families";
+/// Exact one-use locally prepared artifact receipt. Constructed only by a
+/// host-bound source MCP session, never from model-provided paths or digests.
+pub(crate) struct PreparedSourceFamilyArtifacts {
+    pub(crate) root: PathBuf,
+    pub(crate) evidence_sha256: String,
+    pub(crate) recipe_sha256: String,
+    pub(crate) binding_sha256: String,
+}
 pub struct RegisteredSourceFamilySession {
     host_request: Value,
     root: PathBuf,
     audit: Value,
     audit_sha256: String,
-    prepared: Option<PathBuf>,
+    prepared: Option<PreparedSourceFamilyArtifacts>,
     next: u64,
 }
 impl RegisteredSourceFamilySession {
@@ -409,6 +426,12 @@ impl RegisteredSourceFamilySession {
     /// Local execution adapter must consume these exact artifacts and preserve
     /// the source binding in the normal native family candidate. No Apply.
     pub fn take_prepared(&mut self) -> Option<PathBuf> {
+        self.prepared.take().map(|p| p.root)
+    }
+    pub(crate) fn has_prepared(&self) -> bool {
+        self.prepared.is_some()
+    }
+    pub(crate) fn take_prepared_pinned(&mut self) -> Option<PreparedSourceFamilyArtifacts> {
         self.prepared.take()
     }
     pub(crate) fn query(&mut self, a: &Value) -> Result<Value> {
@@ -468,11 +491,25 @@ impl RegisteredSourceFamilySession {
                         .map_err(|_| bad("source-family request encoding"))?,
                 )?;
                 let recipe = if let Some(sha) = receipt["source_recipe_sha256"].as_str() {
-                    self.prepared = Some(out.clone());
-                    read(&Pin {
+                    let recipe = read(&Pin {
                         path: out.join("source-stage-recipe.json"),
                         sha256: sha.to_owned(),
-                    })?
+                    })?;
+                    let evidence = receipt["source_evidence_sha256"]
+                        .as_str()
+                        .ok_or_else(|| bad("prepared source evidence pin absent"))?
+                        .to_owned();
+                    let binding = receipt["source_binding_sha256"]
+                        .as_str()
+                        .ok_or_else(|| bad("prepared source binding pin absent"))?
+                        .to_owned();
+                    self.prepared = Some(PreparedSourceFamilyArtifacts {
+                        root: out.clone(),
+                        evidence_sha256: evidence,
+                        recipe_sha256: sha.to_owned(),
+                        binding_sha256: binding,
+                    });
+                    recipe
                 } else {
                     Value::Null
                 };
@@ -517,18 +554,14 @@ mod tests {
         )
         .unwrap();
     }
-    #[test]
-    #[ignore = "actual local native-derived generic source review and sheet registration required"]
-    fn actual_registered_source_family_mcp_host() {
+    fn prepare_generic_host(request: &[u8]) -> (LocalAgentMcp, Value) {
         let mut unbound = LocalAgentMcp::default();
         init(&mut unbound);
         assert!(
             !rows(&rpc(&mut unbound, 2, "tools/list", json!({}))["result"]["tools"])
                 .any(|v| v["name"] == TOOL)
         );
-        let pin = std::env::var_os("TOMOAI_A5_REGISTERED_GENERIC_HOST_REQUEST")
-            .expect("actual generic host request");
-        let session = RegisteredSourceFamilySession::open(&fs::read(pin).unwrap()).unwrap();
+        let session = RegisteredSourceFamilySession::open(request).unwrap();
         let mut host = LocalAgentMcp::with_registered_source_families(session);
         init(&mut host);
         assert!(
@@ -580,6 +613,14 @@ mod tests {
                 );
             }
         }
+        (host, res)
+    }
+    #[test]
+    #[ignore = "actual local native-derived generic source review and sheet registration required"]
+    fn actual_registered_source_family_mcp_host() {
+        let pin = std::env::var_os("TOMOAI_A5_REGISTERED_GENERIC_HOST_REQUEST")
+            .expect("actual generic host request");
+        let (mut host, res) = prepare_generic_host(&fs::read(pin).unwrap());
         let local = host.take_registered_source_family_artifacts().unwrap();
         assert!(host.take_registered_source_family_artifacts().is_none());
         assert_eq!(
@@ -590,5 +631,116 @@ mod tests {
             digest_file(&local.join("source-stage-binding.json"), 512 * 1024 * 1024).unwrap(),
             res["receipt"]["source_binding_sha256"].as_str().unwrap()
         );
+    }
+    #[test]
+    #[ignore = "actual native carrier and generic source-registered fixture required"]
+    fn actual_registered_source_family_mcp_native_handoff() {
+        use crate::dxf_source_family_execute::{
+            execute_registered_source_family_stage, SourceFamilyStageHost,
+        };
+        let input = std::env::var_os("TOMOAI_A5_REGISTERED_GENERIC_HOST_REQUEST")
+            .expect("actual pinned generic source request");
+        let root = PathBuf::from(
+            std::env::var_os("TOMOAI_A5_REGISTERED_HANDOFF_OUT").expect("fresh native proof root"),
+        );
+        let native = PathBuf::from(
+            std::env::var_os("TOMOAI_A5_REGISTERED_HANDOFF_NATIVE").expect("actual native carrier"),
+        );
+        let pin = std::env::var("TOMOAI_A5_REGISTERED_HANDOFF_NATIVE_SHA256").expect("native pin");
+        fs::create_dir(&root).unwrap();
+        let mut req: Value = serde_json::from_slice(&fs::read(input).unwrap()).unwrap();
+        req["out"] = json!(root.join("source-mcp-session"));
+        let (mut mcp, prepared) = prepare_generic_host(&serde_json::to_vec(&req).unwrap());
+        let out = root.join("isolated-family-stage");
+        let pending = execute_registered_source_family_stage(
+            &mut mcp,
+            &SourceFamilyStageHost {
+                native: &native,
+                native_sha256: &pin,
+                out: &out,
+                isolated_draft_approved: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(pending["state"], "awaiting_isolated_draft_approval");
+        assert_eq!(pending["native_geometry_written"], false);
+        assert_eq!(pending["apply_performed"], false);
+        assert!(!out.exists());
+        let result = execute_registered_source_family_stage(
+            &mut mcp,
+            &SourceFamilyStageHost {
+                native: &native,
+                native_sha256: &pin,
+                out: &out,
+                isolated_draft_approved: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            result["state"],
+            "isolated_native_source_family_stage_verified"
+        );
+        assert_eq!(
+            result["source_recipe_sha256"],
+            prepared["receipt"]["source_recipe_sha256"]
+        );
+        assert_eq!(
+            result["source_binding_sha256"],
+            prepared["receipt"]["source_binding_sha256"]
+        );
+        assert_eq!(result["apply_performed"], false);
+        assert_eq!(result["native_geometry_written"], true);
+        assert_eq!(result["accepted_logical_component_count"], 1);
+        let cp = PathBuf::from(result["checkpoint_path"].as_str().unwrap());
+        let draft = PathBuf::from(result["component_draft_path"].as_str().unwrap());
+        assert_eq!(
+            digest_file(&cp, 512 * 1024 * 1024).unwrap(),
+            result["checkpoint_sha256"].as_str().unwrap()
+        );
+        assert_eq!(
+            digest_file(&draft, 512 * 1024 * 1024).unwrap(),
+            result["component_draft_sha256"].as_str().unwrap()
+        );
+        let stage: Value = serde_json::from_slice(&fs::read(draft).unwrap()).unwrap();
+        assert_eq!(stage["schema"], "tomoai.dxf-component-draft/1");
+        assert_eq!(
+            stage["native_result"]["native_document"]["native_graph_verified"],
+            true
+        );
+        assert_eq!(
+            stage["accepted_component_candidates"][0]["class"],
+            "railing"
+        );
+        assert_eq!(
+            stage["accepted_component_candidates"][0]["native_binding_verified"],
+            true
+        );
+        assert!(
+            stage["accepted_component_candidates"][0]["native_occurrences"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 1
+        );
+        assert_eq!(
+            stage["source_collection_sha256"],
+            result["source_evidence_sha256"]
+        );
+        assert!(execute_registered_source_family_stage(
+            &mut mcp,
+            &SourceFamilyStageHost {
+                native: &native,
+                native_sha256: &pin,
+                out: &root.join("repeat"),
+                isolated_draft_approved: true
+            }
+        )
+        .is_err());
+        assert!(!root.join("repeat").exists());
+        fs::write(
+            root.join("handoff-result.json"),
+            serde_json::to_vec(&result).unwrap(),
+        )
+        .unwrap();
     }
 }

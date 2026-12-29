@@ -654,6 +654,19 @@ impl LocalAgentMcp {
     pub fn take_registered_source_family_artifacts(&mut self) -> Option<std::path::PathBuf> {
         self.0.source_families.as_mut()?.take_prepared()
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_registered_source_family_artifacts(&self) -> bool {
+        self.0
+            .source_families
+            .as_ref()
+            .is_some_and(|s| s.has_prepared())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_registered_source_family_artifacts_pinned(
+        &mut self,
+    ) -> Option<crate::dxf_source_family_register::PreparedSourceFamilyArtifacts> {
+        self.0.source_families.as_mut()?.take_prepared_pinned()
+    }
     pub(crate) fn with_scoped_box(controls: Value) -> Self {
         Self(Server {
             scoped_box: Some(controls),
