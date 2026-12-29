@@ -486,7 +486,7 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
         accepted.push(json!({"component_id":component_id,"class":class,"level_group":group_name,"nominal_level_elevation_mm":level,
          "source_id":scope["source_id"],"source_scope_id":w["scope_id"],"native_instance_key":actual_key,"declared_instance_key":key,"declared_level_group":declared_group,"native_prototype_key":definition["name"],
          "native_part_count":occurrences.len(),"native_binding_verified":true,"native_occurrences":occurrences,
-         "ifc_geometry_profile":if class=="stair"{"planar_facets"}else{"strict_default"},"source_segment_references":refs,
+         "ifc_geometry_profile":"planar_facets","source_segment_references":refs,
          "vertical_dimension_basis":"explicit_adjustable_native_family_from_source_evidence","vertical_datum_evidence":basis,
          "source_family_recipe":family,"native_family_relation":rel,"semantic_verified":false,"geometry_basis":"actual_source_bound_native_parameter_family"}));
     }
