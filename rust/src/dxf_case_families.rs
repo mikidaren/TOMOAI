@@ -177,6 +177,17 @@ pub(crate) fn execute(
     native: &Path,
     native_sha: &str,
 ) -> Result<Value> {
+    execute_with_prior(out, catalog, decision, native, native_sha, None)
+}
+
+pub(crate) fn execute_with_prior(
+    out: &Path,
+    catalog: &Value,
+    decision: &Value,
+    native: &Path,
+    native_sha: &str,
+    prior: Option<(&Path, &str)>,
+) -> Result<Value> {
     if decision["isolated_draft_approved"] != true
         || decision["tool_arguments"]["operation"] != "prepare"
     {
@@ -206,15 +217,22 @@ pub(crate) fn execute(
     }
     // The owning host consumes the exact once-only prepared artifacts via the
     // normal bridge. It does not trust geometry supplied in the model call.
-    let mut result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
-        &mut host,
-        &crate::dxf_source_family_execute::SourceFamilyStageHost {
-            native,
-            native_sha256: native_sha,
-            out: &out.join("draft"),
-            isolated_draft_approved: true,
-        },
-    )?;
+    let draft_out = out.join("draft");
+    let execution = crate::dxf_source_family_execute::SourceFamilyStageHost {
+        native,
+        native_sha256: native_sha,
+        out: &draft_out,
+        isolated_draft_approved: true,
+    };
+    let mut result = if let Some((p, pin)) = prior {
+        crate::dxf_source_family_execute::execute_registered_source_family_stage_against_prior(
+            &mut host, &execution, p, pin,
+        )?
+    } else {
+        crate::dxf_source_family_execute::execute_registered_source_family_stage(
+            &mut host, &execution,
+        )?
+    };
     if decision["source_bound_isolated_proposal"] == true {
         result["source_bound_isolated_proposal"] = json!(true);
         result["append_eligible"] = json!(false);

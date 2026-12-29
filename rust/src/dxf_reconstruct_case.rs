@@ -609,9 +609,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             }
         }
     }
-    // With the existing isolated case grant, source-resolved family controls
-    // may produce an independent editable proposal. Explicit false opts out;
-    // unresolved hypotheses pause only when the owner requested review.
+    // Source-observed families are prepared after the structural/envelope and
+    // wall-host head is final. Explicit legacy owner choices retain their
+    // independent stage order and existing resume semantics.
+    let mut automatic_family = None;
     if req["review_source_families"] != false {
         if let Some((catalog, p)) = run.step("family-review", "catalog.json", |out| {
             crate::dxf_case_families::review(
@@ -664,7 +665,13 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                     record(&decision_path, supplied)?;
                     supplied.clone()
                 };
-                if decision["skip"] != true {
+                if decision["skip"] != true
+                    && decision["source_bound_isolated_proposal"] == true
+                    && req["retry_failed_family_receipt"] != true
+                    && !run.root.join("family-native-receipt-retry.json").exists()
+                {
+                    automatic_family = Some((catalog, decision));
+                } else if decision["skip"] != true {
                     let previous = run.root.join("family-native");
                     let failed = run.root.join("family-native.json").is_file()
                         && read(&run.root.join("family-native.json"))?["state"]
@@ -724,6 +731,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         if let Some(d)=run.step(&format!("wall-hosts{suffix}"),"component-draft.json",|out|crate::dxf_source_wall_hosts::run_wall_request(&raw(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":prior,"prior_receipt_sha256":pin(&prior)?,"native":native,"native_sha256":sha,"out":out}))?))?{
             run.append(&format!("wall-hosts-append{suffix}"),&d,&mut head)?;
         }
+    }
+    if let Some((catalog, decision)) = automatic_family {
+        assemble_observed_families(&mut run, &mut head, &catalog, &decision)?;
     }
     let mut profile_retry = false;
     if let Some((_, prior)) = head.clone() {
@@ -809,6 +819,79 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         }
     }
     run.finish(head, exported)
+}
+
+/// Normal owning-case post-host transition. The prior is a verified native
+/// head, not a model-provided geometry recipe. Reuse committed steps on resume.
+fn assemble_observed_families(
+    run: &mut Run,
+    head: &mut Option<(Value, PathBuf)>,
+    catalog: &Value,
+    decision: &Value,
+) -> Result<()> {
+    let native = run.native.clone();
+    let sha = run.native_sha.clone();
+    if let Some((_, prior)) = head.clone() {
+        let prior_sha = pin(&prior)?;
+        let old_proposal = run.root.join("family-native");
+        let family_id = format!("family-native-resolved-{}", &prior_sha[..12]);
+        let old_marker = run.root.join("family-native.json");
+        if let Some((proposal,p))=run.step(&family_id,"result.json",|out|{
+                if old_proposal.join("result.json").is_file(){
+                    let marker=read(&old_marker)?;
+                    let old_result=old_proposal.join("result.json");
+                    if marker["state"]!="completed" || pin(&old_result)?!=s(&marker["receipt_sha256"])? {return Err(bad("previous family proposal receipt not committed"));}
+                    let previous=read(&old_result)?;
+                    if previous["source_evidence_sha256"]!=catalog["source_evidence_sha256"] {return Err(bad("retained family proposal belongs to another source review"));}
+                    let prepared=old_proposal.join("execute-host/prepared-000001");
+                    fs::create_dir(out).map_err(|_|bad("fresh resolved family directory"))?;
+                    let draft=out.join("draft");
+                    let host=crate::dxf_source_family_execute::SourceFamilyStageHost{native:&native,native_sha256:&sha,out:&draft,isolated_draft_approved:true};
+                    let v=match crate::dxf_source_family_execute::execute_resolved_source_family_stage(&prepared,s(&previous["source_recipe_sha256"])?,s(&previous["source_binding_sha256"])?,s(&previous["source_evidence_sha256"])?,&prior,&prior_sha,&host){
+                        Ok(v)=>v,
+                        Err(e) if !draft.exists()=>json!({"state":"retained_source_family_proposal_unresolved","previous_proposal":old_proposal.join("result.json"),"previous_proposal_sha256":pin(&old_proposal.join("result.json"))?,"terminal_resolution_unresolved":{"code":e.code,"message":e.message},"native_geometry_written":false,"append_eligible":false}),
+                        Err(e)=>return Err(e),
+                    };
+                    record(&out.join("result.json"),&v)?;Ok(v)
+                } else if old_proposal.exists(){
+                    // An interrupted old stage is not evidence of a completed
+                    // native operation and is not silently replayed.
+                    Ok(json!({"state":"previous_source_family_proposal_incomplete","append_eligible":false}))
+                } else {
+                    crate::dxf_case_families::execute_with_prior(out,&catalog,&decision,&native,&sha,Some((&prior,&prior_sha)))
+                }
+            })? {
+                if proposal["state"]=="isolated_native_source_family_terminal_resolution_verified" && proposal["prior_progressive_receipt_sha256"]==prior_sha {
+                    let resolved=p.parent().ok_or_else(||bad("source family receipt owner"))?.join("draft");
+                    let actual=read(&resolved.join("result.json"))?;
+                    if ["component_draft_sha256","component_draft_path","checkpoint_path","checkpoint_sha256","prior_progressive_receipt_sha256"].iter().any(|k|actual[*k]!=proposal[*k]) {return Err(bad("resolved source family proposal receipt differs"));}
+                    let append_id=format!("family-design-append-{}",&prior_sha[..12]);
+                    if let Some((admitted,_))=run.step(&append_id,"result.json",|out|{
+                        fs::create_dir(out).map_err(|_|bad("fresh source family design stage"))?;
+                        let next=out.join("append");
+                        let result=crate::dxf_source_family_execute::append_resolved_source_family_stage(&prior,&prior_sha,&resolved,&crate::dxf_source_family_execute::SourceFamilyStageHost{native:&native,native_sha256:&sha,out:&next,isolated_draft_approved:true})?;
+                        let receipt=next.join("progressive-component-draft.json");
+                        let audit=out.join("actual-family-material-contact-proof.json");
+                        let v=json!({"state":"source_family_design_draft_appended","prior_receipt_sha256":prior_sha,"progressive_receipt_path":receipt,"progressive_receipt_sha256":pin(&receipt)?,"actual_material_contact_proof_path":audit,"actual_material_contact_proof_sha256":pin(&audit)?,"native_checkpoint_path":result["native_checkpoint_path"],"native_checkpoint_sha256":result["native_checkpoint_sha256"],"logical_component_count":result["logical_component_count"],"native_occurrence_count":result["actual_native_occurrence_count"],"apply_performed":false,"provider_calls":0,"native_geometry_written":true});
+                        record(&out.join("result.json"),&v)?;Ok(v)
+                    })? {
+                        let rp=path(&admitted["progressive_receipt_path"])?;
+                        let ap=path(&admitted["actual_material_contact_proof_path"])?;
+                        let cp=path(&admitted["native_checkpoint_path"])?;
+                        if admitted["prior_receipt_sha256"]!=prior_sha || pin(&rp)?!=s(&admitted["progressive_receipt_sha256"])? || pin(&ap)?!=s(&admitted["actual_material_contact_proof_sha256"])? || pin(&cp)?!=s(&admitted["native_checkpoint_sha256"])? {return Err(bad("source family design admission proof changed"));}
+                        let audit=read(&ap)?;
+                        if audit["prior_receipt_sha256"]!=prior_sha || audit["actual_positive_material_overlap_count"]!=0 || audit["family_checkpoint_sha256"]!=proposal["checkpoint_sha256"] {return Err(bad("source family design clearance proof changed"));}
+                        run.collect_design_notices(&append_id,&json!({"schema":"tomoai.dxf-component-draft/1","design_confirmation_notices":audit["design_confirmation_notices"]}));
+                        *head=Some((read(&rp)?,rp));
+                    }
+                }
+            }
+    } else {
+        let _ = run.step("family-native", "result.json", |out| {
+            crate::dxf_case_families::execute(out, &catalog, &decision, &native, &sha)
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -973,5 +1056,67 @@ mod registration_selection_tests {
                 > 0
         );
         assert!(out.join("registration-selection/result.json").exists());
+    }
+}
+
+#[cfg(test)]
+mod source_family_case_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained source catalog and pinned native prior; no provider or source reparse"]
+    fn actual_post_host_source_family_case_and_resume() {
+        let ep = |k| PathBuf::from(std::env::var_os(k).unwrap());
+        let root = ep("TOMOAI_ACTUAL_AUTO_FAMILY_CASE_OUT");
+        let prior = ep("TOMOAI_ACTUAL_FAMILY_PRIOR_RECEIPT");
+        let catalog_path = ep("TOMOAI_ACTUAL_AUTO_FAMILY_CATALOG");
+        let native = ep("TOMOAI_NATIVE_CLI");
+        let native_sha = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let prior_sha = pin(&prior).unwrap();
+        assert_eq!(
+            prior_sha,
+            std::env::var("TOMOAI_ACTUAL_FAMILY_PRIOR_SHA").unwrap()
+        );
+        let cat_sha = pin(&catalog_path).unwrap();
+        assert_eq!(
+            cat_sha,
+            std::env::var("TOMOAI_ACTUAL_AUTO_FAMILY_CATALOG_SHA").unwrap()
+        );
+        let catalog = read(&catalog_path).unwrap();
+        let decision =
+            crate::dxf_case_families::observed_isolated_decision(&catalog, &cat_sha).unwrap();
+        fs::create_dir(&root).unwrap();
+        let make_run = || Run {
+            root: root.clone(),
+            rows: Vec::new(),
+            design_confirmation_notices: Vec::new(),
+            registration_selection: None,
+            reused: 0,
+            stop_after: None,
+            paused: false,
+            native: native.clone(),
+            native_sha: native_sha.clone(),
+        };
+        let mut run = make_run();
+        let mut head = Some((read(&prior).unwrap(), prior.clone()));
+        assemble_observed_families(&mut run, &mut head, &catalog, &decision).unwrap();
+        let (actual, receipt) = head.unwrap();
+        assert!(
+            actual["logical_component_count"].as_u64().unwrap()
+                > read(&prior).unwrap()["logical_component_count"]
+                    .as_u64()
+                    .unwrap()
+        );
+        assert!(run
+            .rows
+            .iter()
+            .any(|r| r["receipt_state"] == "source_family_design_draft_appended"));
+        assert!(!run.design_confirmation_notices.is_empty());
+        let exact = pin(&receipt).unwrap();
+        let mut resumed = make_run();
+        let mut head = Some((read(&prior).unwrap(), prior.clone()));
+        assemble_observed_families(&mut resumed, &mut head, &catalog, &decision).unwrap();
+        assert_eq!(resumed.reused, 2);
+        assert_eq!(pin(&head.unwrap().1).unwrap(), exact);
+        assert_eq!(pin(&prior).unwrap(), prior_sha);
     }
 }

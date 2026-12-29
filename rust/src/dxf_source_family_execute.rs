@@ -58,6 +58,13 @@ pub fn execute_registered_source_family_stage(
     let prepared = mcp
         .take_registered_source_family_artifacts_pinned()
         .ok_or_else(|| bad("source family preparation already consumed"))?;
+    execute_prepared_family(&prepared, host)
+}
+
+fn execute_prepared_family(
+    prepared: &crate::dxf_source_family_register::PreparedSourceFamilyArtifacts,
+    host: &SourceFamilyStageHost<'_>,
+) -> Result<Value> {
     let evidence_path = prepared.root.join("source-evidence.json");
     let recipe_path = prepared.root.join("source-stage-recipe.json");
     let binding_path = prepared.root.join("source-stage-binding.json");
@@ -106,6 +113,45 @@ pub fn execute_registered_source_family_stage(
     )
 }
 
+/// The ordinary case host consumes the same one-use source MCP preparation;
+/// resolve against the actual accumulated structure before the first native
+/// build. A known pre-build uncertainty retains the ordinary editable proposal.
+pub(crate) fn execute_registered_source_family_stage_against_prior(
+    mcp: &mut LocalAgentMcp,
+    host: &SourceFamilyStageHost<'_>,
+    prior: &Path,
+    prior_sha: &str,
+) -> Result<Value> {
+    if !host.isolated_draft_approved
+        || !host.out.is_absolute()
+        || host.out.exists()
+        || digest_file(host.native, 256 * 1024 * 1024)? != host.native_sha256
+    {
+        return Err(bad("fresh owner-approved family draft"));
+    }
+    let p = mcp
+        .take_registered_source_family_artifacts_pinned()
+        .ok_or_else(|| bad("source family preparation already consumed"))?;
+    match execute_resolved_source_family_stage(
+        &p.root,
+        &p.recipe_sha256,
+        &p.binding_sha256,
+        &p.evidence_sha256,
+        prior,
+        prior_sha,
+        host,
+    ) {
+        Ok(v) => Ok(v),
+        Err(e) if !host.out.exists() => {
+            let mut proposal = execute_prepared_family(&p, host)?;
+            proposal["terminal_resolution_unresolved"] = json!({"code":e.code,"message":e.message});
+            proposal["append_eligible"] = json!(false);
+            Ok(proposal)
+        }
+        Err(e) => Err(e), // do not replay a native stage once its fresh output was created
+    }
+}
+
 /// Owning host, re-express only existing source-family recipes against the
 /// pinned current native assembly. Retain the originals and use the ordinary
 /// native writer/receipt admission; this isolated proposal never applies.
@@ -146,9 +192,11 @@ pub fn execute_resolved_source_family_stage(
     {
         return Err(bad("source family original binding differs"));
     }
-    let families = recipe["railing_families"]
-        .as_array_mut()
-        .ok_or_else(|| bad("source rail recipe absent"))?;
+    let families = recipe
+        .get_mut("railing_families")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten();
     let witnesses = binding["stage_witnesses"]
         .as_array_mut()
         .ok_or_else(|| bad("source family witnesses"))?;
@@ -208,7 +256,7 @@ pub fn execute_resolved_source_family_stage(
         &serde_json::to_vec(&req).map_err(|_| bad("resolved component stage request"))?,
     )?;
     let draft = component_out.join("component-draft.json");
-    let result = json!({"state":"isolated_native_source_family_terminal_resolution_verified","component_draft_path":draft,"component_draft_sha256":digest_file(&draft,512*1024*1024)?,"checkpoint_path":cp,"checkpoint_sha256":checkpoint_sha,"accepted_logical_component_count":component["planned_logical_instances"],"native_material_part_count":component["planned_native_material_parts"],"append_eligible":false,"append_pending_reason":"actual whole-building material and contact preflight","apply_performed":false,"provider_calls":0});
+    let result = json!({"state":"isolated_native_source_family_terminal_resolution_verified","component_draft_path":draft,"component_draft_sha256":digest_file(&draft,512*1024*1024)?,"checkpoint_path":cp,"checkpoint_sha256":checkpoint_sha,"accepted_logical_component_count":component["planned_logical_instances"],"native_material_part_count":component["planned_native_material_parts"],"native_geometry_written":component["native_geometry_written"],"source_recipe_sha256":recipe_pin,"source_binding_sha256":binding_pin,"source_evidence_sha256":evidence_sha,"prior_progressive_receipt_sha256":prior_sha,"append_eligible":false,"append_pending_reason":"actual whole-building material and contact preflight","apply_performed":false,"provider_calls":0});
     fs::write(
         host.out.join("result.json"),
         serde_json::to_vec(&result).map_err(|_| bad("resolved result encoding"))?,
@@ -279,6 +327,8 @@ pub fn append_resolved_source_family_stage(
     }
     let mut material = Vec::<(String, AnalyticShape)>::new();
     let mut upper_faces = Vec::new();
+    let mut architectural_pairs =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<(String, i64, i64)>>::new();
     let joint = envelope_plate_cells(&supports)?;
     let rect = |b: [[i64; 3]; 2]| AnalyticShape::RectPrism {
         origin_mm: b[0],
@@ -295,6 +345,20 @@ pub fn append_resolved_source_family_stage(
             let id = tv(&c["component_id"])?;
             if retired.contains(&id) {
                 continue;
+            }
+            let datum = &c["architectural_datum_evidence"];
+            if c["source_id"] == "architectural" {
+                if let (Some(scope), Some(key), Some(arch), Some(structure)) = (
+                    c["source_scope_id"].as_str(),
+                    datum["source_level_key"].as_str(),
+                    datum["architectural_elevation_mm"].as_i64(),
+                    datum["structural_datum_mm"].as_i64(),
+                ) {
+                    architectural_pairs
+                        .entry(scope.to_owned())
+                        .or_default()
+                        .insert((key.to_owned(), arch, structure));
+                }
             }
             let cells = rows(&c["actual_material_boxes_mm"]);
             if !cells.is_empty() {
@@ -338,8 +402,18 @@ pub fn append_resolved_source_family_stage(
                     .as_array()
                     .is_some_and(|v| !v.is_empty())
             {
-                for o in rows(&c["native_occurrences"]) {
-                    upper_faces.extend(existing_native_rectangular_side_faces(&old_cp, &o)?);
+                let level = &c["actual_source_top_level"];
+                if let (Some(key), Some(top)) = (
+                    level["level_key"].as_str(),
+                    level["nominal_elevation_m"].as_f64(),
+                ) {
+                    for o in rows(&c["native_occurrences"]) {
+                        upper_faces.extend(
+                            existing_native_rectangular_side_faces(&old_cp, &o)?
+                                .into_iter()
+                                .map(|f| (key.to_owned(), (top * 1000.).round() as i64, f)),
+                        );
+                    }
                 }
             }
         }
@@ -377,20 +451,45 @@ pub fn append_resolved_source_family_stage(
         (x > 1e-8 && z > 1e-8).then_some(x * z)
     };
     let mut stair_contacts = Vec::new();
-    let mut rail_faces = Vec::new();
     let mut rail_ends = Vec::new();
     for c in rows(&draft["accepted_component_candidates"]) {
         if c["class"] == "stair" {
+            let before = stair_contacts.len();
+            let interval =
+                &c["vertical_datum_evidence"]["source_witness"]["actual_structural_interval"];
+            let upper_key = tv(&interval["upper_level_key"])?;
+            let upper_z = (interval["upper_elevation_m"]
+                .as_f64()
+                .ok_or_else(|| bad("actual stair upper source datum"))?
+                * 1000.)
+                .round() as i64;
+            // The observed finished-plan scope can own a distinct structural
+            // top only through the actual source architectural datum pair.
+            let paired = architectural_pairs
+                .get(&upper_key)
+                .filter(|p| p.len() == 1)
+                .and_then(|p| p.iter().next())
+                .filter(|p| p.1 == upper_z);
             for o in rows(&c["native_occurrences"]) {
                 for f in existing_native_rectangular_side_faces(&family_cp, &o)? {
-                    for u in &upper_faces {
-                        if let Some(a) = contact(&f, u) {
-                            stair_contacts.push(json!({"family_face":f,"prior_upper_plate_face":u,"actual_contact_area_m2":a}));
+                    for (key, top, u) in &upper_faces {
+                        if (key == &upper_key && *top == upper_z)
+                            || paired.is_some_and(|p| &p.0 == key && p.2 == *top)
+                        {
+                            if let Some(a) = contact(&f, u) {
+                                stair_contacts.push(json!({"family_face":f,"prior_upper_plate_face":u,"actual_contact_area_m2":a,"actual_upper_source_level_key":key,"structural_top_mm":top,"source_arrival_datum_mm":upper_z}));
+                            }
                         }
                     }
                 }
             }
+            if stair_contacts.len() == before {
+                return Err(bad(
+                    "actual stair has no rectangular upper plate side contact",
+                ));
+            }
         } else if c["class"] == "railing" {
+            let mut rail_faces = Vec::new();
             for o in rows(&c["native_occurrences"]).iter().filter(|o| {
                 o["logical_part_role"] == "handrail" || o["logical_part_role"] == "lower_rail"
             }) {
@@ -423,18 +522,26 @@ pub fn append_resolved_source_family_stage(
             }
         }
     }
-    if stair_contacts.is_empty() {
-        return Err(bad(
-            "actual stair has no rectangular upper plate side contact",
-        ));
-    }
     let parent = host
         .out
         .parent()
         .ok_or_else(|| bad("assembly output parent"))?;
     let audit = parent.join("actual-family-material-contact-proof.json");
     use std::io::Write;
-    let audit_value = json!({"schema":"tomoai.source-family-assembly-proof/1","prior_receipt_sha256":prior_sha,"prior_checkpoint_sha256":prior["native_checkpoint_sha256"],"family_checkpoint_sha256":family_cp_pin,"actual_material_pairs_checked":count,"actual_positive_material_overlap_count":0,"actual_stair_upper_plate_contacts":stair_contacts,"actual_guard_terminal_contacts":rail_ends,"design_confirmation_notices":[{"kind":"stair_lower_support_and_headroom_unverified","basis":"initial_design_geometry_not_structural_certification"},{"kind":"guard_finished_floor_support_unverified","basis":"source_finished_datum_retained_without_invented_anchorage_or_finish"}],"structural_load_verified":false,"measurement_verified":false,"apply_performed":false});
+    let mut notices = Vec::new();
+    if rows(&draft["accepted_component_candidates"])
+        .iter()
+        .any(|c| c["class"] == "stair")
+    {
+        notices.push(json!({"kind":"stair_lower_support_and_headroom_unverified","basis":"initial_design_geometry_not_structural_certification","notice":"Stair lower support and headroom remain unverified; actual upper plate contact is a geometric design relation, not structural certification."}));
+    }
+    if rows(&draft["accepted_component_candidates"])
+        .iter()
+        .any(|c| c["class"] == "railing")
+    {
+        notices.push(json!({"kind":"guard_finished_floor_support_unverified","basis":"source_finished_datum_retained_without_invented_anchorage_or_finish","notice":"Guard finished-floor support and anchorage remain unverified; retain the actual source datum and any proven terminal column face contact."}));
+    }
+    let audit_value = json!({"schema":"tomoai.source-family-assembly-proof/1","prior_receipt_sha256":prior_sha,"prior_checkpoint_sha256":prior["native_checkpoint_sha256"],"family_checkpoint_sha256":family_cp_pin,"actual_material_pairs_checked":count,"actual_positive_material_overlap_count":0,"actual_stair_upper_plate_contacts":stair_contacts,"actual_guard_terminal_contacts":rail_ends,"design_confirmation_notices":notices,"structural_load_verified":false,"measurement_verified":false,"apply_performed":false});
     fs::OpenOptions::new()
         .create_new(true)
         .write(true)
