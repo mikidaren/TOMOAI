@@ -573,6 +573,52 @@ fn contact_face(
     }
     Ok(candidates.remove(0))
 }
+/// Exact current native occurrence and raw rectangular side face. Restrict this
+/// witness to translation-only cardinal bodies; a transformed source requires
+/// a different geometric proof, not an axis-aligned bounding-box substitute.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn existing_native_side_face(
+    cp: &Value,
+    occurrence: &Value,
+    axis: usize,
+    plane: i64,
+    cross: [i64; 2],
+    z: [i64; 2],
+) -> Result<Value> {
+    let g = graph(cp)?;
+    let path = arr(&occurrence["instance_path"])?;
+    if path.len() != 1 || axis > 1 || cross[0] >= cross[1] || z[0] >= z[1] {
+        return Err(bad("external support must be a direct rectangular face"));
+    }
+    let i = one(g, "instances", "id", st(&path[0])?)?;
+    let o = one(g, "objects", "id", st(&occurrence["object_id"])?)?;
+    let matrix = &i["metre_transform"];
+    if i["definition"] != occurrence["definition_id"]
+        || matrix != &occurrence["metre_transform"]
+        || !(0..3)
+            .all(|r| (0..3).all(|c| matrix[r][c].as_f64() == Some(if r == c { 1. } else { 0. })))
+        || matrix[3] != json!([0.0, 0.0, 0.0, 1.0])
+    {
+        return Err(bad("external support occurrence transform differs"));
+    }
+    let (body, shift, identity) = placed_body(g, st(&i["name"])?, st(&o["name"])?)?;
+    if body["id"] != occurrence["source_body_id"]
+        || identity["native_object_uuid"] != o["id"]
+        || xyz(&body["placement"]["x_axis"])? != [1., 0., 0.]
+        || xyz(&body["placement"]["y_axis"])? != [0., 1., 0.]
+        || xyz(&body["placement"]["normal"])? != [0., 0., 1.]
+    {
+        return Err(bad("external support body identity or placement differs"));
+    }
+    let face = contact_face(&body, shift, axis, plane, cross, z)?;
+    if arr(&face["actual_world_vertices_m"])?.len() != 4 {
+        return Err(bad(
+            "external column side is not a four-corner native rectangle",
+        ));
+    }
+    Ok(json!({"actual_occurrence":identity,"actual_contact_face":face}))
+}
+
 /// Resolve the optional source-declared existing slab body, not a new invented
 /// opening or a guessed nearest slab. The actual plan has already certified no
 /// positive material overlap; this adds exact hole/upper-level identity.
