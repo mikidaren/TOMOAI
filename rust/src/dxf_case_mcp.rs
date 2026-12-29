@@ -53,7 +53,7 @@ fn pin(path: &Path) -> Result<String> {
 
 pub fn tool_schema() -> Value {
     json!({"type":"object","properties":{
-        "operation":{"enum":["start","read","continue","registration_catalog","registration_inspect"],"description":"If source registration is unresolved, read registration_catalog to list actual scoped evidence, then registration_inspect to examine a single source_id/scope_id. Both are read-only, including after a source-only outcome. No paths or invented transforms. Continue remains limited to a paused completed stage."},
+        "operation":{"enum":["start","read","continue","registration_catalog","registration_inspect","source_scope_image","native_preview_image"],"description":"If source registration is unresolved, read registration_catalog to list actual scoped evidence, then registration_inspect to examine a single source_id/scope_id. Both are read-only, including after a source-only outcome. No paths or invented transforms. Continue remains limited to a paused completed stage."},
         "source_id":{"enum":["architectural","structural"]},
         "scope_id":{"type":"string"},
         "offset":{"type":"integer","minimum":0},
@@ -67,6 +67,9 @@ pub struct DxfCaseSession {
     request: Value,
     pending: Option<Receiver<Result<Value>>>,
     latest: Option<Value>,
+    source_images_granted: bool,
+    preview_images_granted: bool,
+    latest_visual: Option<Value>,
 }
 
 impl DxfCaseSession {
@@ -186,6 +189,9 @@ impl DxfCaseSession {
             request,
             pending: None,
             latest,
+            source_images_granted: false,
+            preview_images_granted: false,
+            latest_visual: None,
         })
     }
 
@@ -205,8 +211,137 @@ impl DxfCaseSession {
                 }
             }
         }
-        self.latest.clone().unwrap_or_else(
+        let mut status = self.latest.clone().unwrap_or_else(
             || json!({"state":"source_case_ready","project_write_authorized":false}),
+        );
+        status["latest_visual"] = json!(self.latest_visual);
+        status
+    }
+
+    /// Trusted host grants, not model tool parameters. No image egress by default.
+    pub(crate) fn enable_visual_requests(&mut self, source: bool, preview: bool) {
+        self.source_images_granted = source;
+        self.preview_images_granted = preview;
+    }
+
+    fn request_visual(&mut self, status: &Value, args: &Value, operation: &str) -> Result<Value> {
+        if status["state"] == "running"
+            || args.get("stop_after").is_some()
+            || args.get("offset").is_some()
+            || args.get("limit").is_some()
+        {
+            return Err(bad(
+                "visual evidence requires a completed source or native preview",
+            ));
+        }
+        let (path, pin_value, receipt, model) = if operation == "source_scope_image" {
+            if !self.source_images_granted {
+                return Err(Fault::new(
+                    ErrorCode::WriteNotAuthorized,
+                    "source image vision not granted",
+                ));
+            }
+            let source = args["source_id"]
+                .as_str()
+                .ok_or_else(|| bad("actual source ID required"))?;
+            let scope = args["scope_id"]
+                .as_str()
+                .ok_or_else(|| bad("actual scope ID required"))?;
+            let row = status["registration_catalog"]["scopes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|v| v["card"]["source_id"] == source && v["card"]["scope_id"] == scope)
+                .ok_or_else(|| bad("actual source scope not in bound catalog"))?;
+            let ip: crate::dxf_sheet_registration::InventoryPin =
+                serde_json::from_value(row["inventory_pin"].clone())
+                    .map_err(|_| bad("actual scope inventory unavailable"))?;
+            let id = crate::agent_loop::hash(
+                &serde_json::to_vec(&json!([ip.inventory_sha256, scope])).unwrap_or_default(),
+            );
+            let out = self.binding.out.join(format!("source-scope-visual-{id}"));
+            let receipt = if out.exists() {
+                read(&out.join("receipt.json"))?
+            } else {
+                crate::dxf_source_visual_roi::capture_dxf_source_scope(
+                    &ip,
+                    &self.binding.native,
+                    &self.binding.native_sha256,
+                    scope,
+                    &out,
+                    1200,
+                    800,
+                )?
+            };
+            let path = out.join("source-roi.png");
+            let pin_value = receipt["png_sha256"]
+                .as_str()
+                .ok_or_else(|| bad("actual source raster pin missing"))?
+                .to_owned();
+            if receipt["schema"] != "tomoai.dxf-source-roi-visual/1"
+                || receipt["scope_id"] != scope
+                || receipt["source_id"] != source
+                || receipt["inventory_sha256"] != ip.inventory_sha256
+                || receipt["source_sha256"] != ip.source_sha256
+                || pin(&path)? != pin_value
+                || pin(&out.join("legend.json"))? != receipt["legend_sha256"].as_str().unwrap_or("")
+            {
+                return Err(bad("retained source image receipt differs"));
+            }
+            let legend=receipt["compact_label_legend"]["rows"].as_array().into_iter().flatten().map(|r|{
+                let text=r["text"].as_str().filter(|s|!s.contains('\\')&&!s.starts_with('/')&&!s.contains("://"));
+                json!({"label_evidence_id":r["label_evidence_id"],"anchor_pixel":r["anchor_pixel"],"anchor_normalized":r["anchor_normalized"],"text":text,"text_truncated":r["text_truncated"]})
+            }).collect::<Vec<_>>();
+            let model = json!({"kind":"source_scope_raster","source_id":source,"scope_id":scope,"scope_basis":receipt["scope_basis"],
+                "image_sha256":pin_value,"pixel_dimensions":[receipt["width"],receipt["height"]],"source_units":receipt["source_units"],
+                "rasterized_curve_count":receipt["rasterized_curve_count"],"actual_label_anchor_count":receipt["actual_label_anchor_count"],
+                "outside_region_curve_count":receipt["outside_region_curve_count"],"unlocated_label_count":receipt["unlocated_label_count"],
+                "text_glyphs_rendered":false,"label_legend":legend,"remaining_in_pinned_legend":receipt["compact_label_legend"]["remaining_in_pinned_legend"],
+                "visual_basis":"Actual local DXF XY strokes and source label anchors, not calibrated survey or new geometry."});
+            (path, pin_value, receipt, model)
+        } else {
+            if !self.preview_images_granted {
+                return Err(Fault::new(
+                    ErrorCode::WriteNotAuthorized,
+                    "native preview image vision not granted",
+                ));
+            }
+            if args.get("source_id").is_some() || args.get("scope_id").is_some() {
+                return Err(bad("native preview uses current actual checkpoint only"));
+            }
+            let leaf = status["preview_leaf"]
+                .as_str()
+                .ok_or_else(|| bad("actual native preview unavailable"))?;
+            let path = self.binding.out.join(leaf);
+            let pin_value = status["preview_sha256"]
+                .as_str()
+                .ok_or_else(|| bad("actual preview pin unavailable"))?
+                .to_owned();
+            if status["native_preview_state"] != "captured" || pin(&path)? != pin_value {
+                return Err(bad("actual native preview differs"));
+            }
+            let receipt = read(
+                &path
+                    .parent()
+                    .ok_or_else(|| bad("native preview parent"))?
+                    .join("complete.json"),
+            )?;
+            if receipt["png_sha256"] != pin_value
+                || receipt["checkpoint_sha256"] != status["checkpoint_sha256"]
+            {
+                return Err(bad("current native preview receipt differs"));
+            }
+            let model = json!({"kind":"native_draft_preview","image_sha256":pin_value,"checkpoint_sha256":status["checkpoint_sha256"],
+                "native_revision":status["native_revision"],"occurrence_count":status["occurrence_count"],"visual_basis":"Actual isolated native draft comparison, not an architectural source drawing or proof of survey accuracy."});
+            (path, pin_value, receipt, model)
+        };
+        let id = crate::agent_loop::hash(&serde_json::to_vec(&receipt).unwrap_or_default());
+        self.latest_visual = Some(
+            json!({"visual_receipt_id":id,"image_path":path,"image_sha256":pin_value,"receipt":receipt}),
+        );
+        Ok(
+            json!({"schema":"tomoai.dxf-case-visual-result/1","state":"actual_pinned_image_ready_for_next_authorized_request","visual_receipt_id":id,
+            "image":model,"provider_delivery_verified":false,"measurement_verified":false,"project_write_authorized":false}),
         )
     }
 
@@ -244,6 +379,9 @@ impl DxfCaseSession {
         let operation = args["operation"]
             .as_str()
             .ok_or_else(|| bad("source case operation required"))?;
+        if matches!(operation, "source_scope_image" | "native_preview_image") {
+            return self.request_visual(&state, args, operation);
+        }
         if matches!(operation, "registration_catalog" | "registration_inspect") {
             return registration_query(&state, args);
         }
@@ -622,7 +760,7 @@ fn registration_catalog(root: &Path, summary: &Value) -> Value {
                 .filter(|v| v["kind"] == "title_candidate")
                 .take(2)
                 .collect::<Vec<_>>());
-            scopes.push(json!({"card":card,"evidence":evidence}));
+            scopes.push(json!({"card":card,"evidence":evidence,"inventory_pin":p}));
         }
         let local = &scopes[start..];
         // A single real example per source in read; every other scope and its

@@ -213,6 +213,49 @@ impl EmbeddedDesktopAgentRun {
         allow_derived_case_status: bool,
         allow_local_fallback: bool,
     ) -> Result<Self> {
+        Self::start_dxf_case_with_vision(
+            c,
+            g,
+            source,
+            binding,
+            prompt,
+            allow_derived_case_status,
+            allow_local_fallback,
+            crate::agent_provider::compatible::DxfCaseVisualGrant::default(),
+            None,
+        )
+    }
+
+    /// Owner explicitly grants derived source and/or actual native-preview image
+    /// egress; Go model metadata must be from the selected official catalogue.
+    pub fn start_dxf_case_with_vision(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        source: DesktopSourceContext,
+        binding: crate::dxf_case_mcp::DxfCaseBinding,
+        prompt: &str,
+        allow_derived_case_status: bool,
+        allow_local_fallback: bool,
+        visual: crate::agent_provider::compatible::DxfCaseVisualGrant,
+        go_model: Option<GoCatalogModel>,
+    ) -> Result<Self> {
+        let images_requested = visual.source_images || visual.native_preview_images;
+        if visual.native_preview_images && !g.preview {
+            return Err(bad("native preview image grant requires local preview"));
+        }
+        if let Some(m) = &go_model {
+            if !matches!(c.provider, CompatibleProvider::OpenCodeGo)
+                || m.id() != c.model
+                || !m.selectable()
+                || (images_requested && !m.vision())
+            {
+                return Err(bad("actual Go catalogue model/vision selection differs"));
+            }
+        } else if images_requested && matches!(c.provider, CompatibleProvider::OpenCodeGo) {
+            return Err(bad("actual selected Go vision catalogue metadata required"));
+        }
+        let catalogue = go_model.into_iter().collect::<Vec<_>>();
+        let _catalog = (!catalogue.is_empty()).then(|| GoCatalogScope::enter(&catalogue));
         if !g.isolated_draft
             || g.public_research
             || g.researched_concept
@@ -262,11 +305,12 @@ impl EmbeddedDesktopAgentRun {
             };
             let result = (|| -> Result<Value> {
                 let mut host = CompatibleHost::new(config, curl, curl_sha, allow_text, cancel)?;
-                let mut review = host.run_dxf_case_agent(
+                let mut review = host.run_dxf_case_agent_with_vision(
                     &prompt,
                     session,
                     allow_derived_case_status,
                     allow_local_fallback,
+                    visual,
                     update,
                 )?;
                 let mut actual = review.poll_case();

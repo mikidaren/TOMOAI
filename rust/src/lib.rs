@@ -216,8 +216,6 @@ pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dxf_source_visual_roi;
 pub mod dxf_progressive_append;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_reconstruct_case;
@@ -233,6 +231,8 @@ pub mod dxf_source_family_register;
 pub mod dxf_source_family_stage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_visual_roi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_spatial_roi_candidates;
 #[cfg(not(target_arch = "wasm32"))]
