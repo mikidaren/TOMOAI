@@ -915,8 +915,69 @@ mod compact_tests {
             let out = root.join("run");
             let source = out.join("pipeline/sources/result.json");
             let old_pin = pin(&source).unwrap();
-            let host = project_host_status(&out, terminal["case_summary"].clone()).unwrap();
-            let model = model_status(&host);
+            let req = read(&out.join("pipeline/request.json")).unwrap()["request"].clone();
+            let bound_source = |leaf| {
+                let path = out.join("case/input").join(leaf);
+                DxfCaseSource {
+                    sha256: pin(&path).unwrap(),
+                    path,
+                }
+            };
+            let binding = DxfCaseBinding {
+                architecture: bound_source("architecture.dxf"),
+                structure: bound_source("structure.dxf"),
+                instruction: fs::read_to_string(out.join("case/instruction.md")).unwrap(),
+                shared_units: None,
+                native: PathBuf::from(req["native"].as_str().unwrap()),
+                native_sha256: req["native_sha256"].as_str().unwrap().to_owned(),
+                export_native: req["export_native"].as_str().map(|v| {
+                    (
+                        PathBuf::from(v),
+                        req["export_native_sha256"].as_str().unwrap().to_owned(),
+                    )
+                }),
+                out: out.clone(),
+                axis_match_tolerance_mm: req["axis_match_tolerance_mm"].as_f64().unwrap(),
+                source_time_budget_seconds: req["source_time_budget_seconds"].as_u64().unwrap(),
+                adjustable_window_sill_concept_mm: req["adjustable_window_sill_concept_mm"]
+                    .as_i64(),
+                allow_isolated_draft: true,
+                allow_local_preview: false,
+            };
+            let mut mcp =
+                crate::mcp::LocalAgentMcp::with_dxf_case(DxfCaseSession::open(binding).unwrap());
+            let mut rpc = |frame: Value| {
+                mcp.exchange(
+                    &serde_json::to_vec(&frame).unwrap(),
+                    std::time::Instant::now() + std::time::Duration::from_secs(30),
+                )
+                .unwrap()
+                .map(|v| serde_json::from_slice::<Value>(&v).unwrap())
+            };
+            rpc(
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"actual-retained-registration-test","version":"1"}}}),
+            );
+            rpc(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+            let list =
+                rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})).unwrap();
+            let tool = list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["name"] == TOOL)
+                .unwrap();
+            assert!(tool["inputSchema"]["properties"]["operation"]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "registration_inspect"));
+            let mut id = 2;
+            let mut call = |args: Value| {
+                id += 1;
+                rpc(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":TOOL,"arguments":args}})).unwrap()["result"].clone()
+            };
+            let model = call(json!({"operation":"read"}))["structuredContent"].clone();
+            assert_eq!(model["state"], terminal["case_summary"]["state"]);
             let review = &model["registration_review"];
             let total = review["scope_count"].as_u64().unwrap();
             assert!(total > 0);
@@ -939,15 +1000,13 @@ mod compact_tests {
                         > 0
                 );
             }
-            let page = registration_query(
-                &host,
-                &json!({"operation":"registration_catalog","limit":1}),
-            )
-            .unwrap();
+            let page = call(json!({"operation":"registration_catalog","limit":1}))
+                ["structuredContent"]
+                .clone();
             assert_eq!(page["total"], total);
             assert_eq!(page["rows"].as_array().unwrap().len(), 1);
             let card = &page["rows"][0];
-            let inspection = registration_query(&host,&json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":card["scope_id"],"limit":32})).unwrap();
+            let inspection=call(json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":card["scope_id"],"limit":32}))["structuredContent"].clone();
             assert_eq!(inspection["scope"], *card);
             assert!(inspection["rows"]
                 .as_array()
@@ -964,7 +1023,12 @@ mod compact_tests {
                     .iter()
                     .any(|v| v["kind"] == "located_axis_label"));
             }
-            assert!(registration_query(&host,&json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":"missing"})).is_err());
+            assert_eq!(
+                call(
+                    json!({"operation":"registration_inspect","source_id":card["source_id"],"scope_id":"missing"})
+                )["isError"],
+                true
+            );
             for value in [model, page, inspection] {
                 let encoded = serde_json::to_string(&value).unwrap();
                 for forbidden in [
