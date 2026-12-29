@@ -153,7 +153,7 @@ fn parse_instruction(text: &str) -> Value {
     let unit =
         r"(毫米|厘米|米|mm|cm|m|millimeters|millimetres|centimeters|centimetres|meters|metres)";
     let unit_re = rx(&format!(
-        r"(?i)(?:图纸单位\s*(?:为|是|[:：])\s*|drawing units?\s*(?:are|is|:|=)\s*){unit}"
+        r"(?i)(?:图纸(?:单位)?\s*(?:为|是|[:：])\s*|drawing units?\s*(?:are|is|:|=)\s*){unit}"
     ));
     let mut units = BTreeSet::new();
     let mut unit_refs = Vec::new();
@@ -176,6 +176,20 @@ fn parse_instruction(text: &str) -> Value {
     let origins:Vec<_>=origin_re.captures_iter(text).filter_map(|c|Some(json!({
         "source_origin_xy_m":[metres(&c[1],&c[3])?,metres(&c[2],&c[3])?],"source_role":"architectural","evidence":evidence(&c)
     }))).collect();
+    // An architect may define model zero by named axes, not by a
+    // numerical coordinate in the drawing. Keep this distinct from a
+    // measured source origin; geometry must witness the intersection.
+    let named_origin_zh = rx(
+        r"(?i)([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:与|和|及)\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:交点|交叉点)\s*(?:为|作为|是)\s*(?:平面|模型|坐标)?原点",
+    );
+    let named_origin_en = rx(
+        r"(?i)(?:intersection\s+of\s+)?(?:axis\s+)([A-Za-z0-9][A-Za-z0-9_.-]*)\s+(?:and|with)\s+axis\s+([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:intersection\s*)?(?:as|is|at)\s+(?:the\s+)?(?:plan(?:ar)?\s+|model\s+)?origin",
+    );
+    let named_origins: Vec<_> = named_origin_zh.captures_iter(text).chain(named_origin_en.captures_iter(text))
+        .map(|c| json!({"labels":[&c[1],&c[2]],"basis":"owner_named_axis_intersection","evidence":evidence(&c)})).collect();
+    let relative_axis = rx(
+        r"(?i)([A-Za-z0-9][A-Za-z0-9_.-]*?)\s*轴?\s*(?:→|->|到|至|指向)\s*([A-Za-z0-9][A-Za-z0-9_.-]*?)\s*轴?\s*(?:为|定义为|是)\s*正\s*([XY])(?:\s*方向)?",
+    );
     let axis_re = rx(
         r"(?i)(?:正\s*([XY])\s*由\s*([\p{L}\p{N}_.-]+)\s*轴\s*指向\s*([\p{L}\p{N}_.-]+)\s*轴|positive\s+([XY])\s+(?:from|runs\s+from)\s+(?:axis\s+)?([\p{L}\p{N}_.-]+)\s+to\s+(?:axis\s+)?([\p{L}\p{N}_.-]+))",
     );
@@ -218,6 +232,9 @@ fn parse_instruction(text: &str) -> Value {
             "span_evidence":direct.map(|x|x.1),"evidence":evidence(&c)}),
         );
     }
+    for c in relative_axis.captures_iter(text) {
+        directions.push(json!({"axis":c[3].to_ascii_lowercase(),"labels":[&c[1],&c[2]],"span_m":null,"span_evidence":null,"evidence":evidence(&c)}));
+    }
     let mut hints = json!({});
     if origins.len() == 1 {
         hints["source_origin_xy_m"] = origins[0]["source_origin_xy_m"].clone();
@@ -229,6 +246,24 @@ fn parse_instruction(text: &str) -> Value {
             if !matches[0]["span_m"].is_null() {
                 hints[format!("{axis}_axis_span_m")] = matches[0]["span_m"].clone();
             }
+        }
+    }
+    if !named_origins.is_empty() {
+        let starts = hints["x_axis_labels"][0]
+            .as_str()
+            .zip(hints["y_axis_labels"][0].as_str());
+        let consistent = starts.is_some_and(|(a, b)| {
+            a != b
+                && named_origins.iter().all(|v| {
+                    (v["labels"][0] == a && v["labels"][1] == b)
+                        || (v["labels"][0] == b && v["labels"][1] == a)
+                })
+        });
+        if !consistent {
+            // Contradictory named anchor or direction remains reviewable;
+            // do not silently choose another origin.
+            hints.as_object_mut().unwrap().remove("x_axis_labels");
+            hints.as_object_mut().unwrap().remove("y_axis_labels");
         }
     }
     let floor = r"(?:首层|[一二三四五六七八九十百地下负0-9]+层|闷顶层|屋面层)";
@@ -267,8 +302,24 @@ fn parse_instruction(text: &str) -> Value {
             }
         }
     }
+    // Explicit drawing zero tied to the project Z=0 is an owner datum,
+    // not a claim that structural levels equal architectural finish.
+    let zero_zh = rx(&format!(
+        r"(?i)({floor})\s*(?:建筑)?完成面\s*(?:±|\+/-)?({num})\s*(?:为|作为|是)\s*Z\s*=\s*0(?:\.0+)?\b"
+    ));
+    let zero_en = rx(&format!(
+        r"(?i)(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)?)\s+(?:floor\s+)?(?:architectural\s+)?finished\s+(?:floor\s+)?(?:elevation|level|datum)\s*(?:±|\+/-)?({num})\s*(?:as|is|at)\s*Z\s*=\s*0(?:\.0+)?\b"
+    ));
+    for c in zero_zh
+        .captures_iter(text)
+        .chain(zero_en.captures_iter(text))
+    {
+        if c[2].parse::<f64>().ok() == Some(0.) {
+            add_level(&c[1], "0", "m", evidence(&c));
+        }
+    }
     json!({"instruction_unit_assumption":chosen_unit,"unit_evidence":unit_refs,
-      "source_origin_candidates":origins,"axis_direction_candidates":directions,"explicit_axis_pair_spans":pairs,
+      "source_origin_candidates":origins,"named_axis_origin_candidates":named_origins,"axis_direction_candidates":directions,"explicit_axis_pair_spans":pairs,
       "sheet_anchor_hints":hints,"reference_plan_hint":reference_plan_anchor_hint(text),"finished_level_elevations":levels,
       "physical_registration_verified":false,"measurement_verified":false,
       "vertical_rules_inferred":false,"unparsed_instruction_preserved":true})
