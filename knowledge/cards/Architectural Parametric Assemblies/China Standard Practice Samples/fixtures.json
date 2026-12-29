@@ -1,0 +1,107 @@
+{
+  "tomoai-cn-practice-wet-room": {
+    "mode": "wet-room",
+    "input": {
+      "run": 1120,
+      "width": 900,
+      "drain_width": 80,
+      "drop": 17,
+      "floor_high": -10,
+      "slab_top": -100,
+      "slab_thick": 180,
+      "membrane": 2,
+      "adhesive": 5,
+      "tile": 10,
+      "wall_thick": 120,
+      "wall_waterproof_height": 2050,
+      "dry_finish": 40
+    },
+    "slope_run_mm": 1120,
+    "fall_mm": 17,
+    "finished_high_mm": -10,
+    "finished_low_mm": -27,
+    "structural_top_mm": -100,
+    "wall_membrane_top_mm": 2040,
+    "slot_width_mm": 68,
+    "section_y_mm": 450.0
+  },
+  "tomoai-cn-practice-window-sill": {
+    "mode": "window-sill",
+    "input": {
+      "width": 1200,
+      "wall_depth": 250,
+      "projection": 45,
+      "slope_run": 150,
+      "fall": 9,
+      "rough_top": 850,
+      "sill_top": 900,
+      "frame_depth": 70,
+      "frame_height": 60,
+      "glazing_height": 340,
+      "drip_width": 10,
+      "drip_depth": 8
+    },
+    "slope_run_mm": 150,
+    "fall_mm": 9,
+    "rough_sill_mm": 850,
+    "sill_top_mm": 900,
+    "drip_notch_y": [
+      -37,
+      -27
+    ],
+    "drip_bottom_mm": 862,
+    "drip_top_mm": 870,
+    "section_x_mm": 600.0
+  },
+  "tomoai-cn-practice-flat-roof": {
+    "mode": "flat-roof",
+    "input": {
+      "run": 3000,
+      "width": 1800,
+      "fall": 75,
+      "deck_thick": 180,
+      "min_screed": 30,
+      "thermal": 80,
+      "substrate": 15,
+      "roll": 4,
+      "coat": 2,
+      "protection": 30,
+      "parapet_width": 200,
+      "parapet_height": 1250,
+      "upturn": 250,
+      "gutter_width": 200
+    },
+    "slope_run_mm": 3000,
+    "fall_mm": 75,
+    "structural_top_mm": 0,
+    "high_ffl_mm": 236,
+    "low_ffl_mm": 161,
+    "membrane_high_mm": 206,
+    "parapet_top_mm": 1486,
+    "waterproof_upturn_mm": 250,
+    "section_y_mm": 900.0
+  },
+  "tomoai-cn-practice-basement-wrap": {
+    "mode": "basement-wrap",
+    "input": {
+      "width": 1200,
+      "slab_length": 900,
+      "slab_depth": 300,
+      "wall_thick": 200,
+      "ground_z": 2400,
+      "upturn": 350,
+      "membrane": 5,
+      "protection": 30,
+      "blinding": 60,
+      "finish": 30,
+      "backfill_width": 500
+    },
+    "structural_top_mm": 0,
+    "structural_base_mm": -300,
+    "interior_ffl_mm": 30,
+    "grade_z_mm": 2400,
+    "waterproof_top_mm": 2750,
+    "upturn_mm": 350,
+    "section_x_mm": 600.0
+  }
+}

@@ -1,0 +1,1205 @@
+{
+  "schema": "tomoai.cn-construction-rule-reference/1",
+  "purpose": "local reference, not engine executable rules",
+  "items": [
+    {
+      "card_id": "cn-civil-stair-clearance",
+      "source_id": "GB 55031-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "5.3.2",
+          "printed_page": 10,
+          "metric": "flow-width",
+          "label": "每股人流宽",
+          "applies_when": "日常公共楼梯",
+          "comparison": "eq",
+          "value": 550,
+          "unit": "mm",
+          "datum": "有效横向宽度"
+        },
+        {
+          "clause": "5.3.2",
+          "printed_page": 10,
+          "metric": "minimum-flows",
+          "label": "最少人流股数",
+          "applies_when": "日常公共楼梯",
+          "comparison": "gte",
+          "value": 2,
+          "unit": "count",
+          "datum": "按使用特征核股数"
+        },
+        {
+          "clause": "5.3.3",
+          "printed_page": 10,
+          "metric": "width-datum",
+          "applies_when": "公共楼梯",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "单侧从墙饰面至扶手中心；双侧取扶手中心间横距；存在凸出物则由凸出面起量。"
+        },
+        {
+          "clause": "5.3.3",
+          "printed_page": 11,
+          "metric": "wall-handrail-gap",
+          "label": "靠墙扶手边距",
+          "applies_when": "靠墙扶手",
+          "comparison": "gte",
+          "value": 40,
+          "unit": "mm",
+          "datum": "墙完成面至扶手边缘"
+        },
+        {
+          "clause": "5.3.5",
+          "printed_page": 11,
+          "metric": "turn-landing",
+          "label": "转向平台净宽",
+          "applies_when": "变向平台（同时不小于梯段净宽）",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "完成面障碍间净宽"
+        },
+        {
+          "clause": "5.3.5",
+          "printed_page": 11,
+          "metric": "wall-turn-landing",
+          "label": "实体中墙端部平台净宽",
+          "applies_when": "中部实体墙，扶手转向端",
+          "comparison": "gte",
+          "value": 1300,
+          "unit": "mm",
+          "datum": "完成面障碍间净宽"
+        },
+        {
+          "clause": "5.3.5",
+          "printed_page": 11,
+          "metric": "straight-landing",
+          "label": "直跑中间平台",
+          "applies_when": "直跑楼梯",
+          "comparison": "gte",
+          "value": 900,
+          "unit": "mm",
+          "datum": "完成面净宽"
+        },
+        {
+          "clause": "5.3.7",
+          "printed_page": 11,
+          "metric": "landing-headroom",
+          "label": "平台与下部过道净高",
+          "applies_when": "公共楼梯",
+          "comparison": "gte",
+          "value": 2000,
+          "unit": "mm",
+          "datum": "至上方障碍垂直距离"
+        },
+        {
+          "clause": "5.3.7",
+          "printed_page": 11,
+          "metric": "flight-headroom",
+          "label": "梯段净高",
+          "applies_when": "公共楼梯",
+          "comparison": "gte",
+          "value": 2200,
+          "unit": "mm",
+          "datum": "至上方障碍垂直距离"
+        },
+        {
+          "clause": "5.3.8",
+          "printed_page": 11,
+          "metric": "min-risers",
+          "label": "每跑最少踏步",
+          "applies_when": "公共楼梯",
+          "comparison": "gte",
+          "value": 2,
+          "unit": "count",
+          "datum": "级数"
+        },
+        {
+          "clause": "5.3.8",
+          "printed_page": 11,
+          "metric": "max-risers",
+          "label": "每跑最多踏步",
+          "applies_when": "公共楼梯",
+          "comparison": "lte",
+          "value": 18,
+          "unit": "count",
+          "datum": "级数"
+        },
+        {
+          "clause": "5.3.6",
+          "printed_page": 11,
+          "metric": "door-tread-gap",
+          "label": "正对梯段门距踏步",
+          "applies_when": "公共楼梯正对梯段的楼梯间门",
+          "comparison": "gte",
+          "value": 600,
+          "unit": "mm",
+          "datum": "门至踏步边缘"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-civil-stair-tread",
+      "source_id": "GB 55031-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "public-primary-going",
+          "label": "主要楼梯踏面",
+          "applies_when": "公共建筑以楼梯为主要垂直交通、非住宅类居住建筑（见表注）",
+          "comparison": "gte",
+          "value": 260,
+          "unit": "mm",
+          "datum": "踏面宽"
+        },
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "public-primary-riser",
+          "label": "主要楼梯踢面",
+          "applies_when": "公共建筑以楼梯为主要垂直交通、非住宅类居住建筑（见表注）",
+          "comparison": "lte",
+          "value": 165,
+          "unit": "mm",
+          "datum": "踏步高度"
+        },
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "residential-elevator-going",
+          "label": "第二组踏面",
+          "applies_when": "住宅公共楼梯、以电梯为主要垂直交通的多层公共建筑和高层建筑裙房楼梯",
+          "comparison": "gte",
+          "value": 260,
+          "unit": "mm",
+          "datum": "踏面宽"
+        },
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "residential-elevator-riser",
+          "label": "第二组踢面",
+          "applies_when": "住宅公共楼梯、以电梯为主要垂直交通的多层公共建筑和高层建筑裙房楼梯",
+          "comparison": "lte",
+          "value": 175,
+          "unit": "mm",
+          "datum": "踏步高度"
+        },
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "highrise-elevator-going",
+          "label": "高层组踏面",
+          "applies_when": "以电梯为主要垂直交通的高层和超高层建筑楼梯",
+          "comparison": "gte",
+          "value": 250,
+          "unit": "mm",
+          "datum": "踏面宽"
+        },
+        {
+          "clause": "5.3.9表",
+          "printed_page": 11,
+          "metric": "highrise-elevator-riser",
+          "label": "高层组踢面",
+          "applies_when": "以电梯为主要垂直交通的高层和超高层建筑楼梯",
+          "comparison": "lte",
+          "value": 180,
+          "unit": "mm",
+          "datum": "踏步高度"
+        },
+        {
+          "clause": "5.3.9",
+          "printed_page": 11,
+          "metric": "winder-going",
+          "label": "扇形踏面",
+          "applies_when": "螺旋梯和扇形踏步",
+          "comparison": "gte",
+          "value": 220,
+          "unit": "mm",
+          "datum": "距内侧扶手中心250mm处"
+        },
+        {
+          "clause": "5.3.10",
+          "printed_page": 11,
+          "metric": "adjacent-riser-delta",
+          "label": "相邻梯段踏步高差",
+          "applies_when": "公共楼梯",
+          "comparison": "lte",
+          "value": 10,
+          "unit": "mm",
+          "datum": "相邻梯段踢面高差；本跑各级宽、高一致"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-civil-guard",
+      "source_id": "GB 55031-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "6.6.1-2",
+          "printed_page": 19,
+          "metric": "guard-min-height",
+          "label": "临空防护垂直高度",
+          "applies_when": "所列临空部位",
+          "comparison": "gte",
+          "value": 1100,
+          "unit": "mm",
+          "datum": "楼地面或屋面至扶手顶部；符合可踏条件则起点改为可踏面"
+        },
+        {
+          "clause": "6.6.1-2",
+          "printed_page": 19,
+          "metric": "step-surface-min-width",
+          "label": "可踏部位宽度判定",
+          "applies_when": "同时满足高度≤450mm",
+          "comparison": "gte",
+          "value": 220,
+          "unit": "mm",
+          "datum": "实际台面宽度"
+        },
+        {
+          "clause": "6.6.1-2",
+          "printed_page": 19,
+          "metric": "step-surface-max-height",
+          "label": "可踏部位高度判定",
+          "applies_when": "同时满足宽度≥220mm",
+          "comparison": "lte",
+          "value": 450,
+          "unit": "mm",
+          "datum": "台面至底面"
+        },
+        {
+          "clause": "6.6.3",
+          "printed_page": 19,
+          "metric": "child-clear-gap",
+          "label": "儿童场所竖杆净空",
+          "applies_when": "少年儿童专用活动场所且竖向杆件",
+          "comparison": "lte",
+          "value": 110,
+          "unit": "mm",
+          "datum": "杆件有效边界间净距"
+        },
+        {
+          "clause": "6.6.4",
+          "printed_page": 19,
+          "metric": "bottom-closed-zone",
+          "label": "下方活动区域栏杆底部不留空",
+          "applies_when": "临空且下方有人员活动的公共场所",
+          "comparison": "gte",
+          "value": 100,
+          "unit": "mm",
+          "datum": "由地面起的封闭区域"
+        },
+        {
+          "clause": "6.6.2",
+          "printed_page": 19,
+          "metric": "glass-lamination",
+          "applies_when": "楼梯、阳台、平台、走道及中庭临空玻璃栏板",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "玻璃种类要求为夹层玻璃；构造、承载仍验算。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-civil-low-window",
+      "source_id": "GB 55031-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "6.5.6",
+          "printed_page": 19,
+          "metric": "low-sill-trigger",
+          "label": "窗台净高触发防护",
+          "applies_when": "非住宅民用临空窗",
+          "comparison": "lt",
+          "value": 800,
+          "unit": "mm",
+          "datum": "楼地面至窗台"
+        },
+        {
+          "clause": "6.5.6",
+          "printed_page": 19,
+          "metric": "window-protection-height",
+          "label": "低窗台防护高度",
+          "applies_when": "前述窗台低于800mm",
+          "comparison": "gte",
+          "value": 800,
+          "unit": "mm",
+          "datum": "楼地面或可踏面"
+        },
+        {
+          "clause": "6.5.4-2",
+          "printed_page": 18,
+          "metric": "corridor-sash-height",
+          "label": "走廊开启扇下缘",
+          "applies_when": "开启朝公共走道",
+          "comparison": "gte",
+          "value": 2000,
+          "unit": "mm",
+          "datum": "走道地面至扇底"
+        },
+        {
+          "clause": "6.5.2",
+          "printed_page": 18,
+          "metric": "frame-wall",
+          "applies_when": "门窗与墙体界面",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "记录连接件、密封、不同材料接口，结构和密封不能互相替代。"
+        },
+        {
+          "clause": "6.5.5",
+          "printed_page": 18,
+          "metric": "safety-glass",
+          "applies_when": "全玻璃门及落地窗",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "选择安全玻璃，并考虑防撞标志。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-window-casement",
+        "tomoai-window-high-awning",
+        "tomoai-window-corner-column",
+        "tomoai-window-stick-curtain-wall"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-residential-stair",
+      "source_id": "GB 55038-2025",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.2.2-1",
+          "printed_page": 11,
+          "metric": "one-rail-width",
+          "label": "单边栏杆梯段净宽",
+          "applies_when": "最高入户楼面高≤15m且一边栏杆",
+          "comparison": "gte",
+          "value": 1000,
+          "unit": "mm",
+          "datum": "实际净宽"
+        },
+        {
+          "clause": "4.2.2-1",
+          "printed_page": 11,
+          "metric": "two-wall-width",
+          "label": "双墙梯段净宽",
+          "applies_when": "最高入户楼面高≤15m，两侧墙",
+          "comparison": "gte",
+          "value": 1100,
+          "unit": "mm",
+          "datum": "实际净宽"
+        },
+        {
+          "clause": "4.2.2-1",
+          "printed_page": 11,
+          "metric": "upper-storey-width",
+          "label": "较高住宅梯段净宽",
+          "applies_when": "最高入户楼面高>15m",
+          "comparison": "gte",
+          "value": 1100,
+          "unit": "mm",
+          "datum": "实际净宽"
+        },
+        {
+          "clause": "4.2.2-2",
+          "printed_page": 11,
+          "metric": "going",
+          "label": "公共楼梯踏面",
+          "applies_when": "住宅公共楼梯",
+          "comparison": "gte",
+          "value": 260,
+          "unit": "mm",
+          "datum": "完成面"
+        },
+        {
+          "clause": "4.2.2-2",
+          "printed_page": 11,
+          "metric": "riser",
+          "label": "公共楼梯踢面",
+          "applies_when": "住宅公共楼梯",
+          "comparison": "lte",
+          "value": 175,
+          "unit": "mm",
+          "datum": "相邻完成面垂直差"
+        },
+        {
+          "clause": "4.2.2-3",
+          "printed_page": 11,
+          "metric": "handrail",
+          "label": "楼梯扶手高度",
+          "applies_when": "住宅公共楼梯",
+          "comparison": "gte",
+          "value": 900,
+          "unit": "mm",
+          "datum": "按楼梯扶手测量规则；不作为临空栏板高度"
+        },
+        {
+          "clause": "4.2.2-3",
+          "printed_page": 12,
+          "metric": "long-horizontal-handrail",
+          "label": "长水平段扶手高度",
+          "applies_when": "水平段栏杆长度>500mm",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "水平段完成面"
+        },
+        {
+          "clause": "4.2.2-3",
+          "printed_page": 12,
+          "metric": "vertical-gap",
+          "label": "楼梯竖杆净距",
+          "applies_when": "住宅公共楼梯",
+          "comparison": "lte",
+          "value": 110,
+          "unit": "mm",
+          "datum": "竖杆有效边界之间"
+        },
+        {
+          "clause": "4.2.2-4",
+          "printed_page": 12,
+          "metric": "well-trigger",
+          "label": "梯井安全措施触发",
+          "applies_when": "梯井净宽超过此值",
+          "comparison": "gt",
+          "value": 110,
+          "unit": "mm",
+          "datum": "相邻梯段临空边净宽"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-stair-parallel-equal",
+        "tomoai-stair-parallel-asymmetric",
+        "tomoai-stair-straight",
+        "tomoai-stair-three-flight",
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-residential-guard-window",
+      "source_id": "GB 55038-2025",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.1.15-1",
+          "printed_page": 11,
+          "metric": "balcony-guard-height",
+          "label": "住宅阳台栏杆净高",
+          "applies_when": "住宅阳台",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "完成面可踏基准"
+        },
+        {
+          "clause": "4.1.15-1",
+          "printed_page": 11,
+          "metric": "balcony-gap",
+          "label": "阳台竖杆净距",
+          "applies_when": "住宅阳台栏杆",
+          "comparison": "lte",
+          "value": 110,
+          "unit": "mm",
+          "datum": "实际边界间"
+        },
+        {
+          "clause": "4.2.8-1",
+          "printed_page": 13,
+          "metric": "public-guard-height",
+          "label": "公共临空栏杆净高",
+          "applies_when": "住宅外廊、室内回廊、内天井、室外楼梯及上人屋面等",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "完成面可踏基准"
+        },
+        {
+          "clause": "4.2.8-2",
+          "printed_page": 13,
+          "metric": "public-guard-gap",
+          "label": "公共临空栏杆净距",
+          "applies_when": "住宅外廊、室内回廊、内天井、室外楼梯及上人屋面等竖向杆件",
+          "comparison": "lte",
+          "value": 110,
+          "unit": "mm",
+          "datum": "实际边界间，并考虑防攀登与防落物"
+        },
+        {
+          "clause": "4.1.16",
+          "printed_page": 11,
+          "metric": "window-trigger",
+          "label": "低窗防护触发",
+          "applies_when": "临空外窗窗台距室内地面净高",
+          "comparison": "lt",
+          "value": 900,
+          "unit": "mm",
+          "datum": "室内完成面"
+        },
+        {
+          "clause": "4.1.16",
+          "printed_page": 11,
+          "metric": "low-window-guard",
+          "label": "一般低窗防护",
+          "applies_when": "窗台净高<900mm",
+          "comparison": "gte",
+          "value": 900,
+          "unit": "mm",
+          "datum": "室内地面或可登踏面"
+        },
+        {
+          "clause": "4.1.16",
+          "printed_page": 11,
+          "metric": "bay-low-guard",
+          "label": "凸窗低窗台防护",
+          "applies_when": "凸窗台≤450mm",
+          "comparison": "gte",
+          "value": 900,
+          "unit": "mm",
+          "datum": "窗台面至防护顶部"
+        },
+        {
+          "clause": "4.1.16",
+          "printed_page": 11,
+          "metric": "bay-high-guard",
+          "label": "凸窗高窗台防护",
+          "applies_when": "凸窗台>450mm",
+          "comparison": "gte",
+          "value": 600,
+          "unit": "mm",
+          "datum": "窗台面至防护顶部；靠外窗布置"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint",
+        "tomoai-window-casement",
+        "tomoai-window-high-awning",
+        "tomoai-window-corner-column",
+        "tomoai-window-stick-curtain-wall"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-residential-wet-room",
+      "source_id": "GB 55038-2025",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.1.9-1",
+          "printed_page": 10,
+          "metric": "drain-slope",
+          "label": "卫生间地面坡度",
+          "applies_when": "卫生间地漏排水",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "percent",
+          "datum": "完成面坡向地漏"
+        },
+        {
+          "clause": "4.1.9-2",
+          "printed_page": 10,
+          "metric": "shower-upturn",
+          "label": "淋浴区墙面防水高度",
+          "applies_when": "淋浴区，且不低于喷淋口",
+          "comparison": "gte",
+          "value": 2000,
+          "unit": "mm",
+          "datum": "墙面防水有效高度"
+        },
+        {
+          "clause": "4.1.9-3",
+          "printed_page": 10,
+          "metric": "basin-upturn",
+          "label": "洗面器墙面防水",
+          "applies_when": "洗面器位置",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "墙面防水有效高度"
+        },
+        {
+          "clause": "4.1.9-4",
+          "printed_page": 10,
+          "metric": "other-wall-upturn",
+          "label": "其余墙面泛水",
+          "applies_when": "卫生间非上述专门位置",
+          "comparison": "gte",
+          "value": 250,
+          "unit": "mm",
+          "datum": "地面防水翻起"
+        },
+        {
+          "clause": "4.1.10",
+          "printed_page": 10,
+          "metric": "slip-cof",
+          "label": "静摩擦系数",
+          "applies_when": "卫生间地面",
+          "comparison": "gte",
+          "value": 0.6,
+          "unit": "ratio",
+          "datum": "材料试验量，不从几何推断"
+        },
+        {
+          "clause": "4.1.12",
+          "printed_page": 10,
+          "metric": "adjacent-ffl-delta",
+          "label": "邻接完成面高差",
+          "applies_when": "厨房、卫生间、封闭阳台与邻接空间",
+          "comparison": "lte",
+          "value": 15,
+          "unit": "mm",
+          "datum": "两侧地面完成面，斜坡过渡"
+        },
+        {
+          "clause": "4.1.12",
+          "printed_page": 10,
+          "metric": "entry-threshold",
+          "label": "户门门槛及内外高差",
+          "applies_when": "住宅户门",
+          "comparison": "lte",
+          "value": 15,
+          "unit": "mm",
+          "datum": "门槛/户门内外地面完成面差分别核"
+        }
+      ],
+      "related_family_ids": [],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-roof-drainage",
+      "source_id": "GB 55030-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.4.3表",
+          "printed_page": 16,
+          "metric": "flat-slope",
+          "label": "平屋面排水坡",
+          "applies_when": "平屋面",
+          "comparison": "gte",
+          "value": 2,
+          "unit": "percent",
+          "datum": "排水高差/水平投影×100"
+        },
+        {
+          "clause": "4.4.3表",
+          "printed_page": 16,
+          "metric": "tile-slope",
+          "label": "块瓦屋面排水坡",
+          "applies_when": "块瓦",
+          "comparison": "gte",
+          "value": 30,
+          "unit": "percent",
+          "datum": "坡度区别于角度"
+        },
+        {
+          "clause": "4.4.3表",
+          "printed_page": 16,
+          "metric": "corrugated-tile-slope",
+          "label": "波形瓦坡",
+          "applies_when": "波形瓦",
+          "comparison": "gte",
+          "value": 20,
+          "unit": "percent",
+          "datum": "排水面"
+        },
+        {
+          "clause": "4.4.3表",
+          "printed_page": 16,
+          "metric": "profile-metal-slope",
+          "label": "金属压型板坡",
+          "applies_when": "压型金属板或金属夹芯板",
+          "comparison": "gte",
+          "value": 5,
+          "unit": "percent",
+          "datum": "排水面"
+        },
+        {
+          "clause": "4.4.3-2",
+          "printed_page": 16,
+          "metric": "structure-slope",
+          "label": "结构找坡坡度",
+          "applies_when": "屋面采用结构找坡",
+          "comparison": "gte",
+          "value": 3,
+          "unit": "percent",
+          "datum": "结构面"
+        },
+        {
+          "clause": "4.4.3-3",
+          "printed_page": 16,
+          "metric": "gutter-slope",
+          "label": "混凝土沟纵坡",
+          "applies_when": "混凝土屋面檐沟、天沟",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "percent",
+          "datum": "沿沟底排水方向"
+        },
+        {
+          "clause": "4.4.4",
+          "printed_page": 16,
+          "metric": "independent-outlet",
+          "applies_when": "屋面",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "配置独立雨水收集或排水系统；雨水口、溢流和无反坡路径分别建模。"
+        },
+        {
+          "clause": "4.4.5-2",
+          "printed_page": 17,
+          "metric": "joint-waterproof",
+          "applies_when": "天沟、檐沟、天窗、雨水管与出屋面管井等泛水",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "记录附加防水层或多重防水处理，追踪真实收口。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-roof-flat-parapet",
+        "tomoai-roof-asymmetric-gable",
+        "tomoai-roof-access-attic"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-roof-waterproof",
+      "source_id": "GB 55030-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.4.1表1",
+          "printed_page": 15,
+          "metric": "grade1-layers",
+          "label": "一级平屋面防水道数",
+          "applies_when": "一级防水",
+          "comparison": "gte",
+          "value": 3,
+          "unit": "count",
+          "datum": "防水做法"
+        },
+        {
+          "clause": "4.4.1表1",
+          "printed_page": 15,
+          "metric": "grade1-roll",
+          "label": "一级平屋面卷材",
+          "applies_when": "一级防水",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "count",
+          "datum": "卷材防水层"
+        },
+        {
+          "clause": "4.4.1表1",
+          "printed_page": 15,
+          "metric": "grade2-layers",
+          "label": "二级平屋面防水道数",
+          "applies_when": "二级防水",
+          "comparison": "gte",
+          "value": 2,
+          "unit": "count",
+          "datum": "防水做法"
+        },
+        {
+          "clause": "4.4.1表1",
+          "printed_page": 15,
+          "metric": "grade2-roll",
+          "label": "二级平屋面卷材",
+          "applies_when": "二级防水",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "count",
+          "datum": "卷材防水层"
+        },
+        {
+          "clause": "4.4.1表1",
+          "printed_page": 15,
+          "metric": "grade3-layers",
+          "label": "三级平屋面防水道数",
+          "applies_when": "三级防水",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "count",
+          "datum": "防水做法"
+        },
+        {
+          "clause": "4.4.6",
+          "printed_page": 17,
+          "metric": "cover-non-exposed",
+          "applies_when": "非外露防水材料暴露使用",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "另设保护层；分离材料层与防水功能计数。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-roof-flat-parapet",
+        "tomoai-roof-asymmetric-gable",
+        "tomoai-roof-access-attic"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-window-water-management",
+      "source_id": "GB 55030-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.5.3-1",
+          "printed_page": 17,
+          "metric": "frame-perimeter-seal",
+          "applies_when": "框与墙体连接缝",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "缝内设防水密封材料；记录连续性。"
+        },
+        {
+          "clause": "4.5.3-2",
+          "printed_page": 18,
+          "metric": "head-drip",
+          "applies_when": "外墙门窗洞口",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "上楣设置滴水构造。"
+        },
+        {
+          "clause": "4.5.3-4",
+          "printed_page": 18,
+          "metric": "sill-slope",
+          "label": "窗台排水坡",
+          "applies_when": "窗台设置排水板及滴水构造",
+          "comparison": "gte",
+          "value": 5,
+          "unit": "percent",
+          "datum": "窗台向外有效排水面"
+        },
+        {
+          "clause": "4.5.4-1",
+          "printed_page": 18,
+          "metric": "canopy-slope",
+          "label": "雨篷外排坡",
+          "applies_when": "雨篷",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "percent",
+          "datum": "雨篷排向外缘"
+        },
+        {
+          "clause": "4.5.4-2",
+          "printed_page": 18,
+          "metric": "balcony-slope",
+          "label": "阳台排水坡",
+          "applies_when": "开敞阳台",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "percent",
+          "datum": "朝水落口；接入排水系统"
+        },
+        {
+          "clause": "4.5.2-3",
+          "printed_page": 17,
+          "metric": "closed-curtain-waterproof",
+          "applies_when": "封闭式幕墙",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "达到一级防水要求；不是耐火等级。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-window-casement",
+        "tomoai-window-high-awning",
+        "tomoai-window-corner-column",
+        "tomoai-window-stick-curtain-wall",
+        "tomoai-guard-stair-transition",
+        "tomoai-guard-balcony-guard",
+        "tomoai-guard-end-restraint"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-basement-waterproof",
+      "source_id": "GB 55030-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.2.7",
+          "printed_page": 13,
+          "metric": "grade-upturn",
+          "label": "附建地下工程防水设防高出地坪",
+          "applies_when": "附建式全地下或半地下",
+          "comparison": "gte",
+          "value": 300,
+          "unit": "mm",
+          "datum": "室外地坪至设防顶端"
+        },
+        {
+          "clause": "4.2.8-2",
+          "printed_page": 13,
+          "metric": "cover-upturn",
+          "label": "地下室顶板邻接地上建筑泛水",
+          "applies_when": "民用地下室顶板与地上建筑相邻",
+          "comparison": "gte",
+          "value": 500,
+          "unit": "mm",
+          "datum": "覆土或场地表面至泛水上缘"
+        },
+        {
+          "clause": "4.2.6",
+          "printed_page": 13,
+          "metric": "backfill-compaction",
+          "label": "约束范围回填压实系数",
+          "applies_when": "基底至结构底板以上500mm及结构顶板以上不小于500mm范围",
+          "comparison": "gte",
+          "value": 0.94,
+          "unit": "ratio",
+          "datum": "试验材料压实指标"
+        },
+        {
+          "clause": "4.2.8-1",
+          "printed_page": 13,
+          "metric": "overburden-drainage",
+          "applies_when": "民用地下室顶板",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "覆土积水需导至周围土体或建筑排水系统，连续路径另核。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-foundation-stepped-pad",
+        "tomoai-foundation-wall-strip",
+        "tomoai-foundation-piled-raft"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-fire-perimeter",
+      "source_id": "GB 55037-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "6.2.4",
+          "printed_page": 35,
+          "metric": "curtain-storey-firestop",
+          "applies_when": "建筑幕墙每层楼板外沿",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "各层设置对竖向火势蔓延的有效阻隔；识别连续空腔路径，封堵几何与构造系统关联。"
+        },
+        {
+          "clause": "6.2.3",
+          "printed_page": 35,
+          "metric": "opening-fire-separation",
+          "applies_when": "建筑外墙相邻开口",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "实体分隔或其他防火措施阻断延烧，实体防火性能与外墙对应。"
+        },
+        {
+          "clause": "6.3.4",
+          "printed_page": 36,
+          "metric": "penetration-firestop",
+          "applies_when": "管线穿防火墙、隔墙、井壁、变形缝处和楼板",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "封堵组件耐火性能需达到相应被穿越分隔要求。"
+        }
+      ],
+      "related_family_ids": [
+        "tomoai-window-stick-curtain-wall"
+      ],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    },
+    {
+      "card_id": "cn-wet-room-waterproof",
+      "source_id": "GB 55030-2022",
+      "kind": "mandatory_reference",
+      "rules": [
+        {
+          "clause": "4.6.1表",
+          "printed_page": 19,
+          "metric": "grade1-floor-layers",
+          "label": "一级楼地面防水道数",
+          "applies_when": "室内防水一级",
+          "comparison": "gte",
+          "value": 2,
+          "unit": "count",
+          "datum": "有效防水做法"
+        },
+        {
+          "clause": "4.6.1表",
+          "printed_page": 19,
+          "metric": "grade2-floor-layers",
+          "label": "二级楼地面防水道数",
+          "applies_when": "室内防水二级",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "count",
+          "datum": "有效防水做法"
+        },
+        {
+          "clause": "4.6.2",
+          "printed_page": 19,
+          "metric": "wall-waterproof-count",
+          "label": "墙面防水层道数",
+          "applies_when": "室内工程",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "count",
+          "datum": "有效防水层"
+        },
+        {
+          "clause": "4.6.3",
+          "printed_page": 19,
+          "metric": "wet-drain-slope",
+          "label": "排水坡",
+          "applies_when": "有防水要求的室内楼地面",
+          "comparison": "gte",
+          "value": 1,
+          "unit": "percent",
+          "datum": "坡向地漏/排水设施"
+        },
+        {
+          "clause": "4.6.4",
+          "printed_page": 19,
+          "metric": "shower-wall-height",
+          "label": "淋浴区防水层翻起",
+          "applies_when": "淋浴区，且不低于喷淋口",
+          "comparison": "gte",
+          "value": 2000,
+          "unit": "mm",
+          "datum": "墙面有效防水高度"
+        },
+        {
+          "clause": "4.6.4",
+          "printed_page": 19,
+          "metric": "basin-wall-height",
+          "label": "盥洗池等用水处墙面",
+          "applies_when": "用水处",
+          "comparison": "gte",
+          "value": 1200,
+          "unit": "mm",
+          "datum": "墙面有效防水高度"
+        },
+        {
+          "clause": "4.6.4",
+          "printed_page": 19,
+          "metric": "other-wall-height",
+          "label": "其他墙面泛水翻起",
+          "applies_when": "非上述用水部位",
+          "comparison": "gte",
+          "value": 250,
+          "unit": "mm",
+          "datum": "地面防水向上"
+        },
+        {
+          "clause": "4.6.6-3",
+          "printed_page": 19,
+          "metric": "sleeve-above-finish",
+          "label": "穿楼板防水套管高出完成面",
+          "applies_when": "穿楼板的防水套管",
+          "comparison": "gte",
+          "value": 20,
+          "unit": "mm",
+          "datum": "装饰层完成面至套管顶"
+        },
+        {
+          "clause": "4.6.6-1、2",
+          "printed_page": 19,
+          "metric": "penetration-seals",
+          "applies_when": "地漏管根及穿板/墙套管",
+          "comparison": "qualitative",
+          "value": null,
+          "unit": null,
+          "datum": "密封与套管填嵌均独立建模检查。"
+        }
+      ],
+      "related_family_ids": [],
+      "assumptions": [
+        "未提供建筑类别、使用对象等适用条件时保持待核，不把所有阈值并用。",
+        "仅作来源定位和可编辑参数参考，不形成自动合规判定。"
+      ]
+    }
+  ]
+}

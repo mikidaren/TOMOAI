@@ -1,0 +1,1766 @@
+{
+  "schema": "tomoai.original-cn-practice-family-index/1",
+  "card_jsonl": "cards-01.jsonl",
+  "raw_card_sha256": "4936d172477596b57290d66b97e4e2f6eabcffaf36bd5c62ca4dab2f20ae2fd3",
+  "items": [
+    {
+      "card_id": "tomoai-cn-practice-wet-room",
+      "source_sha256": "387f197d14f5fb41885f83a5f70c89343e5c0e637087f8f8dc1c7ab627d880bd",
+      "source_bytes": 463028,
+      "model": "models/tomoai-cn-practice-wet-room/tomoai-cn-practice-wet-room.3dm",
+      "sidecar": "models/tomoai-cn-practice-wet-room/tomoai-cn-practice-wet-room.link.json",
+      "sidecar_sha256": "db1211814481a5188b4c01e1561f7cadb94c3357a1d64b624cfdf1732c3e4942",
+      "manifest": "models/tomoai-cn-practice-wet-room/manifest.json",
+      "manifest_sha256": "1dd1f143a0cff0145b04172c481791e4de9a327b1083951298c40a82c1347181",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-wet-room-axon.png",
+          "sha256": "b16e5ebb772d619e2c833df67f46ef956a9f37ef80dfdf7840407bd82bd32e9e"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-wet-room-section.png",
+          "sha256": "3d91d913cae1ec196f6bb511135850da861d9099f76a77e7a8eb610450a61420"
+        }
+      },
+      "verification": {
+        "sha256": "387f197d14f5fb41885f83a5f70c89343e5c0e637087f8f8dc1c7ab627d880bd",
+        "bytes": 463028,
+        "objects": 36,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 34,
+          "PolylineCurve": 2
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "slope_percent": 1.517857143,
+          "wet_ffl_high_mm": -10.0,
+          "wet_ffl_low_mm": -27.0,
+          "dry_ffl_mm": 0,
+          "threshold_difference_mm": 10.0,
+          "structural_top_mm": -100,
+          "wall_membrane_height_from_high_ffl_mm": 2050,
+          "channel_open_width_mm": 68
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "slab",
+            "b": "screed",
+            "area_mm2": 1008000.0
+          },
+          {
+            "a": "slab",
+            "b": "channel-base",
+            "area_mm2": 72000.0
+          },
+          {
+            "a": "channel-base",
+            "b": "channel-near",
+            "area_mm2": 5400.0
+          },
+          {
+            "a": "channel-base",
+            "b": "channel-far",
+            "area_mm2": 5400.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-00",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-00",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-01",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-01",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-02",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-02",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-03",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-03",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-04",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-04",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-05",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-05",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-06",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-06",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-07",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-07",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-08",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-08",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-09",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-09",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-10",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-10",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-11",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-11",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-12",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-12",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-13",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-13",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-14",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-14",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-15",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-15",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-16",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-16",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-17",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-17",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-18",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-18",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-near",
+            "b": "grate-19",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "channel-far",
+            "b": "grate-19",
+            "area_mm2": 48.0
+          },
+          {
+            "a": "dry-slab",
+            "b": "dry-finish",
+            "area_mm2": 360000.0
+          },
+          {
+            "a": "dry-slab",
+            "b": "threshold-transition",
+            "area_mm2": 90000.0
+          }
+        ],
+        "plan_overlap_probe_count": 525,
+        "object_details": [
+          {
+            "key": "slab",
+            "uuid": "2dc6bf7d-2333-5196-bb8f-c05860d32089",
+            "layer": "SLAB",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -280.0
+              ],
+              [
+                1200.0,
+                900.0,
+                -100.0
+              ]
+            ]
+          },
+          {
+            "key": "screed",
+            "uuid": "2239fab9-76c0-5edc-bedc-0e65052491a9",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -100.0
+              ],
+              [
+                1120.0,
+                900.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-membrane",
+            "uuid": "56ef0783-537e-5957-b382-e4a82d1cdf41",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -44.0
+              ],
+              [
+                1120.0,
+                900.0,
+                -25.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-bond",
+            "uuid": "5ada4d3b-5c32-5634-a6c8-838b04fa8201",
+            "layer": "ADHESIVE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                2.0,
+                -42.0
+              ],
+              [
+                1120.0,
+                900.0,
+                -20.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-tile",
+            "uuid": "36a7d647-f0e1-5c61-8b78-66b4a5eaa252",
+            "layer": "TILE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                2.0,
+                -37.0
+              ],
+              [
+                1120.0,
+                900.0,
+                -10.0
+              ]
+            ]
+          },
+          {
+            "key": "wall",
+            "uuid": "15ceb857-058e-561b-8690-a1d692126065",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -120.0,
+                -100.0
+              ],
+              [
+                1120.0,
+                0.0,
+                2090.0
+              ]
+            ]
+          },
+          {
+            "key": "wall-membrane",
+            "uuid": "4645cc9f-07a5-5298-ae81-d2cb0d56b3ca",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -42.0
+              ],
+              [
+                1120.0,
+                2.0,
+                2040.0
+              ]
+            ]
+          },
+          {
+            "key": "wall-tile",
+            "uuid": "a2e4a7df-953f-54aa-aac4-ed5f53864ad8",
+            "layer": "TILE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                2.0,
+                -27.0
+              ],
+              [
+                1120.0,
+                12.0,
+                2040.0
+              ]
+            ]
+          },
+          {
+            "key": "channel-base",
+            "uuid": "cc990dba-1c41-54ce-becb-e873de3efb00",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                0.0,
+                -100.0
+              ],
+              [
+                1200.0,
+                900.0,
+                -82.0
+              ]
+            ]
+          },
+          {
+            "key": "channel-near",
+            "uuid": "8d0a3220-7f50-5c0b-b92c-3570eccec4bb",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                0.0,
+                -82.0
+              ],
+              [
+                1126.0,
+                900.0,
+                -31.0
+              ]
+            ]
+          },
+          {
+            "key": "channel-far",
+            "uuid": "7afdf1e7-2c20-57bb-aac8-9cd56b1ab798",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1194.0,
+                0.0,
+                -82.0
+              ],
+              [
+                1200.0,
+                900.0,
+                -31.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-00",
+            "uuid": "601225dc-dfc1-5a84-b8e0-8ed9833a08f2",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                10.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                18.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-01",
+            "uuid": "a11137ef-0b8f-554a-aa7d-c81c3e85df12",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                55.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                63.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-02",
+            "uuid": "5f29a8c1-b10d-5271-b639-afaee5ea9990",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                100.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                108.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-03",
+            "uuid": "7ee46a75-c8da-59d8-833e-65ed5eb80f4d",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                145.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                153.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-04",
+            "uuid": "bc20cd9f-1bc7-574f-a98e-d08ab2c093e9",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                190.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                198.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-05",
+            "uuid": "0d735a42-b4d8-5323-9e78-93c496c5592c",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                235.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                243.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-06",
+            "uuid": "68fb6df5-25e4-516f-8e0a-b5a93a3852e7",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                280.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                288.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-07",
+            "uuid": "828b0984-a3e9-5d8a-846e-0cdd1b9c323f",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                325.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                333.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-08",
+            "uuid": "6309aa57-79e4-50be-b9d3-cd27c08c93b7",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                370.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                378.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-09",
+            "uuid": "d099439d-d748-5f24-a547-8e57eb91194a",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                415.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                423.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-10",
+            "uuid": "bde50d51-c017-5355-bb29-ad527c823eb3",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                460.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                468.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-11",
+            "uuid": "d9941f37-47db-58a2-9afe-2e52f7a596ee",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                505.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                513.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-12",
+            "uuid": "e6752234-9f74-5e94-8d30-684277ce7079",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                550.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                558.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-13",
+            "uuid": "63e857d6-30c5-5f8c-852c-ec0bad23795c",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                595.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                603.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-14",
+            "uuid": "703d550c-5cd5-574d-b731-173acf67f868",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                640.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                648.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-15",
+            "uuid": "87bd91a7-bed1-548e-b938-282f60db8e3e",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                685.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                693.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-16",
+            "uuid": "e6243486-b27f-52a8-abba-1cb68d108698",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                730.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                738.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-17",
+            "uuid": "68670a04-56be-5b68-b5fb-fce98a07c6ac",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                775.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                783.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-18",
+            "uuid": "3f4c79a4-6d12-5efa-8961-39d4f5766396",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                820.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                828.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "grate-19",
+            "uuid": "59859f5e-af99-56be-b6bd-02ea9702b8e9",
+            "layer": "GRATE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                1120.0,
+                865.0,
+                -31.0
+              ],
+              [
+                1200.0,
+                873.0,
+                -27.0
+              ]
+            ]
+          },
+          {
+            "key": "dry-slab",
+            "uuid": "25e9c44d-60d8-59b8-a345-b4de5528a7ce",
+            "layer": "SLAB",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -500.0,
+                0.0,
+                -220.0
+              ],
+              [
+                0.0,
+                900.0,
+                -40.0
+              ]
+            ]
+          },
+          {
+            "key": "dry-finish",
+            "uuid": "96f9c2ed-0056-5fe2-b3ef-f8626295514f",
+            "layer": "DRY_FINISH",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -500.0,
+                0.0,
+                -40.0
+              ],
+              [
+                -100.0,
+                900.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "threshold-transition",
+            "uuid": "84b0adce-3655-56c5-ba2f-3b556a33c209",
+            "layer": "DRY_FINISH",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -100.0,
+                0.0,
+                -40.0
+              ],
+              [
+                0.0,
+                900.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "ffl-dry",
+            "uuid": "83d64eb4-390c-5d88-a424-5d5c722f0378",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                -500.0,
+                0.0,
+                0.0
+              ],
+              [
+                -100.0,
+                0.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "ffl-wet",
+            "uuid": "450d806e-ed49-545f-bc18-b49731592497",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                0.0,
+                900.0,
+                -27.0
+              ],
+              [
+                1120.0,
+                900.0,
+                -10.0
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "card_id": "tomoai-cn-practice-window-sill",
+      "source_sha256": "ef272f4d23186c4edb04ece6dbf21a2947a4e742095815acd4801190ae17dd82",
+      "source_bytes": 137973,
+      "model": "models/tomoai-cn-practice-window-sill/tomoai-cn-practice-window-sill.3dm",
+      "sidecar": "models/tomoai-cn-practice-window-sill/tomoai-cn-practice-window-sill.link.json",
+      "sidecar_sha256": "e20f897f9f0aae5e7c83bf2fb0285d495cc44ad75d86f219702a317aba082a3b",
+      "manifest": "models/tomoai-cn-practice-window-sill/manifest.json",
+      "manifest_sha256": "31acdaf6c2fd2a9287ae7a39b999f774fb008842f6de8d39a525ef94d4b9a9ca",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-window-sill-axon.png",
+          "sha256": "d74c8862b667bf439fa95d647ea4b6f7c633f7a8507df115dc67e242a73fc7e0"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-window-sill-section.png",
+          "sha256": "d3ef484c26b0b864e55194829ea1990f25292ee48c609629e82357a79be0b359"
+        }
+      },
+      "verification": {
+        "sha256": "ef272f4d23186c4edb04ece6dbf21a2947a4e742095815acd4801190ae17dd82",
+        "bytes": 137973,
+        "objects": 10,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 8,
+          "PolylineCurve": 2
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "sill_slope_percent": 6.0,
+          "rough_sill_mm": 850,
+          "sill_top_mm": 900.0,
+          "outer_projection_mm": 45,
+          "drip_open_width_mm": 10,
+          "drip_depth_mm": 8
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "wall-substrate",
+            "b": "flat-sill-seat",
+            "area_mm2": 174000.0
+          },
+          {
+            "a": "wall-substrate",
+            "b": "drip-sill",
+            "area_mm2": 126000.0
+          },
+          {
+            "a": "flat-sill-seat",
+            "b": "window-frame-bottom",
+            "area_mm2": 84000.0
+          },
+          {
+            "a": "window-frame-bottom",
+            "b": "glass-setting-0",
+            "area_mm2": 640.0
+          },
+          {
+            "a": "window-frame-bottom",
+            "b": "glass-setting-1",
+            "area_mm2": 640.0
+          },
+          {
+            "a": "glass-setting-0",
+            "b": "window-glass",
+            "area_mm2": 320.0
+          },
+          {
+            "a": "glass-setting-1",
+            "b": "window-glass",
+            "area_mm2": 320.0
+          }
+        ],
+        "plan_overlap_probe_count": 85,
+        "object_details": [
+          {
+            "key": "wall-substrate",
+            "uuid": "4c66f44e-32d9-52a3-b719-65439b6a672f",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                650.0
+              ],
+              [
+                1200.0,
+                250.0,
+                850.0
+              ]
+            ]
+          },
+          {
+            "key": "drip-sill",
+            "uuid": "215e128e-1d18-5603-885c-4b86b8263e6a",
+            "layer": "SILL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -45.0,
+                850.0
+              ],
+              [
+                1200.0,
+                105.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "flat-sill-seat",
+            "uuid": "6b46a6a6-27ff-5945-9609-163db7b2c4ef",
+            "layer": "SILL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                105.0,
+                850.0
+              ],
+              [
+                1200.0,
+                250.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "window-frame-bottom",
+            "uuid": "e31bade5-3451-5d8e-bd43-a149abcf551a",
+            "layer": "FRAME",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                105.0,
+                900.0
+              ],
+              [
+                1200.0,
+                175.0,
+                960.0
+              ]
+            ]
+          },
+          {
+            "key": "glass-setting-0",
+            "uuid": "ded082fc-659d-5a70-8470-245148300868",
+            "layer": "SETTING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                280.0,
+                132.0,
+                960.0
+              ],
+              [
+                320.0,
+                148.0,
+                968.0
+              ]
+            ]
+          },
+          {
+            "key": "glass-setting-1",
+            "uuid": "597c3283-3ec6-578a-bfc6-5fde69fcf1ff",
+            "layer": "SETTING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                880.0,
+                132.0,
+                960.0
+              ],
+              [
+                920.0,
+                148.0,
+                968.0
+              ]
+            ]
+          },
+          {
+            "key": "window-glass",
+            "uuid": "3e3af6b8-6cc9-5aca-a6f0-21d0b3d452fb",
+            "layer": "GLAZING",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                40.0,
+                136.0,
+                968.0
+              ],
+              [
+                1160.0,
+                144.0,
+                1308.0
+              ]
+            ]
+          },
+          {
+            "key": "perimeter-seal",
+            "uuid": "4409073b-027e-5ec5-beba-629c8cac0f54",
+            "layer": "SEAL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                99.0,
+                899.64
+              ],
+              [
+                1200.0,
+                105.0,
+                910.0
+              ]
+            ]
+          },
+          {
+            "key": "sill-fall",
+            "uuid": "543a2452-694e-5b43-b3f4-67a30eb16458",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                600.0,
+                -45.0,
+                891.0
+              ],
+              [
+                600.0,
+                105.0,
+                900.0
+              ]
+            ]
+          },
+          {
+            "key": "rough-sill",
+            "uuid": "d0f0c869-7945-53f6-b563-ef76e33bc840",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                -60.0,
+                0.0,
+                850.0
+              ],
+              [
+                1260.0,
+                0.0,
+                850.0
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "card_id": "tomoai-cn-practice-flat-roof",
+      "source_sha256": "3b661b136637053f92ee9b88449b0ff8004fb96255040449dca05c933b7da5b8",
+      "source_bytes": 193339,
+      "model": "models/tomoai-cn-practice-flat-roof/tomoai-cn-practice-flat-roof.3dm",
+      "sidecar": "models/tomoai-cn-practice-flat-roof/tomoai-cn-practice-flat-roof.link.json",
+      "sidecar_sha256": "d55f2d31a75e34e66cffe87594dd3a44f92b6fc145df0fc3d52e8e6a7b9b51d1",
+      "manifest": "models/tomoai-cn-practice-flat-roof/manifest.json",
+      "manifest_sha256": "41192c6438690aa4930bcbeae3904e0c431f02030c8877e18d38fad951f35110",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-flat-roof-axon.png",
+          "sha256": "3435f34da2125d0b06992259223fa7c808002f54a46856a0da53884dba7d9880"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-flat-roof-section.png",
+          "sha256": "66ab059852c41eec836c4a171029220d57dffe6dbf2ea3cff14afbd4bd9b5a43"
+        }
+      },
+      "verification": {
+        "sha256": "3b661b136637053f92ee9b88449b0ff8004fb96255040449dca05c933b7da5b8",
+        "bytes": 193339,
+        "objects": 14,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 13,
+          "PolylineCurve": 1
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "slope_percent": 2.5,
+          "structural_top_mm": 0,
+          "high_ffl_mm": 236.0,
+          "low_ffl_mm": 161.0,
+          "waterproof_distinct_layers": 2,
+          "roll_thickness_mm": 4,
+          "coat_thickness_mm": 2,
+          "waterproof_upturn_mm": 250,
+          "parapet_above_high_ffl_mm": 1250
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "deck",
+            "b": "screed",
+            "area_mm2": 5400000.0
+          },
+          {
+            "a": "deck",
+            "b": "parapet",
+            "area_mm2": 360000.0
+          },
+          {
+            "a": "deck",
+            "b": "gutter-base",
+            "area_mm2": 360000.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-far-wall",
+            "area_mm2": 36000.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-side-left",
+            "area_mm2": 3600.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-side-right",
+            "area_mm2": 3600.0
+          }
+        ],
+        "plan_overlap_probe_count": 175,
+        "object_details": [
+          {
+            "key": "deck",
+            "uuid": "02dfc164-879e-5eee-9b55-4e0a81ba2894",
+            "layer": "SLAB",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -200.0,
+                0.0,
+                -180.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "screed",
+            "uuid": "88ea1d7a-1ad0-58ad-85aa-6bd0e0e22873",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                105.0
+              ]
+            ]
+          },
+          {
+            "key": "insulation",
+            "uuid": "bf7be35b-6d2c-5879-8685-fe0b64091a91",
+            "layer": "INSULATION",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                30.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                185.0
+              ]
+            ]
+          },
+          {
+            "key": "substrate",
+            "uuid": "35b4a4d7-d488-53df-99dc-1dc0c8ef899f",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                110.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                200.0
+              ]
+            ]
+          },
+          {
+            "key": "roll",
+            "uuid": "9c8ff0cc-4d75-51ec-9acf-5178cfe384fd",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                125.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                204.0
+              ]
+            ]
+          },
+          {
+            "key": "coat",
+            "uuid": "8326549d-bb08-5ae2-af57-eccccdb5cc8c",
+            "layer": "SECOND_MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                129.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                206.0
+              ]
+            ]
+          },
+          {
+            "key": "membrane-upturn",
+            "uuid": "370ab048-790a-5005-8de6-a2ac220bfac1",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                205.9
+              ],
+              [
+                4.0,
+                1800.0,
+                456.0
+              ]
+            ]
+          },
+          {
+            "key": "protection",
+            "uuid": "018b6d01-d5de-54fd-ad29-4858f6db264c",
+            "layer": "PROTECTION",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                4.0,
+                0.0,
+                131.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                235.9
+              ]
+            ]
+          },
+          {
+            "key": "parapet",
+            "uuid": "78e01724-d1ad-57f1-827d-04e5ce7ed546",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -200.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1800.0,
+                1486.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-base",
+            "uuid": "132dc736-2fae-5875-af16-198accbed79a",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                0.0,
+                0.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                25.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-far-wall",
+            "uuid": "603d0edd-4ded-51a0-8d0c-b70ea8b5dcf5",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3180.0,
+                0.0,
+                25.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                181.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-side-left",
+            "uuid": "895c065d-0825-5dd2-b836-986510d59ed5",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                0.0,
+                25.0
+              ],
+              [
+                3180.0,
+                20.0,
+                161.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-side-right",
+            "uuid": "284523a0-594d-525c-8740-1775107e81bf",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                1780.0,
+                25.0
+              ],
+              [
+                3180.0,
+                1800.0,
+                161.0
+              ]
+            ]
+          },
+          {
+            "key": "roof-fall",
+            "uuid": "e7498bbf-9b53-5913-b430-98e07dc61127",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                4.0,
+                1800.0,
+                161.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                235.9
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "card_id": "tomoai-cn-practice-basement-wrap",
+      "source_sha256": "867f4eae4c6487f0a8bf588c37c795c86fac5bd2291f03c027c1f2851ab2e98f",
+      "source_bytes": 113184,
+      "model": "models/tomoai-cn-practice-basement-wrap/tomoai-cn-practice-basement-wrap.3dm",
+      "sidecar": "models/tomoai-cn-practice-basement-wrap/tomoai-cn-practice-basement-wrap.link.json",
+      "sidecar_sha256": "0d88d28c597619333a83755c7e8d6f1a1c5e09279da15988e80a5eaf04a45bdd",
+      "manifest": "models/tomoai-cn-practice-basement-wrap/manifest.json",
+      "manifest_sha256": "70f8b30ea0b2e7972144a8cc22471b489d363194903edda32370a10a689df72a",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-basement-wrap-axon.png",
+          "sha256": "50bc65c69b644ace9a2719f3562be5108beaaf90696ece2e600a39178dd7179f"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-basement-wrap-section.png",
+          "sha256": "e5882df203168c20045bb66f257c38680560d7aede128cd0c1d0e3fb810375de"
+        }
+      },
+      "verification": {
+        "sha256": "867f4eae4c6487f0a8bf588c37c795c86fac5bd2291f03c027c1f2851ab2e98f",
+        "bytes": 113184,
+        "objects": 10,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 8,
+          "PolylineCurve": 2
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "structural_top_mm": 0,
+          "structural_bottom_mm": -300,
+          "interior_ffl_mm": 30,
+          "outside_grade_mm": 2400.0,
+          "waterproof_top_mm": 2750.0,
+          "waterproof_above_grade_mm": 350,
+          "membrane_thickness_mm": 5
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "slab",
+            "b": "wall",
+            "area_mm2": 240000.0
+          },
+          {
+            "a": "slab",
+            "b": "interior-finish",
+            "area_mm2": 840000.0
+          }
+        ],
+        "plan_overlap_probe_count": 55,
+        "object_details": [
+          {
+            "key": "blinding",
+            "uuid": "4ca33d03-1b70-5f21-864d-13de4ffc4baa",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -5.0,
+                -365.0
+              ],
+              [
+                1200.0,
+                900.0,
+                -305.0
+              ]
+            ]
+          },
+          {
+            "key": "underslab-membrane",
+            "uuid": "87ee923b-3057-51af-a240-ff7f60cd2c04",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -5.0,
+                -305.0
+              ],
+              [
+                1200.0,
+                900.0,
+                -300.0
+              ]
+            ]
+          },
+          {
+            "key": "slab",
+            "uuid": "b05e96d1-add1-56cd-b4fc-8a13e5af8e85",
+            "layer": "SLAB",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -300.0
+              ],
+              [
+                1200.0,
+                900.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "wall",
+            "uuid": "d8c39a03-a822-50ef-b101-1f42f1b0a875",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                1200.0,
+                200.0,
+                2850.0
+              ]
+            ]
+          },
+          {
+            "key": "wall-membrane",
+            "uuid": "a00c9aab-8b47-5a5e-86c6-9af0b7a500d2",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -5.0,
+                -300.0
+              ],
+              [
+                1200.0,
+                0.0,
+                2750.0
+              ]
+            ]
+          },
+          {
+            "key": "wall-protection",
+            "uuid": "b4cb4953-cd11-5a01-b256-60d209d5754b",
+            "layer": "PROTECTION",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -35.0,
+                -300.0
+              ],
+              [
+                1200.0,
+                -5.0,
+                2400.0
+              ]
+            ]
+          },
+          {
+            "key": "soil",
+            "uuid": "1f026db4-218c-53b7-a87f-ff96c63ebabb",
+            "layer": "BACKFILL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                -535.0,
+                -300.0
+              ],
+              [
+                1200.0,
+                -35.0,
+                2400.0
+              ]
+            ]
+          },
+          {
+            "key": "interior-finish",
+            "uuid": "53103041-68df-5a0d-ab41-164cc87bad91",
+            "layer": "TILE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                200.0,
+                0.0
+              ],
+              [
+                1200.0,
+                900.0,
+                30.0
+              ]
+            ]
+          },
+          {
+            "key": "grade-line",
+            "uuid": "fd8d3a54-c916-59f0-949c-cab5d21b939c",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                600.0,
+                -535.0,
+                2400.0
+              ],
+              [
+                600.0,
+                -35.0,
+                2400.0
+              ]
+            ]
+          },
+          {
+            "key": "interior-ffl",
+            "uuid": "c683b3c5-5fcf-5262-b395-8c9b5b710d47",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                0.0,
+                200.0,
+                30.0
+              ],
+              [
+                0.0,
+                900.0,
+                30.0
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

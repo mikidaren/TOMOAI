@@ -1,0 +1,397 @@
+{
+  "schema": "tomoai.cn-standard-source-index/1",
+  "checked_on": "2026-12-30",
+  "items": [
+    {
+      "id": "GB 55031-2022",
+      "title": "民用建筑通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2022-07-15",
+      "effective": "2023-03-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2024/art_17339_767703.html",
+      "topics": [
+        "楼梯",
+        "栏杆",
+        "门窗",
+        "屋面"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "pdf_url": "https://www.mohurd.gov.cn/cms_files/filemanager/1150240553/attach/202411/2578447c-bdb8-4da1-9381-6c26b417abaa.pdf",
+      "supersession_note": "公告列明GB 50352-2019、JGJ 102-2003等的部分强制条文废止，不等于整本废止。"
+    },
+    {
+      "id": "GB 55038-2025",
+      "title": "住宅项目规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2025-03-13",
+      "effective": "2025-05-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2025/art_66adac27fa2144bb86f98fe4c297efd6.html",
+      "topics": [
+        "住宅",
+        "楼梯",
+        "栏杆",
+        "低窗",
+        "卫生间"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "pdf_url": "https://www.mohurd.gov.cn/cms_files/filemanager/1150240553/attach/20253/30A9C6B776EDF009AEC63BDF948FABD7.pdf",
+      "supersession_note": "整体废止GB 50368-2005；GB 50096-2011等仅公告列明的强制条款废止。"
+    },
+    {
+      "id": "GB 55030-2022",
+      "title": "建筑与市政工程防水通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2022-09-27",
+      "effective": "2023-04-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2022/art_17339_768499.html",
+      "topics": [
+        "屋面",
+        "外墙",
+        "窗洞口",
+        "地下室",
+        "湿区"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "pdf_url": "https://www.mohurd.gov.cn/cms_files/filemanager/1150240553/attach/202411/3230e391-e5b9-493b-b79d-85f49fc6cb92.pdf",
+      "supersession_note": "GB 50345-2012、GB 50108-2008等公告列出的旧强制条款废止；不能继续以旧图集中的防水等级替代新规范。"
+    },
+    {
+      "id": "GB 55037-2022",
+      "title": "建筑防火通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2022-12-27",
+      "effective": "2023-06-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2024/art_17339_770016.html",
+      "topics": [
+        "幕墙",
+        "洞口",
+        "竖井",
+        "防火分隔"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "reading_url": "https://js.119.gov.cn/202509/fe45189e7ac74137983ba8a111eea40c_c_0738bb1eadf249658e47.html",
+      "pdf_url": "https://js.119.gov.cn/group1/M00/01/D6/rBPe7Wi5YSWATAAkABU9IFBisPA109.pdf",
+      "reading_note": "江苏消防公开附档为第三方排版文本；核对正文条号，不将条文说明当强制条文。",
+      "supersession_note": "GB 50016-2014(2018年版)公告所列强制条款废止，并非全文一概废止。"
+    },
+    {
+      "id": "GB 55003-2021",
+      "title": "建筑与市政地基基础通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-04-09",
+      "effective": "2022-01-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2024/art_17339_761185.html",
+      "topics": [
+        "基础",
+        "地勘",
+        "基坑"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "pdf_url": "https://www.mohurd.gov.cn/cms_files/filemanager/1150240553/attach/202411/61f4b4abd733164ed5ddef0885fb775f.pdf"
+    },
+    {
+      "id": "GB 55001-2021",
+      "title": "工程结构通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-04-09",
+      "effective": "2022-01-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_761192.html",
+      "topics": [
+        "结构",
+        "荷载",
+        "承托"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "GB 55002-2021",
+      "title": "建筑与市政工程抗震通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-04-09",
+      "effective": "2022-01-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_761174.html",
+      "topics": [
+        "结构",
+        "抗震",
+        "楼梯",
+        "基础"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "GB 55007-2021",
+      "title": "砌体结构通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-04-09",
+      "effective": "2022-01-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_761188.html",
+      "topics": [
+        "砌体",
+        "洞口",
+        "过梁"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "GB 55008-2021",
+      "title": "混凝土结构通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-09-08",
+      "effective": "2022-04-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_762454.html",
+      "topics": [
+        "板",
+        "梁",
+        "楼梯",
+        "基础"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "GB 55015-2021",
+      "title": "建筑节能与可再生能源利用通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-09-08",
+      "effective": "2022-04-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_762460.html",
+      "topics": [
+        "外墙",
+        "幕墙",
+        "门窗",
+        "保温"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "GB 55019-2021",
+      "title": "建筑与市政工程无障碍通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2021-09-08",
+      "effective": "2022-04-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_762461.html",
+      "topics": [
+        "无障碍",
+        "扶手",
+        "台阶",
+        "坡道"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project",
+      "reading_url": "https://snamr.shaanxi.gov.cn/sy/ztzl/sbgxhxfpyjhx/bzcx/gjbz/202410/t20241024_3439037.html"
+    },
+    {
+      "id": "GB 55032-2022",
+      "title": "建筑与市政工程施工质量控制通用规范",
+      "kind": "mandatory_engineering_code",
+      "issued": "2022-07-15",
+      "effective": "2023-03-01",
+      "authority": "住房和城乡建设部",
+      "announcement_url": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2024/art_17339_767714.html",
+      "topics": [
+        "施工质量",
+        "验收"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "official publication and effective date verified; check subsequent amendments for the project"
+    },
+    {
+      "id": "23J909",
+      "title": "工程做法",
+      "kind": "national_standard_design_atlas",
+      "issued": "2023-09-01",
+      "effective": "2023-09-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=155371",
+      "topics": [
+        "室外",
+        "地下防水",
+        "楼地面",
+        "踢脚",
+        "屋面",
+        "墙饰面",
+        "顶棚",
+        "涂料"
+      ],
+      "replaces": "05J909",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes",
+      "scope_note": "现行总图集，按部位和材料体系选做法，细部索引及分层构造，不把不同系统叠成同一个实体。"
+    },
+    {
+      "id": "22J403-1",
+      "title": "楼梯 栏杆 栏板（一）",
+      "kind": "national_standard_design_atlas",
+      "issued": "2022-12-01",
+      "effective": "2022-12-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=154649",
+      "topics": [
+        "楼梯",
+        "栏板",
+        "扶手",
+        "转折",
+        "端头"
+      ],
+      "replaces": "15J403-1",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes"
+    },
+    {
+      "id": "22G101-3",
+      "title": "混凝土结构施工图平面整体表示方法制图规则和构造详图（独立基础、条形基础、筏形基础、桩基础）",
+      "kind": "national_standard_design_atlas",
+      "issued": "2022-05-01",
+      "effective": "2022-05-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=153226&isEnterprise=Y",
+      "topics": [
+        "基础",
+        "平法",
+        "配筋",
+        "基础梁"
+      ],
+      "replaces": "16G101-3",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes"
+    },
+    {
+      "id": "22G101-2",
+      "title": "混凝土结构施工图平面整体表示方法制图规则和构造详图（现浇混凝土板式楼梯）",
+      "kind": "national_standard_design_atlas",
+      "issued": "2022-05-01",
+      "effective": "2022-05-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=153225&isEnterprise=Y",
+      "topics": [
+        "楼梯",
+        "平法",
+        "滑动支座",
+        "抗震"
+      ],
+      "replaces": "16G101-2",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes"
+    },
+    {
+      "id": "22J603-1",
+      "title": "铝合金门窗",
+      "kind": "national_standard_design_atlas",
+      "issued": "2022-10-01",
+      "effective": "2022-10-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=154660",
+      "topics": [
+        "门窗",
+        "附框",
+        "安装",
+        "型材",
+        "耐火窗"
+      ],
+      "replaces": "02J603-1",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes"
+    },
+    {
+      "id": "12J201",
+      "title": "平屋面建筑构造",
+      "kind": "national_standard_design_atlas",
+      "issued": null,
+      "effective": "2012-06-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=55880",
+      "topics": [
+        "平屋面",
+        "卷材",
+        "泛水",
+        "排水"
+      ],
+      "replaces": [
+        "99J201-1",
+        "03J201-2"
+      ],
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes",
+      "scope_note": "老图集，与GB 55030-2022等新强制规范对照，不将其旧防水等级当现行规则。"
+    },
+    {
+      "id": "10J301",
+      "title": "地下建筑防水构造",
+      "kind": "national_standard_design_atlas",
+      "issued": "2010-03-01",
+      "effective": "2010-03-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=55823",
+      "topics": [
+        "地下室",
+        "底板",
+        "侧墙",
+        "变形缝",
+        "穿墙管"
+      ],
+      "replaces": "02J301",
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes",
+      "scope_note": "图集登记现行但年代较早，新强制规范优先。"
+    },
+    {
+      "id": "25J827",
+      "title": "《建筑与市政工程无障碍通用规范》图示",
+      "kind": "national_standard_design_atlas",
+      "issued": "2026-10-01",
+      "effective": "2026-10-01",
+      "authority": "中国建筑标准设计研究院",
+      "catalog_url": "https://ebook.chinabuilding.com.cn/zbooklib/book/detail/show?SiteID=1&bookID=155982",
+      "topics": [
+        "无障碍",
+        "坡道",
+        "扶手",
+        "出入口"
+      ],
+      "replaces": null,
+      "checked_on": "2026-12-30",
+      "rights_status": "unknown",
+      "status_evidence": "publisher catalogue marked current; methods are selections, check applicable mandatory codes",
+      "scope_note": "GB 55019-2021图示参考。"
+    }
+  ]
+}

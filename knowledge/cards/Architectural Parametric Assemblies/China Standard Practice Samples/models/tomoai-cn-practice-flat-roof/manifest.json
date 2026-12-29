@@ -1,0 +1,372 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-cn-practice-flat-roof",
+      "model_file": "tomoai-cn-practice-flat-roof.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI 中国建筑标准做法原创参考",
+        "citation": "https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2022/art_17339_768499.html",
+        "edition": "原创可调样件 v1",
+        "figure_detail_id": "flat-roof",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿：flat-roof",
+        "publisher": null,
+        "year": 2026
+      },
+      "status": "partial",
+      "units": "mm",
+      "role_layers": {
+        "slab": "SLAB",
+        "screed": "SCREED",
+        "insulation": "INSULATION",
+        "membrane": "MEMBRANE",
+        "second-membrane": "SECOND_MEMBRANE",
+        "protection": "PROTECTION",
+        "wall": "WALL",
+        "drain": "DRAIN",
+        "datum": "DATUM"
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "card_canonical_sha256": "0991a1d3f21afe26d06ff7c0b7af76009bda61f68310035226c1961ff61ed210",
+      "sidecar_file": "tomoai-cn-practice-flat-roof.link.json",
+      "sidecar_sha256": "d55f2d31a75e34e66cffe87594dd3a44f92b6fc145df0fc3d52e8e6a7b9b51d1",
+      "previews": {
+        "axon": {
+          "file": "tomoai-cn-practice-flat-roof-axon.png",
+          "sha256": "3435f34da2125d0b06992259223fa7c808002f54a46856a0da53884dba7d9880"
+        },
+        "section": {
+          "file": "tomoai-cn-practice-flat-roof-section.png",
+          "sha256": "66ab059852c41eec836c4a171029220d57dffe6dbf2ea3cff14afbd4bd9b5a43"
+        }
+      },
+      "assumptions": [
+        "All non-normative input dimensions are original editable design assumptions.",
+        "Code value comparison is conditional to project applicability; no material or structural certification."
+      ],
+      "unknown_geometry": [
+        "Actual product specification, fastening, drainage network beyond the depicted detail and structural capacity.",
+        "Full engineering project and applicable local code conditions."
+      ],
+      "verification": {
+        "sha256": "3b661b136637053f92ee9b88449b0ff8004fb96255040449dca05c933b7da5b8",
+        "bytes": 193339,
+        "objects": 14,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 13,
+          "PolylineCurve": 1
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "slope_percent": 2.5,
+          "structural_top_mm": 0,
+          "high_ffl_mm": 236.0,
+          "low_ffl_mm": 161.0,
+          "waterproof_distinct_layers": 2,
+          "roll_thickness_mm": 4,
+          "coat_thickness_mm": 2,
+          "waterproof_upturn_mm": 250,
+          "parapet_above_high_ffl_mm": 1250
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "deck",
+            "b": "screed",
+            "area_mm2": 5400000.0
+          },
+          {
+            "a": "deck",
+            "b": "parapet",
+            "area_mm2": 360000.0
+          },
+          {
+            "a": "deck",
+            "b": "gutter-base",
+            "area_mm2": 360000.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-far-wall",
+            "area_mm2": 36000.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-side-left",
+            "area_mm2": 3600.0
+          },
+          {
+            "a": "gutter-base",
+            "b": "gutter-side-right",
+            "area_mm2": 3600.0
+          }
+        ],
+        "plan_overlap_probe_count": 175,
+        "object_details": [
+          {
+            "key": "deck",
+            "uuid": "02dfc164-879e-5eee-9b55-4e0a81ba2894",
+            "layer": "SLAB",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -200.0,
+                0.0,
+                -180.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "screed",
+            "uuid": "88ea1d7a-1ad0-58ad-85aa-6bd0e0e22873",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                105.0
+              ]
+            ]
+          },
+          {
+            "key": "insulation",
+            "uuid": "bf7be35b-6d2c-5879-8685-fe0b64091a91",
+            "layer": "INSULATION",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                30.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                185.0
+              ]
+            ]
+          },
+          {
+            "key": "substrate",
+            "uuid": "35b4a4d7-d488-53df-99dc-1dc0c8ef899f",
+            "layer": "SCREED",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                110.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                200.0
+              ]
+            ]
+          },
+          {
+            "key": "roll",
+            "uuid": "9c8ff0cc-4d75-51ec-9acf-5178cfe384fd",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                125.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                204.0
+              ]
+            ]
+          },
+          {
+            "key": "coat",
+            "uuid": "8326549d-bb08-5ae2-af57-eccccdb5cc8c",
+            "layer": "SECOND_MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                129.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                206.0
+              ]
+            ]
+          },
+          {
+            "key": "membrane-upturn",
+            "uuid": "370ab048-790a-5005-8de6-a2ac220bfac1",
+            "layer": "MEMBRANE",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                0.0,
+                0.0,
+                205.9
+              ],
+              [
+                4.0,
+                1800.0,
+                456.0
+              ]
+            ]
+          },
+          {
+            "key": "protection",
+            "uuid": "018b6d01-d5de-54fd-ad29-4858f6db264c",
+            "layer": "PROTECTION",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                4.0,
+                0.0,
+                131.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                235.9
+              ]
+            ]
+          },
+          {
+            "key": "parapet",
+            "uuid": "78e01724-d1ad-57f1-827d-04e5ce7ed546",
+            "layer": "WALL",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                -200.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1800.0,
+                1486.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-base",
+            "uuid": "132dc736-2fae-5875-af16-198accbed79a",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                0.0,
+                0.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                25.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-far-wall",
+            "uuid": "603d0edd-4ded-51a0-8d0c-b70ea8b5dcf5",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3180.0,
+                0.0,
+                25.0
+              ],
+              [
+                3200.0,
+                1800.0,
+                181.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-side-left",
+            "uuid": "895c065d-0825-5dd2-b836-986510d59ed5",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                0.0,
+                25.0
+              ],
+              [
+                3180.0,
+                20.0,
+                161.0
+              ]
+            ]
+          },
+          {
+            "key": "gutter-side-right",
+            "uuid": "284523a0-594d-525c-8740-1775107e81bf",
+            "layer": "DRAIN",
+            "geometry": "Brep",
+            "bounds_mm": [
+              [
+                3000.0,
+                1780.0,
+                25.0
+              ],
+              [
+                3180.0,
+                1800.0,
+                161.0
+              ]
+            ]
+          },
+          {
+            "key": "roof-fall",
+            "uuid": "e7498bbf-9b53-5913-b430-98e07dc61127",
+            "layer": "DATUM",
+            "geometry": "PolylineCurve",
+            "bounds_mm": [
+              [
+                4.0,
+                1800.0,
+                161.0
+              ],
+              [
+                3000.0,
+                1800.0,
+                235.9
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

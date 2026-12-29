@@ -1,0 +1,132 @@
+{
+  "schema": "tomoai.cn-operator-search-vocabulary/1",
+  "purpose": "Explicit retrieval aliases over existing local exact tags; not semantic equivalence or permission expansion",
+  "aliases": [
+    {
+      "query": "窗幕墙",
+      "target_exact_tags": [
+        "窗",
+        "幕墙",
+        "窗洞",
+        "窗台",
+        "window-sill"
+      ]
+    },
+    {
+      "query": "门窗",
+      "target_exact_tags": [
+        "窗",
+        "窗洞",
+        "窗台",
+        "window-sill",
+        "窗幕墙"
+      ]
+    },
+    {
+      "query": "window",
+      "target_exact_tags": [
+        "窗",
+        "窗洞",
+        "窗台",
+        "window-sill"
+      ]
+    },
+    {
+      "query": "幕墙",
+      "target_exact_tags": [
+        "curtain-wall",
+        "层间封堵",
+        "窗幕墙"
+      ]
+    },
+    {
+      "query": "楼梯",
+      "target_exact_tags": [
+        "stair",
+        "梯段"
+      ]
+    },
+    {
+      "query": "栏杆",
+      "target_exact_tags": [
+        "guardrail",
+        "临空防护",
+        "扶手"
+      ]
+    },
+    {
+      "query": "屋面",
+      "target_exact_tags": [
+        "roof",
+        "flat-roof",
+        "女儿墙",
+        "roof-warm",
+        "roof-inverted"
+      ]
+    },
+    {
+      "query": "基础",
+      "target_exact_tags": [
+        "foundation",
+        "地下防水",
+        "basement-wrap",
+        "basement-membrane-wall"
+      ]
+    },
+    {
+      "query": "卫生间",
+      "target_exact_tags": [
+        "湿区",
+        "wet-room",
+        "floor-wet-tile",
+        "wet-room-waterproof",
+        "residential-wet-room"
+      ]
+    },
+    {
+      "query": "湿区",
+      "target_exact_tags": [
+        "wet-room",
+        "floor-wet-tile"
+      ]
+    },
+    {
+      "query": "国标图集",
+      "target_exact_tags": [
+        "标准做法",
+        "工程做法"
+      ]
+    },
+    {
+      "query": "工程做法",
+      "target_exact_tags": [
+        "标准做法",
+        "中国标准做法"
+      ]
+    },
+    {
+      "query": "中国标准做法",
+      "target_exact_tags": [
+        "标准做法"
+      ]
+    },
+    {
+      "query": "roof",
+      "target_exact_tags": [
+        "屋面",
+        "flat-roof",
+        "roof-warm",
+        "roof-inverted"
+      ]
+    },
+    {
+      "query": "foundation",
+      "target_exact_tags": [
+        "基础",
+        "地下防水",
+        "basement-wrap",
+        "basement-membrane-wall"
+      ]
+    }
+  ]
+}

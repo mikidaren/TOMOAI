@@ -1,0 +1,409 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-cn-practice-basement-wrap",
+  "card_canonical_sha256": "876b3c031d26d2902c45302863a401547ecf24cce8ffdaa744852eee32ac37d4",
+  "asset": {
+    "asset_id": "tomoai-cn-practice-basement-wrap-v1",
+    "source_sha256": "867f4eae4c6487f0a8bf588c37c795c86fac5bd2291f03c027c1f2851ab2e98f",
+    "source_bytes": 113184,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4ca33d03-1b70-5f21-864d-13de4ffc4baa"
+      },
+      "declared_layer": "SCREED",
+      "card_component_role": "screed",
+      "role": "finish",
+      "declared_material_label": "cement-based-slope-reference"
+    },
+    {
+      "key": "underslab-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "87ee923b-3057-51af-a240-ff7f60cd2c04"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b05e96d1-add1-56cd-b4fc-8a13e5af8e85"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete-reference"
+    },
+    {
+      "key": "wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d8c39a03-a822-50ef-b101-1f42f1b0a875"
+      },
+      "declared_layer": "WALL",
+      "card_component_role": "wall",
+      "role": "wall",
+      "declared_material_label": "structural-substrate-reference"
+    },
+    {
+      "key": "wall-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a00c9aab-8b47-5a5e-86c6-9af0b7a500d2"
+      },
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "role": "seal",
+      "declared_material_label": "waterproof-envelope"
+    },
+    {
+      "key": "wall-protection",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b4cb4953-cd11-5a01-b256-60d209d5754b"
+      },
+      "declared_layer": "PROTECTION",
+      "card_component_role": "protection",
+      "role": "finish",
+      "declared_material_label": "protective-layer-envelope"
+    },
+    {
+      "key": "soil",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1f026db4-218c-53b7-a87f-ff96c63ebabb"
+      },
+      "declared_layer": "BACKFILL",
+      "card_component_role": "backfill",
+      "role": "reference",
+      "declared_material_label": "ground-envelope"
+    },
+    {
+      "key": "interior-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "53103041-68df-5a0d-ab41-164cc87bad91"
+      },
+      "declared_layer": "TILE",
+      "card_component_role": "tile",
+      "role": "finish",
+      "declared_material_label": "tile-finish-envelope"
+    },
+    {
+      "key": "grade-line",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "fd8d3a54-c916-59f0-949c-cab5d21b939c"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "interior-ffl",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c683b3c5-5fcf-5262-b395-8c9b5b710d47"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "underslab-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "underslab-membrane",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "slab",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "wall",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "underslab-membrane",
+        "boundary_label": "outside-top-strip"
+      },
+      "b": {
+        "member": "wall-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "outside"
+      },
+      "b": {
+        "member": "wall-membrane",
+        "boundary_label": "inside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wall",
+        "boundary_label": "outside"
+      },
+      "b": {
+        "member": "wall-membrane",
+        "boundary_label": "inside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wall-membrane",
+        "boundary_label": "outside"
+      },
+      "b": {
+        "member": "wall-protection",
+        "boundary_label": "inside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wall-protection",
+        "boundary_label": "outside"
+      },
+      "b": {
+        "member": "soil",
+        "boundary_label": "inside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "layer-interface",
+      "source_normal_a_to_b": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "interior-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-face",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "width",
+      "value_um": 1200000,
+      "allowed_um": [
+        800000,
+        2000000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "slab-length",
+      "value_um": 900000,
+      "allowed_um": [
+        700000,
+        1600000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "slab-depth",
+      "value_um": 300000,
+      "allowed_um": [
+        220000,
+        500000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "wall-thick",
+      "value_um": 200000,
+      "allowed_um": [
+        160000,
+        350000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "ground-z",
+      "value_um": 2400000,
+      "allowed_um": [
+        1800000,
+        3200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "upturn",
+      "value_um": 350000,
+      "allowed_um": [
+        240000,
+        550000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "membrane",
+      "value_um": 5000,
+      "allowed_um": [
+        3000,
+        8000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "protection",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        80000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "blinding",
+      "value_um": 60000,
+      "allowed_um": [
+        40000,
+        100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "finish",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        60000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    },
+    {
+      "key": "backfill-width",
+      "value_um": 500000,
+      "allowed_um": [
+        350000,
+        800000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "design-input"
+    }
+  ],
+  "evidence_keys": [
+    "support-face",
+    "layer-interface",
+    "design-input"
+  ]
+}
