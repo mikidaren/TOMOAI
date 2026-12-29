@@ -216,6 +216,7 @@ pub mod dxf_case_pipeline;
 pub mod dxf_component_draft;
 pub mod dxf_level_tables;
 pub mod dxf_prepared_pages;
+pub mod dxf_source_visual_roi;
 pub mod dxf_progressive_append;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_reconstruct_case;
