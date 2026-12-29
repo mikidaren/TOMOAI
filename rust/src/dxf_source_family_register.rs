@@ -743,4 +743,175 @@ mod tests {
         )
         .unwrap();
     }
+    #[test]
+    #[ignore = "actual native-derived generic staircase, schedule and registration required"]
+    fn actual_registered_stair_only_native_handoff() {
+        use crate::dxf_source_family_execute::{
+            execute_registered_source_family_stage, SourceFamilyStageHost,
+        };
+        let input = PathBuf::from(std::env::var_os("TOMOAI_A5_STAIR_ONLY_SOURCE_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("TOMOAI_A5_STAIR_ONLY_OUT").unwrap());
+        let native =
+            PathBuf::from(std::env::var_os("TOMOAI_A5_REGISTERED_HANDOFF_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_A5_REGISTERED_HANDOFF_NATIVE_SHA256").unwrap();
+        let source = input.join("source.dxf");
+        let inventory = input.join("inventory-anchor/semantic-inventory.json");
+        let digest = |p: &Path| digest_file(p, 512 * 1024 * 1024).unwrap();
+        let source_pin = digest(&source);
+        fs::create_dir(&root).unwrap();
+        let table_dir = root.join("actual-levels");
+        let table = crate::dxf_level_tables::run_level_table_request(&serde_json::to_vec(&json!({
+            "schema":"tomoai.dxf-source-level-table-request/1","native":native,
+            "native_sha256":pin,"out":table_dir,
+            "source":{"source_id":"generic-stair-only","drawing":source,"source_sha256":source_pin,
+            "inventory":inventory,"inventory_sha256":digest(&inventory),"unit_assumption":null}
+        })).unwrap()).unwrap();
+        let interval = rows(&table["consensus_interval_rows"])
+            .find(|i| {
+                i["state"] == "consistent_source_structural_interval"
+                    && i["actual_source_interval_rows"][0]["height_column_evidence"]["state"]
+                        == "agrees_with_adjacent_datums"
+            })
+            .expect("actual consistent structural source interval");
+        let mut req: Value =
+            serde_json::from_slice(&fs::read(input.join("host-request.json")).unwrap()).unwrap();
+        let levels = table_dir.join("level-tables.json");
+        req["level_table"] = json!({"path":levels,"sha256":digest(&levels)});
+        req["out"] = json!(root.join("mcp-session"));
+        let session =
+            RegisteredSourceFamilySession::open(&serde_json::to_vec(&req).unwrap()).unwrap();
+        let mut host = LocalAgentMcp::with_registered_source_families(session);
+        init(&mut host);
+        let call = |h: &mut LocalAgentMcp, id, arguments| {
+            let reply = rpc(
+                h,
+                id,
+                "tools/call",
+                json!({"name":TOOL,"arguments":arguments}),
+            );
+            assert_eq!(reply["result"]["isError"], false, "{reply}");
+            reply["result"]["structuredContent"].clone()
+        };
+        let catalog = call(&mut host, 3, json!({"operation":"catalog","limit":8}));
+        let scope = rows(&catalog["scopes"])
+            .find(|s| {
+                s["nominal_registration_state"] == "actual_nominal_mapping"
+                    && rows(&s["stair_return_candidates"]).any(|c| {
+                        rows(&c["complete_platform_candidate_indices"])
+                            .next()
+                            .is_some()
+                    })
+            })
+            .unwrap();
+        assert!(
+            rows(&scope["railing_candidates"]).next().is_some(),
+            "negative family selection must have real alternatives"
+        );
+        let candidate = rows(&scope["stair_return_candidates"])
+            .find(|c| {
+                rows(&c["complete_platform_candidate_indices"])
+                    .next()
+                    .is_some()
+            })
+            .unwrap();
+        let platform_index = &candidate["complete_platform_candidate_indices"][0];
+        let inspected = call(
+            &mut host,
+            4,
+            json!({"operation":"inspect","source_id":scope["source_id"],"scope_id":scope["scope_id"]}),
+        );
+        let placement = rows(&inspected["actual_scope"]["registered_candidate_placements"])
+            .find(|p| {
+                p["return_candidate_id"] == candidate["candidate_id"]
+                    && p["platform_candidate_index"] == *platform_index
+            })
+            .unwrap();
+        assert_eq!(placement["actual_far_edge_continuous"], true);
+        let prepared = call(
+            &mut host,
+            5,
+            json!({"operation":"prepare",
+            "recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"source-stair-only-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"concrete","rgb":[145,145,145]}],"prototypes":[],"instances":[]},
+            "selections":[{"kind":"stair","source_id":scope["source_id"],"scope_id":scope["scope_id"],"candidate_id":candidate["candidate_id"],"interval_key":interval["interval_key"],
+                "basis_note":"Explicit generic adjustable ascent and structural interval, not verified finished elevations.",
+                "controls":{"key":"return-stair","group":"lower-floor","platform_candidate_index":platform_index,"first_ascending_flight_index":0,"source_intervals_interpreted_as_risers":true,"intermediate_level_mm":null,"slab_vertical_thickness_mm":150,"finish_thickness_mm":0,"structure_material":"concrete","finish_material":"concrete","nominal_rounding_tolerance_mm":0.5}
+            }]}),
+        );
+        assert_eq!(
+            prepared["receipt"]["explicit_accepted_family_count"], 1,
+            "{prepared}"
+        );
+        assert!(prepared["typed_family_recipe"]
+            .get("railing_families")
+            .is_none());
+        let family = &prepared["typed_family_recipe"]["switchback_stair_families"][0];
+        let rise: i64 = rows(&family["flights"])
+            .map(|f| f["rise_mm"].as_i64().unwrap())
+            .sum();
+        assert_eq!(
+            rise,
+            mm(&interval["upper_elevation_m"]).unwrap()
+                - mm(&interval["lower_elevation_m"]).unwrap()
+        );
+        for (flight, pitch) in
+            rows(&family["flights"]).zip(rows(&candidate["observed_parameters"]["tread_depths_mm"]))
+        {
+            assert_eq!(flight["tread_depth_mm"], *pitch);
+        }
+        let out = root.join("isolated-native-stage");
+        let execute = |host: &mut LocalAgentMcp, approved| {
+            execute_registered_source_family_stage(
+                host,
+                &SourceFamilyStageHost {
+                    native: &native,
+                    native_sha256: &pin,
+                    out: &out,
+                    isolated_draft_approved: approved,
+                },
+            )
+        };
+        assert_eq!(
+            execute(&mut host, false).unwrap()["state"],
+            "awaiting_isolated_draft_approval"
+        );
+        assert!(!out.exists());
+        let result = execute(&mut host, true).unwrap();
+        assert_eq!(
+            result["state"],
+            "isolated_native_source_family_stage_verified"
+        );
+        assert_eq!(result["apply_performed"], false);
+        assert_eq!(
+            result["source_recipe_sha256"],
+            prepared["receipt"]["source_recipe_sha256"]
+        );
+        let draft = PathBuf::from(result["component_draft_path"].as_str().unwrap());
+        assert_eq!(
+            digest(&draft),
+            result["component_draft_sha256"].as_str().unwrap()
+        );
+        let stage: Value = serde_json::from_slice(&fs::read(&draft).unwrap()).unwrap();
+        assert_eq!(
+            stage["accepted_component_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let stair = &stage["accepted_component_candidates"][0];
+        assert_eq!(stair["class"], "stair");
+        assert_eq!(stair["native_binding_verified"], true);
+        assert!(rows(&stair["native_occurrences"]).count() >= 3);
+        assert!(rows(&stair["source_segment_references"]).count() >= 3);
+        assert_eq!(
+            stage["native_result"]["native_document"]["native_graph_verified"],
+            true
+        );
+        assert_eq!(digest(&source), source_pin);
+        fs::write(
+            root.join("handoff-result.json"),
+            serde_json::to_vec(&result).unwrap(),
+        )
+        .unwrap();
+    }
 }
