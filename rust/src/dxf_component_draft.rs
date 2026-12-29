@@ -39,6 +39,9 @@ struct Request {
     join_overlapping_material: bool,
     #[serde(default)]
     adjustable_window_sill_concept_mm: Option<i64>,
+    /// When selected, keep thin-symbol-only window candidates in source review.
+    #[serde(default)]
+    adjustable_window_sill_actual_jamb_only: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -607,6 +610,16 @@ fn collect_picks(
             pending.push(unresolved(row, "source_vertical_interval_not_positive"));
             continue;
         }
+        if row["opening_vertical_evidence"]["basis"]
+            == "explicit_adjustable_concept_window_sill_not_source_verified"
+            && levels.is_some_and(|l| top > l.upper_mm)
+        {
+            pending.push(unresolved(
+                row,
+                "adjustable_window_sill_exceeds_nominal_structural_top",
+            ));
+            continue;
+        }
         let gross_parts = footprints
             .iter()
             .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], top]])
@@ -962,6 +975,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                                 r["reason"] == "window_sill_not_resolved_from_source_note_and_code"
                                     && r["rough_opening_footprint_xy_m"].is_array()
                                     && r["nominal_exact_cardinal_rectangle_xy_m"].is_array()
+                                    && (!req.adjustable_window_sill_actual_jamb_only
+                                        || r["actual_opening_footprint_basis"]
+                                            == "actual_source_wall_jamb_pair")
                             })
                         {
                             let Some(height) = candidate["source_schedule"]["height_mm"].as_i64()
