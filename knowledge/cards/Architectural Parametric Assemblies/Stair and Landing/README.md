@@ -19,7 +19,7 @@
 - `well-clearance`：梯井采用构件内侧净线而不是中心线；图中参考线为相邻跑之间的开口尺度，不能替代扶手、栏杆和完成面安装净距。
 - `tread-rule`：踏步数按整数给定；每跑完成面升高为 N×h，跑内的水平投影为 (N−1)×b。设定值与范围是原创样件的可调假设。更改 h、b 时一起复核 2h+b、总层高、横向支承和开口占用。
 
-`unknown_geometry` 与各族 `assumptions` 位于 manifest；侧车使用严格已实现的 schema，不扩展未知字段。卡片是本地隔离审阅材料，未获正式知识库准入。侧车的卡摘要来自原始卡对象的递归键排序紧凑 UTF-8 JSON（区别于整份原始 JSONL 字节摘要及正式索引 receipt）；模型标记 `independently_authored`。预览均从重新打开的实际几何边与剖切线生成，无外部图像像素。
+`unknown_geometry` 与各族 `assumptions` 位于各模型目录的 manifest.json 与专题 family-index.json；侧车使用严格已实现的 schema，不扩展未知字段。卡片是本地隔离审阅材料，未获正式知识库准入。侧车的卡摘要来自原始卡对象的递归键排序紧凑 UTF-8 JSON（区别于整份原始 JSONL 字节摘要及正式索引 receipt）；模型标记 `independently_authored`。预览均从重新打开的实际几何边与剖切线生成，无外部图像像素。
 
 ## 本地隔离与显式选档
 
@@ -43,3 +43,5 @@ python verify.py --output /tmp/tomoai-stairs-study
 ```
 
 `counts`、`widths` 元素按各族的跑数逐跑输入；`h`、`b`、`finish`、`slab`、`seat`、`riser_finish` 为毫米。正交三跑的平台宽深会随相邻跑宽同步；折返双跑的平台净深和梯井净宽可单独改变。完工/结构底面层差、舒适指数和净宽等派生量，勿与可独立调节的输入混淆。每次改动重写模型摘要和预览；角色键与同名构件 UUID 保持稳定。示例范围不代替项目净高、栏杆、消防、结构验算及适用法规。
+
+每个模型目录的 `manifest.json` 兼容现有本地目录声明（`model_file` 为实际文件基名；`source` 对应原卡），`family-index.json` 汇总独立回读与全部摘要。显式宿主管理器可选中每个实际模型目录的 manifest 与相应 3DM；只能证明声明和实际文件摘要相符，不能替代原生内核的正式准入或结构验算。

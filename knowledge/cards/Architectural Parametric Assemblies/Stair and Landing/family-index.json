@@ -1,5 +1,5 @@
 {
-  "schema": "tomoai.original-model-sidecar/1",
+  "schema": "tomoai.parametric-family-readback-index/1",
   "card_jsonl": "cards-01.jsonl.review",
   "card_jsonl_sha256": "ea7d96ca7d172844d2ee7c0094b1afe37b6dc6869dd63da7a8a6e55e11433fec",
   "canonical_definition": "SHA-256 of compact UTF-8 JSON with recursively sorted keys from exact local card; not a formal indexed card receipt",
@@ -414,6 +414,10 @@
             ]
           }
         ]
+      },
+      "manifest": {
+        "path": "models/tomoai-stair-parallel-equal/manifest.json",
+        "sha256": "d69b692a8d5f92261f0b9a01115540acebf2789a4915d5a6a01235cf149bb49d"
       }
     },
     {
@@ -826,6 +830,10 @@
             ]
           }
         ]
+      },
+      "manifest": {
+        "path": "models/tomoai-stair-parallel-asymmetric/manifest.json",
+        "sha256": "4a46bb26a0440933bd707a3a08618b522bfecf02dabbb3b39eee1141ea5924b2"
       }
     },
     {
@@ -1081,6 +1089,10 @@
             ]
           }
         ]
+      },
+      "manifest": {
+        "path": "models/tomoai-stair-straight/manifest.json",
+        "sha256": "6a091454749cbc4768673330f84052c85a970f27b6a002727bfef3e64046cea0"
       }
     },
     {
@@ -1631,6 +1643,10 @@
             ]
           }
         ]
+      },
+      "manifest": {
+        "path": "models/tomoai-stair-three-flight/manifest.json",
+        "sha256": "30dc98bd389a0ef7ad50eafaf63cf5907af52af680f7cab8cb39bad1157e06ae"
       }
     }
   ]

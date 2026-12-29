@@ -243,10 +243,27 @@ def main():
               "Finishes are generic solid envelopes, not a material spec; FFL starts at Z=0."],
             verification=dict(reader="rhino3dm "+r.__version__,archive_version=80,independent_readback=True,
               tomo3d_tested=False,previews_from_reopened_geometry=True,**proof)))
-    manifest=dict(schema="tomoai.original-model-sidecar/1",card_jsonl="cards-01.jsonl.review",card_jsonl_sha256=sha(raw),
+        # Existing LocalCatalog accepts exactly this one-asset producer manifest.
+        # Put each declaration next to its actual model_file basename.
+        role_layers={row["card_component_role"]:row["declared_layer"] for row in link["members"]}
+        record=items[-1]
+        local_item=dict(card_id=key,model_file=model.name,source=c["source"],status="partial",units="mm",
+            role_layers=role_layers,card_canonical_sha256=record["card_canonical_sha256"],
+            source_sha256=record["source_sha256"],source_bytes=record["source_bytes"],
+            origin="independently_authored",rights_status="unknown_local_review_only",
+            sidecar=link_path.name,sidecar_sha256=record["sidecar_sha256"],
+            previews={k:dict(file=Path(v["path"]).name,sha256=v["sha256"]) for k,v in images.items()},
+            assumptions=record["assumptions"],unknown_geometry=record["unknown_geometry"],
+            verification=dict(sha256=record["source_sha256"],bytes=record["source_bytes"],
+                readback=True,**record["verification"]))
+        local_manifest=model.with_name("manifest.json")
+        local_manifest.write_text(json.dumps(dict(schema="tomoai.original-model-sidecar/1",items=[local_item]),
+            ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+        record["manifest"]=dict(path=local_manifest.relative_to(ROOT).as_posix(),sha256=sha(local_manifest.read_bytes()))
+    manifest=dict(schema="tomoai.parametric-family-readback-index/1",card_jsonl="cards-01.jsonl.review",card_jsonl_sha256=sha(raw),
         canonical_definition="SHA-256 of compact UTF-8 JSON with recursively sorted keys from exact local card; not a formal indexed card receipt",
         items=items)
-    (ROOT/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    (ROOT/"family-index.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     for x in items:
         print(x["card_id"],x["verification"]["type_counts"],x["verification"]["bearing_contacts_checked"],x["source_sha256"])
 if __name__=="__main__":
