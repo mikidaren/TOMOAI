@@ -725,3 +725,12 @@ pub(crate) fn source_opening_candidates(
 ) -> Value {
     openings::opening_candidates(inventory, scope, tolerance.max(1e-8))
 }
+
+pub(crate) fn source_opening_adjacent_wall_faces(
+    inventory: &Value,
+    scope: [f64; 4],
+    openings: &Value,
+    tolerance: f64,
+) -> Vec<Value> {
+    openings::adjacent_wall_face_candidates(inventory, scope, openings, tolerance.max(1e-8))
+}

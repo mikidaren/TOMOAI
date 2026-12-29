@@ -262,3 +262,18 @@ beam reinforcement is not slab field evidence. Adjustable window concepts can
 use `adjustable_window_sill_actual_jamb_only: true` to restrict proposals to
 actual source jamb pairs; a sill above the nominal structural top remains
 unresolved. The ordinary omitted-option paths are preserved.
+
+### Supplemental jamb-anchored wall faces
+
+An explicit wall-only selection may set
+`derive_source_opening_adjacent_wall_faces: true` to recover finite material
+bands adjacent to actual source rough-opening jambs. It replaces the ordinary
+wall-selection candidates for that selection only. The two local wall edges
+must meet the same actual jamb and provide one unambiguous finite overlap;
+source edges are never extended. Coincident wall rectangles shared by two
+openings are retained once, with the individual aperture source candidate IDs.
+Ambiguous competing spans stay unresolved. The result remains an isolated
+native source-derived draft, not an automatic Apply or a proven load-bearing
+wall. Use the existing prior-support trimming, progressive append and native
+wall-host/aperture path where actual source and native evidence permit; the
+option does not by itself certify a void/fill relationship.
