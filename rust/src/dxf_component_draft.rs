@@ -1305,7 +1305,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     }
                     candidates["opening_source_evidence"] = openings;
                 }
-                let beam_rects = candidates["parallel_band_candidates"]
+                let mut beam_rects = candidates["parallel_band_candidates"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1322,6 +1322,32 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         ))
                     })
                     .collect::<Vec<_>>();
+                // Also bind actual closed rectangular beam outlines, not
+                // only paired-edge bands. Preserve prior band behavior where
+                // a band already describes this identical physical rectangle.
+                for r in candidates["connected_line_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| {
+                        r["semantic_candidates"] == json!(["beam"])
+                            && r["geometry_basis"] == "closed_planar_line_loop"
+                    })
+                {
+                    let Some(id) = r["component_candidate_id"].as_str() else {
+                        continue;
+                    };
+                    let Some((rect, _)) = map_rectangle(
+                        &r["nominal_exact_cardinal_rectangle_xy_m"],
+                        &map,
+                        req.nominal_quantization_max_residual_mm,
+                    ) else {
+                        continue;
+                    };
+                    if !beam_rects.iter().any(|(_, b)| *b == rect) {
+                        beam_rects.push((id.to_owned(), rect));
+                    }
+                }
                 dimensions::bind_oriented_beam_annotations(&mut dims, &beam_rects);
                 candidates["oriented_beam_annotation_binding_count"] = json!(beam_rects
                     .iter()
@@ -2083,5 +2109,35 @@ mod source_window_sill_tests {
         b.sill_mm = 900;
         assert!(resolve_bound_window_sill(&b, &inventory, "plan", 3000, &rows).is_err());
         fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod retained_beam_source_tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires an actual retained source-only beam request and pinned native carrier"]
+    fn actual_retained_closed_beam_annotations_native() {
+        let p = std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_BEAM_REQUEST").unwrap());
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_BEAM_OUT").unwrap());
+        let original = crate::reference_runner::digest_file(&p, u64::MAX).unwrap();
+        let mut req: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        req["out"] = json!(out);
+        req["native_append_stage"] = json!(true);
+        let receipt = run_draft_request(&serde_json::to_vec(&req).unwrap()).unwrap();
+        assert_eq!(receipt["native_geometry_written"], true, "{receipt}");
+        assert!(!receipt["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(receipt["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["class"] == "beam" && c["vertical_dimension_evidence"].is_object()));
+        assert_eq!(
+            crate::reference_runner::digest_file(&p, u64::MAX).unwrap(),
+            original
+        );
     }
 }

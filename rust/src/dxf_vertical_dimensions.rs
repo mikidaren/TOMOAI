@@ -29,6 +29,27 @@ pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> V
     let thickness =
         Regex::new(r"(?i)(?:\bh\s*=|板厚\s*[:：=]?|slab\s*thickness\s*[:=]?)\s*([0-9]{2,4})")
             .expect("static regex");
+    let structural_plan = scope["title_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|t| {
+            let raw = t["raw_text"].as_str().unwrap_or("");
+            let l = raw.to_ascii_lowercase();
+            (raw.contains("\u{7ed3}\u{6784}")
+                || raw.contains("\u{6881}")
+                || l.contains("structur")
+                || l.contains("beam"))
+                && (raw.contains("\u{5e73}\u{9762}") || l.contains("plan"))
+                && !raw.contains("\u{539f}\u{70b9}")
+                && !l.contains("origin")
+                && !l.contains("detail")
+                && !l.contains("section")
+                && !raw.contains("\u{5256}\u{9762}")
+        });
+    // Standard explicit beam designation with section dimensions, also when
+    // the author uses a shared annotation layer rather than a beam-only layer.
+    let beam_mark=Regex::new(r"(?i)^\s*(?:W?KL|LL|XL|JL|DL|GL|TL|L|BEAM)\s*[-_]?\s*[0-9]+[a-z0-9-]*\s+(?:[0-9]{2,4})\s*[x\u{00d7}]\s*(?:[0-9]{2,4})(?:\s|$)").unwrap();
     let mut out = Vec::new();
     for row in inventory["native_label_evidence"]["labels"]
         .as_array()
@@ -49,7 +70,12 @@ pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> V
         if a[0] < bounds[0] || a[0] > bounds[2] || a[1] < bounds[1] || a[1] > bounds[3] {
             continue;
         }
-        let parsed = if layer.contains("梁") || upper.contains("BEAM") {
+        let explicit_shared_beam_mark = structural_plan
+            && beam_mark.is_match(text)
+            && (inventory["units"]["metres_per_source_unit"].as_f64() == Some(0.001)
+                || text.to_ascii_lowercase().contains("mm"));
+        let parsed = if layer.contains("梁") || upper.contains("BEAM") || explicit_shared_beam_mark
+        {
             section.captures(text).and_then(|c| {
                 Some((
                     "beam",
@@ -94,7 +120,7 @@ pub(super) fn candidates(inventory: &Value, scope: &Value, mapping: &Value) -> V
             || upper.contains("IN-PLACE")
             || upper.contains("IN_PLACE")
             || (upper.contains("BEAM") && upper.contains("DIM") && upper.contains("LOCAL"));
-        out.push(Dimension{class,width_mm:width,height_mm:height,anchor_world_mm:p,world_axis,in_place_annotation,assigned_beam:None,evidence:json!({"basis":"actual_native_source_dimension_text_candidate","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"native_label_receipt_sha256":row["native_label_receipt_sha256"],"raw_text":text,"layer":layer,"source":actual["source"],"occurrence_path":actual["occurrence_path"],"world_anchor_nominal_mm":p,"width_mm":width,"height_mm":height,"actual_source_text_direction":actual["direction_evidence"],"nominal_registered_axis":world_axis,"in_place_annotation":in_place_annotation})});
+        out.push(Dimension{class,width_mm:width,height_mm:height,anchor_world_mm:p,world_axis,in_place_annotation,assigned_beam:None,evidence:json!({"basis":"actual_native_source_dimension_text_candidate","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"native_label_receipt_sha256":row["native_label_receipt_sha256"],"raw_text":text,"layer":layer,"source":actual["source"],"occurrence_path":actual["occurrence_path"],"world_anchor_nominal_mm":p,"width_mm":width,"height_mm":height,"actual_source_text_direction":actual["direction_evidence"],"nominal_registered_axis":world_axis,"actual_structural_plan_explicit_beam_mark":explicit_shared_beam_mark,"in_place_annotation":in_place_annotation})});
     }
     out
 }
@@ -284,4 +310,31 @@ pub(super) fn foundation_notes(
     };
     inventory["native_label_evidence"]["labels"].as_array().into_iter().flatten().filter_map(|r|{let a=&r["native_row"];let text=a["display_text"].as_str()?;let c=re.captures(text)?;let h=c.get(1)?.as_str().parse::<i64>().ok()?;let p=serde_json::from_value::<[f64;3]>(a["nominal_world_anchor_metres"].clone()).ok()?;if (p[0]-anchor[0]).hypot(p[1]-anchor[1])>span*0.5{return None;}
         let pos=[1000.*(m[0][0]*p[0]+m[0][1]*p[1]+t[0]),1000.*(m[1][0]*p[0]+m[1][1]*p[1]+t[1])];Some(Dimension{class:"foundation",width_mm:None,height_mm:h,anchor_world_mm:pos,world_axis:None,in_place_annotation:false,assigned_beam:None,evidence:json!({"basis":"actual_raft_foundation_sheet_default_thickness_note","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"actual_note":r,"actual_sheet_title":title,"height_mm":h,"measurement_verified":false})})}).collect()
+}
+
+#[cfg(test)]
+mod actual_shared_beam_mark_tests {
+    use super::*;
+    #[test]
+    fn shared_annotation_requires_structural_plan_and_matching_closed_span() {
+        let row = json!({"native_label_receipt_sha256":"source-page","native_row":{"source":{"handle":"generic-1"},"display_text":"KL-7 240×480","effective_layer":"general-annotations","nominal_world_anchor_metres":[1.0,0.1,0.0],"direction_evidence":{"world_text_or_baseline_direction":[1.0,0.0,0.0]}}});
+        let inventory = json!({"units":{"metres_per_source_unit":0.001},"native_label_evidence":{"labels":[row]}});
+        let scope = json!({"grid_bounds_xy_m":[0,0,3,2],"title_candidates":[{"raw_text":"SECOND FLOOR STRUCTURAL PLAN"}]});
+        let map = json!({"linear_matrix":[[1.,0.],[0.,1.]],"translation_m":[0.,0.]});
+        let mut dims = candidates(&inventory, &scope, &map);
+        assert_eq!(dims.len(), 1);
+        let rect = [[0, 0], [2000, 240]];
+        bind_oriented_beam_annotations(&mut dims, &[("actual-closed-loop".into(), rect)]);
+        assert_eq!(
+            choose("beam", rect, &dims, "actual-closed-loop").unwrap().0,
+            480
+        );
+        assert!(choose("beam", rect, &dims, "unrelated").is_none());
+        assert!(candidates(
+            &inventory,
+            &json!({"grid_bounds_xy_m":[0,0,3,2],"title_candidates":[{"raw_text":"PLAN ORIGIN"}]}),
+            &map
+        )
+        .is_empty());
+    }
 }
