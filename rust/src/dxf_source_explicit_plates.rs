@@ -468,7 +468,39 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
     let witness_path = req.out.join("source-plate-witness.json");
     save(&witness_path, &witness)?;
     let witness_sha = digest_file(&witness_path, u64::MAX)?;
-    let layout = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("source-plates-{}",&witness_sha[..10]),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal","rgb":[205,205,205]}],"prototypes":prototypes,"instances":instances});
+    let mut layout = json!({"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":format!("source-plates-{}",&witness_sha[..10]),"evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal","rgb":[205,205,205]}],"prototypes":prototypes,"instances":instances});
+    // The public analytic compiler canonicalizes long source names to
+    // native identifiers. Bind receipts to that actual normalized manifest,
+    // retaining the original source-plan names as provenance (no guessed ID).
+    let aliases = crate::component_layout::normalize_identifiers(&mut layout)?;
+    for row in &mut rows {
+        for (field, original) in [
+            ("native_instance_key", "source_layout_instance_key"),
+            ("native_prototype_key", "source_layout_prototype_key"),
+            ("level_group", "source_layout_level_group"),
+        ] {
+            let raw = row[field]
+                .as_str()
+                .ok_or_else(|| bad("plate source layout identifier"))?
+                .to_owned();
+            let effective = aliases
+                .get(&raw)
+                .ok_or_else(|| bad("plate native layout identifier absent"))?;
+            row[original] = json!(raw);
+            row[field] = json!(effective);
+        }
+    }
+    for level in &mut levels {
+        let raw = level["level_group"]
+            .as_str()
+            .ok_or_else(|| bad("plate source level identifier"))?
+            .to_owned();
+        let effective = aliases
+            .get(&raw)
+            .ok_or_else(|| bad("plate native level identifier absent"))?;
+        level["source_layout_level_group"] = json!(raw);
+        level["level_group"] = json!(effective);
+    }
     save(&req.out.join("source-bound-layout.json"), &layout)?;
     let plan = prepare_analytic_component_layout(
         &serde_json::to_vec(&layout).map_err(|_| bad("source plate layout encoding"))?,
