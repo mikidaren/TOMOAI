@@ -1051,6 +1051,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             })
             .transpose()?;
         let mut accepted_supports = Vec::<Value>::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut actual_support_receipts = Vec::new();
         for pin in &selected.support_component_receipts {
             if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256 {
                 return Err(bad("source slab support receipt pin differs"));
@@ -1082,6 +1084,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     .filter(|c| c["native_binding_verified"] == true)
                     .cloned(),
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            actual_support_receipts.push((pin.path.clone(), pin.sha256.clone(), d));
         }
         if selected.trim_new_walls_against_verified_rectangular_supports {
             if !req.join_overlapping_material {
@@ -1089,6 +1093,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     "prior wall material join requires explicit join policy",
                 ));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            prior_wall_trim_cells.extend(crate::dxf_source_joint_material::envelope_plate_cells(
+                &actual_support_receipts,
+            )?);
             for c in &accepted_supports {
                 if !matches!(c["class"].as_str(),Some("column"|"beam"|"slab")) ||
                     c["material_join_basis"]!="preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material" {

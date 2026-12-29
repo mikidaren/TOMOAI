@@ -283,6 +283,92 @@ pub(crate) fn plate_ownership(
     }
     Ok(result)
 }
+// The admitted plate remains one native body. Only its actual joint proof
+// supplies cells for subsequent envelope material intersection.
+pub(crate) fn envelope_plate_cells(
+    supports: &[(PathBuf, String, Value)],
+) -> Result<Vec<(crate::dxf_component_draft::SolidBox, Value)>> {
+    let mut result = Vec::new();
+    for (path, _, plate) in supports.iter().filter(|(_, _, d)| {
+        d["joint_material_partition_verified"] == true
+            && d["previous_gross_plate_receipt_sha256"].is_string()
+    }) {
+        let proof_path = path
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| bad("joint plate support owner"))?
+            .join("joint-material-proof.json");
+        let proof = read(&proof_path, text(&plate["joint_material_proof_sha256"])?)?;
+        if proof["state"] != "actual_joint_material_partition_verified"
+            || proof["actual_beam_plate_positive_overlap_count"] != 0
+            || proof["gross_plate_receipt_sha256"] != plate["previous_gross_plate_receipt_sha256"]
+            || proof["plate_checkpoint_sha256"] != plate["native_checkpoint_sha256"]
+            || !supports.iter().any(|(_, sha, d)| {
+                proof["beam_receipt_sha256"] == sha.as_str()
+                    && proof["beam_checkpoint_sha256"] == d["native_checkpoint_sha256"]
+                    && d["joint_material_partition_verified"] == true
+            })
+        {
+            return Err(bad(
+                "joint envelope plate support differs from actual material proof",
+            ));
+        }
+        let owners = proof["actual_material_ownership"]
+            .as_array()
+            .ok_or_else(|| bad("joint envelope actual plate ownership"))?;
+        for row in plate["accepted_component_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let owner = owners
+                .iter()
+                .find(|o| {
+                    let v = &o["actual_source_owner"];
+                    v["actual_plate_component_id"] == row["component_id"]
+                        && v["actual_plate_checkpoint_sha256"] == plate["native_checkpoint_sha256"]
+                        && v["actual_plate_receipt_sha256"]
+                            == plate["previous_gross_plate_receipt_sha256"]
+                        && v["actual_scope_id"] == row["source_scope_id"]
+                })
+                .ok_or_else(|| bad("joint envelope actual plate component missing"))?;
+            let outer =
+                serde_json::from_value(row["nominal_source_plate_profile_mm"]["outer"].clone())
+                    .map_err(|_| bad("joint envelope actual plate outer"))?;
+            let holes =
+                serde_json::from_value(row["nominal_source_plate_profile_mm"]["holes"].clone())
+                    .map_err(|_| bad("joint envelope actual plate holes"))?;
+            let top = owner["actual_source_owner"]["actual_common_top_mm"]
+                .as_i64()
+                .ok_or_else(|| bad("joint envelope actual plate top"))?;
+            let depth = row["nominal_thickness_mm"]
+                .as_i64()
+                .ok_or_else(|| bad("joint envelope actual plate thickness"))?;
+            let mut cells = joint_plate_cells(outer, holes, top - depth, top)
+                .ok_or_else(|| bad("joint envelope actual plate region"))?;
+            let mut stored: Vec<crate::dxf_component_draft::SolidBox> =
+                serde_json::from_value(owner["actual_material_intersection_cells_mm"].clone())
+                    .map_err(|_| bad("joint envelope actual plate cells"))?;
+            cells.sort_unstable();
+            stored.sort_unstable();
+            if cells != stored {
+                return Err(bad(
+                    "joint envelope material differs from verified source profile",
+                ));
+            }
+            for cell in cells {
+                result.push((
+                    cell,
+                    json!({"component_id":row["component_id"],"class":"slab",
+                    "actual_material_box_mm":cell,"native_occurrences":row["native_occurrences"],
+                    "actual_joint_plate_material_intersection_witness":true,
+                    "joint_material_proof_sha256":plate["joint_material_proof_sha256"]}),
+                ));
+            }
+        }
+    }
+    Ok(result)
+}
 /// Build the typed explicit plate request only from existing host horizontal
 /// plan output; the model does not supply coordinates or source references.
 fn plate_request(slab: &Value, out: &Path) -> Result<Value> {
@@ -454,5 +540,97 @@ mod tests {
                 .is_some_and(|v| v > 0)));
         assert_eq!(digest_file(&beam, u64::MAX).unwrap(), bp);
         assert_eq!(digest_file(&slab, u64::MAX).unwrap(), sp);
+    }
+    #[test]
+    #[ignore = "actual retained source envelope after native beam-plate material append"]
+    fn actual_retained_source_envelope_after_joint_append() {
+        let joint = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_ENVELOPE_JOINT").unwrap());
+        let source = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_ENVELOPE_PLAN").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_ENVELOPE_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let prior_path = joint.join("progressive-component-draft.json");
+        let mut prior_sha = digest_file(&prior_path, u64::MAX).unwrap();
+        let prior_initial = prior_sha.clone();
+        let mut prior = prior_path;
+        let plate_path = joint.join("plate/joint-admitted-component-draft.json");
+        let beam_path = joint.join("beam/component-draft.json");
+        let joint_supports = [plate_path, beam_path].map(|p| {
+            let sha = digest_file(&p, u64::MAX).unwrap();
+            let d = read(&p, &sha).unwrap();
+            (p, sha, d)
+        });
+        let cells = envelope_plate_cells(&joint_supports).unwrap();
+        assert!(!cells.is_empty());
+        let mut total_count = 0usize;
+        let mut trimmed = 0usize;
+        let p = source.join("envelope-plan.json");
+        let plan = read(&p, &digest_file(&p, u64::MAX).unwrap()).unwrap();
+        for (index, row) in plan["actual_source_level_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let Some(leaf) = row["request_leaf"].as_str() else {
+                continue;
+            };
+            let p = source.join(leaf);
+            let pin = digest_file(&p, u64::MAX).unwrap();
+            let mut req = read(&p, &pin).unwrap();
+            let stage = out.join(format!("envelope-{index}"));
+            req["out"] = json!(stage);
+            req["native_append_stage"] = json!(true);
+            let supports = req["scoped_registration"]["support_component_receipts"]
+                .as_array_mut()
+                .unwrap();
+            for (p, sha, _) in &joint_supports {
+                supports.push(json!({"path":p,"sha256":sha}));
+            }
+            let d =
+                crate::dxf_component_draft::run_draft_request(&serde_json::to_vec(&req).unwrap())
+                    .unwrap();
+            assert_eq!(digest_file(&p, u64::MAX).unwrap(), pin);
+            assert_eq!(d["native_geometry_written"], true);
+            for row in d["accepted_component_candidates"].as_array().unwrap() {
+                total_count += 1;
+                let boxes: Vec<crate::dxf_component_draft::SolidBox> =
+                    serde_json::from_value(row["actual_material_boxes_mm"].clone()).unwrap();
+                assert!(boxes
+                    .iter()
+                    .all(|b| cells.iter().all(|(c, _)| !box_overlap(*b, *c))));
+                if row["prior_verified_rectangular_material_trim_evidence"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|e| {
+                        e["verified_prior_material"]
+                            ["actual_joint_plate_material_intersection_witness"]
+                            == true
+                    })
+                {
+                    trimmed += 1;
+                }
+            }
+            let draft_path = stage.join("component-draft.json");
+            let append_dir = out.join(format!("append-{index}"));
+            let append = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":req["native"],"native_sha256":req["native_sha256"],"out":append_dir,
+                "prior":{"receipt_path":prior,"receipt_sha256":prior_sha},"stages":[{"component_draft_path":draft_path,"component_draft_sha256":digest_file(&draft_path,u64::MAX).unwrap(),
+                    "checkpoint_path":stage.join("native/document/master.checkpoint.json"),"checkpoint_sha256":d["native_checkpoint_sha256"]}]});
+            let a = crate::dxf_progressive_append::run_append_request(
+                &serde_json::to_vec(&append).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(a["native_graph_verified"], true);
+            assert_eq!(a["source_stages_unchanged"], true);
+            prior = append_dir.join("progressive-component-draft.json");
+            prior_sha = digest_file(&prior, u64::MAX).unwrap();
+        }
+        assert!(total_count > 0);
+        assert!(trimmed > 0);
+        assert_eq!(
+            digest_file(&joint.join("progressive-component-draft.json"), u64::MAX).unwrap(),
+            prior_initial
+        );
+        save(&out.join("envelope-joint-proof.json"),&json!({"prior_joint_receipt_sha256":prior_initial,"final_receipt_path":prior,"final_receipt_sha256":prior_sha,"actual_envelope_component_count":total_count,"wall_components_trimmed_against_actual_plate":trimmed,"actual_envelope_plate_material_positive_overlap_count":0,"source_stages_unchanged":true})).unwrap();
     }
 }
