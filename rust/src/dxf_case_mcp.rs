@@ -559,6 +559,14 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
         status["checkpoint_sha256"] = cp_pin;
         status["native_revision"] = receipt["native_revision"].clone();
         status["occurrence_count"] = receipt["actual_native_occurrence_count"].clone();
+        status["native_component_review"] = compact_native_head_review(&receipt, |stage| {
+            pinned_case_json(
+                out,
+                Path::new(stage["component_draft_path"].as_str()?),
+                &stage["component_draft_sha256"],
+            )
+        })
+        .unwrap_or_else(|| json!({"state":"active_component_detail_unavailable"}));
         status["append_eligible"] = json!(true);
     }
     Ok(status)
@@ -569,7 +577,7 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
 pub(crate) fn model_status(status: &Value) -> Value {
     let summary = &status["case_summary"];
     let stages = summary["stages"].as_array().into_iter().flatten()
-        .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
+        .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"native_geometry_written":r["native_geometry_written"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
         .collect::<Vec<_>>();
     let notices = status["design_confirmation_notices"]
         .as_array()
@@ -577,7 +585,7 @@ pub(crate) fn model_status(status: &Value) -> Value {
         .flatten()
         .map(|n| {
             json!({"kind":n["kind"],"classification":n["classification"],
-            "confirmation_required":n["confirmation_required"],"nominal_sill_mm":n["nominal_sill_mm"],"actual_sill_verified":n["actual_sill_verified"]})
+            "confirmation_required":n["confirmation_required"].as_bool().or_else(||n["requires_architect_confirmation"].as_bool()),"action":notice_token(&n["action"]),"nominal_sill_mm":n["nominal_sill_mm"],"actual_sill_verified":n["actual_sill_verified"]})
         })
         .collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-case-tool-result/1","state":status["state"],
@@ -585,6 +593,7 @@ pub(crate) fn model_status(status: &Value) -> Value {
         "stages":if status["state"]=="running"{status["completed_stage_receipts"].clone()}else{json!(stages)},
         "logical_component_count":summary["native_head"]["logical_component_count"],
         "native_occurrence_count":summary["native_head"]["native_occurrence_count"],
+        "native_component_review":status["native_component_review"],
         "design_confirmation_notices":notices,"compact_source_evidence":status["compact_source_evidence"],
         "registration_review":status["registration_catalog"]["review"],"native_preview_state":status["native_preview_state"],
         "measurement_verified":false,"physical_registration_verified":false,
@@ -602,6 +611,164 @@ fn pinned_case_json(root: &Path, path: &Path, expected: &Value) -> Option<Value>
         return None;
     }
     read(&actual).ok()
+}
+
+// Native head rows reference immutable per-stage draft receipts, including
+// the actual joint and family drafts nested inside wrapper stages. Count
+// surviving classes from the head, not from stage completion or hypotheses.
+fn notice_token(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+fn compact_native_head_review(
+    head: &Value,
+    mut draft_for: impl FnMut(&Value) -> Option<Value>,
+) -> Option<Value> {
+    if head["schema"] != "tomoai.dxf-progressive-component-draft/1"
+        || head["native_graph_verified"] != true
+    {
+        return None;
+    }
+    let retired = head["retired_components"]
+        .as_array()?
+        .iter()
+        .map(|r| Some((r["stage_id"].as_str()?, r["component_id"].as_str()?)))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let mut classes = BTreeMap::<String, (usize, usize)>::new();
+    let mut reasons = BTreeMap::<(String, String), usize>::new();
+    let mut notices = BTreeMap::<(String, String, Option<String>, Option<bool>), usize>::new();
+    let mut unknown = BTreeMap::<(String, String), usize>::new();
+    let mut flags = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    for stage in head["stages"].as_array()? {
+        let stage_id = stage["stage_id"].as_str()?;
+        let draft = draft_for(stage)?;
+        if draft["schema"] != "tomoai.dxf-component-draft/1"
+            || draft["native_geometry_written"] != true
+            || draft["native_checkpoint_sha256"] != stage["checkpoint_sha256"]
+        {
+            return None;
+        }
+        let mut bindings = BTreeMap::<&str, usize>::new();
+        for binding in stage["occurrence_bindings"].as_array()? {
+            let id = binding["component_id"].as_str()?;
+            if !retired.contains(&(stage_id, id)) {
+                if binding["identity_verified"] != true {
+                    return None;
+                }
+                *bindings.entry(id).or_default() += 1;
+            }
+        }
+        for c in draft["accepted_component_candidates"].as_array()? {
+            let id = c["component_id"].as_str()?;
+            if retired.contains(&(stage_id, id)) {
+                continue;
+            }
+            let count = bindings.remove(id)?;
+            if !active.insert(id.to_owned()) {
+                return None;
+            }
+            let class = notice_token(&c["class"])?;
+            let entry = classes.entry(class.to_owned()).or_default();
+            entry.0 += 1;
+            entry.1 += count;
+            // Native generation does not verify these source interpretations.
+            let witness = &c["vertical_datum_evidence"]["source_witness"];
+            for field in [
+                "ascent_verified",
+                "finished_elevations_verified",
+                "rail_role_verified",
+                "headroom_verified",
+            ] {
+                if witness[field] == false {
+                    *unknown
+                        .entry((class.to_owned(), field.to_owned()))
+                        .or_default() += 1;
+                }
+            }
+            if class == "stair" && witness["headroom_verified"].is_null() {
+                *unknown
+                    .entry((
+                        class.to_owned(),
+                        "headroom_verification_not_reported".to_owned(),
+                    ))
+                    .or_default() += 1;
+            }
+            if c["native_family_relation"]["external_support_faces_verified"] == false {
+                *unknown
+                    .entry((
+                        class.to_owned(),
+                        "external_support_faces_verified".to_owned(),
+                    ))
+                    .or_default() += 1;
+            }
+        }
+        if !bindings.is_empty() {
+            return None;
+        }
+        for row in draft["unresolved_component_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let raw_class = candidate_class(row);
+            let class = notice_token(&json!(raw_class))
+                .unwrap_or("unknown_or_ambiguous")
+                .to_owned();
+            let reason = notice_token(&row["reason"]).unwrap_or("unresolved_source_evidence");
+            *reasons.entry((class, reason.to_owned())).or_default() += 1;
+        }
+        for row in draft["design_confirmation_notices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let kind = notice_token(&row["kind"]).unwrap_or("source_review");
+            let classification =
+                notice_token(&row["classification"]).unwrap_or("unclassified_review");
+            let action = notice_token(&row["action"]).map(str::to_owned);
+            let confirmation = row["confirmation_required"]
+                .as_bool()
+                .or_else(|| row["requires_architect_confirmation"].as_bool());
+            *notices
+                .entry((
+                    kind.to_owned(),
+                    classification.to_owned(),
+                    action,
+                    confirmation,
+                ))
+                .or_default() += 1;
+        }
+        for flag in [
+            "joint_material_partition_verified",
+            "actual_foundation_material_clearance_verified",
+        ] {
+            if draft[flag] == true {
+                flags.insert(flag);
+            }
+        }
+    }
+    let logical = classes.values().map(|v| v.0).sum::<usize>();
+    let native = classes.values().map(|v| v.1).sum::<usize>();
+    if Some(logical as u64) != head["logical_component_count"].as_u64()
+        || Some(native as u64) != head["actual_native_occurrence_count"].as_u64()
+    {
+        return None;
+    }
+    Some(json!({"state":"actual_active_native_components_verified",
+        "logical_component_count":logical,"native_occurrence_count":native,
+        "classes":classes.into_iter().map(|(class,(logical,native))|json!({"class":class,"logical_count":logical,"native_occurrence_count":native})).collect::<Vec<_>>(),
+        "retired_logical_component_count":retired.len(),"actual_stage_material_verifications":flags,
+        "retained_source_review_rows_by_class_reason":reasons.into_iter().map(|((class,reason),n)|json!({"class":class,"reason":reason,"raw_candidate_rows":n})).collect::<Vec<_>>(),
+        "raw_review_rows_are_not_physical_missing_component_count":true,
+        "source_notice_groups":notices.into_iter().map(|((kind,classification,action,confirmation),count)|json!({"kind":kind,"classification":classification,"action":action,"confirmation_required":confirmation,"source_notice_count":count})).collect::<Vec<_>>(),
+        "actual_unverified_family_fields":unknown.into_iter().map(|((class,field),n)|json!({"class":class,"field":field,"verification_state":if field.ends_with("_not_reported"){"not_reported"}else{"not_verified"},"logical_count":n})).collect::<Vec<_>>(),
+        "engineering_completion_verified":false}))
 }
 
 // Registration is a read-only projection of completed source receipts. The
@@ -1236,10 +1403,17 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     let mut vertical = Value::Null;
     let mut envelope = Value::Null;
     let mut visual_index = BTreeMap::new();
+    let mut native_stage_feedback = Vec::new();
     for row in summary["stages"].as_array().into_iter().flatten() {
         let has_unresolved = row["unresolved_candidate_count"].as_u64().unwrap_or(0) > 0;
+        let stage_name = row["stage"].as_str().unwrap_or("");
+        let native_feedback = stage_name.starts_with("family-native-resolved")
+            || stage_name.starts_with("family-design-append")
+            || stage_name == "horizontal-joint-native"
+            || stage_name == "foundation-native";
         if row["state"] != "completed"
             || !(has_unresolved
+                || native_feedback
                 || matches!(
                     row["stage"].as_str(),
                     Some("horizontal-plan" | "vertical-plan" | "envelope-plan")
@@ -1255,6 +1429,14 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
                 "source_details_state":"pinned_artifact_unavailable"}));
             continue;
         };
+        if native_feedback {
+            native_stage_feedback.push(json!({"stage":row["stage"],"receipt_state":artifact["state"],
+                "native_geometry_written":artifact["native_geometry_written"],"append_eligible":artifact["append_eligible"],
+                "apply_performed":artifact["apply_performed"],"actual_joint_material_verified":artifact["actual_joint_beam_plate_verified"],
+                "actual_foundation_material_clearance_verified":artifact["actual_foundation_material_clearance_verified"],
+                "terminal_resolution_unresolved_code":notice_token(&artifact["terminal_resolution_unresolved"]["code"]),
+                "active_counts_from_final_native_head_only":true}));
+        }
         if row["stage"] == "vertical-plan" {
             for v in artifact["source_selections"]
                 .as_array()
@@ -1333,12 +1515,57 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     }
     json!({"component_review":unresolved,"horizontal_source_plan":horizontal,"vertical_source_plan":vertical,"envelope_source_plan":envelope,
         "selected_visual_scopes":visual_index.into_values().collect::<Vec<_>>(),
+        "native_stage_feedback":native_stage_feedback,
         "review_distinction":"Unresolved source binding is not proof the drawing lacks data. Confirmed source conflicts are separately listed as design notices; native execution states are separate from source recognition."})
 }
 
 #[cfg(test)]
 mod compact_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "actual retained authored native head; no source/native/provider replay"]
+    fn actual_retained_active_native_component_review() {
+        let p = PathBuf::from(std::env::var_os("TOMOAI_CASE_ACTIVE_HEAD").unwrap());
+        let expected = std::env::var("TOMOAI_CASE_ACTIVE_HEAD_SHA").unwrap();
+        assert_eq!(pin(&p).unwrap(), expected);
+        let head = read(&p).unwrap();
+        // Retained staged QA artifacts live in separate approved directories.
+        // The production closure instead requires all stage paths under the
+        // isolated case root. This test verifies the real head and child pins.
+        let result = compact_native_head_review(&head, |stage| {
+            let path = Path::new(stage["component_draft_path"].as_str()?);
+            (pin(path).ok()? == stage["component_draft_sha256"].as_str()?)
+                .then(|| read(path).ok())
+                .flatten()
+        })
+        .unwrap();
+        assert_eq!(
+            result["logical_component_count"],
+            head["logical_component_count"]
+        );
+        assert_eq!(
+            result["native_occurrence_count"],
+            head["actual_native_occurrence_count"]
+        );
+        assert_eq!(result["classes"].as_array().unwrap().len(), 8);
+        assert!(result["source_notice_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |v| v["kind"] == "column_outline_extends_outside_source_raft_plan_boundary"
+                    && v["confirmation_required"] == true
+            ));
+        assert!(result["actual_unverified_family_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["field"] == "finished_elevations_verified"));
+        let wire = serde_json::to_string(&result).unwrap();
+        assert!(!wire.contains("receipt_path"));
+        assert!(!wire.contains("checkpoint_path"));
+    }
 
     #[test]
     #[ignore = "actual retained authored case, no provider/native replay"]
