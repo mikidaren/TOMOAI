@@ -14,7 +14,7 @@ fn hash(p: &Path) -> String {
         .collect()
 }
 fn make_drawing(reference: bool) -> Vec<u8> {
-    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n8\n");
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n9\n");
     for layer in [
         "GRID",
         "G-SHET-NAME",
@@ -22,6 +22,7 @@ fn make_drawing(reference: bool) -> Vec<u8> {
         "LEVEL",
         "A-WALL",
         "A-DOOR",
+        "A-WINDOW",
         "TABLE",
         "ELEV",
     ] {
@@ -141,8 +142,20 @@ fn make_drawing(reference: bool) -> Vec<u8> {
             ([4500, 1000], [4500, 1200], "A-WALL"),
             ([4500, 1200], [2700, 1200], "A-WALL"),
             ([2700, 1200], [2700, 1000], "A-WALL"),
+            // Separate window gap with actual jambs and a scheduled width.
+            // Its sill is deliberately not present in the source.
+            ([500, 3000], [1800, 3000], "A-WALL"),
+            ([1800, 3000], [1800, 3200], "A-WALL"),
+            ([1800, 3200], [500, 3200], "A-WALL"),
+            ([500, 3200], [500, 3000], "A-WALL"),
+            ([3000, 3000], [4500, 3000], "A-WALL"),
+            ([4500, 3000], [4500, 3200], "A-WALL"),
+            ([4500, 3200], [3000, 3200], "A-WALL"),
+            ([3000, 3200], [3000, 3000], "A-WALL"),
+            ([1800, 3100], [3000, 3100], "A-WINDOW"),
             ([10700, 6700], [14300, 6700], "TABLE"),
             ([10700, 6000], [14300, 6000], "TABLE"),
+            ([10700, 5300], [14300, 5300], "TABLE"),
         ] {
             s.push_str(&format!(
                 "0\nLINE\n5\n{id:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
@@ -152,6 +165,7 @@ fn make_drawing(reference: bool) -> Vec<u8> {
         }
         for (xy, raw, l) in [
             ([2250, 1100], "D1", "A-DOOR"),
+            ([2400, 3100], "W1", "A-WINDOW"),
             ([11000, 7000], "TYPE", "TABLE"),
             ([12000, 7000], "MARK", "TABLE"),
             ([13000, 7000], "OPENING SIZE", "TABLE"),
@@ -159,6 +173,9 @@ fn make_drawing(reference: bool) -> Vec<u8> {
             ([11000, 6300], "DOOR", "TABLE"),
             ([12000, 6300], "D1", "TABLE"),
             ([13000, 6300], "900x2100", "TABLE"),
+            ([11000, 5600], "WINDOW", "TABLE"),
+            ([12000, 5600], "W1", "TABLE"),
+            ([13000, 5600], "1200x1100", "TABLE"),
         ] {
             s.push_str(&format!(
                 "0\nTEXT\n5\n{id:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n40\n100\n1\n{raw}\n",
@@ -210,6 +227,7 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
     let export_native = PathBuf::from(std::env::var_os("TOMOAI_IFC_NATIVE").unwrap());
     let mut req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,"out":root.join("pipeline"),"native":native,"native_sha256":hash(&native),"axis_match_tolerance_mm":1,"allow_isolated_draft":true,"stop_after_stage":"sources"});
+    req["adjustable_window_sill_concept_mm"] = json!(900);
     req["export_native"] = json!(export_native);
     req["export_native_sha256"] = json!(hash(&export_native));
     if !retained {
@@ -244,6 +262,37 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
     );
     assert!(next["ifc"]["receipt"]["actual_ifc_exported"] == true);
     assert_eq!(next["ifc"]["receipt"]["linked_openings"], 1);
+    let notices = next["design_confirmation_notices"].as_array().unwrap();
+    let notice = notices
+        .iter()
+        .find(|n| n["kind"] == "adjustable_window_sill_concept")
+        .expect("actual source window notice must survive case aggregation");
+    assert_eq!(notice["classification"], "evidence_insufficient");
+    assert_eq!(notice["nominal_sill_mm"], 900);
+    assert_eq!(notice["actual_sill_verified"], false);
+    assert_eq!(notice["confirmation_required"], true);
+    assert!(notice["actual_instance_label"].is_object());
+    assert!(notice["actual_source_schedule"].is_object());
+    let source_stage = notice["source_stage"].as_str().unwrap();
+    assert!(source_stage.starts_with("concept-"));
+    let stage = next["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["stage"] == source_stage)
+        .unwrap();
+    let stage_path = Path::new(stage["receipt_path"].as_str().unwrap());
+    assert_eq!(hash(stage_path), stage["receipt_sha256"].as_str().unwrap());
+    let component: Value = serde_json::from_slice(&fs::read(stage_path).unwrap()).unwrap();
+    let original = component["design_confirmation_notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["source_component_candidate_id"] == notice["source_component_candidate_id"])
+        .unwrap();
+    for (key, value) in original.as_object().unwrap() {
+        assert_eq!(&notice[key], value, "raw source notice field {key}");
+    }
     let again = launch(&req);
     fs::write(
         root.join("cold-reuse.json"),
@@ -251,6 +300,11 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
     )
     .unwrap();
     assert_eq!(again["native_head"], next["native_head"]);
+    assert_eq!(
+        again["design_confirmation_notices"],
+        next["design_confirmation_notices"]
+    );
+    assert_eq!(hash(stage_path), stage["receipt_sha256"].as_str().unwrap());
     assert_eq!(
         again["reused_stage_count"],
         next["stages"].as_array().unwrap().len()
