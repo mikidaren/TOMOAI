@@ -577,6 +577,38 @@ mod tests {
         assert!(direct_top_notes(&title_only, &scopes, &scope, "beam").is_empty());
     }
     #[test]
+    #[ignore = "requires actual retained source-only receipts and pinned native carrier"]
+    fn actual_retained_horizontal_and_envelope_role_plans() {
+        for (name, run, count_keys) in [
+            (
+                "TOMOAI_ACTUAL_HORIZONTAL_REQUEST",
+                run_horizontal_plan_request as fn(&[u8]) -> Result<Value>,
+                vec!["beam_selections", "slab_selections"],
+            ),
+            (
+                "TOMOAI_ACTUAL_ENVELOPE_REQUEST",
+                crate::dxf_case_envelope::run_envelope_plan_request as fn(&[u8]) -> Result<Value>,
+                vec!["ready_stage_count"],
+            ),
+        ] {
+            let path = PathBuf::from(std::env::var_os(name).unwrap());
+            let raw = fs::read(&path).unwrap();
+            let pin = digest_file(&path, u64::MAX).unwrap();
+            let answer = run(&raw).unwrap();
+            assert_eq!(answer["native_geometry_written"], false);
+            assert_eq!(answer["provider_calls"], 0);
+            assert_eq!(answer["physical_registration_verified"], false);
+            for key in count_keys {
+                assert!(
+                    answer[key].as_u64().unwrap_or(0) > 0,
+                    "{name}: {key} unresolved"
+                );
+                println!("{name}: {key}={}", answer[key]);
+            }
+            assert_eq!(digest_file(&path, u64::MAX).unwrap(), pin);
+        }
+    }
+    #[test]
     fn authored_ranges_are_role_bound_not_detail_or_note() {
         assert!(matches("二~四层结构梁配筋图", "floor_3", "beam"));
         assert!(!matches("二~四层结构梁配筋图", "floor_5", "beam"));
