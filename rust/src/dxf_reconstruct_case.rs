@@ -771,23 +771,25 @@ mod registration_selection_tests {
         let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_RESUME_OUT").unwrap());
         let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
         fs::create_dir(&root).unwrap();
-        let case = root.join("case");
-        fs::create_dir(&case).unwrap();
+        let owner = root.join("owner");
+        let case = owner.join("case");
+        fs::create_dir_all(case.join("input")).unwrap();
         fs::copy(
             fixture.join("user-selected-a.dxf"),
-            case.join("architectural.dxf"),
+            case.join("input/architecture.dxf"),
         )
         .unwrap();
         fs::copy(
             fixture.join("user-selected-b.dxf"),
-            case.join("structural.dxf"),
+            case.join("input/structure.dxf"),
         )
         .unwrap();
-        fs::write(case.join("instruction.md"), "Drawing units: mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m.").unwrap();
-        let out = root.join("run");
-        let mut req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,
-            "out":out,"native":native,"native_sha256":pin(&native).unwrap(),"axis_match_tolerance_mm":1,
-            "allow_isolated_draft":true});
+        let instruction="Drawing units: mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m.";
+        fs::write(case.join("instruction.md"), instruction).unwrap();
+        let out = owner.join("pipeline");
+        let req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,
+            "out":out,"native":native,"native_sha256":pin(&native).unwrap(),"axis_match_tolerance_mm":1.0,
+            "source_time_budget_seconds":120,"allow_isolated_draft":true});
         let first = run_reconstructed_case_request(&raw(&req).unwrap()).unwrap();
         assert_eq!(
             first["state"], "case_registration_selection_required",
@@ -801,7 +803,7 @@ mod registration_selection_tests {
                 row["prepared_pages"].clone(),
             );
         }
-        let updated = root.join("updated-derived-source");
+        let updated = owner.join("updated-derived-source");
         crate::dxf_case_pipeline::run_case_sources(json!({"case_root":case,"native":native,"native_sha256":req["native_sha256"],"axis_match_tolerance_mm":1,"out":updated,"prepared_sources":prepared})).unwrap();
         let old_markers = [
             "sources.json",
@@ -825,10 +827,70 @@ mod registration_selection_tests {
             })
             .unwrap()["reference_scope_id"]
             .clone();
+        let level_path = out.join("structural-levels/level-tables.json");
+        let old_level = if level_path.is_file() {
+            Some((level_path.clone(), pin(&level_path).unwrap()))
+        } else {
+            old["structural_level_table"]["receipt"].as_str().map(|p| {
+                (
+                    PathBuf::from(p),
+                    old["structural_level_table"]["receipt_sha256"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            })
+        };
         let new_result = updated.join("result.json");
-        req["registration_selection"] = json!({"reference_scope_id":id,"source_successor":{"case_result":new_result,"case_result_sha256":pin(&new_result).unwrap()}});
-        req["stop_after_stage"] = json!("registration");
-        let second = run_reconstructed_case_request(&raw(&req).unwrap()).unwrap();
+        use crate::dxf_case_mcp::{DxfCaseBinding, DxfCaseSession, DxfCaseSource};
+        let source = |leaf| {
+            let path = case.join("input").join(leaf);
+            DxfCaseSource {
+                sha256: pin(&path).unwrap(),
+                path,
+            }
+        };
+        let mut session = DxfCaseSession::open(DxfCaseBinding {
+            architecture: source("architecture.dxf"),
+            structure: source("structure.dxf"),
+            instruction: instruction.to_owned(),
+            shared_units: None,
+            native: native.clone(),
+            native_sha256: pin(&native).unwrap(),
+            export_native: None,
+            out: owner,
+            axis_match_tolerance_mm: 1.0,
+            source_time_budget_seconds: 120,
+            adjustable_window_sill_concept_mm: None,
+            allow_isolated_draft: true,
+            allow_local_preview: false,
+        })
+        .unwrap();
+        // An untrusted model cannot send the ambiguous selector, and the
+        // trusted host still needs the explicit confirmation value.
+        assert!(session
+            .query(&json!({"operation":"continue","scope_id":id}))
+            .is_err());
+        assert!(session
+            .resume_registration_from_owner(id.as_str(), false, None)
+            .is_err());
+        let source_pin = pin(&new_result).unwrap();
+        let mut result = session
+            .resume_registration_from_owner(id.as_str(), true, Some((new_result, source_pin)))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        while result["state"] == "running" {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            result = session.host_status();
+        }
+        let second = &result["case_summary"];
+        assert_eq!(
+            result["registration_catalog"]["review"]["active_source"],
+            "verified_derived_source_successor"
+        );
+        assert_eq!(result["append_eligible"], false);
+        assert_eq!(result["project_write_authorized"], false);
         assert_eq!(
             second["state"], "case_paused_at_completed_stage",
             "{second}"
@@ -847,6 +909,16 @@ mod registration_selection_tests {
         assert!(out
             .join("registration-selection-offer-successor.json")
             .exists());
+        if let Some((p, sha)) = old_level {
+            assert_eq!(pin(&p).unwrap(), sha);
+        }
+        let actual_selected = read(&out.join("registration-selection/result.json")).unwrap();
+        assert!(
+            actual_selected["unique_nominal_mapping_count"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
         assert!(out.join("registration-selection/result.json").exists());
     }
 }
