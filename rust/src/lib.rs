@@ -226,13 +226,13 @@ pub mod dxf_sheet_registration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_explicit_plates;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod dxf_source_joint_material;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_execute;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_register;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_stage;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_joint_material;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;
 #[cfg(not(target_arch = "wasm32"))]
