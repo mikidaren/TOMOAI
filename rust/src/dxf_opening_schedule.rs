@@ -969,6 +969,45 @@ mod direct_mark_tests {
             3
         );
         assert_eq!(actual[0]["boundary_ends_verified"], false);
+        // Two real neighboring apertures can share one finite pier. Keep one
+        // material candidate and both aperture/jamb source relationships.
+        let mut shared = inv.clone();
+        shared["semantic_records"][5] = row(6, [1., 0.25], [1.3, 0.25]);
+        shared["semantic_records"].as_array_mut().unwrap().extend([
+            row(7, [1.3, 0.], [1.3, 0.25]),
+            row(8, [2.3, 0.], [2.3, 0.25]),
+        ]);
+        let mut neighboring = opening.clone();
+        neighboring["accepted_candidates"].as_array_mut().unwrap().push(json!({"component_candidate_id":"next-door","actual_opening_footprint_basis":"actual_source_wall_jamb_pair","rough_opening_footprint_xy_m":[[1.3,0.],[2.3,0.25]],"actual_wall_jamb_references":[jamb(7),jamb(8)]}));
+        let shared_piers =
+            adjacent_wall_face_candidates(&shared, [-1., -1., 3., 2.], &neighboring, 0.0005);
+        assert_eq!(shared_piers.len(), 2);
+        let pier = shared_piers
+            .iter()
+            .find(|r| r["nominal_overlap_bounds_xy_m"] == json!([[1., 0.], [1.3, 0.25]]))
+            .unwrap();
+        assert_eq!(
+            pier["actual_adjacent_opening_candidate_ids"],
+            json!(["door", "next-door"])
+        );
+        assert_eq!(
+            pier["source_segment_references"].as_array().unwrap().len(),
+            4
+        );
+        // Competing finite lengths on the same real face are not arbitrarily
+        // extended or selected; preserve the independent opposite patch.
+        let mut ambiguous = inv.clone();
+        ambiguous["semantic_records"]
+            .as_array_mut()
+            .unwrap()
+            .push(row(9, [-0.05, 0.], [0., 0.]));
+        let remaining =
+            adjacent_wall_face_candidates(&ambiguous, [-1., -1., 2., 2.], &opening, 0.0005);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(
+            remaining[0]["nominal_overlap_bounds_xy_m"],
+            json!([[1., 0.], [1.3, 0.25]])
+        );
         let mut unbound = opening.clone();
         unbound["accepted_candidates"][0]["actual_wall_jamb_references"] = json!([jamb(2)]);
         assert_eq!(
