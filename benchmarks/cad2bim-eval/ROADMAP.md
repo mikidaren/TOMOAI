@@ -2,7 +2,7 @@
 
 On resume fetch origin main, read this file on origin/main, inspect active worktrees and all open TOMOAI PRs. Resume the earliest unchecked item or its existing branch. One open PR across the entire repository, including drafts. Use only benchmarks/cad2bim-eval and tools/cad2bim-harness. Keep generated IFC, DXF, answers and private reports outside Git. Run node tools/check-handoff.mjs and the relevant tests before each commit. Record the base, measurements, PR and remaining limits here.
 
-- [x] E1 · Independent IFC reader, eight-class spatial scores and validation. Base `fa03107aab576fad169c22557a126543920467e5`. PR pending assignment. See [commands and scoring policy](README.md).
+- [x] E1 · Independent IFC reader, eight-class spatial scores and validation. Base `fa03107aab576fad169c22557a126543920467e5`. [PR 214](https://github.com/mikidaren/TOMOAI/pull/214). Local handoff, Ruff and 16 tests passed. See [commands and scoring policy](README.md).
 - [ ] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
 - [ ] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
 - [ ] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
