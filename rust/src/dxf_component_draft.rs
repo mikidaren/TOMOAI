@@ -58,8 +58,44 @@ struct ScopedRegistration {
     support_component_receipts: Vec<LevelTablePin>,
     #[serde(default)]
     trim_new_walls_against_verified_rectangular_supports: bool,
+    #[serde(default)]
+    review_alignment_proposals: Vec<ReviewAlignmentProposal>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewAlignmentProposal {
+    source_id: String,
+    sheet_grid_candidate_id: String,
+    linear_matrix: [[i8; 2]; 2],
+    translation_m: [f64; 2],
+    evidence: LevelTablePin,
+}
+impl ReviewAlignmentProposal {
+    fn mapping(&self) -> Result<Value> {
+        let m = self.linear_matrix;
+        if !m
+            .iter()
+            .all(|row| row.iter().map(|x| i16::from(*x).abs()).sum::<i16>() == 1)
+            || !(0..2).all(|i| i16::from(m[0][i]).abs() + i16::from(m[1][i]).abs() == 1)
+            || !self.translation_m.iter().all(|x| x.is_finite())
+        {
+            return Err(bad(
+                "review alignment requires a finite signed cardinal rigid map",
+            ));
+        }
+        if crate::reference_runner::digest_file(&self.evidence.path, 128 * 1024 * 1024)?
+            != self.evidence.sha256
+        {
+            return Err(bad("review alignment source evidence pin differs"));
+        }
+        Ok(json!({"linear_matrix":m,"translation_m":self.translation_m,
+                  "state":"explicit_adjustable_nominal_alignment_proposal",
+                  "evidence_sha256":self.evidence.sha256,"physical_registration_verified":false,
+                  "requires_architect_confirmation":true}))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LevelTablePin {
     path: PathBuf,
@@ -697,6 +733,45 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         fs::create_dir(req.out.join("collection"))
             .map_err(|_| bad("new scoped collection output"))?;
         let mut bound_scopes = Vec::new();
+        let mut review_maps = BTreeMap::new();
+        if !selected.review_alignment_proposals.is_empty() && req.native_append_stage {
+            return Err(bad(
+                "unconfirmed review alignment must remain an isolated draft",
+            ));
+        }
+        for proposal in &selected.review_alignment_proposals {
+            let bound = registration["source_sheet_comparisons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| {
+                    r["source_id"] == proposal.source_id
+                        && r["sheet_grid_candidate_id"] == proposal.sheet_grid_candidate_id
+                })
+                .ok_or_else(|| {
+                    bad("review alignment must refer to actual registered source inventory scope")
+                })?;
+            if bound["comparison"]["nominal_mapping"].is_object() {
+                return Err(bad("review alignment only replaces an unresolved mapping"));
+            }
+            let mapping = proposal.mapping()?;
+            if review_maps
+                .insert(
+                    (
+                        proposal.source_id.clone(),
+                        proposal.sheet_grid_candidate_id.clone(),
+                    ),
+                    mapping.clone(),
+                )
+                .is_some()
+            {
+                return Err(bad("one review alignment per source scope"));
+            }
+            design_confirmation_notices.push(json!({"kind":"explicit_adjustable_nominal_alignment_proposal","classification":"evidence_insufficient",
+               "source_id":proposal.source_id,"source_scope_id":proposal.sheet_grid_candidate_id,"mapping":mapping,
+               "requires_architect_confirmation":true,"physical_registration_verified":false}));
+        }
+
         let level_table = selected
             .level_table_receipt
             .as_ref()
@@ -849,7 +924,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     .flatten()
                     .find(|s| s["sheet_grid_candidate_id"] == sel.sheet_grid_candidate_id)
                     .ok_or_else(|| bad("selected actual inventory sheet absent"))?;
-                let mapping = &bound["comparison"]["nominal_mapping"];
+                let mapping = review_maps
+                    .get(&(sel.source_id.clone(), sel.sheet_grid_candidate_id.clone()))
+                    .unwrap_or(&bound["comparison"]["nominal_mapping"]);
                 if !mapping.is_object() {
                     pending.push(json!({"source_id":source.source_id,"sheet_grid_candidate_id":sel.sheet_grid_candidate_id,"reason":"nominal_sheet_alignment_unresolved"}));
                     continue;
@@ -923,7 +1000,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     else {
                         continue;
                     };
-                    let m = &other["comparison"]["nominal_mapping"];
+                    let m = review_maps
+                        .get(&(sel.source_id.clone(), id.clone()))
+                        .unwrap_or(&other["comparison"]["nominal_mapping"]);
                     if m.is_object() {
                         dims.extend(dimensions::candidates(&inventory, other_scope, m));
                         references.push((other_scope.clone(), m.clone()));
