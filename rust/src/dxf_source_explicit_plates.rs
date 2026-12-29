@@ -186,7 +186,7 @@ fn void_layer(s: &str) -> bool {
         || s.contains("\u{677f}\u{6d1e}")
         || s.contains("\u{6d1e}\u{53e3}")
 }
-fn label_rows(inv: &Value, bounds: [f64; 4], map: &Value) -> Vec<(P, &Value)> {
+fn label_rows<'a>(inv: &'a Value, bounds: [f64; 4], map: &Value) -> Vec<(P, &'a Value)> {
     inv["native_label_evidence"]["labels"]
         .as_array()
         .into_iter()
