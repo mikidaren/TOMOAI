@@ -1162,14 +1162,17 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                     );
                     pending.extend(unresolved);
                     for panel in panels {
-                        let base = l
+                        let top = l
                             .upper_mm
+                            .checked_sub(panel.top_drop_mm)
+                            .ok_or_else(|| bad("source slab local top offset"))?;
+                        let base = top
                             .checked_sub(panel.thickness)
                             .ok_or_else(|| bad("source slab thickness interval"))?;
                         let gross_parts = panel
                             .rects
                             .iter()
-                            .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], l.upper_mm]])
+                            .map(|r| [[r[0][0], r[0][1], base], [r[1][0], r[1][1], top]])
                             .collect::<Vec<_>>();
                         let minimum = std::array::from_fn(|k| {
                             gross_parts.iter().map(|r| r[0][k]).min().unwrap()
@@ -1191,7 +1194,12 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                             closure_assumed: false,
                             source_scope_id: Some(sel.sheet_grid_candidate_id.clone()),
                             vertical_dimension_evidence: Some(panel.evidence),
-                            vertical_datum_evidence: Some(l.evidence.clone()),
+                            vertical_datum_evidence: Some({
+                                let mut datum = l.evidence.clone();
+                                datum["actual_nominal_local_top_mm"] = json!(top);
+                                datum["actual_nominal_top_drop_mm"] = json!(panel.top_drop_mm);
+                                datum
+                            }),
                         });
                     }
                 }

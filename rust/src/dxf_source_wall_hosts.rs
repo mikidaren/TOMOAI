@@ -196,7 +196,10 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         chosen.insert(li);
         chosen.insert(ri);
         let n = families.len() + 1;
-        let key = format!("host-{n}");
+        // Native seed identity includes the prototype key, not the building key.
+        // Bind every host stage to its verified predecessor receipt so independently
+        // corrected layers do not recycle historical body identities.
+        let key = format!("h{}-{n}", &req.prior_receipt_sha256[..10]);
         let inst = format!("host-occ-{n}");
         let group = format!("wall-replacement-level-{}", groups.len() + 1);
         let g = groups
@@ -249,7 +252,7 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
                         envelope[1][ax] = envelope[1][ax].max(b[1][ax]);
                     }
                 }
-                let p = format!("remainder-{}-{}", n, rows.len());
+                let p = format!("r{}-{}", &req.prior_receipt_sha256[..10], rows.len());
                 let rid = crate::agent_loop::hash(
                     &serde_json::to_vec(&json!([
                         "wall-remainder",

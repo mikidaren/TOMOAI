@@ -656,11 +656,12 @@ fn ordered_group(rows: &[Label]) -> Vec<Value> {
 // primary registered plan title, not a traditional storey table. The signed
 // numeric bounds are usable only with an actual explicit elevation unit note.
 // Foundation-to-known-height titles retain unknown lower bounds.
-fn adjacent_column_span<'a>(
+fn adjacent_title_fragments<'a>(
     inventory: &Value,
     labels: &'a [Value],
     actual: &Value,
     scope: &Value,
+    span: &regex::Regex,
 ) -> Vec<(f64, &'a Value)> {
     let r = &actual["native_row"];
     let Some(p) = serde_json::from_value::<[f64; 3]>(r["nominal_world_anchor_metres"].clone()).ok()
@@ -684,7 +685,7 @@ fn adjacent_column_span<'a>(
             (d[0] * dir[1] - d[1] * dir[0]).abs(),
         )
     };
-    let span=regex::Regex::new(r"(?i)^\s*(?:[+-]?\d+(?:\.\d+)?\s*)?(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*[+-]?\d+(?:\.\d+)?\s*(?:mm|m)\s*$").unwrap();
+
     let mut out = Vec::new();
     for l in labels {
         let q = &l["native_row"];
@@ -842,7 +843,9 @@ fn title_span_tables(inventory: &Value) -> (Vec<Value>, Vec<Value>) {
             .and_then(|c| Some((number(&c[1])?, number(&c[2])?)));
         let mut upper = maybe_upper;
         if endpoints.is_none() && upper.is_none() {
-            let nearby = adjacent_column_span(inventory, labels, actual, scope);
+            let fragment_pattern=regex::Regex::new(r"(?i)^\s*(?:[+-]?\d+(?:\.\d+)?\s*)?(?:~|\u{ff5e}|\u{81f3}|\u{2014}|to)\s*[+-]?\d+(?:\.\d+)?\s*(?:mm|m)\s*$").unwrap();
+            let nearby =
+                adjacent_title_fragments(inventory, labels, actual, scope, &fragment_pattern);
             // More than one adjacent authored numeric fragment is ambiguous even if one is closer.
             if nearby.len() != 1 {
                 if !nearby.is_empty() {
@@ -896,6 +899,85 @@ fn title_span_tables(inventory: &Value) -> (Vec<Value>, Vec<Value>) {
         let endpoint_rows=[(&lower_key,lo,"title_span_lower"),(&upper_key,hi,"title_span_upper")].iter().map(|(key,z,role)|json!({"level_key":key,"raw_level_label":text,"elevation_m":z,"datum_role":role,"level_label_reference":title_ref,"elevation_label_reference":evidence_ref,"actual_elevation_unit_references":unit_refs,"measurement_verified":false})).collect::<Vec<_>>();
         candidates.push(json!({"source_scope_id":id,"actual_title_reference":title_ref,"actual_elevation_fragment_reference":evidence_ref,"nominal_source_basis":basis,"state":"explicit_source_column_span_candidate","interval_key":key,"lower_level_key":lower_key,"upper_level_key":upper_key,"lower_elevation_m":lo,"upper_elevation_m":hi,"explicit_elevation_unit_to_metres":unit,"actual_elevation_unit_references":unit_refs,"native_geometry_generated":false}));
         tables.push(json!({"table_role":"structural_elevation","table_layout":"explicit_primary_source_column_title_span","source_unit_to_metres":unit,"actual_source_title_reference":title_ref,"actual_elevation_unit_references":unit_refs,"rows":endpoint_rows,"interval_rows":[interval],"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
+    }
+    (tables, candidates)
+}
+/// A standalone structural beam-plan elevation is a source datum candidate, not a proven beam top.
+fn structural_plan_elevation_tables(inventory: &Value, slab: bool) -> (Vec<Value>, Vec<Value>) {
+    let pattern = regex::Regex::new(r"(?i)^\s*([+-]?\d+(?:\.\d+)?)\s*(mm|m)\s*$").unwrap();
+    let labels = inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut tables = Vec::new();
+    let mut candidates = Vec::new();
+    let source = |l: &Value| {
+        let r = &l["native_row"];
+        json!({"source_sha256":inventory["source_sha256"],"native_label_receipt_sha256":l["native_label_receipt_sha256"],"native_row":r})
+    };
+    for scope in inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = scope["sheet_grid_candidate_id"].as_str() else {
+            continue;
+        };
+        let Some(t) = scope["title_candidates"].get(0) else {
+            continue;
+        };
+        let Some(text) = t["raw_text"].as_str() else {
+            continue;
+        };
+        let low = text.to_ascii_lowercase();
+        let role_ok = if slab {
+            (text.contains("\u{677f}") && text.contains("\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}"))
+                || low.contains("slab") && low.contains("plan")
+        } else {
+            (text.contains("\u{6881}") && text.contains("\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}"))
+                || low.contains("beam") && low.contains("plan")
+        };
+        if text.chars().count() > 60 || !role_ok {
+            continue;
+        }
+        let Some(actual) = labels.iter().find(|l| {
+            l["native_label_receipt_sha256"] == t["native_label_receipt_sha256"]
+                && l["native_row"]["source"] == t["source"]
+                && l["native_row"]["occurrence_path"] == t["occurrence_path"]
+                && l["native_row"]["display_text"] == text
+        }) else {
+            continue;
+        };
+        let nearby = adjacent_title_fragments(inventory, labels, actual, scope, &pattern);
+        let [(distance, fragment)] = nearby.as_slice() else {
+            if !nearby.is_empty() {
+                candidates.push(json!({"source_scope_id":id,"state":"competing_adjacent_plan_elevations","actual_title_reference":source(actual),"actual_fragment_candidates":nearby.iter().map(|(_,r)|source(r)).collect::<Vec<_>>(),"beam_top_verified":false}));
+            }
+            continue;
+        };
+        let Some(cap) = pattern.captures(
+            fragment["native_row"]["display_text"]
+                .as_str()
+                .unwrap_or(""),
+        ) else {
+            continue;
+        };
+        let Some(z) = number(&cap[1]) else {
+            continue;
+        };
+        let unit = if cap[2].eq_ignore_ascii_case("mm") {
+            0.001
+        } else {
+            1.
+        };
+        let z = z * unit;
+        let key = format!(
+            "source_{}_plan_elevation_{id}",
+            if slab { "slab" } else { "beam" }
+        );
+        let evidence = json!({"source_scope_id":id,"state":if slab {"nominal_structural_slab_plan_elevation_candidate"}else{"nominal_structural_beam_plan_elevation_candidate"},"actual_title_reference":source(actual),"actual_elevation_fragment_reference":source(fragment),"same_authored_baseline_distance_m":distance,"explicit_unit_to_metres":unit,"elevation_m":z,"level_key":key,"beam_top_verified":false,"slab_top_verified":false,"nominal_plan_top_interpretation_requires_confirmation":true,"measurement_verified":false});
+        tables.push(json!({"table_role":"structural_elevation","table_layout":if slab {"actual_adjacent_slab_plan_title_elevation"}else{"actual_adjacent_beam_plan_title_elevation"},"rows":[{"level_key":key,"elevation_m":z,"datum_role":if slab {"nominal_structural_slab_plan_elevation"}else{"nominal_structural_beam_plan_elevation"},"source_evidence":evidence,"measurement_verified":false}],"interval_rows":[],"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
+        candidates.push(evidence);
     }
     (tables, candidates)
 }
@@ -960,6 +1042,10 @@ pub fn source_level_tables(inventory: &Value) -> Value {
     if tables.is_empty() {
         tables.extend(title_tables);
     }
+    let (beam_tables, beam_plan_elevations) = structural_plan_elevation_tables(inventory, false);
+    let (slab_tables, slab_plan_elevations) = structural_plan_elevation_tables(inventory, true);
+    tables.extend(slab_tables);
+    tables.extend(beam_tables);
     let mut consensus = BTreeMap::<(String, String), Vec<Value>>::new();
     for table in &tables {
         for row in table["rows"].as_array().into_iter().flatten() {
@@ -994,7 +1080,7 @@ pub fn source_level_tables(inventory: &Value) -> Value {
             "independent_source_table_rows":rows.len(),"actual_source_interval_rows":rows,"measurement_verified":false})
     }).collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-source-level-tables/1","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],
-        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"explicit_column_title_span_candidates":title_span_candidates,"consensus_level_rows":consensus,"consensus_interval_rows":consensus_intervals,"measurement_verified":false,
+        "native_sha256":inventory["native_sha256"],"actual_tables":tables,"explicit_column_title_span_candidates":title_span_candidates,"explicit_beam_plan_elevation_candidates":beam_plan_elevations,"explicit_slab_plan_elevation_candidates":slab_plan_elevations,"consensus_level_rows":consensus,"consensus_interval_rows":consensus_intervals,"measurement_verified":false,
         "basis":"native located source table text, spatial row and column associations, repeated table consistency; not finished/structural equivalence"})
 }
 pub fn run_level_table_request(raw: &[u8]) -> Result<Value> {
