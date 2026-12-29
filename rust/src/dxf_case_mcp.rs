@@ -577,7 +577,7 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
 pub(crate) fn model_status(status: &Value) -> Value {
     let summary = &status["case_summary"];
     let stages = summary["stages"].as_array().into_iter().flatten()
-        .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
+        .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"native_geometry_written":r["native_geometry_written"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
         .collect::<Vec<_>>();
     let notices = status["design_confirmation_notices"]
         .as_array()
@@ -1403,10 +1403,17 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     let mut vertical = Value::Null;
     let mut envelope = Value::Null;
     let mut visual_index = BTreeMap::new();
+    let mut native_stage_feedback = Vec::new();
     for row in summary["stages"].as_array().into_iter().flatten() {
         let has_unresolved = row["unresolved_candidate_count"].as_u64().unwrap_or(0) > 0;
+        let stage_name = row["stage"].as_str().unwrap_or("");
+        let native_feedback = stage_name.starts_with("family-native-resolved")
+            || stage_name.starts_with("family-design-append")
+            || stage_name == "horizontal-joint-native"
+            || stage_name == "foundation-native";
         if row["state"] != "completed"
             || !(has_unresolved
+                || native_feedback
                 || matches!(
                     row["stage"].as_str(),
                     Some("horizontal-plan" | "vertical-plan" | "envelope-plan")
@@ -1422,6 +1429,14 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
                 "source_details_state":"pinned_artifact_unavailable"}));
             continue;
         };
+        if native_feedback {
+            native_stage_feedback.push(json!({"stage":row["stage"],"receipt_state":artifact["state"],
+                "native_geometry_written":artifact["native_geometry_written"],"append_eligible":artifact["append_eligible"],
+                "apply_performed":artifact["apply_performed"],"actual_joint_material_verified":artifact["actual_joint_beam_plate_verified"],
+                "actual_foundation_material_clearance_verified":artifact["actual_foundation_material_clearance_verified"],
+                "terminal_resolution_unresolved_code":notice_token(&artifact["terminal_resolution_unresolved"]["code"]),
+                "active_counts_from_final_native_head_only":true}));
+        }
         if row["stage"] == "vertical-plan" {
             for v in artifact["source_selections"]
                 .as_array()
@@ -1500,6 +1515,7 @@ fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
     }
     json!({"component_review":unresolved,"horizontal_source_plan":horizontal,"vertical_source_plan":vertical,"envelope_source_plan":envelope,
         "selected_visual_scopes":visual_index.into_values().collect::<Vec<_>>(),
+        "native_stage_feedback":native_stage_feedback,
         "review_distinction":"Unresolved source binding is not proof the drawing lacks data. Confirmed source conflicts are separately listed as design notices; native execution states are separate from source recognition."})
 }
 
