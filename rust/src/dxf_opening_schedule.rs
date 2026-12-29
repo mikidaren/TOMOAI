@@ -72,7 +72,10 @@ pub(super) fn schedule_layers(labels: &Value) -> BTreeSet<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| text(r).is_some_and(|s| code_header(s) || size_header(s)))
+        .filter(|r| {
+            text(r)
+                .is_some_and(|s| code_header(s) || size_header(s) || split_header_role(s).is_some())
+        })
         .filter_map(|r| {
             r["native_row"]["effective_layer"]
                 .as_str()
@@ -93,6 +96,201 @@ fn label_rows(inventory: &Value) -> Vec<Row<'_>> {
             })
         })
         .collect()
+}
+// Separate dimension columns are common in ordinary CAD schedules. Retain the
+// actual header, grid and numeric locators; never infer a dimension from a code.
+fn split_header_role(s: &str) -> Option<&'static str> {
+    let l = s.to_lowercase();
+    if !unit_mm(s) {
+        return None;
+    }
+    if l.contains("窗台高") || l.contains("sill height") {
+        Some("sill")
+    } else if l.contains("洞口宽") || l.contains("opening width") {
+        Some("width")
+    } else if l.contains("洞口高") || l.contains("opening height") {
+        Some("height")
+    } else {
+        None
+    }
+}
+fn split_schedule_rows(inventory: &Value, labels: &[Row<'_>], code: &Regex) -> Vec<Value> {
+    let mut out = Vec::new();
+    for header in labels.iter().filter(|r| code_header(r.text)) {
+        let layer = &header.evidence["native_row"]["effective_layer"];
+        let path = &header.evidence["native_row"]["occurrence_path"];
+        let local = labels
+            .iter()
+            .filter(|r| {
+                r.evidence["native_row"]["effective_layer"] == *layer
+                    && r.evidence["native_row"]["occurrence_path"] == *path
+            })
+            .collect::<Vec<_>>();
+        let Some(width) = local
+            .iter()
+            .filter(|r| split_header_role(r.text) == Some("width"))
+            .min_by(|a, b| {
+                (a.xy[0] - header.xy[0])
+                    .hypot(a.xy[1] - header.xy[1])
+                    .total_cmp(&(b.xy[0] - header.xy[0]).hypot(b.xy[1] - header.xy[1]))
+            })
+            .copied()
+        else {
+            continue;
+        };
+        let d = (width.xy[0] - header.xy[0]).hypot(width.xy[1] - header.xy[1]);
+        if d <= 1e-6 {
+            continue;
+        }
+        let u = [
+            (width.xy[0] - header.xy[0]) / d,
+            (width.xy[1] - header.xy[1]) / d,
+        ];
+        let proj = |r: &Row<'_>| project(r.xy, header.xy, u);
+        let aligned = |r: &&Row<'_>| proj(r)[1].abs() <= d * 0.08;
+        let unique = |role: &str| {
+            let v = local
+                .iter()
+                .copied()
+                .filter(aligned)
+                .filter(|r| split_header_role(r.text) == Some(role))
+                .collect::<Vec<_>>();
+            if v.len() == 1 {
+                Some(v[0])
+            } else {
+                None
+            }
+        };
+        let (Some(h), Some(sill_h)) = (unique("height"), unique("sill")) else {
+            continue;
+        };
+        let types = local
+            .iter()
+            .copied()
+            .filter(aligned)
+            .filter(|r| {
+                type_header(r.text)
+                    || r.text.contains("备注")
+                    || r.text.to_lowercase().contains("remark")
+            })
+            .collect::<Vec<_>>();
+        if types.len() != 1 {
+            continue;
+        };
+        let ty = types[0];
+        let cols = [0., d, proj(h)[0], proj(sill_h)[0], proj(ty)[0]];
+        if cols
+            .iter()
+            .enumerate()
+            .any(|(i, x)| cols[..i].iter().any(|y| (x - y).abs() < d * 0.12))
+        {
+            continue;
+        }
+        let xmin = cols.iter().copied().fold(f64::INFINITY, f64::min);
+        let xmax = cols.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let mut horizontal = Vec::new();
+        let mut vertical = Vec::new();
+        for r in inventory["semantic_records"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["source_record_reference"]["layer"] == *layer)
+        {
+            for q in r["actual_native_segments"].as_array().into_iter().flatten() {
+                let Some([a, b]) = line(&q["curve"]) else {
+                    continue;
+                };
+                let (a, b) = (project(a, header.xy, u), project(b, header.xy, u));
+                let mut reference = r["source_record_reference"].clone();
+                reference["segment"] = q["segment"].clone();
+                reference["native_curve_receipt_sha256"] = q["native_curve_receipt_sha256"].clone();
+                if (a[1] - b[1]).abs() <= d * 0.005
+                    && a[0].min(b[0]) < xmin
+                    && a[0].max(b[0]) > xmax
+                {
+                    horizontal.push(((a[1] + b[1]) * 0.5, reference));
+                } else if (a[0] - b[0]).abs() <= d * 0.005
+                    && a[1].min(b[1]) < 0.
+                    && a[1].max(b[1]) > 0.
+                {
+                    vertical.push((
+                        (a[0] + b[0]) * 0.5,
+                        a[1].min(b[1]),
+                        a[1].max(b[1]),
+                        reference,
+                    ));
+                }
+            }
+        }
+        horizontal.sort_by(|a, b| a.0.total_cmp(&b.0));
+        horizontal.dedup_by(|a, b| (a.0 - b.0).abs() < d * 0.005);
+        vertical.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let cells = cols
+            .iter()
+            .map(|x| vertical.windows(2).find(|v| v[0].0 < *x && *x < v[1].0))
+            .collect::<Option<Vec<_>>>();
+        let Some(cells) = cells else {
+            continue;
+        };
+        if cells.iter().enumerate().any(|(i, c)| {
+            cells[..i]
+                .iter()
+                .any(|o| o[0].0 == c[0].0 && o[1].0 == c[1].0)
+        }) {
+            continue;
+        }
+        for row in horizontal.windows(2).filter(|r| r[0].0 > 0. || r[1].0 < 0.) {
+            let y0 = row[0].0;
+            let y1 = row[1].0;
+            if cells.iter().any(|c| {
+                c.iter()
+                    .any(|v| v.1 > y0 + d * 0.005 || v.2 < y1 - d * 0.005)
+            }) {
+                continue;
+            }
+            let field = |i: usize| {
+                let v = local
+                    .iter()
+                    .copied()
+                    .filter(|r| {
+                        let q = proj(r);
+                        cells[i][0].0 < q[0] && q[0] < cells[i][1].0 && y0 < q[1] && q[1] < y1
+                    })
+                    .collect::<Vec<_>>();
+                if v.len() == 1 {
+                    Some(v[0])
+                } else {
+                    None
+                }
+            };
+            let (Some(mark), Some(wr), Some(hr), Some(tr)) =
+                (field(0), field(1), field(2), field(4))
+            else {
+                continue;
+            };
+            if !code.is_match(mark.text) {
+                continue;
+            };
+            let Some(c) = class(tr.text) else {
+                continue;
+            };
+            let (Ok(w), Ok(hh)) = (wr.text.parse::<i64>(), hr.text.parse::<i64>()) else {
+                continue;
+            };
+            if w <= 0 || hh <= 0 {
+                continue;
+            }
+            let sill = field(3).and_then(|r| {
+                r.text
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|s| *s >= 0)
+                    .map(|s| (s, r.evidence))
+            });
+            out.push(json!({"opening_code":mark.text,"class":c,"width_mm":w,"height_mm":hh,"sill_mm":sill.map(|s|s.0),"actual_sill_label":sill.map(|s|s.1),"actual_code_label":mark.evidence,"actual_width_label":wr.evidence,"actual_height_label":hr.evidence,"actual_type_label":tr.evidence,"actual_type_cell_boundaries":[row[0].1,row[1].1],"header_evidence":[header.evidence,width.evidence,h.evidence,sill_h.evidence,ty.evidence],"actual_column_boundaries":cells.iter().map(|c|[&c[0].3,&c[1].3]).collect::<Vec<_>>(),"measurement_verified":false}));
+        }
+    }
+    out
 }
 pub(super) fn schedule(inventory: &Value) -> Value {
     let labels = label_rows(inventory);
@@ -222,6 +420,7 @@ pub(super) fn schedule(inventory: &Value) -> Value {
             collected.push(json!({"opening_code":r.text,"class":types[0].0,"width_mm":w,"height_mm":h,"actual_code_label":r.evidence,"actual_size_label":s.evidence,"actual_type_label":types[0].1.evidence,"actual_type_cell_boundaries":[cell[0].1,cell[1].1],"header_evidence":[header.evidence,size.evidence,type_h.evidence,unit.evidence],"measurement_verified":false}));
         }
     }
+    collected.extend(split_schedule_rows(inventory, &labels, &code));
     let mut by_code = BTreeMap::<String, Vec<Value>>::new();
     for r in collected {
         by_code
@@ -229,7 +428,13 @@ pub(super) fn schedule(inventory: &Value) -> Value {
             .or_default()
             .push(r);
     }
-    let rows=by_code.into_iter().map(|(code,rows)|{let signature=json!([rows[0]["class"],rows[0]["width_mm"],rows[0]["height_mm"]]);let consistent=rows.iter().all(|r|json!([r["class"],r["width_mm"],r["height_mm"]])==signature);json!({"opening_code":code,"state":if consistent{"consistent_source_schedule"}else{"ambiguous_source_schedule"},"class":if consistent{rows[0]["class"].clone()}else{Value::Null},"width_mm":if consistent{rows[0]["width_mm"].clone()}else{Value::Null},"height_mm":if consistent{rows[0]["height_mm"].clone()}else{Value::Null},"actual_source_rows":rows})}).collect::<Vec<_>>();
+    let rows = by_code.into_iter().map(|(code,rows)| {
+        let signature=json!([rows[0]["class"],rows[0]["width_mm"],rows[0]["height_mm"]]);
+        let consistent=rows.iter().all(|r|json!([r["class"],r["width_mm"],r["height_mm"]])==signature);
+        let sills=rows.iter().filter_map(|r|r["sill_mm"].as_i64()).collect::<BTreeSet<_>>();
+        let sill=(sills.len()==1).then(||*sills.iter().next().unwrap());
+        json!({"opening_code":code,"state":if consistent{"consistent_source_schedule"}else{"ambiguous_source_schedule"},"class":if consistent{rows[0]["class"].clone()}else{Value::Null},"width_mm":if consistent{rows[0]["width_mm"].clone()}else{Value::Null},"height_mm":if consistent{rows[0]["height_mm"].clone()}else{Value::Null},"sill_mm":if consistent{sill}else{None},"sill_conflicting":sills.len()>1,"actual_source_rows":rows})
+    }).collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-opening-source-schedule/1","source_id":inventory["source_id"],"source_sha256":inventory["source_sha256"],"rows":rows,"geometry_written":false,"measurement_verified":false})
 }
 
@@ -342,6 +547,15 @@ fn direct_mark_jambs(
     width: f64,
     tol: f64,
 ) -> Option<([[f64; 2]; 2], Vec<Value>)> {
+    direct_mark_jamb_candidates(anchor, walls, width, tol, None)
+}
+fn direct_mark_jamb_candidates(
+    anchor: [f64; 2],
+    walls: &[Segment],
+    width: f64,
+    tol: f64,
+    adjacent_walls: Option<&[Segment]>,
+) -> Option<([[f64; 2]; 2], Vec<Value>)> {
     let mut matches = Vec::<([[f64; 2]; 2], Vec<Value>)>::new();
     for axis in 0..2 {
         let tr = 1 - axis;
@@ -381,6 +595,27 @@ fn direct_mark_jambs(
                 r[1][axis] = hi;
                 r[0][tr] = t0;
                 r[1][tr] = t1;
+                // A jamb drawn on the opening/symbol layer is usable only when
+                // both of its actual ends meet finite longitudinal wall edges.
+                // This also excludes a same-width swung door leaf.
+                if let Some(support) = adjacent_walls {
+                    if ![lo, hi].iter().all(|end| {
+                        [t0, t1].iter().all(|face| {
+                            support.iter().any(|s| {
+                                (s.a[tr] - face).abs() <= tol
+                                    && (s.b[tr] - face).abs() <= tol
+                                    && (s.a[axis] - s.b[axis]).abs() > tol
+                                    && if *end == lo {
+                                        (s.a[axis].max(s.b[axis]) - end).abs() <= tol
+                                    } else {
+                                        (s.a[axis].min(s.b[axis]) - end).abs() <= tol
+                                    }
+                            })
+                        })
+                    }) {
+                        continue;
+                    }
+                }
                 if !matches
                     .iter()
                     .any(|(v, _)| (0..2).all(|i| (0..2).all(|j| (v[i][j] - r[i][j]).abs() <= tol)))
@@ -417,6 +652,24 @@ pub(super) fn adjacent_wall_face_candidates(
         .into_iter()
         .filter(|s| inside(s.a, scope) && inside(s.b, scope))
         .collect::<Vec<_>>();
+    let role_rows = inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            matches!(
+                r["semantic_candidates"][0].as_str(),
+                Some("door" | "window" | "curtain_wall")
+            ) && r["semantic_candidates"]
+                .as_array()
+                .is_some_and(|a| a.len() == 1)
+                && r["native_disposition"] == "accepted"
+        })
+        .collect::<Vec<_>>();
+    let role_jambs = segments(&role_rows)
+        .into_iter()
+        .filter(|s| inside(s.a, scope) && inside(s.b, scope))
+        .collect::<Vec<_>>();
     let mut out: Vec<Value> = Vec::new();
     for opening in openings["accepted_candidates"]
         .as_array()
@@ -445,7 +698,7 @@ pub(super) fn adjacent_wall_face_candidates(
                 .into_iter()
                 .flatten()
                 .filter(|j| {
-                    walls.iter().any(|s| {
+                    walls.iter().chain(role_jambs.iter()).any(|s| {
                         &s.reference == *j
                             && (s.a[axis] - jamb).abs() <= tol
                             && (s.b[axis] - jamb).abs() <= tol
@@ -769,7 +1022,20 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         .filter_map(|l| {
             let row = by_code[l.text];
             let w = row["width_mm"].as_i64()? as f64 * 0.001;
-            let (rect, refs) = direct_mark_jambs(l.xy, &walls, w, tol)?;
+            let (rect, refs) = direct_mark_jambs(l.xy, &walls, w, tol).or_else(|| {
+                let role = records
+                    .iter()
+                    .filter(|r| {
+                        r["semantic_candidates"] == json!([row["class"]])
+                            && r["native_disposition"] == "accepted"
+                    })
+                    .collect::<Vec<_>>();
+                let symbol_lines = segments(&role)
+                    .into_iter()
+                    .filter(|s| inside(s.a, scope) && inside(s.b, scope))
+                    .collect::<Vec<_>>();
+                direct_mark_jamb_candidates(l.xy, &symbol_lines, w, tol, Some(&walls))
+            })?;
             Some((l, rect, refs))
         })
         .collect::<Vec<_>>();
@@ -888,6 +1154,13 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
                 0,
                 json!({"basis":"door_opening_bottom_at_owner_nominal_finished_floor","adjustable":true}),
             ))
+        } else if let Some(value) = row["sill_mm"].as_i64() {
+            Some((
+                value,
+                json!({"basis":"actual_source_schedule_explicit_sill_height_above_finished_floor","nominal_sill_mm":value,"actual_source_rows":row["actual_source_rows"],"measurement_verified":false}),
+            ))
+        } else if row["sill_conflicting"] == true {
+            None
         } else {
             sill(label.text, w, h, &notes)
         }) else {
@@ -917,6 +1190,220 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
 #[cfg(test)]
 mod direct_mark_tests {
     use super::*;
+    #[test]
+    fn split_schedule_and_symbol_layer_jambs_require_actual_wall_edges() {
+        let label = |id: usize, text: &str, x: f64, y: f64| json!({"native_label_receipt_sha256":"generic-label-page","native_row":{"source":{"handle":id.to_string()},"display_text":text,"effective_layer":"ANNOTATION","occurrence_path":[],"nominal_world_anchor_metres":[x,y,0.]}});
+        let mut labels = Vec::new();
+        for (i, t) in [
+            "Mark",
+            "Opening width (mm)",
+            "Opening height (mm)",
+            "Sill height (mm)",
+            "Remarks",
+        ]
+        .iter()
+        .enumerate()
+        {
+            labels.push(label(i, t, 10. + 2. * i as f64, 12.5));
+        }
+        for (i, t) in ["W7", "1000", "1200", "750", "glass window"]
+            .iter()
+            .enumerate()
+        {
+            labels.push(label(i + 5, t, 10. + 2. * i as f64, 11.5));
+        }
+        labels.push(label(10, "W7", 0.5, 0.35));
+        let line_row = |id: usize, layer: &str, role: Option<&str>, a: [f64; 2], b: [f64; 2]| json!({"semantic_candidates":role.into_iter().collect::<Vec<_>>(),"native_disposition":"accepted","source_record_reference":{"record":id,"layer":layer,"handle":id.to_string()},"actual_native_segments":[{"segment":0,"native_curve_receipt_sha256":"generic-curves","curve":{"kind":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}}]});
+        let mut rows = Vec::new();
+        for (i, y) in [11., 12., 13.].iter().enumerate() {
+            rows.push(line_row(i, "ANNOTATION", None, [9., *y], [19., *y]));
+        }
+        for (i, x) in [9., 11., 13., 15., 17., 19.].iter().enumerate() {
+            rows.push(line_row(10 + i, "ANNOTATION", None, [*x, 11.], [*x, 13.]));
+        }
+        for (i, (a, b)) in [
+            ([0., 0.], [0., 0.2]),
+            ([1., 0.], [1., 0.2]),
+            ([0., 0.6], [0., 0.8]),
+            ([1., 0.6], [1., 0.8]),
+        ]
+        .iter()
+        .enumerate()
+        {
+            rows.push(line_row(30 + i, "OPENING", Some("window"), *a, *b));
+        }
+        for (i, (a, b)) in [
+            ([-1., 0.], [0., 0.]),
+            ([-1., 0.2], [0., 0.2]),
+            ([1., 0.], [2., 0.]),
+            ([1., 0.2], [2., 0.2]),
+        ]
+        .iter()
+        .enumerate()
+        {
+            rows.push(line_row(40 + i, "WALL", Some("wall"), *a, *b));
+        }
+        let mut inventory = json!({"source_sha256":"generic","native_label_evidence":{"labels":labels},"semantic_records":rows});
+        let actual = opening_candidates(&inventory, [-2., -2., 3., 3.], 0.001);
+        assert_eq!(
+            actual["source_schedule"]["rows"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(actual["accepted_candidates"].as_array().unwrap().len(), 1);
+        let o = &actual["accepted_candidates"][0];
+        assert_eq!(o["opening_sill_offset_mm"], 750);
+        assert_eq!(o["opening_height_mm"], 1200);
+        assert_eq!(
+            o["rough_opening_footprint_xy_m"],
+            json!([[0., 0.], [1., 0.2]])
+        );
+        assert_eq!(
+            adjacent_wall_face_candidates(&inventory, [-2., -2., 3., 3.], &actual, 0.001).len(),
+            2
+        );
+        inventory["semantic_records"].as_array_mut().unwrap().pop();
+        assert!(
+            opening_candidates(&inventory, [-2., -2., 3., 3.], 0.001)["accepted_candidates"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[test]
+    #[ignore = "explicit retained native source inventory, never reparse the drawing"]
+    fn actual_retained_split_opening_schedule() {
+        let path = std::env::var("TOMOAI_OPENING_INVENTORY").unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(
+            crate::agent_loop::hash(&bytes),
+            std::env::var("TOMOAI_OPENING_INVENTORY_SHA").unwrap()
+        );
+        let inventory: Value = serde_json::from_slice(&bytes).unwrap();
+        let ids = std::env::var("TOMOAI_OPENING_SCOPE_IDS").unwrap();
+        let mut accepted = 0;
+        let mut source_rows = 0;
+        let mut receipts = Vec::new();
+        for id in ids.split(',') {
+            let s = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["sheet_grid_candidate_id"] == id)
+                .unwrap();
+            let bounds = serde_json::from_value::<[f64; 4]>(s["grid_bounds_xy_m"].clone()).unwrap();
+            let actual = opening_candidates(&inventory, bounds, 0.001);
+            source_rows = actual["source_schedule"]["rows"].as_array().unwrap().len();
+            accepted += actual["accepted_candidates"].as_array().unwrap().len();
+            receipts.push(actual);
+        }
+        assert_eq!(
+            source_rows,
+            std::env::var("TOMOAI_OPENING_EXPECT_SCHEDULE")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        );
+        assert_eq!(
+            accepted,
+            std::env::var("TOMOAI_OPENING_EXPECT_COUNT")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        );
+        std::fs::write(
+            std::env::var("TOMOAI_OPENING_OUT").unwrap(),
+            serde_json::to_vec_pretty(&receipts).unwrap(),
+        )
+        .unwrap();
+    }
+    #[test]
+    #[ignore = "explicit retained source requests and prior native structural stage"]
+    fn actual_retained_openings_native_hosts_ifc() {
+        use std::{
+            fs,
+            path::{Path, PathBuf},
+        };
+        let hash = |p: &Path| crate::reference_runner::digest_file(p, u64::MAX).unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_OPENING_NATIVE_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_OPENING_PRIOR_RECEIPT").unwrap());
+        let prior_sha = hash(&prior);
+        assert_eq!(
+            prior_sha,
+            std::env::var("TOMOAI_OPENING_PRIOR_SHA").unwrap()
+        );
+        let prior_json: Value = serde_json::from_slice(&fs::read(&prior).unwrap()).unwrap();
+        let old_cp = PathBuf::from(prior_json["native_checkpoint_path"].as_str().unwrap());
+        let old_sha = hash(&old_cp);
+        let requests = std::env::var("TOMOAI_OPENING_DRAFT_REQUESTS").unwrap();
+        let mut stages = Vec::new();
+        let mut carrier = Value::Null;
+        let mut carrier_pin = Value::Null;
+        let mut fills = 0;
+        for (i, r) in requests.split(';').enumerate() {
+            let p = Path::new(r);
+            let original = hash(p);
+            let mut req: Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            if i == 0 {
+                carrier = req["native"].clone();
+                carrier_pin = req["native_sha256"].clone();
+            } else {
+                assert_eq!(carrier, req["native"]);
+                assert_eq!(carrier_pin, req["native_sha256"]);
+            }
+            let stage = out.join(format!("floor-{i}"));
+            req["out"] = json!(stage);
+            let actual =
+                crate::dxf_component_draft::run_draft_request(&serde_json::to_vec(&req).unwrap())
+                    .unwrap();
+            assert_eq!(actual["native_geometry_written"], true);
+            fills += actual["accepted_component_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| matches!(c["class"].as_str(), Some("door" | "window")))
+                .count();
+            let draft = stage.join("component-draft.json");
+            let cp = stage.join("native/document/master.checkpoint.json");
+            stages.push(json!({"component_draft_path":draft,"component_draft_sha256":hash(&draft),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)}));
+            assert_eq!(hash(p), original);
+        }
+        println!("actual opening fillings {fills}");
+        assert!(fills > 0);
+        let accumulated = out.join("accumulated");
+        let a=crate::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":carrier,"native_sha256":carrier_pin,"out":accumulated,"stages":stages,"prior":{"receipt_path":prior,"receipt_sha256":prior_sha}})).unwrap()).unwrap();
+        assert_eq!(a["native_graph_verified"], true);
+        let acc_receipt = accumulated.join("progressive-component-draft.json");
+        let host_dir = out.join("hosts");
+        let host=crate::dxf_source_wall_hosts::run_wall_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":acc_receipt,"prior_receipt_sha256":hash(&acc_receipt),"native":carrier,"native_sha256":carrier_pin,"out":host_dir})).unwrap()).unwrap();
+        let links = host["accepted_opening_bindings"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0);
+        println!("actual native host bindings {links}");
+        assert!(links > 0);
+        assert_eq!(host["native_geometry_written"], true);
+        let draft = host_dir.join("component-draft.json");
+        let cp = host_dir.join("native/document/master.checkpoint.json");
+        let final_dir = out.join("hosted");
+        let final_result=crate::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":carrier,"native_sha256":carrier_pin,"out":final_dir,"stages":[{"component_draft_path":draft,"component_draft_sha256":hash(&draft),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)}],"prior":{"receipt_path":acc_receipt,"receipt_sha256":hash(&acc_receipt)}})).unwrap()).unwrap();
+        let final_receipt = final_dir.join("progressive-component-draft.json");
+        let final_cp = Path::new(final_result["native_checkpoint_path"].as_str().unwrap());
+        let ifc_native = std::env::var("TOMOAI_OPENING_IFC_NATIVE")
+            .unwrap_or_else(|_| carrier.as_str().unwrap().into());
+        let ifc_pin = std::env::var("TOMOAI_OPENING_IFC_NATIVE_PIN")
+            .unwrap_or_else(|_| carrier_pin.as_str().unwrap().into());
+        crate::cad2bim_ifc_progressive_mapping::export_cad2bim_ifc_progressive(
+            &final_receipt,
+            final_cp,
+            Path::new(&ifc_native),
+            &ifc_pin,
+            &out.join("ifc"),
+        )
+        .unwrap();
+        assert_eq!(hash(&prior), prior_sha);
+        assert_eq!(hash(&old_cp), old_sha);
+    }
     #[test]
     fn standalone_code_requires_unique_drawn_schedule_width_jamb_pair() {
         let seg = |x: f64, y: f64| Segment {

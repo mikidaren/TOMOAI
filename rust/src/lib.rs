@@ -224,6 +224,8 @@ mod dxf_reference_title_association;
 pub mod dxf_semantic_inventory;
 pub mod dxf_sheet_registration;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_explicit_plates;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_execute;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_family_register;
