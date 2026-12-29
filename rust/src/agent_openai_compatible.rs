@@ -30,6 +30,11 @@ pub use scoped_box::ScopedBoxDraft;
 mod source_families;
 #[cfg(not(target_arch = "wasm32"))]
 pub use source_families::{RegisteredSourceFamilyReview, SourceReplacementReview};
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "agent_compatible_dxf_case.rs"]
+mod dxf_case;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dxf_case::DxfCaseAgentReview;
 
 #[path = "agent_compatible_registration_revision.rs"]
 mod registration_revision;

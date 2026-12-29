@@ -366,7 +366,7 @@ fn model_status(status: &Value) -> Value {
         .flatten()
         .map(|n| {
             json!({"kind":n["kind"],"classification":n["classification"],
-            "confirmation_required":n["confirmation_required"]})
+            "confirmation_required":n["confirmation_required"],"nominal_sill_mm":n["nominal_sill_mm"],"actual_sill_verified":n["actual_sill_verified"]})
         })
         .collect::<Vec<_>>();
     json!({"schema":"tomoai.dxf-case-tool-result/1","state":status["state"],
