@@ -152,6 +152,253 @@ fn project(p: [f64; 2], origin: [f64; 2], u: [f64; 2]) -> [f64; 2] {
     let dy = p[1] - origin[1];
     [dx * u[0] + dy * u[1], -dx * u[1] + dy * u[0]]
 }
+
+/// A table with explicitly separate architectural elevations, structural
+/// elevations and structural heights is not a one-elevation legacy table.
+fn aligned_multi_role_tables(rows: &[Label]) -> (Vec<Value>, BTreeSet<String>) {
+    let norm = |t: &str| {
+        t.to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    let role = |t: &str| -> Option<&'static str> {
+        header_unit(t)?;
+        let t = norm(t);
+        if t.contains("建筑标高")
+            || t.contains("architecturalelevation")
+            || t.contains("finishedfloorelevation")
+        {
+            Some("architectural_elevation")
+        } else if t.contains("结构标高")
+            || t.contains("结构板面标高")
+            || t.contains("structuralelevation")
+            || t.contains("structuralslabelevation")
+        {
+            Some("structural_elevation")
+        } else if t.contains("结构层高")
+            || t.contains("structuralstoreyheight")
+            || t.contains("structuralfloorheight")
+        {
+            Some("structural_storey_height")
+        } else {
+            None
+        }
+    };
+    let key = |t: &str| {
+        if matches!(
+            norm(t).as_str(),
+            "筏板顶" | "筏板顶面" | "rafttop" | "raftslabtop"
+        ) {
+            Some("raft_top".into())
+        } else {
+            level_key(t)
+        }
+    };
+    let datum = |t: &str| {
+        if let Some(s) = t.trim().strip_prefix('±') {
+            number(s).filter(|v| *v == 0.)
+        } else {
+            number(t)
+        }
+    };
+    let blank = |t: &str| matches!(t.trim(), "—" | "–" | "-" | "--" | "N/A" | "n/a" | "/");
+    let mut tables = Vec::new();
+    let mut consumed = BTreeSet::new();
+    for floor in rows.iter().filter(|r| {
+        floor_header(&r.text)
+            || matches!(
+                norm(&r.text).as_str(),
+                "层号" | "storeynumber" | "floornumber" | "levelnumber"
+            )
+    }) {
+        if consumed.contains(&floor.source.to_string()) {
+            continue;
+        }
+        let mut headers = rows
+            .iter()
+            .filter(|r| role(&r.text) == Some("structural_elevation"))
+            .map(|r| {
+                (
+                    (r.point[0] - floor.point[0]).hypot(r.point[1] - floor.point[1]),
+                    r,
+                )
+            })
+            .filter(|(d, _)| *d > 1e-6)
+            .collect::<Vec<_>>();
+        headers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (d, structural) in headers {
+            let u = [
+                (structural.point[0] - floor.point[0]) / d,
+                (structural.point[1] - floor.point[1]) / d,
+            ];
+            let p = |r: &Label| project(r.point, floor.point, u);
+            let header = |wanted: &str| -> Option<(f64, &Label)> {
+                let mut candidates = rows
+                    .iter()
+                    .filter(|r| role(&r.text) == Some(wanted))
+                    .filter_map(|r| {
+                        let [x, y] = p(r);
+                        (x > 1e-6 && y.abs() <= d * 0.08).then_some((x, r))
+                    })
+                    .collect::<Vec<_>>();
+                candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let first = candidates.first().copied()?;
+                (!candidates
+                    .get(1)
+                    .is_some_and(|r| (r.0 - first.0).abs() <= d * 0.03))
+                .then_some(first)
+            };
+            let (Some(arch), Some(height)) = (
+                header("architectural_elevation"),
+                header("structural_storey_height"),
+            ) else {
+                continue;
+            };
+            let mut offsets = [0., arch.0, d, height.0];
+            offsets.sort_by(f64::total_cmp);
+            let gap = offsets
+                .windows(2)
+                .map(|v| v[1] - v[0])
+                .fold(f64::INFINITY, f64::min);
+            if gap <= 1e-6 {
+                continue;
+            }
+            let col_tol = gap * 0.16;
+            let mut sides = Vec::new();
+            for direction in [-1., 1.] {
+                let mut floor_rows = rows
+                    .iter()
+                    .filter_map(|r| {
+                        let k = key(&r.text)?;
+                        let [x, y] = p(r);
+                        (x.abs() <= col_tol && direction * y > 1e-6).then_some((
+                            direction * y,
+                            k,
+                            r,
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                floor_rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let Some(first) = floor_rows.get(..2) else {
+                    continue;
+                };
+                let pitch = first[1].0 - first[0].0;
+                if pitch <= 1e-6 || first[0].0 > pitch * 2.5 {
+                    continue;
+                }
+                let mut n = 2;
+                while n < floor_rows.len()
+                    && ((floor_rows[n].0 - floor_rows[n - 1].0) - pitch).abs() <= pitch * 0.25
+                {
+                    n += 1;
+                }
+                let chosen = &floor_rows[..n];
+                if chosen
+                    .iter()
+                    .map(|(_, k, _)| k)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != n
+                {
+                    continue;
+                }
+                let row_tol = (pitch * 0.3).min(col_tol);
+                let values=chosen.iter().map(|(distance,k,label)| {
+                    let y=direction*distance;
+                    let cell=|offset:f64,head:&Label| {
+                        let matches=rows.iter().filter(|r|{let [x,py]=p(r); (x-offset).abs()<=col_tol&&(py-y).abs()<=row_tol&&(datum(&r.text).is_some()||blank(&r.text))}).collect::<Vec<_>>();
+                        let [c]=matches.as_slice() else {return json!({"state":"missing_or_ambiguous","header_reference":head.source,"measurement_verified":false});};
+                        let unit=header_unit(&head.text).unwrap();
+                        let value=datum(&c.text).map(|v|v*unit);
+                        json!({"state":if value.is_some(){"actual_numeric_cell"}else{"explicit_missing_cell"},"raw_text":c.text,"nominal_value_m":value,"label_reference":c.source,"header_reference":head.source,"declared_unit_to_metres":unit,"measurement_verified":false})
+                    };
+                    json!({"level_key":k,"raw_level_label":label.text,"level_label_reference":label.source,"architectural":cell(arch.0,arch.1),"structural":cell(d,structural),"height":cell(height.0,height.1)})
+                }).collect::<Vec<_>>();
+                if ["architectural", "structural"].iter().all(|c| {
+                    values
+                        .iter()
+                        .filter(|v| v[*c]["nominal_value_m"].is_number())
+                        .count()
+                        >= 2
+                }) {
+                    sides.push(values);
+                }
+            }
+            let [values] = sides.as_slice() else {
+                continue;
+            };
+            let elevation_rows = |column: &str| {
+                values.iter().filter_map(|v| {
+                let c=&v[column]; let z=c["nominal_value_m"].as_f64()?;
+                Some(json!({"level_key":v["level_key"],"raw_level_label":v["raw_level_label"],"elevation_m":z,"raw_elevation_text":c["raw_text"],"level_label_reference":v["level_label_reference"],"elevation_label_reference":c["label_reference"],"datum_qualifier":(v["level_key"]=="raft_top").then_some("raft_top"),"measurement_verified":false}))
+            }).collect::<Vec<_>>()
+            };
+            let storey = |v: &Value| {
+                v["level_key"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("floor_") || s.starts_with("basement_"))
+            };
+            let mut intervals = Vec::new();
+            let mut checks = Vec::new();
+            for pair in values.windows(2) {
+                let (Some(a), Some(b)) = (
+                    pair[0]["structural"]["nominal_value_m"].as_f64(),
+                    pair[1]["structural"]["nominal_value_m"].as_f64(),
+                ) else {
+                    continue;
+                };
+                let (lower, upper, lo, hi) = if a < b {
+                    (&pair[0], &pair[1], a, b)
+                } else {
+                    (&pair[1], &pair[0], b, a)
+                };
+                if !storey(lower) || !(storey(upper) || upper["level_key"] == "roof") || hi <= lo {
+                    continue;
+                }
+                let h = &lower["height"];
+                let Some(span) = h["nominal_value_m"].as_f64() else {
+                    continue;
+                };
+                let matches = span > 0. && ((hi - lo) - span).abs() <= 1e-6;
+                let evidence = json!({"state":if matches{"agrees_with_adjacent_datums"}else{"conflicting_structural_height_and_adjacent_datums"},"height_header_reference":h["header_reference"],"height_label_reference":h["label_reference"],"raw_height_text":h["raw_text"],"declared_height_header_unit_to_metres":h["declared_unit_to_metres"],"declared_raw_height_m":span,"adjacent_structural_datum_difference_m":hi-lo,"automatic_unit_reinterpretation":false});
+                checks.push(json!({"lower_level_key":lower["level_key"],"upper_level_key":upper["level_key"],"height_column_evidence":evidence}));
+                if matches {
+                    intervals.push(json!({"interval_key":lower["level_key"],"raw_level_label":lower["raw_level_label"],"ordinal_reference":lower["level_label_reference"],"lower_level_key":lower["level_key"],"upper_level_key":upper["level_key"],"lower_elevation_m":lo,"upper_elevation_m":hi,"nominal_span_m":span,"lower_datum_reference":lower["structural"]["label_reference"],"upper_datum_reference":upper["structural"]["label_reference"],"height_column_evidence":evidence,"measurement_verified":false}));
+                }
+            }
+            let common = json!({"table_layout":"aligned_explicit_architectural_structural_and_height_columns","floor_header_reference":floor.source,"actual_aligned_source_cells":values,"nominal_column_direction_xy":u,"physical_measurement_verified":false,"finished_floor_mapping_verified":false});
+            let mut architectural = common.clone();
+            architectural["table_role"] = json!("architectural_elevation");
+            architectural["elevation_header_reference"] = arch.1.source.clone();
+            architectural["source_unit_to_metres"] = json!(header_unit(&arch.1.text));
+            architectural["rows"] = json!(elevation_rows("architectural"));
+            architectural["interval_rows"] = json!([]);
+            let mut structure = common;
+            structure["table_role"] = json!("structural_elevation");
+            structure["elevation_header_reference"] = structural.source.clone();
+            structure["source_unit_to_metres"] = json!(header_unit(&structural.text));
+            structure["height_header_reference"] = height.1.source.clone();
+            structure["rows"] = json!(elevation_rows("structural"));
+            structure["interval_rows"] = json!(intervals);
+            structure["adjacent_height_evidence"] = json!(checks);
+            tables.extend([architectural, structure]);
+            for r in [floor, arch.1, structural, height.1] {
+                consumed.insert(r.source.to_string());
+            }
+            for v in values {
+                consumed.insert(v["level_label_reference"].to_string());
+                for column in ["architectural", "structural", "height"] {
+                    if v[column]["label_reference"].is_object() {
+                        consumed.insert(v[column]["label_reference"].to_string());
+                    }
+                }
+            }
+            break;
+        }
+    }
+    (tables, consumed)
+}
 fn parse_group(rows: &[Label]) -> Vec<Value> {
     let mut tables = Vec::new();
     for floor in rows.iter().filter(|l| floor_header(&l.text)) {
@@ -1163,6 +1410,18 @@ pub fn source_level_tables(inventory: &Value) -> Value {
                     || layer.to_lowercase().contains("level")
                     || layer.to_lowercase().contains("elev")
             });
+            let (mut paired, consumed) = aligned_multi_role_tables(rows);
+            let remaining = if consumed.is_empty() {
+                None
+            } else {
+                Some(
+                    rows.iter()
+                        .filter(|r| !consumed.contains(&r.source.to_string()))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let rows = remaining.as_deref().unwrap_or(rows);
             let mut t = if legacy {
                 let mut t = parse_group(rows);
                 t.extend(interval_group(rows));
@@ -1173,7 +1432,8 @@ pub fn source_level_tables(inventory: &Value) -> Value {
             if t.is_empty() {
                 t.extend(ordered_group(rows));
             }
-            t
+            paired.extend(t);
+            paired
         })
         .collect::<Vec<_>>();
     let (title_tables, title_span_candidates) = title_span_tables(inventory);
@@ -1243,6 +1503,124 @@ pub fn run_level_table_request(raw: &[u8]) -> Result<Value> {
     )
     .map_err(|_| bad("level table output"))?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod multi_role_aligned_table_tests {
+    use super::*;
+
+    #[test]
+    fn aligned_role_columns_keep_missing_datum_and_conflicting_height_separate() {
+        let labels = [
+            ["层号", "建筑标高(m)", "结构标高(m)", "结构层高(mm)"],
+            ["1", "±0.000", "-0.120", "3100"],
+            ["2", "3.100", "2.980", "3300"],
+            ["roof", "6.400", "6.280", "—"],
+            ["raft top", "—", "-0.600", "—"],
+        ];
+        let x = [0., 2.2, 5.5, 8.];
+        // A ninety degree rotated generic table, unequal column widths,
+        // distinct declared height units and a genuine blank cell.
+        let mut rows = Vec::new();
+        for (i, cells) in labels.iter().enumerate() {
+            for (j, text) in cells.iter().enumerate() {
+                rows.push(json!({"native_label_receipt_sha256":format!("generic-{i}-{j}"),"native_row":{"display_text":text,"source":{"handle":format!("row-{i}-{j}")},"occurrence_path":[],"effective_layer":"ANNOTATION","nominal_world_anchor_metres":[20.+i as f64*1.1,10.+x[j],0.]}}));
+            }
+        }
+        let mut inventory = json!({"source_sha256":"generic","native_sha256":"generic","source_id":"structural","native_label_evidence":{"labels":rows}});
+        let receipt = source_level_tables(&inventory);
+        let actual = receipt["actual_tables"].as_array().unwrap();
+        assert_eq!(actual.len(), 2);
+        let arch = actual
+            .iter()
+            .find(|r| r["table_role"] == "architectural_elevation")
+            .unwrap();
+        let structure = actual
+            .iter()
+            .find(|r| r["table_role"] == "structural_elevation")
+            .unwrap();
+        assert_eq!(arch["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(arch["rows"][0]["elevation_m"], 0.);
+        assert_eq!(structure["rows"].as_array().unwrap().len(), 4);
+        assert_eq!(structure["rows"][0]["elevation_m"], -0.12);
+        assert_eq!(structure["rows"][3]["datum_qualifier"], "raft_top");
+        assert_eq!(
+            structure["actual_aligned_source_cells"][3]["architectural"]["state"],
+            "explicit_missing_cell"
+        );
+        assert_eq!(
+            structure["actual_aligned_source_cells"][2]["height"]["nominal_value_m"],
+            Value::Null
+        );
+        assert_eq!(structure["interval_rows"].as_array().unwrap().len(), 2);
+        assert!(structure["interval_rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["interval_key"] != "raft_top" && r["lower_level_key"] != "foundation_top"));
+        assert_eq!(arch["finished_floor_mapping_verified"], false);
+        inventory["native_label_evidence"]["labels"][7]["native_row"]["display_text"] =
+            json!("3101");
+        let changed = source_level_tables(&inventory);
+        assert_eq!(
+            changed["consensus_interval_rows"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            changed["consensus_interval_rows"][0]["interval_key"],
+            "floor_2"
+        );
+        let structure = changed["actual_tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["table_role"] == "structural_elevation")
+            .unwrap();
+        assert_eq!(
+            structure["adjacent_height_evidence"][0]["height_column_evidence"]["state"],
+            "conflicting_structural_height_and_adjacent_datums"
+        );
+    }
+
+    #[test]
+    #[ignore = "actual previously admitted generic source inventory; no provider or native source parse"]
+    fn actual_retained_aligned_role_columns() {
+        let path = PathBuf::from(std::env::var_os("TOMOAI_MULTI_ROLE_INVENTORY").unwrap());
+        let expected = std::env::var("TOMOAI_MULTI_ROLE_INVENTORY_SHA").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_MULTI_ROLE_OUT").unwrap());
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, 1024 * 1024 * 1024).unwrap(),
+            expected
+        );
+        let inv: Value =
+            serde_json::from_reader(std::io::BufReader::new(fs::File::open(&path).unwrap()))
+                .unwrap();
+        let receipt = source_level_tables(&inv);
+        let actual = receipt["actual_tables"].as_array().unwrap();
+        let paired = actual
+            .iter()
+            .filter(|r| {
+                r["table_layout"] == "aligned_explicit_architectural_structural_and_height_columns"
+            })
+            .collect::<Vec<_>>();
+        assert!(paired
+            .iter()
+            .any(|r| r["table_role"] == "architectural_elevation"));
+        assert!(paired
+            .iter()
+            .any(|r| r["table_role"] == "structural_elevation"
+                && r["interval_rows"].as_array().is_some_and(|a| !a.is_empty())));
+        fs::create_dir(&out).unwrap();
+        fs::write(
+            out.join("level-tables.json"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, 1024 * 1024 * 1024).unwrap(),
+            expected
+        );
+    }
 }
 
 #[cfg(test)]
