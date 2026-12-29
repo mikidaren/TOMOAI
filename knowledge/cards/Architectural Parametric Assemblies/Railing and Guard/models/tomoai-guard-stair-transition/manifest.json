@@ -1,0 +1,359 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-guard-stair-transition",
+      "model_file": "tomoai-guard-stair-transition.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造和几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "stair-transition",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：stair-transition",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "slab": "SLAB",
+        "finish": "FINISH",
+        "finished-datum": "FINISHED_DATUM",
+        "cap-rail": "CAP_RAIL",
+        "base-plate": "BASE_PLATE",
+        "post": "POST",
+        "infill": "INFILL",
+        "opening-edge": "OPENING_EDGE"
+      },
+      "verification": {
+        "sha256": "0c7a7abee5eee6d1ee7a02302aa8e759dd4d3daf2c73775ce62cf94a4907b39d",
+        "bytes": 381012,
+        "objects": 13,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 11,
+          "PolylineCurve": 1,
+          "LineCurve": 1
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "rail_height_from_finished_mm": 1000,
+          "finish_to_structure_top_mm": 30,
+          "riser_count": 8,
+          "going_mm": 280,
+          "riser_mm": 165,
+          "transition_at_x_mm": 1960,
+          "nosing_stations_verified": 8,
+          "landing_finish_mm": 1320,
+          "panel_cut_at_nosing_gap_mm": 40
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "stair-and-landing",
+            "b": "first-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "first-post-plate",
+            "b": "first-post",
+            "area_mm2": 2500.0
+          },
+          {
+            "a": "stair-and-landing",
+            "b": "turn-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "turn-post-plate",
+            "b": "turn-post",
+            "area_mm2": 2500.0
+          },
+          {
+            "a": "stair-and-landing",
+            "b": "end-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "end-post-plate",
+            "b": "end-post",
+            "area_mm2": 2500.0
+          }
+        ],
+        "checked_structural_anchorage_interfaces": [],
+        "object_details": [
+          {
+            "key": "stair-and-landing",
+            "role": "slab",
+            "object_uuid": "0e254072-ab10-513f-8af7-52a943367347",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -90.0,
+                -55.0
+              ],
+              [
+                3310.0,
+                1180.0,
+                1290.0
+              ]
+            ]
+          },
+          {
+            "key": "finish",
+            "role": "finish",
+            "object_uuid": "872a518d-bb80-5c4f-8aad-428936d79417",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                100.0,
+                135.0
+              ],
+              [
+                3310.0,
+                1180.0,
+                1320.0
+              ]
+            ]
+          },
+          {
+            "key": "walking-datum",
+            "role": "finished-datum",
+            "object_uuid": "9c32819c-6d30-5235-a295-ec9dd07feb04",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                240.0,
+                165.0
+              ],
+              [
+                3310.0,
+                240.0,
+                1320.0
+              ]
+            ]
+          },
+          {
+            "key": "continuous-top-rail",
+            "role": "cap-rail",
+            "object_uuid": "e1709bc8-c3a5-56ec-9a01-062ecaa22661",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -27.0,
+                1120.0
+              ],
+              [
+                3310.0,
+                27.0,
+                2320.0
+              ]
+            ]
+          },
+          {
+            "key": "first-post-plate",
+            "role": "base-plate",
+            "object_uuid": "326c84ed-7642-5d5f-955a-1f7bcdc17bae",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                50.0,
+                -40.0,
+                135.0
+              ],
+              [
+                130.0,
+                40.0,
+                145.0
+              ]
+            ]
+          },
+          {
+            "key": "first-post",
+            "role": "post",
+            "object_uuid": "7fe744fc-72bf-585b-b59d-8f60986ae381",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                65.0,
+                -25.0,
+                145.0
+              ],
+              [
+                115.0,
+                25.0,
+                1187.767857
+              ]
+            ]
+          },
+          {
+            "key": "turn-post-plate",
+            "role": "base-plate",
+            "object_uuid": "c04e50fe-9abb-5336-90a5-aa5dd31f65f3",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1990.0,
+                -40.0,
+                1290.0
+              ],
+              [
+                2070.0,
+                40.0,
+                1300.0
+              ]
+            ]
+          },
+          {
+            "key": "turn-post",
+            "role": "post",
+            "object_uuid": "62a93811-1dbc-5191-bd83-de592b1407db",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2005.0,
+                -25.0,
+                1300.0
+              ],
+              [
+                2055.0,
+                25.0,
+                2275.0
+              ]
+            ]
+          },
+          {
+            "key": "end-post-plate",
+            "role": "base-plate",
+            "object_uuid": "adbfbd61-34d0-564f-9624-da3b12f71062",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3200.0,
+                -40.0,
+                1290.0
+              ],
+              [
+                3280.0,
+                40.0,
+                1300.0
+              ]
+            ]
+          },
+          {
+            "key": "end-post",
+            "role": "post",
+            "object_uuid": "09b56824-3306-514f-a594-9ce044153136",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3215.0,
+                -25.0,
+                1300.0
+              ],
+              [
+                3265.0,
+                25.0,
+                2275.0
+              ]
+            ]
+          },
+          {
+            "key": "stair-panel",
+            "role": "infill",
+            "object_uuid": "52b3d117-1d49-526f-8fcc-9ca5c24b8e6b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                115.0,
+                -9.0,
+                205.0
+              ],
+              [
+                2005.0,
+                9.0,
+                2275.0
+              ]
+            ]
+          },
+          {
+            "key": "landing-panel",
+            "role": "infill",
+            "object_uuid": "af3ed6b9-3607-5002-8740-94a1a6bfd0c2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2055.0,
+                -9.0,
+                1360.0
+              ],
+              [
+                3215.0,
+                9.0,
+                2275.0
+              ]
+            ]
+          },
+          {
+            "key": "open-edge",
+            "role": "opening-edge",
+            "object_uuid": "aee2becd-4418-5eaa-948b-9777b6375091",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                1972.0,
+                -90.0,
+                1290.0
+              ],
+              [
+                3310.0,
+                -90.0,
+                1290.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "card_canonical_sha256": "dddb16aea0b400090ebf16875a68bf4a28a74fb6352294aa46d85d2438c73077",
+      "sidecar_file": "tomoai-guard-stair-transition.link.json",
+      "sidecar_sha256": "5154ba4639a0021ce7a8685e308fcf877efa32d02e0be5f8d2d9462741fcb3bd",
+      "preview_file": "tomoai-guard-stair-transition-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-guard-stair-transition-axon.png",
+          "sha256": "dd95765f83f7f14c4fd6677b82196b60db9dc3f336fd75282d8dc3dbb6f3e4ee"
+        },
+        "section": {
+          "file": "tomoai-guard-stair-transition-section.png",
+          "sha256": "47a92c68727e35ad389ac687cab3cba3fc304461b79d56e5a5669acac11a61c1"
+        }
+      },
+      "model_use": "Editable generic architectural guard reference; not a structural or code-compliance model.",
+      "unknown_geometry": [
+        "Anchors/bolts, concrete reinforcement, verified in-place dimensions and concealed buildup.",
+        "Guard profile wall thickness, glass/metal infill material design, tested load transfer and fire compliance.",
+        "Adjacent opening perimeter beyond the modeled local boundary."
+      ],
+      "assumptions": [
+        "Z is vertical. FFL or finished nosing is the height datum, not structural top or upstand.",
+        "Dimensions and ranges are fixture regeneration inputs, not prescriptive project rules.",
+        "Bearing and contact checks are geometric only. End plates are geometric envelopes; structural fixings are not engineered.",
+        "Both previews are directly derived from the reopened native geometry."
+      ]
+    }
+  ]
+}

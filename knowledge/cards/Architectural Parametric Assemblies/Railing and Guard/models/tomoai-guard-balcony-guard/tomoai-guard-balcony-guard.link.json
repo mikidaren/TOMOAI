@@ -1,0 +1,1258 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-guard-balcony-guard",
+  "card_canonical_sha256": "6f86552e650c0c2118f969de03897e9600e5255358222689b71bb2edc4583ed4",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-guard-balcony-guard-v1",
+    "source_sha256": "e87e28dd9caa4dc51986f768958c7766df4bfe0b3e4adef38d9364d4b78b6955",
+    "source_bytes": 435218,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "918afaca-3a96-568c-86a5-6ccd9499e8cd"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0c982c54-b2d4-5e2c-bd2f-7a52f8f200e0"
+      },
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "open-edge",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "85107ddb-1120-550a-bc68-6ac2c13522ad"
+      },
+      "declared_layer": "OPENING_EDGE",
+      "card_component_role": "opening-edge",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "walking-datum",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "b9dd0221-db7a-53c9-b941-e283d7dcf7a8"
+      },
+      "declared_layer": "FINISHED_DATUM",
+      "card_component_role": "finished-datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "edge-upstand",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "50b2c4b5-5c01-5fe2-88e4-c9de83b5a6dc"
+      },
+      "declared_layer": "EDGE_UPSTAND",
+      "card_component_role": "edge-upstand",
+      "role": "slab",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "top-rail",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1ee830ec-1e41-5a0f-b703-b67d8a26377e"
+      },
+      "declared_layer": "CAP_RAIL",
+      "card_component_role": "cap-rail",
+      "role": "beam",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-0-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "34c128b8-1984-5dc0-b9e0-aedb54a45a96"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cbc79201-a6b8-5c7d-9587-de9ee54a7db6"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-1-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "de0ad8a2-dbc7-519c-8a4a-715dbb3e9502"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a406d3f6-2b42-5988-a31f-14c42e83a78f"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-2-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "75698650-ebbb-5faa-af54-605fa98d5c82"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "post-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "eb09abb1-c3c5-5339-beab-6bc245aaa830"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "bottom-rail-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "30cbc426-c54b-5fe2-a4c8-f2b8b4128978"
+      },
+      "declared_layer": "LOWER_RAIL",
+      "card_component_role": "lower-rail",
+      "role": "beam",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a3978a79-7305-5693-87ca-fe5788c80fec"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "08f46fee-453c-5b41-aac3-74cb8d9e0b7f"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ef0e07f5-c6c2-5e37-9349-b2b5fbc946b8"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "82c5e332-1a46-5323-8f6c-50312c46a0fe"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-4",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c3554c79-570a-506b-ae54-5574addc0dd2"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-5",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "81cf964b-c13c-5a2c-842b-90db5012999d"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-6",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "eff2b8c8-c00a-5ab7-ab2e-0fad6ab34d9d"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-0-7",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9c6ba7c1-8288-5a46-90b0-0d284757d7bf"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "bottom-rail-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a7e1acf9-cdc3-5023-b002-9b2b4b75ffa4"
+      },
+      "declared_layer": "LOWER_RAIL",
+      "card_component_role": "lower-rail",
+      "role": "beam",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "83a76bbe-d9f7-5c34-8638-392b26d76f93"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "abb2d180-fde6-51d0-8f1d-aa990a408509"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-2",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ce25c5ed-bf4b-565e-8d94-698699849b1e"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-3",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6ba6aa9f-d611-5b32-a89a-f8ec9dd3105e"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-4",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2181f8db-0a9c-5bd9-a920-47efd259f0cc"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-5",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e51a8d42-81cf-586f-b828-132a1b6558ab"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-6",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "de13c2cb-350a-57f9-b447-50199be5a553"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "baluster-1-7",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d4819810-cee0-5366-81b2-fe15248791ec"
+      },
+      "declared_layer": "BALUSTER",
+      "card_component_role": "baluster",
+      "role": "stud",
+      "declared_material_label": "steel-envelope"
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "edge-upstand",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "edge-upstand",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-0-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-0-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-0",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "edge-upstand",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-1-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-1-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "edge-upstand",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-2-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-2-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "post-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "post-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "left-end"
+      },
+      "b": {
+        "member": "post-0",
+        "boundary_label": "inward-right-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "right-end"
+      },
+      "b": {
+        "member": "post-1",
+        "boundary_label": "inward-left-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-0",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-3",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-3",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-4",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-4",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-5",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-5",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-6",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-6",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-0-7",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-0-7",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "left-end"
+      },
+      "b": {
+        "member": "post-1",
+        "boundary_label": "inward-right-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "right-end"
+      },
+      "b": {
+        "member": "post-2",
+        "boundary_label": "inward-left-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-0",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-1",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-2",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-2",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-3",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-3",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-4",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-4",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-5",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-5",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-6",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-6",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "bottom-rail-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "baluster-1-7",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "baluster-1-7",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "edge-upstand",
+        "boundary_label": "upstand-top"
+      },
+      "b": {
+        "member": "bottom-rail-0",
+        "boundary_label": "rail-bottom"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "panel-opening"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "rail-height-vertical",
+      "value_um": 1100000,
+      "allowed_um": [
+        950000,
+        1250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "post-bay",
+      "value_um": 1180000,
+      "allowed_um": [
+        850000,
+        1500000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "key": "baluster-clear-cap",
+      "value_um": 110000,
+      "allowed_um": [
+        80000,
+        110000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "panel-opening"
+    },
+    {
+      "key": "baluster-width",
+      "value_um": 20000,
+      "allowed_um": [
+        16000,
+        32000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "panel-opening"
+    },
+    {
+      "key": "bottom-gap-at-upstand",
+      "value_um": 80000,
+      "allowed_um": [
+        45000,
+        110000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "panel-opening"
+    },
+    {
+      "key": "finished-upstand",
+      "value_um": 125000,
+      "allowed_um": [
+        90000,
+        175000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 35000,
+      "allowed_um": [
+        20000,
+        55000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "slab-depth",
+      "value_um": 200000,
+      "allowed_um": [
+        160000,
+        260000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "support-interface"
+    }
+  ],
+  "evidence_keys": [
+    "finish-datum",
+    "opening-edge",
+    "panel-opening",
+    "support-interface"
+  ]
+}

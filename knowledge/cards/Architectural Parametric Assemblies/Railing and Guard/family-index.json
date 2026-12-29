@@ -1,0 +1,23 @@
+{
+  "schema": "tomoai.original-guard-family-index/1",
+  "card_jsonl": "cards-01.jsonl",
+  "raw_card_sha256": "f1a72de0af43f8aa365636d89a6f9a6eb329ea9803177072f25c359be2fe0af2",
+  "canonical_definition": "Compact UTF-8 JSON, recursively sorted keys; local review, not formal catalog.",
+  "items": [
+    {
+      "card_id": "tomoai-guard-stair-transition",
+      "manifest": "models/tomoai-guard-stair-transition/manifest.json",
+      "manifest_sha256": "b1a56aa0940de07e7fa260980cd91c969468770d599b6d39335903947d53f04f"
+    },
+    {
+      "card_id": "tomoai-guard-balcony-guard",
+      "manifest": "models/tomoai-guard-balcony-guard/manifest.json",
+      "manifest_sha256": "86098d2a423b24f4e09d28b3d467e36626bd4008675f622e691442495d97e55c"
+    },
+    {
+      "card_id": "tomoai-guard-end-restraint",
+      "manifest": "models/tomoai-guard-end-restraint/manifest.json",
+      "manifest_sha256": "b0bd770831bd20cf2ca1c0845f119b55dbdf65facf2e595045b75f9225aa9380"
+    }
+  ]
+}

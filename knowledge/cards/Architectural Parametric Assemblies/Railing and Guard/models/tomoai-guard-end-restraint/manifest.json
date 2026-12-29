@@ -1,0 +1,512 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-guard-end-restraint",
+      "model_file": "tomoai-guard-end-restraint.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造和几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "end-restraint",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：end-restraint",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "slab": "SLAB",
+        "finish": "FINISH",
+        "opening-edge": "OPENING_EDGE",
+        "finished-datum": "FINISHED_DATUM",
+        "column": "COLUMN",
+        "end-plate": "END_PLATE",
+        "cap-rail": "CAP_RAIL",
+        "infill-wall": "INFILL_WALL",
+        "end-clearance": "END_CLEARANCE",
+        "shear-wall": "SHEAR_WALL",
+        "bracket": "BRACKET",
+        "base-plate": "BASE_PLATE",
+        "post": "POST",
+        "infill": "INFILL"
+      },
+      "verification": {
+        "sha256": "b2fab3f607077c9a7b7576943ee922d903926da90c1c97e443b28283fdf9e6d4",
+        "bytes": 270204,
+        "objects": 20,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 17,
+          "LineCurve": 3
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "rail_height_from_finished_mm": 1080,
+          "finish_to_structure_top_mm": 30,
+          "infill_wall_end_gap_mm": 55,
+          "side_shear_wall_offset_mm": 72,
+          "column_spacing_filled_by_plate_mm": 12
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "slab",
+            "b": "start-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "start-post-plate",
+            "b": "start-post",
+            "area_mm2": 2500.0
+          },
+          {
+            "a": "slab",
+            "b": "middle-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "middle-post-plate",
+            "b": "middle-post",
+            "area_mm2": 2500.0
+          },
+          {
+            "a": "slab",
+            "b": "end-post-plate",
+            "area_mm2": 6400.0
+          },
+          {
+            "a": "end-post-plate",
+            "b": "end-post",
+            "area_mm2": 2500.0
+          }
+        ],
+        "checked_structural_anchorage_interfaces": [
+          {
+            "a": "column",
+            "b": "column-plate",
+            "area_mm2": 16820.0
+          },
+          {
+            "a": "column-plate",
+            "b": "top-rail",
+            "area_mm2": 2376.0
+          },
+          {
+            "a": "shear-wall",
+            "b": "wall-plate",
+            "area_mm2": 15400.0
+          },
+          {
+            "a": "wall-plate",
+            "b": "side-bracket",
+            "area_mm2": 2210.0
+          },
+          {
+            "a": "side-bracket",
+            "b": "top-rail",
+            "area_mm2": 2210.0
+          }
+        ],
+        "object_details": [
+          {
+            "key": "slab",
+            "role": "slab",
+            "object_uuid": "bda4f537-d202-5bbd-91e5-13db07d7c6b5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -90.0,
+                -240.0
+              ],
+              [
+                2835.0,
+                1200.0,
+                -30.0
+              ]
+            ]
+          },
+          {
+            "key": "finish",
+            "role": "finish",
+            "object_uuid": "c7f664e8-4393-5dff-8e36-2072f07b9b32",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                190.0,
+                -30.0
+              ],
+              [
+                2835.0,
+                1200.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "open-edge",
+            "role": "opening-edge",
+            "object_uuid": "fca60019-8784-5f72-a40a-bc231a044c18",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -90.0,
+                -30.0
+              ],
+              [
+                2835.0,
+                -90.0,
+                -30.0
+              ]
+            ]
+          },
+          {
+            "key": "walking-datum",
+            "role": "finished-datum",
+            "object_uuid": "c6734659-00da-5e93-a84e-ec28efa9cc19",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                250.0,
+                0.0
+              ],
+              [
+                2835.0,
+                250.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "column",
+            "role": "column",
+            "object_uuid": "e391cd2c-3b87-5a1c-a055-f07d413a2399",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -260.0,
+                -130.0,
+                -240.0
+              ],
+              [
+                0.0,
+                190.0,
+                1340.0
+              ]
+            ]
+          },
+          {
+            "key": "column-plate",
+            "role": "end-plate",
+            "object_uuid": "384a5631-99d8-5039-8296-017d302e3cef",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -58.0,
+                982.0
+              ],
+              [
+                12.0,
+                58.0,
+                1127.0
+              ]
+            ]
+          },
+          {
+            "key": "top-rail",
+            "role": "cap-rail",
+            "object_uuid": "d4e16960-ebb2-519a-9ab8-4af160dcba5a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                12.0,
+                -27.0,
+                1036.0
+              ],
+              [
+                2440.0,
+                27.0,
+                1080.0
+              ]
+            ]
+          },
+          {
+            "key": "infill-wall",
+            "role": "infill-wall",
+            "object_uuid": "2fa9091d-9e52-5e3c-8cb6-a29b34130db2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2495.0,
+                -80.0,
+                -30.0
+              ],
+              [
+                2735.0,
+                180.0,
+                1300.0
+              ]
+            ]
+          },
+          {
+            "key": "end-gap-witness",
+            "role": "end-clearance",
+            "object_uuid": "1bc73eff-1602-5d44-9bbd-8dc98f75621c",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                2440.0,
+                0.0,
+                1058.0
+              ],
+              [
+                2495.0,
+                0.0,
+                1058.0
+              ]
+            ]
+          },
+          {
+            "key": "shear-wall",
+            "role": "shear-wall",
+            "object_uuid": "a9b5a504-0f1b-5424-bbf9-91c58615b708",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1790.0,
+                -299.0,
+                -240.0
+              ],
+              [
+                2375.0,
+                -99.0,
+                1300.0
+              ]
+            ]
+          },
+          {
+            "key": "wall-plate",
+            "role": "end-plate",
+            "object_uuid": "bb2cdc82-4cc4-5464-a5da-cf8b213d153d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2225.0,
+                -99.0,
+                968.0
+              ],
+              [
+                2335.0,
+                -87.0,
+                1108.0
+              ]
+            ]
+          },
+          {
+            "key": "side-bracket",
+            "role": "bracket",
+            "object_uuid": "4058542a-1e3e-588e-a6c9-2c1cb5d51ea9",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2250.0,
+                -87.0,
+                1041.0
+              ],
+              [
+                2315.0,
+                -27.0,
+                1075.0
+              ]
+            ]
+          },
+          {
+            "key": "start-post-plate",
+            "role": "base-plate",
+            "object_uuid": "6835bdd3-91fa-5329-a078-b1e300ce0644",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                130.0,
+                -40.0,
+                -30.0
+              ],
+              [
+                210.0,
+                40.0,
+                -20.0
+              ]
+            ]
+          },
+          {
+            "key": "start-post",
+            "role": "post",
+            "object_uuid": "5a2ffcb1-7392-5a94-9b26-d0057db9e910",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                145.0,
+                -25.0,
+                -20.0
+              ],
+              [
+                195.0,
+                25.0,
+                1036.0
+              ]
+            ]
+          },
+          {
+            "key": "middle-post-plate",
+            "role": "base-plate",
+            "object_uuid": "2fb5649d-3f6a-5b69-9a55-dc569f2c0360",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1180.0,
+                -40.0,
+                -30.0
+              ],
+              [
+                1260.0,
+                40.0,
+                -20.0
+              ]
+            ]
+          },
+          {
+            "key": "middle-post",
+            "role": "post",
+            "object_uuid": "7e193ebd-e18a-5328-a11a-ab41c8a1814c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1195.0,
+                -25.0,
+                -20.0
+              ],
+              [
+                1245.0,
+                25.0,
+                1036.0
+              ]
+            ]
+          },
+          {
+            "key": "end-post-plate",
+            "role": "base-plate",
+            "object_uuid": "4e31f98a-4267-59f4-b60f-187081f07d25",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2320.0,
+                -40.0,
+                -30.0
+              ],
+              [
+                2400.0,
+                40.0,
+                -20.0
+              ]
+            ]
+          },
+          {
+            "key": "end-post",
+            "role": "post",
+            "object_uuid": "93b162ee-3c56-5163-bc71-3ed4c15b9469",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2335.0,
+                -25.0,
+                -20.0
+              ],
+              [
+                2385.0,
+                25.0,
+                1036.0
+              ]
+            ]
+          },
+          {
+            "key": "panel-0",
+            "role": "infill",
+            "object_uuid": "e0201e7a-5547-5b4e-ba05-81edb6667827",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                195.0,
+                -9.0,
+                75.0
+              ],
+              [
+                1195.0,
+                9.0,
+                1036.0
+              ]
+            ]
+          },
+          {
+            "key": "panel-1",
+            "role": "infill",
+            "object_uuid": "c72eb51d-b176-57b0-8653-b9c0154f9826",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1245.0,
+                -9.0,
+                75.0
+              ],
+              [
+                2335.0,
+                9.0,
+                1036.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "card_canonical_sha256": "0cb35ff9e69b365eecef08901e0452d3aabcf3253c8b289d856a074a7256d39b",
+      "sidecar_file": "tomoai-guard-end-restraint.link.json",
+      "sidecar_sha256": "fe715989c19973230b4a6237e6d6f4ecc6c1680496ffda90b5e09091cac8a529",
+      "preview_file": "tomoai-guard-end-restraint-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-guard-end-restraint-axon.png",
+          "sha256": "85bd7c3b498b86919223b6d9ca303837b68faced14cb71089536735df8c4a480"
+        },
+        "section": {
+          "file": "tomoai-guard-end-restraint-section.png",
+          "sha256": "f79785ec471b5ba6feb6bf5b65fae63a014f57ae682e088324a72fcbb73e0d61"
+        }
+      },
+      "model_use": "Editable generic architectural guard reference; not a structural or code-compliance model.",
+      "unknown_geometry": [
+        "Anchors/bolts, concrete reinforcement, verified in-place dimensions and concealed buildup.",
+        "Guard profile wall thickness, glass/metal infill material design, tested load transfer and fire compliance.",
+        "Adjacent opening perimeter beyond the modeled local boundary."
+      ],
+      "assumptions": [
+        "Z is vertical. FFL or finished nosing is the height datum, not structural top or upstand.",
+        "Dimensions and ranges are fixture regeneration inputs, not prescriptive project rules.",
+        "Bearing and contact checks are geometric only. End plates are geometric envelopes; structural fixings are not engineered.",
+        "Both previews are directly derived from the reopened native geometry."
+      ]
+    }
+  ]
+}
