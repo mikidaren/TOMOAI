@@ -259,6 +259,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("family_decision");
+    identity_request
+        .as_object_mut()
+        .unwrap()
+        .remove("retry_failed_family_receipt");
     let identity = json!({"request":identity_request,"input_pins":inputs});
     if root.exists() {
         if read(&root.join("request.json"))? != identity {
@@ -407,9 +411,28 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                     supplied.clone()
                 };
                 if decision["skip"] != true {
-                    if let Some((result, _)) = run.step("family-native", "result.json", |out| {
-                        crate::dxf_case_families::execute(out, &catalog, &decision, &native, &sha)
-                    })? {
+                    let previous = run.root.join("family-native");
+                    let failed = run.root.join("family-native.json").is_file()
+                        && read(&run.root.join("family-native.json"))?["state"]
+                            == "local_stage_failed";
+                    let retry = failed
+                        && (run.root.join("family-native-receipt-retry.json").exists()
+                            || req["retry_failed_family_receipt"] == true);
+                    let result = if retry {
+                        let _ = run.step("family-native", "result.json", |_| {
+                            Err(bad("never regenerate prior family"))
+                        })?;
+                        run.step("family-native-receipt-retry", "result.json", |out| {
+                            crate::dxf_case_families::recover_receipt(out, &previous)
+                        })?
+                    } else {
+                        run.step("family-native", "result.json", |out| {
+                            crate::dxf_case_families::execute(
+                                out, &catalog, &decision, &native, &sha,
+                            )
+                        })?
+                    };
+                    if let Some((result, _)) = result {
                         if let Some(p) = result["component_draft_path"].as_str() {
                             let p = PathBuf::from(p);
                             if pin(&p)? != s(&result["component_draft_sha256"])? {
@@ -429,9 +452,21 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     }
     // Host corrections consume only the exact accumulated source-bound head.
     // A missing or unlinked source opening remains unresolved, not invented.
-    if let Some((_, prior)) = head.clone() {
-        if let Some(d)=run.step("wall-hosts","component-draft.json",|out|crate::dxf_source_wall_hosts::run_wall_request(&raw(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":prior,"prior_receipt_sha256":pin(&prior)?,"native":native,"native_sha256":sha,"out":out}))?))?{
-            run.append("wall-hosts-append",&d,&mut head)?;
+    if let Some((head_value, prior)) = head.clone() {
+        let old = run.root.join("wall-hosts/component-draft.json");
+        let old_head = if old.exists() {
+            read(&old)?["prior_native_checkpoint_sha256"].clone()
+        } else {
+            Value::Null
+        };
+        let changed = old.exists() && old_head != head_value["native_checkpoint_sha256"];
+        let suffix = if changed {
+            format!("-{}", &s(&head_value["native_checkpoint_sha256"])?[..12])
+        } else {
+            String::new()
+        };
+        if let Some(d)=run.step(&format!("wall-hosts{suffix}"),"component-draft.json",|out|crate::dxf_source_wall_hosts::run_wall_request(&raw(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":prior,"prior_receipt_sha256":pin(&prior)?,"native":native,"native_sha256":sha,"out":out}))?))?{
+            run.append(&format!("wall-hosts-append{suffix}"),&d,&mut head)?;
         }
     }
     let mut exported = None;
@@ -468,7 +503,18 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         } else {
             "ifc"
         };
-        exported = run.step(ifc_stage, "result.json", |out| {
+        let old_result = run.root.join(ifc_stage).join("result.json");
+        let changed = old_result.exists()
+            && read(&old_result)?["source_checkpoint_sha256"] != v["native_checkpoint_sha256"];
+        let stage = if changed {
+            format!(
+                "{ifc_stage}-successor-{}",
+                &s(&v["native_checkpoint_sha256"])?[..12]
+            )
+        } else {
+            ifc_stage.to_owned()
+        };
+        exported = run.step(&stage, "result.json", |out| {
             let value = crate::cad2bim_ifc_progressive_mapping::export_cad2bim_ifc_progressive(
                 p,
                 &cp,
@@ -480,6 +526,8 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         })?;
         if let Some((v, p)) = exported.as_ref() {
             if v["actual_ifc_exported"] != true
+                || v["source_checkpoint_sha256"]
+                    != head.as_ref().unwrap().0["native_checkpoint_sha256"]
                 || pin(&p.parent().unwrap().join("model.ifc"))? != s(&v["ifc_sha256"])?
             {
                 return Err(bad("IFC artifact changed"));

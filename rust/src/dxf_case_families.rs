@@ -9,7 +9,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 fn bad(s: &str) -> Fault {
@@ -195,4 +195,41 @@ pub(crate) fn execute(
     )?;
     save(&out.join("result.json"), &result)?;
     Ok(result)
+}
+
+// A known receipt-admission failure is recoverable from the retained native
+// checkpoint and the actual original MCP preparation, without generating
+// any geometry or executing a new tool request.
+pub(crate) fn recover_receipt(out: &Path, previous: &Path) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh family receipt recovery directory"))?;
+    let prepare: Value = serde_json::from_slice(
+        &fs::read(previous.join("actual-prepare-mcp-response.json"))
+            .map_err(|_| bad("retained family prepare response"))?,
+    )
+    .map_err(|_| bad("retained family prepare JSON"))?;
+    let receipt = &prepare["result"]["structuredContent"]["receipt"];
+    if prepare["result"]["isError"] != false
+        || receipt["explicit_accepted_family_count"]
+            .as_u64()
+            .unwrap_or(0)
+            == 0
+    {
+        return Err(bad("retained accepted family prepare required"));
+    }
+    let prepared = previous.join("execute-host/prepared-000001");
+    let native_result = previous.join("draft/native/agent-draft-result.json");
+    let cp = previous.join("draft/native/document/master.checkpoint.json");
+    let component_out = out.join("component");
+    let request = json!({"schema":"tomoai.dxf-source-family-stage-receipt-request/1",
+        "recipe":{"path":prepared.join("source-stage-recipe.json"),"sha256":receipt["source_recipe_sha256"]},
+        "source_binding":{"path":prepared.join("source-stage-binding.json"),"sha256":receipt["source_binding_sha256"]},
+        "source_audit":{"path":prepared.join("source-evidence.json"),"sha256":receipt["source_evidence_sha256"]},
+        "native_result":{"path":native_result,"sha256":pin(&native_result)?},
+        "native_checkpoint":{"path":cp,"sha256":pin(&cp)?},"out":component_out});
+    let component =
+        crate::dxf_source_family_stage::run_source_family_stage_receipt(&raw(&request)?)?;
+    let draft = component_out.join("component-draft.json");
+    let v = json!({"schema":"tomoai.registered-source-family-execution/1","state":"retained_native_source_family_stage_verified","component_draft_path":draft,"component_draft_sha256":pin(&draft)?,"checkpoint_path":cp,"checkpoint_sha256":pin(&cp)?,"native_geometry_written":component["native_geometry_written"],"native_geometry_regenerated":false,"source_prepare_replayed":false,"apply_performed":false});
+    save(&out.join("result.json"), &v)?;
+    Ok(v)
 }

@@ -9,7 +9,10 @@ use std::{
     process::{Command, Stdio},
 };
 fn hash(p: &Path) -> String {
-    format!("{:x}", Sha256::digest(fs::read(p).unwrap()))
+    Sha256::digest(fs::read(p).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 fn source(architecture: bool) -> Vec<u8> {
     let mut d=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n5\n");
@@ -117,22 +120,31 @@ fn run(req: &Value) -> Value {
 #[ignore = "actual pinned native source/exchange carrier and local registered family MCP"]
 fn actual_source_family_owner_confirmation_and_append() {
     let root = PathBuf::from(std::env::var_os("TOMOAI_RECONSTRUCT_FAMILY_OUT").unwrap());
-    fs::create_dir(&root).unwrap();
+    let retained = root.join("pipeline/request.json").exists();
     let case = root.join("owner-case");
-    fs::create_dir_all(case.join("input")).unwrap();
-    for (file, architecture) in [("architecture.dxf", true), ("structure.dxf", false)] {
-        fs::write(case.join("input").join(file), source(architecture)).unwrap();
+    if !retained {
+        fs::create_dir(&root).unwrap();
+
+        fs::create_dir_all(case.join("input")).unwrap();
+        for (file, architecture) in [("architecture.dxf", true), ("structure.dxf", false)] {
+            fs::write(case.join("input").join(file), source(architecture)).unwrap();
+        }
+        fs::write(case.join("instruction.md"),"Drawing units: mm. Architectural DXF origin: (0, 0) mm. Positive X from axis 1 to axis 3, spacing 9 m. Positive Y from axis A to axis C, spacing 8.5 m.\nFirst floor plan. Ground finished floor elevation: 0 m.").unwrap();
     }
-    fs::write(case.join("instruction.md"),"Drawing units: mm. Architectural DXF origin: (0, 0) mm. Positive X from axis 1 to axis 3, spacing 9 m. Positive Y from axis A to axis C, spacing 8.5 m.\nFirst floor plan. Ground finished floor elevation: 0 m.").unwrap();
     let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
     let export = PathBuf::from(std::env::var_os("TOMOAI_IFC_NATIVE").unwrap());
     let mut req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,"out":root.join("pipeline"),"native":native,"native_sha256":hash(&native),"export_native":export,"export_native_sha256":hash(&export),"axis_match_tolerance_mm":1,"allow_isolated_draft":true,"review_source_families":true});
-    let reviewed = run(&req);
-    fs::write(
-        root.join("reviewed.json"),
-        serde_json::to_vec_pretty(&reviewed).unwrap(),
-    )
-    .unwrap();
+    let reviewed = if retained {
+        serde_json::from_slice(&fs::read(root.join("reviewed.json")).unwrap()).unwrap()
+    } else {
+        let value = run(&req);
+        fs::write(
+            root.join("reviewed.json"),
+            serde_json::to_vec_pretty(&value).unwrap(),
+        )
+        .unwrap();
+        value
+    };
     assert_eq!(
         reviewed["state"], "case_paused_at_completed_stage",
         "{reviewed}"
@@ -164,9 +176,16 @@ fn actual_source_family_owner_confirmation_and_append() {
     // Explicit owner-adjustable parameters, actual horizontal coordinates from
     // the catalog/source registration, never from the authored test coordinates.
     req["family_decision"] = json!({"catalog_sha256":hash(&catalog_p),"isolated_draft_approved":true,"tool_arguments":{"operation":"prepare","recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"owner-family-generic","evidence":{"kind":"explicit_concept"},"materials":[{"key":"steel","rgb":[110,110,110]}],"prototypes":[],"instances":[]},"selections":[{"kind":"railing","source_id":scope["source_id"],"scope_id":scope["scope_id"],"candidate_id":candidate["candidate_id"],"basis_note":"Owner explicitly accepts adjustable guard centerline and nominal ground datum; height and members are proposed, not measured.","controls":{"key":"guard","group":"level_0","source_path_interpreted_as_centerline":true,"registered_origin_mm":[0,0,0],"base_mm":0,"height_mm":1100,"max_post_spacing_mm":1200,"post_size_mm":60,"handrail_width_mm":70,"handrail_height_mm":45,"post_material":"steel","handrail_material":"steel","edge_role":"other_edge","infill":{"kind":"none"}}}]}});
+    if retained {
+        req["retry_failed_family_receipt"] = json!(true);
+    }
     let final_result = run(&req);
     fs::write(
-        root.join("final.json"),
+        root.join(if retained {
+            "recovered-final.json"
+        } else {
+            "final.json"
+        }),
         serde_json::to_vec_pretty(&final_result).unwrap(),
     )
     .unwrap();
