@@ -368,7 +368,7 @@ fn resolve_rail_with_live_columns(
             existing_native_side_face(cp, &c["native_occurrences"][0], axis, plane, cross, z)?;
         path[k][axis] = plane;
         external[end] = true;
-        faces.push(json!({"end":end,"source_endpoint_mm":p,"clipped_endpoint_mm":path[k],"component_id":c["component_id"],"source_segment_references":c["source_segment_references"],"native_face":face}));
+        faces.push(json!({"end":end,"axis":axis,"source_endpoint_mm":p,"clipped_endpoint_mm":path[k],"component_id":c["component_id"],"source_segment_references":c["source_segment_references"],"native_face":face}));
     }
     let r = find(
         &scope["source_geometry_candidates"]["railing_path_candidates"],
