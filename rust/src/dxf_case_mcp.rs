@@ -5,6 +5,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -219,7 +220,7 @@ impl DxfCaseSession {
             })
             .filter_map(|e| read(&e.path()).ok())
             .filter(|v| v["stage"].is_string())
-            .map(|v| json!({"stage":v["stage"],"state":v["state"]}))
+            .map(|v| json!({"stage":v["stage"],"state":v["state"],"receipt_state":v["receipt_state"]}))
             .collect::<Vec<_>>();
         json!({"state":"running","phase":"deterministic_source_case","completed_stage_receipts":stages,"project_write_authorized":false})
     }
@@ -308,12 +309,13 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
     if summary["schema"] != "tomoai.dxf-reconstructed-case/1" || summary["provider_calls"] != 0 {
         return Err(bad("actual source case summary required"));
     }
+    let evidence = compact_case_evidence(out, &summary);
     let mut status = json!({"state":summary["state"],"phase":"terminal",
         "geometry_kind":"dxf_reconstructed_case","provider_mode":"local_deterministic",
         "actual_remote_model_calls":0,"provider_boundary_attempts":0,"reported_tokens":0,
         "design_confirmation_notices":summary["design_confirmation_notices"],
         "project_write_authorized":false,"append_eligible":false,"native_preview_state":"not_started",
-        "case_summary":summary});
+        "case_summary":summary,"compact_source_evidence":evidence});
     let head = &status["case_summary"]["native_head"];
     if head.is_object() {
         let cp = PathBuf::from(
@@ -358,7 +360,7 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
 fn model_status(status: &Value) -> Value {
     let summary = &status["case_summary"];
     let stages = summary["stages"].as_array().into_iter().flatten()
-        .map(|r| json!({"stage":r["stage"],"state":r["state"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
+        .map(|r| json!({"stage":r["stage"],"state":r["state"],"receipt_state":r["receipt_state"],"unresolved_candidate_count":r["unresolved_candidate_count"]}))
         .collect::<Vec<_>>();
     let notices = status["design_confirmation_notices"]
         .as_array()
@@ -374,8 +376,417 @@ fn model_status(status: &Value) -> Value {
         "stages":if status["state"]=="running"{status["completed_stage_receipts"].clone()}else{json!(stages)},
         "logical_component_count":summary["native_head"]["logical_component_count"],
         "native_occurrence_count":summary["native_head"]["native_occurrence_count"],
-        "design_confirmation_notices":notices,"native_preview_state":status["native_preview_state"],
+        "design_confirmation_notices":notices,"compact_source_evidence":status["compact_source_evidence"],"native_preview_state":status["native_preview_state"],
         "measurement_verified":false,"physical_registration_verified":false,
         "complete_reconstruction_claim":false,"project_write_authorized":false,
         "owner_append_confirmation_required":true})
+}
+
+// Read only the already-pinned case stage artifacts. A missing source detail
+// must not make a valid native draft unusable or create a speculative identity.
+fn pinned_case_json(root: &Path, path: &Path, expected: &Value) -> Option<Value> {
+    let actual = fs::canonicalize(path).ok()?;
+    if !actual.starts_with(fs::canonicalize(root).ok()?)
+        || pin(&actual).ok()? != expected.as_str()?
+    {
+        return None;
+    }
+    read(&actual).ok()
+}
+
+fn source_segment_ids(row: &Value) -> BTreeSet<String> {
+    row["source_segment_references"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            // Both native page pins, source pin, exact occurrence and segment are
+            // needed. No same-code, coordinates, bbox, or nearest-neighbor match.
+            let key = json!([
+                r["source_sha256"].as_str()?,
+                r["native_curve_receipt_sha256"].as_str()?,
+                r["native_record_receipt_sha256"].as_str()?,
+                r["record"].as_u64()?,
+                r["segment"].as_u64()?,
+                r["occurrence_path"].as_array()?
+            ]);
+            serde_json::to_string(&key).ok()
+        })
+        .collect::<Option<BTreeSet<_>>>()
+        .unwrap_or_default()
+}
+
+fn candidate_class(row: &Value) -> String {
+    row["class"]
+        .as_str()
+        .or_else(|| {
+            let classes = row["semantic_candidates"].as_array()?;
+            (classes.len() == 1).then(|| classes[0].as_str()).flatten()
+        })
+        .unwrap_or("unknown_or_ambiguous")
+        .to_owned()
+}
+
+struct ReviewItem {
+    class: String,
+    reasons: BTreeSet<String>,
+    code: Option<String>,
+    schedule_size_mm: Option<[u64; 2]>,
+    scope: Option<usize>,
+    refs: BTreeSet<String>,
+    generic_opening: bool,
+    specific_opening: bool,
+    raw_rows: usize,
+}
+
+fn review_items(rows: &[Value], scopes: &[(usize, Value)]) -> Vec<ReviewItem> {
+    let mut items = Vec::new();
+    for row in rows {
+        let reason = row["reason"]
+            .as_str()
+            .unwrap_or("unresolved_source_evidence")
+            .to_owned();
+        let class = candidate_class(row);
+        let code = row["opening_code"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 32
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            })
+            .map(str::to_owned);
+        let specific =
+            row["actual_instance_label"].is_object() && row["source_schedule"].is_object();
+        let generic = reason == "opening_requires_actual_schedule_symbol_or_host_evidence";
+        let mut refs = source_segment_ids(row);
+        // Only the pinned same-scope record can supply a compact row's missing
+        // native identities. A reused candidate in two placements is ambiguous.
+        let matches = scopes
+            .iter()
+            .filter_map(|(index, scope)| {
+                if specific {
+                    scope["opening_source_evidence"]["unresolved_candidates"]
+                        .as_array()?
+                        .iter()
+                        .any(|v| v == row)
+                        .then_some((*index, None))
+                } else if generic {
+                    let id = row["component_candidate_id"].as_str()?;
+                    let found = scope["connected_line_candidates"]
+                        .as_array()?
+                        .iter()
+                        .filter(|v| v["component_candidate_id"] == id)
+                        .collect::<Vec<_>>();
+                    (found.len() == 1).then(|| (*index, Some(found[0])))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let scope = if matches.len() == 1 {
+            if let Some(source) = matches[0].1 {
+                if refs.is_empty() {
+                    refs = source_segment_ids(source);
+                }
+            }
+            Some(matches[0].0)
+        } else {
+            None
+        };
+        items.push(ReviewItem {
+            class,
+            reasons: BTreeSet::from([reason]),
+            code,
+            schedule_size_mm: row["source_schedule"]["width_mm"]
+                .as_u64()
+                .zip(row["source_schedule"]["height_mm"].as_u64())
+                .filter(|(w, h)| *w > 0 && *h > 0)
+                .map(|(w, h)| [w, h]),
+            scope,
+            refs,
+            generic_opening: generic,
+            specific_opening: specific,
+            raw_rows: 1,
+        });
+    }
+
+    // Merge only a generic opening stroke that belongs to exactly one concrete
+    // unresolved opening in the same authored scope. Preserve raw row counts;
+    // the resulting count is review items, not surveyed physical products.
+    let mut merges = Vec::new();
+    for (i, row) in items.iter().enumerate() {
+        if !row.generic_opening || row.scope.is_none() || row.refs.is_empty() {
+            continue;
+        }
+        let matches = items
+            .iter()
+            .enumerate()
+            .filter(|(j, other)| {
+                *j != i
+                    && other.specific_opening
+                    && other.class == row.class
+                    && other.scope == row.scope
+                    && row.refs.is_subset(&other.refs)
+            })
+            .map(|(j, _)| j)
+            .collect::<Vec<_>>();
+        if matches.len() == 1 {
+            merges.push((i, matches[0]));
+        }
+    }
+    let mut merged = BTreeSet::new();
+    for (from, to) in merges {
+        let reasons = items[from].reasons.clone();
+        let raw_rows = items[from].raw_rows;
+        items[to].reasons.extend(reasons);
+        items[to].raw_rows += raw_rows;
+        merged.insert(from);
+    }
+    items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, row)| (!merged.contains(&index)).then_some(row))
+        .collect()
+}
+
+fn compact_component_evidence(root: &Path, path: &Path, receipt: &Value) -> Value {
+    let rows = receipt["unresolved_component_candidates"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut scopes = Vec::new();
+    if let Some(parent) = path.parent() {
+        if let Some(leaf) = receipt["source_collection"].as_str() {
+            if let Some(collection) = pinned_case_json(
+                root,
+                &parent.join(leaf),
+                &receipt["source_collection_sha256"],
+            ) {
+                scopes = collection["selected_actual_scopes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter_map(|(i, row)| {
+                        let p = parent.join(format!("scope-{:03}-candidate.json", i + 1));
+                        pinned_case_json(root, &p, &row["component_candidates_sha256"])
+                            .map(|v| (i, v))
+                    })
+                    .collect();
+            }
+        }
+    }
+    let items = review_items(rows, &scopes);
+    // Keep every class/reason count. Examples are only a bounded readable
+    // projection; the exact original candidate rows stay in their receipt.
+    let mut groups: BTreeMap<(String, Vec<String>), (usize, usize, Vec<Value>)> = BTreeMap::new();
+    for item in &items {
+        let key = (
+            item.class.clone(),
+            item.reasons.iter().cloned().collect::<Vec<_>>(),
+        );
+        let entry = groups.entry(key).or_default();
+        entry.0 += 1;
+        entry.1 += item.raw_rows;
+        if entry.2.len() < 4 {
+            let id = (!item.refs.is_empty()).then(|| {
+                crate::agent_loop::hash(
+                    &serde_json::to_vec(&json!([item.scope, item.refs])).unwrap_or_default(),
+                )
+            });
+            entry
+                .2
+                .push(json!({"opening_code":item.code,"known_schedule_width_height_mm":item.schedule_size_mm,"source_evidence_id":id,
+                "exact_source_segment_count":item.refs.len(),"raw_candidate_rows":item.raw_rows}));
+        }
+    }
+    let groups = groups
+        .into_iter()
+        .map(|((class, reasons), (count, raw, examples))| {
+            json!({"class":class,"reasons":reasons,"review_items":count,"raw_candidate_rows":raw,
+            "additional_examples":count-examples.len(),"examples":examples})
+        })
+        .collect::<Vec<_>>();
+    json!({"raw_unresolved_candidate_rows":rows.len(),"review_items_not_physical_count":items.len(),
+        "exact_shared_native_evidence_coalesced_rows":rows.len().saturating_sub(items.len()),"groups":groups})
+}
+
+fn compact_case_evidence(root: &Path, summary: &Value) -> Value {
+    let mut unresolved = Vec::new();
+    let mut horizontal = Value::Null;
+    for row in summary["stages"].as_array().into_iter().flatten() {
+        let has_unresolved = row["unresolved_candidate_count"].as_u64().unwrap_or(0) > 0;
+        if row["state"] != "completed" || !(has_unresolved || row["stage"] == "horizontal-plan") {
+            continue;
+        }
+        let artifact = row["receipt_path"]
+            .as_str()
+            .and_then(|p| pinned_case_json(root, Path::new(p), &row["receipt_sha256"]));
+        let Some(artifact) = artifact else {
+            unresolved.push(json!({"stage":row["stage"],"raw_unresolved_candidate_rows":row["unresolved_candidate_count"],
+                "source_details_state":"pinned_artifact_unavailable"}));
+            continue;
+        };
+        if row["stage"] == "horizontal-plan"
+            && artifact["schema"] == "tomoai.dxf-case-horizontal-plan/1"
+        {
+            let planes = artifact["source_plane_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| json!({"interval_key":p["interval_key"],"state":p["state"]}))
+                .collect::<Vec<_>>();
+            horizontal = json!({"receipt_state":artifact["state"],"beam_selections":artifact["beam_selections"],
+                "slab_selections":artifact["slab_selections"],"source_plane_candidates":planes,
+                "unresolved_plan_means_no_source_bound_selection_not_measured_absence":true,
+                "review_instruction": "Do not infer beam or slab geometry for an interval whose corresponding source plan is unresolved."});
+        }
+        if has_unresolved && artifact["schema"] == "tomoai.dxf-component-draft/1" {
+            let mut detail = compact_component_evidence(
+                root,
+                Path::new(row["receipt_path"].as_str().unwrap()),
+                &artifact,
+            );
+            detail["stage"] = row["stage"].clone();
+            unresolved.push(detail);
+        }
+    }
+    json!({"component_review":unresolved,"horizontal_source_plan":horizontal})
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+
+    #[test]
+    fn exact_scope_and_source_segments_not_equal_opening_codes_control_coalescing() {
+        // Pure projection counterexample, not a claimed native fixture.
+        let seg = |record| {
+            json!({"source_sha256":"source","native_curve_receipt_sha256":"curve-page",
+            "native_record_receipt_sha256":"record-page","record":record,"segment":0,"occurrence_path":[]})
+        };
+        let opening = |record| {
+            json!({"class":"window","opening_code":"W1","reason":"window_sill_not_resolved_from_source_note_and_code",
+            "actual_instance_label":{},"source_schedule":{},"source_segment_references":[seg(record)]})
+        };
+        let generic = json!({"semantic_candidates":["window"],"component_candidate_id":"generic",
+            "reason":"opening_requires_actual_schedule_symbol_or_host_evidence"});
+        let a = opening(1);
+        let b = opening(2);
+        let scope = json!({"connected_line_candidates":[{"component_candidate_id":"generic","source_segment_references":[seg(1)]}],
+            "opening_source_evidence":{"unresolved_candidates":[a.clone(),b.clone()]}});
+        let result = review_items(
+            &[a.clone(), b.clone(), generic.clone()],
+            &[(1, scope.clone())],
+        );
+        assert_eq!(result.len(), 2);
+        assert_eq!(result.iter().map(|i| i.raw_rows).sum::<usize>(), 3);
+        assert_eq!(result.iter().filter(|i| i.raw_rows == 2).count(), 1);
+        // Shared source scope appears in more than one placement: ambiguous,
+        // don't collapse even if the source lines are identical.
+        let ambiguous = review_items(&[a, b, generic], &[(1, scope.clone()), (2, scope)]);
+        assert_eq!(ambiguous.len(), 3);
+    }
+
+    #[test]
+    #[ignore = "real retained generic case receipt, no provider or native replay"]
+    fn actual_retained_case_compact_source_evidence() {
+        let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_COMPACT_ROOT").unwrap());
+        let terminal = read(&root.join("terminal-status.json")).unwrap();
+        let out = root.join("run");
+        let artifacts = out.join("pipeline");
+        let cp = PathBuf::from(
+            terminal["case_summary"]["native_head"]["checkpoint_path"]
+                .as_str()
+                .unwrap(),
+        );
+        let previous = pin(&cp).unwrap();
+        let mut host = project_host_status(&out, terminal["case_summary"].clone()).unwrap();
+        host["native_preview_state"] = terminal["native_preview_state"].clone();
+        let model = model_status(&host);
+        let detail = &model["compact_source_evidence"];
+        let review = detail["component_review"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["stage"] == "envelope-floor_1")
+            .unwrap();
+        assert_eq!(review["raw_unresolved_candidate_rows"], 2);
+        assert_eq!(review["review_items_not_physical_count"], 1);
+        assert_eq!(review["exact_shared_native_evidence_coalesced_rows"], 1);
+        let group = &review["groups"][0];
+        assert_eq!(group["class"], "window");
+        assert_eq!(group["examples"][0]["opening_code"], "W1");
+        assert_eq!(
+            group["examples"][0]["known_schedule_width_height_mm"],
+            json!([1200, 1100])
+        );
+        assert_eq!(group["examples"][0]["raw_candidate_rows"], 2);
+        assert!(group["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "window_sill_not_resolved_from_source_note_and_code"));
+        assert!(group["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "opening_requires_actual_schedule_symbol_or_host_evidence"));
+        let horizontal = &detail["horizontal_source_plan"];
+        assert_eq!(horizontal["receipt_state"], "unresolved");
+        assert_eq!(horizontal["beam_selections"], 0);
+        assert_eq!(horizontal["slab_selections"], 0);
+        assert!(horizontal["source_plane_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["state"] == "unresolved_plan"));
+        assert!(model["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["stage"] == "horizontal-plan" && r["receipt_state"] == "unresolved"));
+        let bytes = serde_json::to_vec(&model).unwrap();
+        let encoded = std::str::from_utf8(&bytes).unwrap();
+        assert!(!encoded.contains("receipt_path"));
+        assert!(!encoded.contains("checkpoint_path"));
+        assert!(!encoded.contains("user-selected-a.dxf"));
+        assert!(!encoded.contains("source_sha256"));
+        assert_eq!(pin(&cp).unwrap(), previous);
+        let raw = read(&artifacts.join("envelope-floor_1/component-draft.json")).unwrap();
+        assert_eq!(
+            raw["unresolved_component_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let report = fs::read_dir(&out)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("case-agent-receipt-")
+            })
+            .unwrap()
+            .path();
+        let original = read(&report).unwrap();
+        let before = serde_json::to_vec(&original["last_tool_result"])
+            .unwrap()
+            .len();
+        let proof = json!({"prior_model_status_bytes":before,"compact_model_status_bytes":bytes.len(),
+            "native_checkpoint_sha256":previous,"raw_candidate_rows_retained":true,
+            "provider_calls":0,"native_replayed":false,"compact_status":model});
+        let proof_path = PathBuf::from(std::env::var_os("TOMOAI_CASE_COMPACT_PROOF").unwrap());
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(proof_path)
+            .unwrap();
+        use std::io::Write;
+        file.write_all(&serde_json::to_vec_pretty(&proof).unwrap())
+            .unwrap();
+    }
 }
