@@ -396,6 +396,151 @@ fn direct_mark_jambs(
         None
     }
 }
+/// A real opening jamb can anchor short adjacent wall faces that a generic
+/// length/width or connected-component grouping does not resolve. Carry only
+/// the finite overlap of two actual wall lines, never extend a source edge.
+pub(super) fn adjacent_wall_face_candidates(
+    inventory: &Value,
+    scope: [f64; 4],
+    openings: &Value,
+    tol: f64,
+) -> Vec<Value> {
+    let rows = inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["semantic_candidates"] == json!(["wall"]) && r["native_disposition"] == "accepted"
+        })
+        .collect::<Vec<_>>();
+    let walls = segments(&rows)
+        .into_iter()
+        .filter(|s| inside(s.a, scope) && inside(s.b, scope))
+        .collect::<Vec<_>>();
+    let mut out: Vec<Value> = Vec::new();
+    for opening in openings["accepted_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["actual_opening_footprint_basis"] == "actual_source_wall_jamb_pair")
+    {
+        let Ok(r) = serde_json::from_value::<[[f64; 2]; 2]>(
+            opening["rough_opening_footprint_xy_m"].clone(),
+        ) else {
+            continue;
+        };
+        let axis = if r[1][0] - r[0][0] >= r[1][1] - r[0][1] {
+            0
+        } else {
+            1
+        };
+        let tr = 1 - axis;
+        let same_rect = |a: [[f64; 2]; 2], b: [[f64; 2]; 2]| {
+            (0..2).all(|i| (0..2).all(|j| (a[i][j] - b[i][j]).abs() <= tol))
+        };
+        for end in 0..2 {
+            let jamb = r[end][axis];
+            let jamb_refs = opening["actual_wall_jamb_references"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|j| {
+                    walls.iter().any(|s| {
+                        &s.reference == *j
+                            && (s.a[axis] - jamb).abs() <= tol
+                            && (s.b[axis] - jamb).abs() <= tol
+                            && s.a[tr].min(s.b[tr]) <= r[0][tr] + tol
+                            && s.a[tr].max(s.b[tr]) >= r[1][tr] - tol
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if jamb_refs.len() != 1 {
+                continue;
+            }
+            let face = |k: usize| {
+                walls
+                    .iter()
+                    .filter(|s| {
+                        (s.a[tr] - r[k][tr]).abs() <= tol
+                            && (s.b[tr] - r[k][tr]).abs() <= tol
+                            && (s.a[axis] - s.b[axis]).abs() > tol
+                            && if end == 0 {
+                                (s.a[axis].max(s.b[axis]) - jamb).abs() <= tol
+                            } else {
+                                (s.a[axis].min(s.b[axis]) - jamb).abs() <= tol
+                            }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let lo_faces = face(0);
+            let hi_faces = face(1);
+            let mut matches: Vec<([[f64; 2]; 2], Vec<Value>)> = Vec::new();
+            for a in &lo_faces {
+                for b in &hi_faces {
+                    let lo = a.a[axis].min(a.b[axis]).max(b.a[axis].min(b.b[axis]));
+                    let hi = a.a[axis].max(a.b[axis]).min(b.a[axis].max(b.b[axis]));
+                    if hi - lo <= tol {
+                        continue;
+                    }
+                    let mut rect = [[0.; 2]; 2];
+                    rect[0][axis] = lo;
+                    rect[1][axis] = hi;
+                    rect[0][tr] = a.a[tr].max(a.b[tr]);
+                    rect[1][tr] = b.a[tr].min(b.b[tr]);
+                    if rect[1][tr] - rect[0][tr] <= tol {
+                        continue;
+                    }
+                    let refs = vec![
+                        a.reference.clone(),
+                        b.reference.clone(),
+                        jamb_refs[0].clone(),
+                    ];
+                    if !matches.iter().any(|(x, _)| same_rect(*x, rect)) {
+                        matches.push((rect, refs))
+                    }
+                }
+            }
+            let [(rect, refs)] = matches.as_slice() else {
+                continue;
+            };
+            if let Some(existing) = out.iter_mut().find(|c| {
+                serde_json::from_value::<[[f64; 2]; 2]>(c["nominal_overlap_bounds_xy_m"].clone())
+                    .ok()
+                    .is_some_and(|b| same_rect(b, *rect))
+            }) {
+                existing["actual_adjacent_opening_candidate_ids"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(opening["component_candidate_id"].clone());
+                let old = existing["source_segment_references"]
+                    .as_array_mut()
+                    .unwrap();
+                for r in refs {
+                    if !old.contains(r) {
+                        old.push(r.clone())
+                    }
+                }
+                continue;
+            }
+            let id = crate::agent_loop::hash(
+                &serde_json::to_vec(&json!([
+                    "actual_source_jamb_anchored_finite_wall_face_overlap",
+                    inventory["source_sha256"],
+                    refs,
+                    rect
+                ]))
+                .unwrap(),
+            );
+            out.push(json!({"component_candidate_id":id,"semantic_candidates":["wall"],"geometry_basis":"actual_source_jamb_anchored_finite_wall_face_overlap",
+                "nominal_overlap_bounds_xy_m":rect,"source_segment_references":refs,
+                "actual_adjacent_opening_candidate_ids":[opening["component_candidate_id"]],"source_span_pair_unambiguous":true,"boundary_ends_verified":false,
+                "candidate_only":true,"semantic_verified":false,"native_brep_generated":false,"measurement_verified":false}));
+        }
+    }
+    out
+}
+
 fn touches_rect(s: &Segment, r: [[f64; 2]; 2], tol: f64) -> bool {
     (0..2).all(|k| s.a[k].min(s.b[k]) <= r[1][k] + tol && s.a[k].max(s.b[k]) >= r[0][k] - tol)
 }
@@ -787,5 +932,48 @@ mod direct_mark_tests {
         let mut competing = walls;
         competing.extend([seg(0., 0.7), seg(1., 0.7)]);
         assert!(direct_mark_jambs([0.5, 0.5], &competing, 1., 0.001).is_none());
+    }
+    #[test]
+    fn actual_jamb_short_side_uses_finite_face_overlap_only() {
+        let row = |id: usize, a: [f64; 2], b: [f64; 2]| {
+            json!({
+                "semantic_candidates":["wall"],"native_disposition":"accepted",
+                "source_record_reference":{"record":id},
+                "actual_native_segments":[{"segment":0,"native_curve_receipt_sha256":"generic",
+                    "curve":{"kind":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}}]
+            })
+        };
+        let inv = json!({"source_sha256":"generic","semantic_records":[
+            row(1,[0.,0.],[0.,0.25]),row(2,[1.,0.],[1.,0.25]),
+            row(3,[-0.1,0.],[0.,0.]),row(4,[-0.2,0.25],[0.,0.25]),
+            row(5,[1.,0.],[1.3,0.]),row(6,[1.,0.25],[1.4,0.25])
+        ]});
+        let jamb = |id| json!({"record":id,"segment":0,"native_curve_receipt_sha256":"generic"});
+        let opening = json!({"accepted_candidates":[{"component_candidate_id":"door","actual_opening_footprint_basis":"actual_source_wall_jamb_pair",
+             "rough_opening_footprint_xy_m":[[0.,0.],[1.,0.25]],"actual_wall_jamb_references":[jamb(1),jamb(2)]}]});
+        let actual = adjacent_wall_face_candidates(&inv, [-1., -1., 2., 2.], &opening, 0.0005);
+        assert_eq!(actual.len(), 2);
+        assert_eq!(
+            actual[0]["nominal_overlap_bounds_xy_m"],
+            json!([[-0.1, 0.], [0., 0.25]])
+        );
+        assert_eq!(
+            actual[1]["nominal_overlap_bounds_xy_m"],
+            json!([[1., 0.], [1.3, 0.25]])
+        );
+        assert_eq!(
+            actual[0]["source_segment_references"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(actual[0]["boundary_ends_verified"], false);
+        let mut unbound = opening.clone();
+        unbound["accepted_candidates"][0]["actual_wall_jamb_references"] = json!([jamb(2)]);
+        assert_eq!(
+            adjacent_wall_face_candidates(&inv, [-1., -1., 2., 2.], &unbound, 0.0005).len(),
+            1
+        );
     }
 }

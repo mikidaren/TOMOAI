@@ -191,6 +191,10 @@ struct ScopeSelection {
     /// Empty preserves ordinary whole-sheet modeling.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     nominal_component_regions_mm: Vec<[[i64; 2]; 2]>,
+    /// Explicit supplemental source wall faces, using proven rough opening
+    /// jambs and finite adjacent edges; ordinary wall selection is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    derive_source_opening_adjacent_wall_faces: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1029,7 +1033,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         candidates["beam_pairing_basis"]=json!("actual observed structural section widths; compatible parallel source edge overlaps incl authored layer boundaries; unresolved alternatives retained as connected source candidates");
                     }
                 }
-                if sel.allowed_classes.is_empty()
+                if sel.derive_source_opening_adjacent_wall_faces
+                    || sel.allowed_classes.is_empty()
                     || sel
                         .allowed_classes
                         .iter()
@@ -1101,6 +1106,22 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                             .flatten()
                             .cloned(),
                     );
+                    if sel.derive_source_opening_adjacent_wall_faces {
+                        if sel.allowed_classes != ["wall"] {
+                            return Err(bad(
+                                "source jamb wall supplement requires explicit wall-only selection",
+                            ));
+                        }
+                        candidates["parallel_band_candidates"] = json!(
+                            crate::dxf_semantic_inventory::source_opening_adjacent_wall_faces(
+                                &inventory,
+                                bounds,
+                                &openings,
+                                req.nominal_quantization_max_residual_mm * 0.001
+                            )
+                        );
+                        candidates["connected_line_candidates"] = json!([]);
+                    }
                     candidates["opening_source_evidence"] = openings;
                 }
                 let beam_rects = candidates["parallel_band_candidates"]
@@ -1629,6 +1650,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             "actual_instance_label",
         ] {
             entry[field] = p.candidate[field].clone();
+        }
+        if p.candidate["actual_adjacent_opening_candidate_ids"].is_array() {
+            entry["actual_adjacent_opening_candidate_ids"] =
+                p.candidate["actual_adjacent_opening_candidate_ids"].clone();
         }
         entry["architectural_datum_evidence"] = p.candidate["architectural_datum_evidence"].clone();
         entry["prior_verified_rectangular_material_trim_volume_mm3"] =
