@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 pub const MAX_INPUT: usize = 16 * 1024;
 const MAX_IMAGE: usize = 4 * 1024 * 1024;
-const MAX_CP: usize = 64 * 1024 * 1024;
+const MAX_CP: usize = crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }

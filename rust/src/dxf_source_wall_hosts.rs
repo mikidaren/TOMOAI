@@ -1,6 +1,6 @@
 use crate::{
     component_layout_analytic::prepare_analytic_component_layout,
-    reference_runner::{digest_file, run_agent_draft},
+    reference_runner::{digest_file, read_checkpoint, run_agent_draft},
     types::{ErrorCode, Fault, Result},
 };
 use serde::Deserialize;
@@ -112,7 +112,7 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
     {
         return Err(bad("wall prior graph"));
     }
-    let cp = read(
+    let cp = read_checkpoint(
         Path::new(strv(&prior["native_checkpoint_path"])?),
         strv(&prior["native_checkpoint_sha256"])?,
     )?;
@@ -474,8 +474,11 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         &req.out.join("native"),
     )?;
     let path = req.out.join("native/document/master.checkpoint.json");
-    let pin = digest_file(&path, 128 * 1024 * 1024)?;
-    let cp = read(&path, &pin)?;
+    let pin = digest_file(
+        &path,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )?;
+    let cp = read_checkpoint(&path, &pin)?;
     let graph = cp["edits"]
         .as_array()
         .and_then(|a| {

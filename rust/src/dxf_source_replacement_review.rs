@@ -79,7 +79,7 @@ fn candidate(s: &Selection) -> Result<Value> {
     let pin = prior["native_checkpoint_sha256"]
         .as_str()
         .ok_or_else(|| bad("prior checkpoint pin"))?;
-    let cp = read(path, pin)?;
+    let cp = read_checkpoint(path, pin)?;
     let rev = revision(&cp)?;
     if prior["native_revision"] != rev {
         return Err(bad("prior revision differs"));
@@ -121,7 +121,7 @@ fn candidate(s: &Selection) -> Result<Value> {
         &s.replacement.component_draft_path,
         &s.replacement.component_draft_sha256,
     )?;
-    let next = read(
+    let next = read_checkpoint(
         &s.replacement.checkpoint_path,
         &s.replacement.checkpoint_sha256,
     )?;
@@ -385,7 +385,7 @@ pub fn run_case_successor_export(raw: &[u8]) -> Result<Value> {
             .as_str()
             .ok_or_else(|| bad("case prior checkpoint path"))?,
     );
-    let old = read(old_cp, cp_pin)?;
+    let old = read_checkpoint(old_cp, cp_pin)?;
     let new_cp = Path::new(
         next["native_checkpoint_path"]
             .as_str()
@@ -394,7 +394,7 @@ pub fn run_case_successor_export(raw: &[u8]) -> Result<Value> {
     let new_pin = next["native_checkpoint_sha256"]
         .as_str()
         .ok_or_else(|| bad("case successor checkpoint pin"))?;
-    let new = read(new_cp, new_pin)?;
+    let new = read_checkpoint(new_cp, new_pin)?;
     let old_rev = revision(&old)?;
     if prior["schema"] != "tomoai.dxf-progressive-component-draft/1"
         || next["schema"] != prior["schema"]
@@ -459,7 +459,10 @@ pub fn run_case_successor_export(raw: &[u8]) -> Result<Value> {
     )?;
     if exported.result["actual_ifc_exported"] != true
         || exported.result["source_checkpoint_sha256"] != new_pin
-        || digest_file(old_cp, 128 * 1024 * 1024)? != cp_pin
+        || digest_file(
+            old_cp,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        )? != cp_pin
         || digest_file(prior_path, 128 * 1024 * 1024)? != prior_pin
         || digest_file(&req.prior_summary, 128 * 1024 * 1024)? != req.prior_summary_sha256
     {

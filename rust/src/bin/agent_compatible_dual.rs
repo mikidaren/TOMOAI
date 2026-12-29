@@ -533,7 +533,11 @@ fn native(result: &Value, round: &Path, old: Option<&Native>) -> Result<Option<N
     let count = count
         .as_u64()
         .ok_or_else(|| invalid("native occurrence count"))?;
-    if file_pin(&cp, 128 * 1024 * 1024)? != sha || old.is_some_and(|p| rev <= p.rev || sha == p.sha)
+    if file_pin(
+        &cp,
+        crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+    )? != sha
+        || old.is_some_and(|p| rev <= p.rev || sha == p.sha)
     {
         return Err(Fault::new(
             ErrorCode::Stale,
@@ -1038,7 +1042,11 @@ fn run_progressive_dwg(
                         .map_err(|_| invalid("fresh registration correction directory"))?;
                     let old_sha = head.as_ref().map(|h| h.sha.clone());
                     if let Some(h) = head.as_ref() {
-                        if file_pin(&h.checkpoint, 128 * 1024 * 1024)? != h.sha {
+                        if file_pin(
+                            &h.checkpoint,
+                            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+                        )? != h.sha
+                        {
                             return Err(invalid("previous floor changed"));
                         }
                     }
@@ -1097,7 +1105,11 @@ fn run_progressive_dwg(
                         break;
                     }
                     if let Some(h) = head.as_ref() {
-                        if file_pin(&h.checkpoint, 128 * 1024 * 1024)? != h.sha {
+                        if file_pin(
+                            &h.checkpoint,
+                            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+                        )? != h.sha
+                        {
                             return Err(invalid("previous floor changed during source correction"));
                         }
                     }

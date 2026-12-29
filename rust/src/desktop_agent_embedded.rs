@@ -1426,7 +1426,7 @@ fn project_professional(r: &Value, root: &Path) -> Result<Value> {
         artifact(
             &latest["checkpoint"],
             &latest["checkpoint_sha256"],
-            128 * 1024 * 1024,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
         )
     } else {
         None
@@ -1486,7 +1486,10 @@ fn project_cad_reference(r: &Value, root: &Path, dxf: bool) -> Result<Value> {
             .as_str()
             .ok_or_else(|| unknown("Drawing native pin missing"))?;
         if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-            || digest_file(&actual, 128 * 1024 * 1024)? != sha
+            || digest_file(
+                &actual,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )? != sha
         {
             return Err(unknown("Drawing native checkpoint pin differs"));
         }
@@ -1560,7 +1563,10 @@ fn project_pdf(r: &Value, root: &Path) -> Result<Value> {
             .strip_prefix(root)
             .map_err(|_| unknown("PDF checkpoint outside host workspace"))?;
         if !fs::symlink_metadata(&cp).is_ok_and(|m| m.is_file())
-            || digest_file(&actual, 128 * 1024 * 1024)? != sha
+            || digest_file(
+                &actual,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )? != sha
         {
             return Err(unknown("PDF native checkpoint differs"));
         }
@@ -1612,7 +1618,10 @@ fn project_native(r: &Value, draft: &Path) -> Result<Value> {
     if leaf["state"] != "isolated_native_document_verified"
         || n["native_graph_verified"] != true
         || n["actual_native_document_written"] != true
-        || digest_file(&cp, 128 * 1024 * 1024)? != sha
+        || digest_file(
+            &cp,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        )? != sha
     {
         return Err(unknown(
             "native receipt differs from actual isolated checkpoint",

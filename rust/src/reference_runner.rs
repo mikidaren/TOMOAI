@@ -19,7 +19,7 @@ use std::{
 };
 /// Local native session-history bytes; matches the native checkpoint carrier.
 /// Not a provider, public-source, report, or wire budget.
-pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 192 * 1024 * 1024;
 pub(crate) const MAX_NATIVE_KERNEL_BATCH_COMMANDS: usize = 1024;
 const MAX_CP: usize = MAX_NATIVE_CHECKPOINT_BYTES;
 fn bad(s: impl Into<String>) -> Fault {
@@ -81,6 +81,15 @@ fn read_bounded(p: &Path, cap: usize) -> Result<Vec<u8>> {
         ));
     }
     Ok(b)
+}
+/// Read only a pinned native checkpoint under the native history byte budget.
+/// Source inventory and receipt readers keep their own limits.
+pub(crate) fn read_checkpoint(p: &Path, expected_sha: &str) -> Result<Value> {
+    if digest_file(p, MAX_NATIVE_CHECKPOINT_BYTES as u64)? != expected_sha {
+        return Err(bad("native checkpoint pin differs"));
+    }
+    serde_json::from_slice(&read_bounded(p, MAX_NATIVE_CHECKPOINT_BYTES)?)
+        .map_err(|_| bad("native checkpoint JSON"))
 }
 fn write_new(p: &Path, b: &[u8]) -> Result<()> {
     let mut f = OpenOptions::new()

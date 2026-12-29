@@ -1497,3 +1497,54 @@ mod actual_cross_floor_recovery_probe {
         json_new(&out, &conflict).unwrap();
     }
 }
+
+#[cfg(test)]
+mod actual_checkpoint_budget_probe {
+    use super::*;
+
+    // Explicit generic native source artifacts, authored independently by the
+    // real kernel. This is a capacity witness, not a synthetic padded JSON.
+    #[test]
+    #[ignore = "requires an actual generic native checkpoint over 128 MiB and compatible carrier"]
+    fn actual_large_native_checkpoint_append_budget() {
+        let env_path = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+        let native = env_path("TOMOAI_LARGE_CP_NATIVE");
+        let target = env_path("TOMOAI_LARGE_CP_TARGET");
+        let source = env_path("TOMOAI_LARGE_CP_SOURCE");
+        let out = env_path("TOMOAI_LARGE_CP_OUT");
+        let pin = |name: &str| std::env::var(name).unwrap();
+        let native_pin = pin("TOMOAI_LARGE_CP_NATIVE_SHA");
+        let target_pin = pin("TOMOAI_LARGE_CP_TARGET_SHA");
+        let source_pin = pin("TOMOAI_LARGE_CP_SOURCE_SHA");
+        let legacy_cap = 128 * 1024 * 1024;
+        assert!(fs::metadata(&target).unwrap().len() > legacy_cap);
+        assert!(digest_file(&target, legacy_cap).is_err());
+        let old = crate::reference_runner::read_checkpoint(&target, &target_pin).unwrap();
+        let src = crate::reference_runner::read_checkpoint(&source, &source_pin).unwrap();
+        let rev = old["revision"].as_u64().unwrap();
+        fs::create_dir(&out).unwrap();
+        let output = out.join("successor.checkpoint.json");
+        let receipt = append_native_checkpoint(
+            &native,
+            &native_pin,
+            &target,
+            &target_pin,
+            rev,
+            &source,
+            &source_pin,
+            &output,
+            &out,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let successor_pin = digest_file(&output, MAX_CP as u64).unwrap();
+        assert!(fs::metadata(&output).unwrap().len() > legacy_cap);
+        assert_eq!(receipt["checkpoint_sha256"], successor_pin);
+        assert_eq!(receipt["revision"], rev + 1);
+        let after = crate::reference_runner::read_checkpoint(&output, &successor_pin).unwrap();
+        verify_append(&old, &src, &after, &BTreeSet::new()).unwrap();
+        assert_eq!(digest_file(&target, MAX_CP as u64).unwrap(), target_pin);
+        assert_eq!(digest_file(&source, MAX_CP as u64).unwrap(), source_pin);
+        println!("actual native checkpoint append bytes {} -> {}, revision {} -> {} (source bytes unchanged)", fs::metadata(&target).unwrap().len(), fs::metadata(&output).unwrap().len(), rev, rev+1);
+    }
+}

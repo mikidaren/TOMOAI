@@ -3,6 +3,7 @@ use crate::{
     reference_runner::{
         digest_file,
         progressive_floor::{append_native_checkpoint, verify_append},
+        read_checkpoint,
     },
     types::{ErrorCode, Fault, Result},
 };
@@ -201,7 +202,7 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
             .as_str()
             .ok_or_else(|| bad("prior checkpoint pin"))?
             .to_owned();
-        let before = read(&path, &pin)?;
+        let before = read_checkpoint(&path, &pin)?;
         let revision_before = revision(&before)?;
         stage_rows = receipt["stages"]
             .as_array()
@@ -256,7 +257,7 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
                 .as_str()
                 .ok_or_else(|| bad("prior stage pin"))?;
             let mut d = read(&f, pin)?;
-            let old_cp = read(
+            let old_cp = read_checkpoint(
                 Path::new(
                     stage["checkpoint_path"]
                         .as_str()
@@ -426,8 +427,11 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
             }
             let actual: Value = serde_json::from_slice(&result.stdout)
                 .map_err(|_| bad("native source correction receipt JSON"))?;
-            let corrected_pin = digest_file(&output, 128 * 1024 * 1024)?;
-            let after = read(&output, &corrected_pin)?;
+            let corrected_pin = digest_file(
+                &output,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )?;
+            let after = read_checkpoint(&output, &corrected_pin)?;
             let mut expected = graph(&before)?.clone();
             expected["instances"]
                 .as_array_mut()
@@ -458,7 +462,11 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
                     return Err(bad("source correction changed retained logical occurrence"));
                 }
             }
-            if digest_file(&path, 128 * 1024 * 1024)? != pin {
+            if digest_file(
+                &path,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )? != pin
+            {
                 return Err(bad("original cumulative checkpoint changed"));
             }
             corrections.push(json!({"before_checkpoint_sha256":pin,"after_checkpoint_sha256":corrected_pin,"after_checkpoint_path":output,"receipt_path":receipt_path,"receipt_sha256":digest_file(&receipt_path,65536)?,"command_batch_path":cmds,"command_batch_sha256":digest_file(&cmds,1024*1024)?,"actual_prior_nonselected_geometry_verified":true,"actual_removed_root_ids":remove_roots,"native_revision":revision_before+1}));
@@ -469,7 +477,7 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
     }
     for (i, s) in req.stages.iter().enumerate() {
         let d = read(&s.component_draft_path, &s.component_draft_sha256)?;
-        let source = read(&s.checkpoint_path, &s.checkpoint_sha256)?;
+        let source = read_checkpoint(&s.checkpoint_path, &s.checkpoint_sha256)?;
         if d["schema"] != "tomoai.dxf-component-draft/1"
             || d["native_geometry_written"] != true
             || d["native_checkpoint_sha256"] != s.checkpoint_sha256
@@ -513,8 +521,11 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
                 &dir,
                 &BTreeSet::new(),
             )?;
-            let pin = digest_file(&output, 128 * 1024 * 1024)?;
-            let after = read(&output, &pin)?;
+            let pin = digest_file(
+                &output,
+                crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+            )?;
+            let after = read_checkpoint(&output, &pin)?;
             verify_append(&old_cp, &source, &after, &BTreeSet::new())?;
             if native_receipt["schema"] != "tomo.cli.document-append-receipt/1"
                 || native_receipt["ok"] != true
@@ -550,7 +561,10 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
         original.push((d, before_bindings));
     }
     for s in &req.stages {
-        if digest_file(&s.checkpoint_path, 128 * 1024 * 1024)? != s.checkpoint_sha256
+        if digest_file(
+            &s.checkpoint_path,
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64,
+        )? != s.checkpoint_sha256
             || digest_file(&s.component_draft_path, 128 * 1024 * 1024)? != s.component_draft_sha256
         {
             return Err(bad("original source stage changed"));
