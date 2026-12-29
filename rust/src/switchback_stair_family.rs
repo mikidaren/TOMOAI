@@ -3,7 +3,10 @@
 //! walking surface is nominal geometry, never a structural/accessibility claim.
 use crate::{
     simple_profile::{SimpleOutline, MAX_POINTS},
-    stair_plate_family::{flight_treads, mapped, Direction},
+    stair_plate_family::{
+        false_flag, final_riser_height, flight_treads, mapped, physical_tread_count, plate_width,
+        Direction,
+    },
     types::{ErrorCode, Fault, Result},
     window_family::{native_family_instance, Bounds},
 };
@@ -22,8 +25,12 @@ struct Flight {
     origin_xy_mm: Q,
     rise_mm: i64,
     riser_count: i64,
+    #[serde(default, skip_serializing_if = "false_flag")]
+    terminal_riser_at_landing: bool,
     tread_depth_mm: i64,
     clear_width_mm: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plate_width_mm: Option<i64>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +98,7 @@ fn flight_part(f: &Family, fl: &Flight, key: &str, mat: &str, points: &[Q]) -> R
     let (axis, ring) = mapped(fl.direction, points);
     let outline = SimpleOutline::try_from(ring).map_err(bad)?;
     Ok(
-        json!({"key":key,"role":"other","material":mat,"basis":"explicit_concept_assumption","photo_region_note":f.source_basis_note,"repeats":[],"shape":{"kind":"simple_profile_prism","origin_mm":start3(fl.origin_xy_mm),"axis":axis,"outline_mm":outline,"depth_mm":fl.clear_width_mm}}),
+        json!({"key":key,"role":"other","material":mat,"basis":"explicit_concept_assumption","photo_region_note":f.source_basis_note,"repeats":[],"shape":{"kind":"simple_profile_prism","origin_mm":start3(fl.origin_xy_mm),"axis":axis,"outline_mm":outline,"depth_mm":plate_width(fl.clear_width_mm,fl.plate_width_mm)?}}),
     )
 }
 pub(crate) fn schema() -> Value {
@@ -108,7 +115,11 @@ pub(crate) fn schema() -> Value {
     occurrence["properties"]["upper_slab_opening"] = obj(
         json!({"slab_instance_key":key,"slab_part_key":key,"hole_index":{"type":"integer","minimum":0}}),
     );
-    json!({"type":"array","minItems":1,"description":"Two opposing cardinal flights and explicit common landing; origins are longitudinal start station and lower transverse edge. Separate closed native structural parts in one logical stair; optional binding to an existing upper slab hole. Do not infer direction, rise, landing or clearance from tread marks alone.","items":obj(json!({"family_id":{"const":FAMILY_ID},"key":key,"flights":{"type":"array","minItems":2,"maxItems":2,"items":obj(json!({"direction":{"enum":["positive_x","negative_x","positive_y","negative_y"]},"origin_xy_mm":xy,"rise_mm":dim,"riser_count":dim,"tread_depth_mm":dim,"clear_width_mm":dim}))},"platform":obj(json!({"origin_xy_mm":xy,"size_xy_mm":{"type":"array","minItems":2,"maxItems":2,"items":dim}})),"slab_vertical_thickness_mm":dim,"finish_thickness_mm":{"type":"integer","minimum":0,"maximum":LIMIT},"structure_material":key,"finish_material":key,"source_basis_note":{"type":"string","minLength":1,"maxLength":256},"occurrences":{"type":"array","minItems":1,"items":occurrence}}))})
+    let mut result = json!({"type":"array","minItems":1,"description":"Two opposing cardinal flights and explicit common landing; origins are longitudinal start station and lower transverse edge. Separate closed native structural parts in one logical stair; optional binding to an existing upper slab hole. By default risers count physical treads; an explicit terminal landing riser adds no tread. Supply plate width separately only when actual material width is known. Do not infer direction, rise, landing or clearance from tread marks alone.","items":obj(json!({"family_id":{"const":FAMILY_ID},"key":key,"flights":{"type":"array","minItems":2,"maxItems":2,"items":obj(json!({"direction":{"enum":["positive_x","negative_x","positive_y","negative_y"]},"origin_xy_mm":xy,"rise_mm":dim,"riser_count":dim,"tread_depth_mm":dim,"clear_width_mm":dim}))},"platform":obj(json!({"origin_xy_mm":xy,"size_xy_mm":{"type":"array","minItems":2,"maxItems":2,"items":dim}})),"slab_vertical_thickness_mm":dim,"finish_thickness_mm":{"type":"integer","minimum":0,"maximum":LIMIT},"structure_material":key,"finish_material":key,"source_basis_note":{"type":"string","minLength":1,"maxLength":256},"occurrences":{"type":"array","minItems":1,"items":occurrence}}))});
+    let flight = &mut result["items"]["properties"]["flights"]["items"]["properties"];
+    flight["terminal_riser_at_landing"] = json!({"type":"boolean","default":false,"description":"Final riser belongs at the arrival landing, no final physical tread."});
+    flight["plate_width_mm"] = json!({"type":"integer","minimum":1,"maximum":LIMIT,"description":"Explicit material plate width, default clear_width_mm."});
+    result
 }
 pub(crate) fn catalog_entry() -> Value {
     json!({"family_id":FAMILY_ID,"version":1,"source":"self_authored_builtin","display_name":"Opposing two-flight stair with shared platform","parameter_schema":schema()["items"],"native_compiler":"tomoai_prepare_analytic_component_layout / switchback_stair_families","native_representation":"two continuous closed sloped stair plates plus one closed common platform, optional separate finishes","regenerate_from_parameter_recipe":true,"structural_verified":false})
@@ -167,6 +178,9 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             ));
         }
         let mut runs = [0; 2];
+        let mut tread_counts = [0; 2];
+        let mut terminal_heights = [0; 2];
+        let mut widths = [0; 2];
         for (i, fl) in f.flights.iter().enumerate() {
             if !dim(fl.rise_mm)
                 || !dim(fl.riser_count)
@@ -183,7 +197,11 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
                     "switchback flight positive riser/tread/width or source position",
                 ));
             }
-            runs[i] = fl.riser_count * fl.tread_depth_mm;
+            tread_counts[i] = physical_tread_count(fl.riser_count, fl.terminal_riser_at_landing)?;
+            terminal_heights[i] =
+                final_riser_height(fl.riser_count, fl.rise_mm, fl.terminal_riser_at_landing);
+            widths[i] = plate_width(fl.clear_width_mm, fl.plate_width_mm)?;
+            runs[i] = tread_counts[i] * fl.tread_depth_mm;
             if runs[i] > LIMIT {
                 return Err(bad("switchback run exceeds world domain"));
             }
@@ -192,6 +210,9 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
         let total = mid + b.rise_mm;
         let slab = f.slab_vertical_thickness_mm;
         let finish = f.finish_thickness_mm;
+        if slab <= terminal_heights[0].max(terminal_heights[1]) {
+            return Err(bad("terminal landing riser leaves no positive end section for the specified sloped plate; provide the actual landing/profile"));
+        }
         if total + slab + finish > LIMIT {
             return Err(bad("switchback vertical envelope exceeds world domain"));
         }
@@ -203,10 +224,10 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             platform_hi[axis]
         };
         let end = a.origin_xy_mm[axis] + sign * runs[0];
-        let intervals = f
-            .flights
-            .each_ref()
-            .map(|fl| [fl.origin_xy_mm[t], fl.origin_xy_mm[t] + fl.clear_width_mm]);
+        let intervals: [Q; 2] = std::array::from_fn(|i| {
+            let start = f.flights[i].origin_xy_mm[t];
+            [start, start + widths[i]]
+        });
         if end != shared
             || b.origin_xy_mm[axis] != shared
             || intervals
@@ -223,7 +244,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             f.platform.origin_xy_mm[1],
             -finish - slab,
         ];
-        let mut hi = [platform_hi[0], platform_hi[1], total];
+        let mut hi = [platform_hi[0], platform_hi[1], total - terminal_heights[1]];
         for (i, fl) in f.flights.iter().enumerate() {
             let base = if i == 0 { 0 } else { mid };
             let run = runs[i];
@@ -243,6 +264,9 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             .enumerate()
             {
                 risers.push(riser);
+                if j >= tread_counts[i] as usize {
+                    continue;
+                }
                 points.extend([[x, z], [end, z]]);
                 stations.push(json!({"start_mm":x,"end_mm":end,"tread_elevation_mm":top}));
                 if finish > 0 {
@@ -266,7 +290,27 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             hi[axis] = hi[axis].max(fl.origin_xy_mm[axis].max(finish_axis));
             lo[t] = lo[t].min(intervals[i][0]);
             hi[t] = hi[t].max(intervals[i][1]);
-            flight_receipts.push(json!({"part_key":name,"definition_body":body_id(&f.key,&name),"base_elevation_mm":base,"top_elevation_mm":base+fl.rise_mm,"riser_heights_mm":risers,"tread_stations":stations,"run_mm":run,"direction":fl.direction,"shared_end_plane_axis":axis,"shared_end_plane_mm":shared,"shared_width_interval_mm":intervals[i]}));
+            let mut receipt = json!({"part_key":name,"definition_body":body_id(&f.key,&name),"base_elevation_mm":base,"top_elevation_mm":base+fl.rise_mm,"riser_heights_mm":risers,"tread_stations":stations,"run_mm":run,"direction":fl.direction,"shared_end_plane_axis":axis,"shared_end_plane_mm":shared,"shared_width_interval_mm":intervals[i]});
+            if fl.terminal_riser_at_landing || fl.plate_width_mm.is_some() {
+                receipt["physical_tread_count"] = json!(tread_counts[i]);
+                receipt["terminal_riser_at_landing"] = json!(fl.terminal_riser_at_landing);
+                receipt["highest_authored_tread_elevation_mm"] =
+                    json!(base + fl.rise_mm - terminal_heights[i]);
+                receipt["plate_width_mm"] = json!(widths[i]);
+                if i == 0 && fl.terminal_riser_at_landing {
+                    receipt["platform_contact_z_mm"] =
+                        json!([mid - finish - slab, mid - finish - terminal_heights[i]]);
+                }
+                if i == 1 && fl.terminal_riser_at_landing {
+                    receipt["upper_landing_authored_by_family"] = json!(false);
+                    receipt["terminal_end_plane_mm"] = json!(finish_axis);
+                    receipt["terminal_structure_z_mm"] = json!([
+                        base + fl.rise_mm - finish - slab,
+                        base + fl.rise_mm - finish - terminal_heights[i]
+                    ]);
+                }
+            }
+            flight_receipts.push(receipt);
         }
         let p = f.platform.origin_xy_mm;
         parts.push(rect_part(
@@ -585,7 +629,13 @@ pub(crate) fn verify_native(plan: &Value, cp: &Value) -> Result<Value> {
                 let span: Q = serde_json::from_value(fl["shared_width_interval_mm"].clone())
                     .map_err(|_| bad("flight contact span"))?;
                 let cross = span.map(|q| q + origin[t]);
-                let z = z.map(|q| q + origin[2]);
+                let contact_z: Q = if let Some(own) = fl.get("platform_contact_z_mm") {
+                    serde_json::from_value(own.clone())
+                        .map_err(|_| bad("flight platform contact Z"))?
+                } else {
+                    z
+                };
+                let z = contact_z.map(|q| q + origin[2]);
                 let plane = plane + origin[axis];
                 let a = contact_face(&body, shift, axis, plane, cross, z)?;
                 let b = contact_face(&platform, platform_shift, axis, plane, cross, z)?;
@@ -613,6 +663,46 @@ pub(crate) fn verify_native(plan: &Value, cp: &Value) -> Result<Value> {
                 )?;
                 r["verified_no_positive_nominal_stair_slab_material_overlap"] = json!(true);
                 r["headroom_or_accessibility_verified"] = json!(false);
+                let fl = &arr(&f["flights"])?[1];
+                if fl["terminal_riser_at_landing"] == true {
+                    let (flight, flight_shift, flight_link) =
+                        placed_body(g, instance, st(&fl["definition_body"])?)?;
+                    let span: Q = serde_json::from_value(fl["shared_width_interval_mm"].clone())
+                        .map_err(|_| bad("terminal flight span"))?;
+                    let mut z: Q = serde_json::from_value(fl["terminal_structure_z_mm"].clone())
+                        .map_err(|_| bad("terminal flight section"))?;
+                    z = z.map(|q| q + origin[2]);
+                    z[0] = z[0].max(
+                        r["slab_bottom_mm"]
+                            .as_i64()
+                            .ok_or_else(|| bad("upper slab bottom"))?,
+                    );
+                    z[1] = z[1].min(
+                        r["slab_top_mm"]
+                            .as_i64()
+                            .ok_or_else(|| bad("upper slab top"))?,
+                    );
+                    let cross = span.map(|q| q + origin[t]);
+                    let end = fl["terminal_end_plane_mm"]
+                        .as_i64()
+                        .ok_or_else(|| bad("terminal flight end plane"))?
+                        + origin[axis];
+                    r["terminal_landing_contact"] = if z[1] <= z[0] {
+                        json!({"state":"no_positive_vertical_contact","structural_verified":false})
+                    } else {
+                        match (
+                            contact_face(&flight, flight_shift, axis, end, cross, z),
+                            contact_face(&b, shift, axis, end, cross, z),
+                        ) {
+                            (Ok(a), Ok(receiver)) => {
+                                json!({"state":"native_rectangular_face_contact","flight":flight_link,"flight_face":a,"landing_face":receiver,"nominal_contact_area_mm2":(cross[1]-cross[0])*(z[1]-z[0]),"native_numeric_contact_tolerance_m":TOL,"raw_exact_contact_claimed":false,"structural_verified":false})
+                            }
+                            _ => {
+                                json!({"state":"no_unique_matching_native_contact_face","structural_verified":false})
+                            }
+                        }
+                    };
+                }
                 r
             } else {
                 json!({"state":"not_source_bound_in_this_layout","headroom_or_accessibility_verified":false})
@@ -717,6 +807,149 @@ mod tests {
                     "not_source_bound_in_this_layout"
                 );
             }
+        }
+    }
+    // Self-authored generic terminal-riser example; not a measured building.
+    fn terminal_fixture() -> Value {
+        let mut q = fixture(true);
+        let f = &mut q["switchback_stair_families"][0];
+        f["flights"] = json!([
+            {"direction":"positive_x","origin_xy_mm":[0,0],"rise_mm":2145,"riser_count":13,"tread_depth_mm":260,"clear_width_mm":1030,"plate_width_mm":1080,"terminal_riser_at_landing":true},
+            {"direction":"negative_x","origin_xy_mm":[3120,1300],"rise_mm":2210,"riser_count":13,"tread_depth_mm":275,"clear_width_mm":1120,"plate_width_mm":1180,"terminal_riser_at_landing":true}
+        ]);
+        f["platform"] = json!({"origin_xy_mm":[3120,0],"size_xy_mm":[1200,2480]});
+        f["slab_vertical_thickness_mm"] = json!(250);
+        let slab = &mut q["prototypes"][0];
+        slab["local_min_mm"] = json!([-1000, -1000, -310]);
+        slab["extent_mm"] = json!([6000, 4500, 310]);
+        slab["parts"][0]["shape"] = json!({"kind":"planar_plate_prism","origin_mm":[-1000,-1000,-310],"profile":{"outer_mm":[[0,0],[6000,0],[6000,4500],[0,4500]],"holes_mm":[[[820,900],[5500,900],[5500,3600],[820,3600]]]},"depth_mm":310});
+        q["instances"][0]["origin_mm"] = json!([1250, 375, 7155]);
+        q
+    }
+    fn continuous_terminal_fixture() -> Value {
+        let mut q = terminal_fixture();
+        q["building_key"] = json!("straight-term");
+        q["prototypes"] = json!([]);
+        q["instances"] = json!([]);
+        q.as_object_mut()
+            .unwrap()
+            .remove("switchback_stair_families");
+        q["stair_plate_families"] = json!([{"family_id":"continuous_stair_plate/1","key":"straight-term","total_rise_mm":4355,"riser_counts":[13,13],"terminal_riser_at_landing":[true,true],"intermediate_rise_mm":2145,"tread_depths_mm":[260,275],"clear_width_mm":1030,"plate_width_mm":1080,"platform_length_mm":1200,"slab_vertical_thickness_mm":250,"finish_thickness_mm":0,"structure_material":"concrete","finish_material":"stone","direction":"positive_y","source_basis_note":"Generic explicit terminal risers and nominal external upper landing","occurrences":[{"key":"stair-a","group":"floor-a","origin_mm":[1250,375,2800]}]}]);
+        q
+    }
+
+    #[test]
+    fn terminal_risers_keep_full_rise_and_actual_treads() {
+        let q = terminal_fixture();
+        let p = crate::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&q).unwrap(),
+        )
+        .unwrap();
+        let f = &p["switchback_stair_families"]["families"][0];
+        for (i, (rise, run, width)) in [(2145, 3120, 1080), (2210, 3300, 1180)]
+            .into_iter()
+            .enumerate()
+        {
+            let fl = &f["flights"][i];
+            let risers = fl["riser_heights_mm"].as_array().unwrap();
+            assert_eq!(risers.len(), 13);
+            assert_eq!(
+                risers.iter().map(|x| x.as_i64().unwrap()).sum::<i64>(),
+                rise
+            );
+            assert_eq!(fl["tread_stations"].as_array().unwrap().len(), 12);
+            assert_eq!(fl["run_mm"], run);
+            assert_eq!(fl["plate_width_mm"], width);
+        }
+        assert_eq!(
+            f["flights"][0]["platform_contact_z_mm"],
+            json!([1895, 1980])
+        );
+        assert_eq!(f["flights"][1]["top_elevation_mm"], 4355);
+        assert_eq!(f["flights"][1]["highest_authored_tread_elevation_mm"], 4185);
+        assert_eq!(f["placement_datums"][0]["upper_elevation_mm"], 7155);
+        let mut too_thin = q;
+        too_thin["switchback_stair_families"][0]["slab_vertical_thickness_mm"] = json!(150);
+        assert!(
+            crate::component_layout_analytic::prepare_analytic_component_layout(
+                &serde_json::to_vec(&too_thin).unwrap()
+            )
+            .is_err()
+        );
+
+        let p = crate::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&continuous_terminal_fixture()).unwrap(),
+        )
+        .unwrap();
+        let f = &p["stair_plate_families"]["families"][0];
+        assert_eq!(f["physical_tread_counts"], json!([12, 12]));
+        assert_eq!(f["total_run_mm"], 7620);
+        assert_eq!(
+            f["riser_heights_mm"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64().unwrap())
+                .sum::<i64>(),
+            4355
+        );
+        assert_eq!(f["highest_authored_tread_elevation_mm"], 4185);
+    }
+
+    #[test]
+    #[ignore = "actual pinned native CLI"]
+    fn actual_terminal_riser_stair_plates_and_landing() {
+        let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_NATIVE_CLI").unwrap());
+        let pin = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_SWITCHBACK_OUT").unwrap());
+        std::fs::create_dir(&out).unwrap();
+        for (i, args) in [terminal_fixture(), continuous_terminal_fixture()]
+            .into_iter()
+            .enumerate()
+        {
+            let mut mcp = crate::mcp::LocalAgentMcp::default();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"terminal-riser-proof","version":"1"}}})).unwrap(),deadline).unwrap();
+            mcp.exchange(
+                br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                deadline,
+            )
+            .unwrap();
+            let reply=mcp.exchange(&serde_json::to_vec(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tomoai_prepare_analytic_component_layout","arguments":args}})).unwrap(),deadline).unwrap().unwrap();
+            let env: Value = serde_json::from_slice(&reply).unwrap();
+            assert_ne!(env["result"]["isError"], true, "{env}");
+            let result=crate::reference_runner::run_agent_draft(&env["result"]["structuredContent"],&json!({"tool":"analytic_component_layout","source_evidence":{"state":"explicit_concept"}}),&native,&pin,&out.join(format!("terminal-{i}"))).unwrap();
+            assert_eq!(result["state"], "isolated_native_document_verified");
+            if i == 0 {
+                let proof = &result["switchback_stair_family_proof"]["native_relations"][0];
+                assert_eq!(
+                    proof["actual_platform_connections"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                assert_eq!(
+                    proof["actual_platform_connections"][0]["nominal_contact_area_mm2"],
+                    91800
+                );
+                assert_eq!(
+                    proof["upper_slab_opening"]["terminal_landing_contact"]["state"],
+                    "native_rectangular_face_contact",
+                    "{proof}"
+                );
+                assert_eq!(
+                    proof["upper_slab_opening"]["terminal_landing_contact"]
+                        ["nominal_contact_area_mm2"],
+                    94400
+                );
+            }
+            std::fs::write(
+                out.join(format!("terminal-{i}.result.json")),
+                serde_json::to_vec(&result).unwrap(),
+            )
+            .unwrap();
+            println!("actual terminal stair {i} native verified");
         }
     }
 }
