@@ -1,0 +1,6 @@
+*.jsonl -text
+*.link.json -text
+fixtures.json -text
+manifest.json -text
+*.3dm binary
+*.png binary

@@ -1,0 +1,198 @@
+{
+  "tomoai-stair-parallel-equal": {
+    "riser_counts": [
+      10,
+      10
+    ],
+    "flight_sections": [
+      {
+        "flight": "flight-1",
+        "origin": [
+          0,
+          1200
+        ],
+        "direction": [
+          1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 2520,
+        "lower_finish_mm": 0,
+        "upper_finish_mm": 1650,
+        "risers": 10
+      },
+      {
+        "flight": "flight-2",
+        "origin": [
+          2520,
+          1400
+        ],
+        "direction": [
+          -1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 2520,
+        "lower_finish_mm": 1650,
+        "upper_finish_mm": 3300,
+        "risers": 10
+      }
+    ],
+    "h": 165,
+    "b": 280,
+    "finish": 30,
+    "slab": 180,
+    "seat": 180,
+    "landing_depth": 1350,
+    "upper_well": 200,
+    "beam": 320,
+    "riser_finish": 12
+  },
+  "tomoai-stair-parallel-asymmetric": {
+    "riser_counts": [
+      10,
+      10
+    ],
+    "flight_sections": [
+      {
+        "flight": "flight-1",
+        "origin": [
+          0,
+          1200
+        ],
+        "direction": [
+          1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 2520,
+        "lower_finish_mm": 0,
+        "upper_finish_mm": 1650,
+        "risers": 10
+      },
+      {
+        "flight": "flight-2",
+        "origin": [
+          2520,
+          1400
+        ],
+        "direction": [
+          -1,
+          0
+        ],
+        "width_mm": 1050,
+        "run_mm": 2520,
+        "lower_finish_mm": 1650,
+        "upper_finish_mm": 3300,
+        "risers": 10
+      }
+    ],
+    "h": 165,
+    "b": 280,
+    "finish": 30,
+    "slab": 180,
+    "seat": 180,
+    "landing_depth": 1350,
+    "upper_well": 200,
+    "beam": 320,
+    "riser_finish": 12
+  },
+  "tomoai-stair-straight": {
+    "riser_counts": [
+      16
+    ],
+    "flight_sections": [
+      {
+        "flight": "flight-1",
+        "origin": [
+          0,
+          1200
+        ],
+        "direction": [
+          1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 4200,
+        "lower_finish_mm": 0,
+        "upper_finish_mm": 2640,
+        "risers": 16
+      }
+    ],
+    "h": 165,
+    "b": 280,
+    "finish": 30,
+    "slab": 180,
+    "seat": 180,
+    "landing_depth": 1350,
+    "upper_well": 200,
+    "beam": 320,
+    "riser_finish": 12
+  },
+  "tomoai-stair-three-flight": {
+    "riser_counts": [
+      7,
+      7,
+      7
+    ],
+    "flight_sections": [
+      {
+        "flight": "flight-1",
+        "origin": [
+          0,
+          1200
+        ],
+        "direction": [
+          1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 1680,
+        "lower_finish_mm": 0,
+        "upper_finish_mm": 1155,
+        "risers": 7
+      },
+      {
+        "flight": "flight-2",
+        "origin": [
+          1860,
+          1380
+        ],
+        "direction": [
+          0,
+          1
+        ],
+        "width_mm": 1200,
+        "run_mm": 1680,
+        "lower_finish_mm": 1155,
+        "upper_finish_mm": 2310,
+        "risers": 7
+      },
+      {
+        "flight": "flight-3",
+        "origin": [
+          1680,
+          3240
+        ],
+        "direction": [
+          -1,
+          0
+        ],
+        "width_mm": 1200,
+        "run_mm": 1680,
+        "lower_finish_mm": 2310,
+        "upper_finish_mm": 3465,
+        "risers": 7
+      }
+    ],
+    "h": 165,
+    "b": 280,
+    "finish": 30,
+    "slab": 180,
+    "seat": 180,
+    "landing_depth": 1350,
+    "upper_well": 200,
+    "beam": 320,
+    "riser_finish": 12
+  }
+}
