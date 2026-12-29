@@ -3,8 +3,8 @@
 //! geometry edits, guessed layer heights or reference-answer data.
 use crate::{
     cad2bim_ifc_mapping::{
-        actual_explicit_plate_witness, fault, hash_file, prepare_cad2bim_ifc_factorized_mapping,
-        read_json, required, Cad2bimIfcMapping,
+        actual_explicit_plate_witness, actual_foundation_raft_witness, fault, hash_file,
+        prepare_cad2bim_ifc_factorized_mapping, read_json, required, Cad2bimIfcMapping,
     },
     cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
@@ -186,6 +186,47 @@ fn plate_interval(c: &Value, collection: &Value) -> Option<PlateInterval> {
         top_key: top["level_key"].as_str()?.to_owned(),
         top_mm: top_mm.round() as i64,
         lower_nominal_mm: c["nominal_level_elevation_mm"].as_i64()?,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FoundationStorey {
+    registration: String,
+    structural_source: (String, String, String),
+    key: String,
+    pair: DatumPair,
+}
+
+fn foundation_storey(c: &Value, collection: &Value) -> Option<FoundationStorey> {
+    if !actual_foundation_raft_witness(c, collection) {
+        return None;
+    }
+    let source = &collection["source"];
+    let evidence = &c["architectural_datum_evidence"];
+    let key = c["source_level_key"].as_str()?;
+    if source["source_id"] != "structural"
+        || evidence["source_level_key"] != key
+        || c["nominal_level_elevation_mm"].as_i64()?
+            != evidence["architectural_elevation_mm"].as_i64()?
+        || c["actual_source_top_level"]["state"] != "consistent_source_table_elevation"
+    {
+        return None;
+    }
+    Some(FoundationStorey {
+        registration: collection["registration_sha256"].as_str()?.to_owned(),
+        structural_source: (
+            source["source_id"].as_str()?.to_owned(),
+            source["source_sha256"].as_str()?.to_owned(),
+            source["inventory_sha256"].as_str()?.to_owned(),
+        ),
+        key: key.to_owned(),
+        pair: DatumPair {
+            receipt_sha256: evidence["actual_architectural_datum_receipt_sha256"]
+                .as_str()?
+                .to_owned(),
+            architectural_mm: evidence["architectural_elevation_mm"].as_i64()?,
+            structural_mm: evidence["structural_datum_mm"].as_i64()?,
+        },
     })
 }
 
@@ -635,6 +676,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut spatial = Vec::<Value>::new();
     let mut storey_claims = BTreeMap::<String, StoreyClaim>::new();
     let mut plate_storeys = BTreeMap::<String, PlateInterval>::new();
+    let mut foundation_storeys = BTreeMap::<String, FoundationStorey>::new();
     let mut horizontal_intervals = BTreeMap::<PlateInterval, Option<StoreyClaim>>::new();
     let mut prior_component_storey_claims = BTreeMap::<(String, String), StoreyClaim>::new();
     let mut occurrences = Vec::new();
@@ -857,12 +899,24 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 .filter(|first| {
                     plate_rows.all(|c| plate_interval(c, &collection).as_ref() == Some(first))
                 });
-            let same = if claim.is_none() && plate.is_none() {
+            let mut foundation_rows = rows(&actual_draft["accepted_component_candidates"])?
+                .iter()
+                .filter(|c| c["level_group"] == group);
+            let foundation = foundation_rows
+                .next()
+                .and_then(|c| foundation_storey(c, &collection))
+                .filter(|first| {
+                    foundation_rows
+                        .all(|c| foundation_storey(c, &collection).as_ref() == Some(first))
+                });
+            let same = if claim.is_none() && plate.is_none() && foundation.is_none() {
                 spatial.iter().find(|s| {
                     s["kind"] == "storey"
                         && s["world_frame"] == row["world_frame"]
                         && s["id"].as_str().is_none_or(|id| {
-                            !storey_claims.contains_key(id) && !plate_storeys.contains_key(id)
+                            !storey_claims.contains_key(id)
+                                && !plate_storeys.contains_key(id)
+                                && !foundation_storeys.contains_key(id)
                         })
                 })
             } else {
@@ -883,6 +937,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 }
                 if let Some(plate) = plate {
                     plate_storeys.insert(id.to_owned(), plate);
+                }
+                if let Some(foundation) = foundation {
+                    foundation_storeys.insert(id.to_owned(), foundation);
                 }
                 id.to_owned()
             };
@@ -1016,6 +1073,37 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 });
             }
             storey_claims.insert(id, claim.clone());
+        }
+    }
+    // A raft is not a horizontal floor interval. Only the actual independent
+    // owner datum pair and registered structural source can bind its storey.
+    for (id, foundation) in foundation_storeys {
+        let candidates = storey_claims
+            .values()
+            .filter(|claim| {
+                claim.role == "architectural"
+                    && claim.level.registration == foundation.registration
+                    && claim.level.key == foundation.key
+                    && claim.level.sources.contains(&foundation.structural_source)
+                    && claim.pair.as_ref() == Some(&foundation.pair)
+            })
+            .collect::<Vec<_>>();
+        if let Some(first) = candidates.first() {
+            if candidates.iter().all(|claim| claim.level == first.level) {
+                let claim = (**first).clone();
+                for row in bindings
+                    .iter_mut()
+                    .filter(|b| b["cumulative_storey_id"] == id)
+                {
+                    row["source_foundation_storey_evidence"] = json!({
+                        "source_level_key": foundation.key, "actual_architectural_datum_receipt_sha256":foundation.pair.receipt_sha256,
+                        "architectural_elevation_mm":foundation.pair.architectural_mm,
+                        "structural_datum_mm":foundation.pair.structural_mm,
+                        "measurement_verified":false
+                    });
+                }
+                storey_claims.insert(id, claim);
+            }
         }
     }
     coalesce_physical_storeys(
