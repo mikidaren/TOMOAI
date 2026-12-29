@@ -118,7 +118,7 @@ fn class(s: &str) -> Result<&'static str> {
             return Err(fault(
                 ErrorCode::Unsupported,
                 format!("no unambiguous native IFC class for accepted component {s}"),
-            ))
+            ));
         }
     })
 }
@@ -252,6 +252,48 @@ pub fn prepare_cad2bim_ifc_factorized_mapping(
     prepare_mapping(draft_receipt, checkpoint, true)
 }
 
+/// These older source-plate receipts describe an actual admitted planar
+/// profile, including real inner rings. Native PlanarFacets still validates
+/// the exact closed B-Rep; the cardinal-only certificate cannot encode holes.
+pub(crate) fn actual_explicit_plate_witness(component: &Value, collection: &Value) -> bool {
+    if collection["schema"] != "tomoai.dxf-explicit-source-plate-witness/1"
+        || component["class"] != "slab"
+        || component["native_binding_verified"] != true
+        || !component["actual_source_plate_outer"].is_object()
+        || !component["actual_source_void_loops"].is_array()
+        || !component["actual_source_top_level"].is_object()
+        || component["source_scope_id"].as_str().is_none()
+        || !component["nominal_source_plate_profile_mm"]["outer"]
+            .as_array()
+            .is_some_and(|ring| ring.len() >= 3)
+        || !component["nominal_source_plate_profile_mm"]["holes"].is_array()
+    {
+        return false;
+    }
+    let mut rows = collection["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["component_id"] == component["component_id"]);
+    let Some(witness) = rows.next() else {
+        return false;
+    };
+    rows.next().is_none()
+        && [
+            "class",
+            "source_id",
+            "source_scope_id",
+            "nominal_level_elevation_mm",
+            "actual_source_top_level",
+            "actual_source_plate_outer",
+            "actual_source_void_loops",
+            "nominal_source_plate_profile_mm",
+            "ifc_geometry_profile",
+        ]
+        .iter()
+        .all(|k| witness[*k] == component[*k])
+}
+
 fn prepare_mapping(
     draft_receipt: &Path,
     checkpoint: &Path,
@@ -352,7 +394,13 @@ fn prepare_mapping(
             .as_array()
             .ok_or_else(|| fault(ErrorCode::InvalidIntent, "native occurrence list missing"))?;
         if parts.is_empty() || (!factorized && parts.len() != 1) {
-            return Err(fault(ErrorCode::Unsupported,format!("logical component {id} has {} native parts; use explicit factorized logical IFC exchange",parts.len())));
+            return Err(fault(
+                ErrorCode::Unsupported,
+                format!(
+                    "logical component {id} has {} native parts; use explicit factorized logical IFC exchange",
+                    parts.len()
+                ),
+            ));
         }
         let mut logical_body_ids = Vec::new();
         let logical_uuid = logical_product_uuid(id);
@@ -388,6 +436,13 @@ fn prepare_mapping(
                 .get("ifc_geometry_profile")
                 .and_then(Value::as_str)
                 .unwrap_or("strict_default");
+            let source_plate_planar = profile == "cardinal_facets"
+                && actual_explicit_plate_witness(component, &collection);
+            let profile = if source_plate_planar {
+                "planar_facets"
+            } else {
+                profile
+            };
             if !matches!(
                 profile,
                 "strict_default" | "cardinal_facets" | "advanced_brep" | "planar_facets"
@@ -412,6 +467,11 @@ fn prepare_mapping(
           "nominal_level_group":group,"nominal_elevation_mm":level.elevation_mm,"level_basis":level.basis,
           "semantic_verified":component["semantic_verified"],"native_occurrence":part,
           "source_segment_references":component["source_segment_references"],"vertical_dimension_basis":component["vertical_dimension_basis"]});
+            if source_plate_planar {
+                binding["ifc_exchange_profile"] = json!("planar_facets");
+                binding["ifc_exchange_profile_basis"] =
+                    json!("actual_explicit_native_plate_profile_and_inner_rings");
+            }
             if factorized {
                 binding["binding_kind"] = json!("native_part_of_logical_ifc_product");
                 binding["local_geometry_check_uuid"] = json!(uuid(scope, "product", &key));
@@ -431,7 +491,10 @@ fn prepare_mapping(
             .and_then(Value::as_array)
             .is_some_and(|v| !v.is_empty())
     {
-        return Err(fault(ErrorCode::Unsupported,"accepted opening geometry needs explicit native host/cutter/fill mapping; do not omit it"));
+        return Err(fault(
+            ErrorCode::Unsupported,
+            "accepted opening geometry needs explicit native host/cutter/fill mapping; do not omit it",
+        ));
     }
     let mut manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":revision,
       "mapping":{"project":{"id":"project","uuid":uuid(scope,"project","project"),"name":"CAD2BIM reconstruction"},"spatial":spatial,"materials":[],"occurrences":occurrences},
