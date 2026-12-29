@@ -591,9 +591,10 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             }
         }
     }
-    // Optional local family discovery does not guess source semantics or
-    // introduce a paid provider. A host may stop for its explicit selection.
-    if req["review_source_families"] == true {
+    // With the existing isolated case grant, source-resolved family controls
+    // may produce an independent editable proposal. Explicit false opts out;
+    // unresolved hypotheses pause only when the owner requested review.
+    if req["review_source_families"] != false {
         if let Some((catalog, p)) = run.step("family-review", "catalog.json", |out| {
             crate::dxf_case_families::review(
                 out,
@@ -619,9 +620,20 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                         return Err(bad("previous family decision differs"));
                     }
                     decision
-                } else if run.paused || supplied.is_null() {
-                    run.paused = true;
+                } else if run.paused {
                     return run.finish(head, None);
+                } else if supplied.is_null() {
+                    if let Some(decision) =
+                        crate::dxf_case_families::observed_isolated_decision(&catalog, &pin(&p)?)
+                    {
+                        record(&decision_path, &decision)?;
+                        decision
+                    } else if req["review_source_families"] == true {
+                        run.paused = true;
+                        return run.finish(head, None);
+                    } else {
+                        json!({"skip":true,"reason":"no unique source-observed family controls"})
+                    }
                 } else {
                     if supplied["catalog_sha256"] != pin(&p)?
                         || (!supplied["skip"].as_bool().unwrap_or(false)
@@ -656,7 +668,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                             )
                         })?
                     };
-                    if let Some((result, _)) = result {
+                    if let Some((result, _)) =
+                        result.filter(|_| decision["source_bound_isolated_proposal"] != true)
+                    {
                         if let Some(p) = result["component_draft_path"].as_str() {
                             let p = PathBuf::from(p);
                             if pin(&p)? != s(&result["component_draft_sha256"])? {

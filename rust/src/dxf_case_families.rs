@@ -148,6 +148,28 @@ pub(crate) fn review(
     save(&out.join("catalog.json"), &v)?;
     Ok(v)
 }
+/// Derived only from the actual registered source-family catalog; no model
+/// supplies source coordinates. The caller's isolated case grant permits a
+/// proposal, not automatic append before cross-material/opening proof.
+pub(crate) fn observed_isolated_decision(catalog: &Value, catalog_sha256: &str) -> Option<Value> {
+    let selections = catalog["scopes"]
+        .as_array()?
+        .iter()
+        .flat_map(|s| {
+            s["observed_source_family_selections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+        })
+        .collect::<Vec<_>>();
+    if selections.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"catalog_sha256":catalog_sha256,"isolated_draft_approved":true,"source_bound_isolated_proposal":true,"tool_arguments":{"operation":"prepare","recipe_base":{"schema":"tomoai.component-layout/2","destination":"new_isolated_checkpoint","units":"mm","building_key":"source-observed-stair-guard","evidence":{"kind":"explicit_concept"},"materials":[{"key":"nominal-stair-structure","rgb":[190,190,190]},{"key":"nominal-stair-finish","rgb":[214,210,204]},{"key":"nominal-guard-metal","rgb":[112,118,124]}],"prototypes":[],"instances":[]},"selections":selections},"append_eligible":false,"append_pending_reason":"actual upper floor opening, adjacent wall/plate material and terminal support contact require assembled native proof; no automatic project write"}),
+    )
+}
 pub(crate) fn execute(
     out: &Path,
     catalog: &Value,
@@ -184,7 +206,7 @@ pub(crate) fn execute(
     }
     // The owning host consumes the exact once-only prepared artifacts via the
     // normal bridge. It does not trust geometry supplied in the model call.
-    let result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
+    let mut result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
         &mut host,
         &crate::dxf_source_family_execute::SourceFamilyStageHost {
             native,
@@ -193,6 +215,11 @@ pub(crate) fn execute(
             isolated_draft_approved: true,
         },
     )?;
+    if decision["source_bound_isolated_proposal"] == true {
+        result["source_bound_isolated_proposal"] = json!(true);
+        result["append_eligible"] = json!(false);
+        result["append_pending_reason"] = decision["append_pending_reason"].clone();
+    }
     save(&out.join("result.json"), &result)?;
     Ok(result)
 }
@@ -314,4 +341,66 @@ pub(crate) fn rebind_planar_exchange(out: &Path, root: &Path, prior: &Path) -> R
     }
     save(&out.join("progressive-component-draft.json"), &progressive)?;
     Ok(progressive)
+}
+
+#[cfg(test)]
+mod observed_family_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained registered source inventories and native carrier, no source reparse"]
+    fn actual_retained_annotated_stair_and_guard_native_proposal() {
+        let req_path = std::path::PathBuf::from(
+            std::env::var_os("TOMOAI_ACTUAL_FAMILY_ENVELOPE_REQUEST").unwrap(),
+        );
+        let sha = pin(&req_path).unwrap();
+        assert_eq!(
+            sha,
+            std::env::var("TOMOAI_ACTUAL_FAMILY_ENVELOPE_SHA").unwrap()
+        );
+        let req: Value = serde_json::from_slice(&fs::read(&req_path).unwrap()).unwrap();
+        let scoped = &req["scoped_registration"];
+        let out = std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FAMILY_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let native = Path::new(req["native"].as_str().unwrap());
+        let native_sha = req["native_sha256"].as_str().unwrap();
+        let catalog_dir = out.join("review");
+        let catalog = review(
+            &catalog_dir,
+            native,
+            native_sha,
+            &scoped["inventories"],
+            Path::new(scoped["registration"].as_str().unwrap()),
+            scoped["registration_sha256"].as_str().unwrap(),
+            Path::new(scoped["level_table_receipt"]["path"].as_str().unwrap()),
+            scoped["level_table_receipt"]["sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let decision =
+            observed_isolated_decision(&catalog, &pin(&catalog_dir.join("catalog.json")).unwrap())
+                .expect("actual source-observed family choices");
+        save(&out.join("decision.json"), &decision).unwrap();
+        let expected: usize = std::env::var("TOMOAI_ACTUAL_FAMILY_EXPECT_COUNT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            decision["tool_arguments"]["selections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected
+        );
+        let result = execute(
+            &out.join("native-proposal"),
+            &catalog,
+            &decision,
+            native,
+            native_sha,
+        )
+        .unwrap();
+        assert_eq!(result["native_geometry_written"], true);
+        assert_eq!(result["append_eligible"], false);
+        assert_eq!(result["accepted_logical_component_count"], expected);
+        assert_eq!(pin(&req_path).unwrap(), sha);
+    }
 }
