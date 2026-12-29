@@ -139,7 +139,8 @@ fn mapped_labels(
     let Some(t) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()).ok() else {
         return vec![];
     };
-    let is_slab_sheet = slab_title(scope)
+    let is_slab_sheet = explicit_h_scope
+        || slab_title(scope)
         || scope["title_candidates"]
             .as_array()
             .into_iter()
@@ -181,8 +182,7 @@ fn mapped_labels(
                     .as_str()
                     .is_some_and(|l| steel_layers.contains(l))
                 && (steel.is_match(txt) || txt.trim().parse::<u32>().is_ok());
-            let thickness = if explicit_h_scope
-                && txt.trim_start().to_ascii_lowercase().starts_with("h=")
+            let thickness = if explicit_h_scope && thick.is_match(txt)
                 || a["effective_layer"]
                     .as_str()
                     .is_some_and(|l| l.contains("板厚") || l.to_ascii_lowercase().contains("slab"))
@@ -386,6 +386,18 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
         Regex::new(r"(?i)(?:本图\s*h\s*表示结构板厚|h denotes (?:structural )?slab thickness)")
             .unwrap();
     let general = Regex::new(r"(?i)(?:未特殊注明的结构均为|未特殊注明板厚为|未注明板厚为|未注明的板厚(?:为)?|unless otherwise noted[, ]+slab thickness(?: is| =)?\s*)(\d{2,4})\s*mm").unwrap();
+    let dimension_mm = Regex::new(r"(?i)(?:\u{5c3a}\u{5bf8}.*\u{6beb}\u{7c73}\u{4e3a}\u{5355}\u{4f4d}|dimensions.*(?:in millimetres|in millimeters|in mm))").unwrap();
+    let source_unit_rows = inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["native_row"]["display_text"]
+                .as_str()
+                .is_some_and(|t| dimension_mm.is_match(t))
+        })
+        .collect::<Vec<_>>();
+    let cast_slab_default = Regex::new(r"(?i)(?:\u{73b0}\u{6d47}\u{677f}\u{539a}\u{9664}\u{6807}\u{6ce8}\u{5916}\u{5747}\u{4e3a}|cast.in.place slab thickness unless otherwise noted(?: is| =)?\s*)(\d{2,4})(?:\s*mm)?").unwrap();
     let matches = inventory["native_label_evidence"]["labels"]
         .as_array()
         .into_iter()
@@ -395,8 +407,14 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
             let text = a["display_text"].as_str()?;
             let xy: [f64; 3] =
                 serde_json::from_value(a["nominal_world_anchor_metres"].clone()).ok()?;
-            let h = explicit_h.is_match(text);
-            let c = general.captures(text)?;
+            let conventional_note =
+                !source_unit_rows.is_empty() && cast_slab_default.is_match(text);
+            let h = explicit_h.is_match(text) || conventional_note;
+            let c = general.captures(text).or_else(|| {
+                conventional_note
+                    .then(|| cast_slab_default.captures(text))
+                    .flatten()
+            })?;
             // Do not apply a shaft, equipment or other local exception as a plan default.
             if (text.contains("管道井")
                 || text.contains("设备")
@@ -445,7 +463,7 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
     }
     Some((
         value,
-        json!({"basis":"explicit_locally_bound_source_default_slab_thickness_note","actual_source_notes":matches.iter().map(|x|x.1).collect::<Vec<_>>(),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false}),
+        json!({"basis":"explicit_locally_bound_source_default_slab_thickness_note","actual_source_notes":matches.iter().map(|x|x.1).collect::<Vec<_>>(),"explicit_source_dimension_unit_notes":source_unit_rows,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false}),
         matches.iter().any(|x| x.2),
     ))
 }
@@ -636,7 +654,7 @@ pub(super) fn derive(
     let rects = support.iter().map(|s| s.rect).collect::<Vec<_>>();
     let slab_ref = reference_scopes
         .iter()
-        .filter(|(s, _)| slab_title(s))
+        .filter(|(s, _)| slab_title(s) || default_thickness(inventory, s).is_some())
         .collect::<Vec<_>>();
     let default = default_thickness(inventory, scope).or_else(|| {
         let [(s, _)] = slab_ref.as_slice() else {

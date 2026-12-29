@@ -458,7 +458,17 @@ pub(super) fn observed_width_beam_bands(
     }
     let mut edges = Vec::<Edge>::new();
     for row in records {
-        if row["semantic_candidates"] != json!(["beam"])
+        let authored_dashed_beam_edge = row["source_record_reference"]["layer"]
+            .as_str()
+            .is_some_and(|l| {
+                let n = l
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_ascii_uppercase();
+                n.contains("BEAMDASH") || n.contains("DASHBEAM")
+            });
+        if (row["semantic_candidates"] != json!(["beam"]) && !authored_dashed_beam_edge)
             || row["native_disposition"] != "accepted"
             || row["all_record_segments_seen"] != true
         {
