@@ -232,6 +232,8 @@ pub mod dxf_source_family_stage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_source_vertical_datums;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod dxf_source_visual_roi;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_spatial_roi_candidates;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_stair_railing_source;

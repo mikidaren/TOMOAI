@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tomoai_core::{
-    agent_provider::compatible::{CompatibleConfig, CompatibleProvider},
+    agent_provider::compatible::{
+        fetch_go_model_catalog, CompatibleConfig, CompatibleProvider, DxfCaseVisualGrant,
+    },
     desktop_agent_embedded::{
         DesktopEmbeddedConfig, DesktopSourceContext, EmbeddedDesktopAgentRun,
     },
@@ -57,6 +59,10 @@ struct Grants {
     isolated_draft: bool,
     preview: bool,
     #[serde(default)]
+    source_image_vision: bool,
+    #[serde(default)]
+    preview_image_vision: bool,
+    #[serde(default)]
     allow_local_fallback: bool,
 }
 
@@ -79,7 +85,7 @@ pub fn help() -> Value {
             "source_time_budget_seconds":120,"axis_match_tolerance_mm":1,
             "adjustable_window_sill_concept_mm":null,
             "grants":{"public_text":true,"derived_case_status":true,"isolated_draft":true,
-                "preview":true,"allow_local_fallback":false}},
+                "preview":true,"source_image_vision":false,"preview_image_vision":false,"allow_local_fallback":false}},
         "inspect":"Read-only local source/carrier pins, provider configuration and credential presence. No inference, file writes or native reconstruction.",
         "start":"Direct configured compatible API, same embedded provider/MCP case loop; isolated candidate only, no CAD write or automatic replay.",
         "cancel":"Create cancel.request in this run output_root. Stops further provider turns; an already started local native stage may finish.",
@@ -178,6 +184,7 @@ fn inspect(request: &Request, provider: CompatibleProvider, endpoint: &str) -> R
         || request
             .adjustable_window_sill_concept_mm
             .is_some_and(|v| v < 0)
+        || (request.grants.preview_image_vision && !request.grants.preview)
         || request.architecture.path == request.structure.path
     {
         return Err(bad(
@@ -221,6 +228,8 @@ fn inspect(request: &Request, provider: CompatibleProvider, endpoint: &str) -> R
         "configured_provider":provider.name(),"configured_endpoint":endpoint,"configured_model":request.model,
         "credential_present":credential_present,"provider_disclosure_granted":request.grants.public_text&&request.grants.derived_case_status,
         "provider_config_grants_present":provider_allowed,"local_fallback_explicitly_allowed":request.grants.allow_local_fallback,
+        "source_image_vision_explicitly_granted":request.grants.source_image_vision,"preview_image_vision_explicitly_granted":request.grants.preview_image_vision,
+        "selected_go_vision_metadata_requires_actual_catalog_on_authorized_start":(request.grants.source_image_vision||request.grants.preview_image_vision)&&matches!(provider,CompatibleProvider::OpenCodeGo),
         "sources":[{"role":"architectural","sha256":request.architecture.sha256,"bytes":architecture_bytes},{"role":"structural","sha256":request.structure.sha256,"bytes":structure_bytes}],
         "shared_units":request.shared_units,"native_sha256":request.native.sha256,"native_bytes":native_bytes,
         "curl_sha256":request.curl.sha256,"curl_bytes":curl_bytes,
@@ -249,6 +258,27 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
     {
         return Err(bad("explicit isolated draft and provider grant/credential or owner-selected local fallback required"));
     }
+    let visual = DxfCaseVisualGrant {
+        source_images: r.grants.source_image_vision,
+        native_preview_images: r.grants.preview_image_vision,
+    };
+    // Only an explicitly selected start with image grants and actual provider
+    // authorization can read the official Go metadata; inspect remains offline.
+    let go_model = if (visual.source_images || visual.native_preview_images)
+        && matches!(provider, CompatibleProvider::OpenCodeGo)
+        && preflight["provider_config_grants_present"] == true
+    {
+        let catalog = fetch_go_model_catalog(&r.curl.path, &r.curl.sha256)?;
+        Some(
+            catalog
+                .model(&r.model)
+                .filter(|m| m.selectable() && m.vision())
+                .ok_or_else(|| bad("selected Go catalogue model is not advertised for vision"))?
+                .clone(),
+        )
+    } else {
+        None
+    };
     let config = DesktopEmbeddedConfig {
         native: r.native.path.clone(),
         native_sha: r.native.sha256.clone(),
@@ -296,7 +326,7 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
         allow_local_preview: r.grants.preview,
     };
     let start = Instant::now();
-    let mut worker = EmbeddedDesktopAgentRun::start_dxf_case(
+    let mut worker = EmbeddedDesktopAgentRun::start_dxf_case_with_vision(
         &config,
         &grant,
         source,
@@ -304,6 +334,8 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
         &r.prompt,
         r.grants.derived_case_status,
         r.grants.allow_local_fallback,
+        visual,
+        go_model,
     )?;
     let mut cancelled = false;
     let mut previous = Value::Null;
