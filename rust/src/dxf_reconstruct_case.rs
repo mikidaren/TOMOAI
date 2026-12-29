@@ -580,6 +580,24 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         }
     }
     if let Some((_,p))=run.step("datums","source-vertical-datums.json",|out|crate::dxf_source_vertical_datums::run_vertical_datum_request(&raw(&json!({"schema":"tomoai.dxf-source-vertical-datums-request/1","native":native,"native_sha256":sha,"architectural":arch,"structural":st,"structural_level_table":table,"structural_level_table_sha256":table_sha,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"],"out":out}))?))?{
+        // A previously accepted envelope is immutable; do not insert a new
+        // foundation into that historical append chain on ordinary resume.
+        if !run.root.join("envelope-plan.json").exists() || run.root.join("foundation-native.json").exists() {
+            use crate::dxf_source_explicit_plates::{foundation_stage_request,run_foundation_stage,PlateRole};
+            let datums=read(&p)?;
+            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&datums,&native,&sha,PlateRole::FoundationRaft)?{
+                if let Some(d)=run.step("foundation-native","component-draft.json",|out|run_foundation_stage(request,out,&supports))?{
+                    if d.0["append_eligible"]==true && run.append("foundation-append",&d,&mut head)? {
+                        supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
+                    }
+                }
+            }
+            // Without its independent plan outline, the first floor ground
+            // slab is a separate editable concept, not building material.
+            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&datums,&native,&sha,PlateRole::GroundSlabSharedBoundaryConcept)?{
+                let _=run.step("ground-slab-concept","component-draft.json",|out|run_foundation_stage(request,out,&[]))?;
+            }
+        }
         if let Some((env,ep))=run.step("envelope-plan","envelope-plan.json",|out|crate::dxf_case_envelope::run_envelope_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-envelope-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"source_datums":p,"source_datums_sha256":pin(&p)?,"structural_level_table":table,"structural_level_table_sha256":table_sha,"inventories":inventories,"out":out,"support_component_receipts":supports,"adjustable_window_sill_concept_mm":req["adjustable_window_sill_concept_mm"]}))?))?{
             for row in env["actual_source_level_selections"].as_array().into_iter().flatten(){
                 if let Some(leaf)=row["request_leaf"].as_str(){

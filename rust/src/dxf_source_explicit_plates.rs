@@ -40,6 +40,21 @@ pub struct ExplicitPlateSelection {
     pub scope_id: String,
     pub upper_level_key: String,
     pub owner_nominal_level_m: f64,
+    #[serde(default)]
+    pub plate_role: PlateRole,
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlateRole {
+    #[default]
+    Slab,
+    FoundationRaft,
+    GroundSlabSharedBoundaryConcept,
+}
+impl PlateRole {
+    fn foundation_scope(self) -> bool {
+        self != Self::Slab
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,6 +192,64 @@ fn role_slab(scope: &Value) -> bool {
                 && !l.contains("section")
         })
 }
+fn role_foundation(scope: &Value) -> bool {
+    scope["title_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|v| {
+            let s = v["raw_text"].as_str().unwrap_or("");
+            let l = s.to_ascii_lowercase();
+            (s.contains("\u{57fa}\u{7840}")
+                || s.contains("\u{7b4f}\u{677f}")
+                || l.contains("foundation")
+                || l.contains("raft"))
+                && (s.contains("\u{5e73}\u{9762}") || l.contains("plan"))
+                && !s.contains("\u{539f}\u{70b9}")
+                && !l.contains("origin")
+                && !l.contains("section")
+                && !l.contains("detail")
+        })
+}
+fn foundation_layer(s: &str) -> bool {
+    s.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|t| matches!(t, "found" | "foundation" | "raft"))
+        || s.contains("\u{57fa}\u{7840}")
+        || s.contains("\u{7b4f}\u{677f}")
+}
+fn foundation_note_dimensions(role: PlateRole, t: &str, elevation_unit: f64) -> Option<(i64, i64)> {
+    let pattern = match role {
+        PlateRole::FoundationRaft => {
+            r"(?i)(?:\u{7b4f}\u{677f}|raft(?: slab)?)\s*(?:\u{539a}|thickness)?\s*[:=]?\s*([0-9]+)\s*(?:mm|\u{539a})?"
+        }
+        PlateRole::GroundSlabSharedBoundaryConcept => {
+            r"(?i)(?:\u{9996}\u{5c42}\u{5730}\u{677f}|ground(?: floor)? slab)\s*(?:\u{539a}|thickness)?\s*[:=]?\s*([0-9]+)\s*(?:mm|\u{539a})?"
+        }
+        PlateRole::Slab => return None,
+    };
+    let depth = regex::Regex::new(pattern).ok()?.captures(t)?[1]
+        .parse::<i64>()
+        .ok()?;
+    let z=regex::Regex::new(r"(?i)(?:\u{9876}\u{6807}\u{9ad8}|\u{677f}\u{9876}|top(?: elevation)?)\s*[:=]?\s*([+-]?[0-9]+(?:\.[0-9]+)?)(?:\s*(mm|m)\b)?").ok()?;
+    let c = z.captures(t)?;
+    let unit = c
+        .get(2)
+        .map(|v| {
+            if v.as_str().eq_ignore_ascii_case("mm") {
+                0.001
+            } else {
+                1.
+            }
+        })
+        .unwrap_or(elevation_unit);
+    let nominal = mm(c[1].parse::<f64>().ok()? * unit)?;
+    (depth > 0).then_some((depth, nominal))
+}
+fn foundation_note(role: PlateRole, t: &str, elevation_unit: f64, top_mm: i64) -> Option<i64> {
+    let (depth, nominal) = foundation_note_dimensions(role, t, elevation_unit)?;
+    (nominal == top_mm).then_some(depth)
+}
 fn void_layer(s: &str) -> bool {
     let l = s.to_ascii_lowercase();
     l.contains("void")
@@ -251,7 +324,10 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         .flatten()
         .filter_map(|r| {
             let v = void_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""));
-            if !v && r["semantic_candidates"] != json!(["slab"]) {
+            if !v
+                && r["semantic_candidates"] != json!(["slab"])
+                && !foundation_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""))
+            {
                 return None;
             }
             Some((r["source_record_reference"]["record"].as_u64()?, (r, v)))
@@ -297,7 +373,14 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             .as_array()
             .into_iter()
             .flatten()
-            .find(|s| s["sheet_grid_candidate_id"] == selection.scope_id && role_slab(s))
+            .find(|s| {
+                s["sheet_grid_candidate_id"] == selection.scope_id
+                    && if selection.plate_role.foundation_scope() {
+                        role_foundation(s)
+                    } else {
+                        role_slab(s)
+                    }
+            })
         else {
             pending.push(
                 json!({"scope_id":selection.scope_id,"reason":"actual_slab_plan_role_unresolved"}),
@@ -344,7 +427,17 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         };
         let rings = selected_records
             .iter()
-            .filter_map(|(id, (row, void))| source_ring(row, curves.get(id)?, bounds, map, *void))
+            .filter_map(|(id, (row, void))| {
+                let foundation = foundation_layer(
+                    row["source_record_reference"]["layer"]
+                        .as_str()
+                        .unwrap_or(""),
+                );
+                if !*void && foundation != selection.plate_role.foundation_scope() {
+                    return None;
+                }
+                source_ring(row, curves.get(id)?, bounds, map, *void)
+            })
             .collect::<Vec<_>>();
         // A closed source void crossing/inside the admitted scope cannot
         // silently disappear merely because its ring was not representable.
@@ -374,6 +467,39 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         }
         let outer = rings.iter().filter(|r| !r.void).collect::<Vec<_>>();
         let labels = label_rows(&inv, bounds, map);
+        if selection.plate_role == PlateRole::GroundSlabSharedBoundaryConcept && outer.len() != 1 {
+            pending.push(json!({"scope_id":selection.scope_id,"reason":"ground_slab_shared_boundary_not_unique"}));
+            continue;
+        }
+        if selection.plate_role == PlateRole::GroundSlabSharedBoundaryConcept
+            && selected_records.iter().any(|(id, (row, v))| {
+                !*v && row["semantic_candidates"] == json!(["slab"])
+                    && !foundation_layer(
+                        row["source_record_reference"]["layer"]
+                            .as_str()
+                            .unwrap_or(""),
+                    )
+                    && curves
+                        .get(id)
+                        .and_then(|c| source_ring(row, c, bounds, map, false))
+                        .is_some()
+            })
+        {
+            pending.push(json!({"scope_id":selection.scope_id,"reason":"independent_slab_plan_boundary_requires_source_role_binding"}));
+            continue;
+        }
+        let units = table["actual_tables"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["table_role"] == "structural_elevation")
+            .filter_map(|r| r["source_unit_to_metres"].as_f64().map(f64::to_bits))
+            .collect::<std::collections::BTreeSet<_>>();
+        let elevation_unit = if units.len() == 1 {
+            units.iter().next().copied().map(f64::from_bits)
+        } else {
+            None
+        };
         for outer_ring in &outer {
             let holes = rings
                 .iter()
@@ -397,6 +523,23 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             for (p, l) in &labels {
                 let t = l["native_row"]["display_text"].as_str().unwrap_or("");
                 if !in_material(*p) {
+                    continue;
+                }
+                if selection.plate_role.foundation_scope() {
+                    if inv["units"]["metres_per_source_unit"] == 0.001 {
+                        if let Some((h, z)) = elevation_unit
+                            .and_then(|u| foundation_note_dimensions(selection.plate_role, t, u))
+                        {
+                            if z == top_mm {
+                                heights.entry(h).or_default().push((*l).clone());
+                            } else {
+                                blockers.push((*l).clone());
+                            }
+                        }
+                    }
+                    if no_slab.is_match(t) {
+                        blockers.push((*l).clone());
+                    }
                     continue;
                 }
                 let h = thick.captures(t).and_then(|c| c[1].parse::<i64>().ok());
@@ -456,8 +599,53 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                 ]))
                 .unwrap(),
             );
+            let id = if selection.plate_role.foundation_scope() {
+                crate::agent_loop::hash(
+                    &serde_json::to_vec(&json!([
+                        id,
+                        selection.plate_role,
+                        selection.upper_level_key
+                    ]))
+                    .unwrap(),
+                )
+            } else {
+                id
+            };
             rows.push(json!({"component_id":id,"class":"slab","source_id":req.source.source_id,"source_scope_id":selection.scope_id,"source_segment_references":refs,"actual_source_plate_outer":outer_ring.source_ref,"actual_source_void_loops":holes.iter().map(|r|json!({"source":r.source_ref,"nominal_ring_mm":r.points})).collect::<Vec<_>>(),
                 "actual_source_thickness_labels":thickness_labels,"actual_excluded_void_or_no_slab_notes":labels.iter().filter(|(p,l)|!in_material(*p)&&no_slab.is_match(l["native_row"]["display_text"].as_str().unwrap_or(""))).map(|(_,l)|*l).collect::<Vec<_>>(),"actual_source_top_level":top,"nominal_source_plate_profile_mm":{"outer":outer_ring.points,"holes":holes.iter().map(|r|&r.points).collect::<Vec<_>>()},"nominal_source_area_twice_mm2":area.to_string(),"nominal_thickness_mm":depth,"nominal_world_bounds_mm":[origin,[hi[0],hi[1],top_mm]],"native_instance_key":key,"native_prototype_key":key,"native_part_count":1,"actual_material_boxes_mm":[],"ifc_geometry_profile":"cardinal_facets","level_group":group,"nominal_level_elevation_mm":mm(selection.owner_nominal_level_m),"vertical_dimension_basis":"actual_explicit_source_slab_thickness_and_structural_top","gross_plate_material":true,"joint_material_partition_verified":false,"semantic_verified":false}));
+            if selection.plate_role.foundation_scope() {
+                let row = rows.last_mut().expect("plate component");
+                let is_raft = selection.plate_role == PlateRole::FoundationRaft;
+                row["actual_plate_role"] = json!(selection.plate_role);
+                row["source_level_key"] = json!("floor_1");
+                row["ifc_geometry_profile"] = json!("planar_facets");
+                row["ifc_predefined_type_candidate"] =
+                    json!(if is_raft { "BASESLAB" } else { "FLOOR" });
+                row["source_boundary_verified"] = json!(is_raft);
+                row["vertical_dimension_basis"] =
+                    json!("actual_source_role_specific_thickness_and_structural_top");
+                if !is_raft {
+                    row["source_boundary_assumption"] =
+                        json!("shared_foundation_plan_outline_concept_not_source_verified");
+                    row["requires_architect_confirmation"] = json!(true);
+                }
+                // Independently located matching thickness/top notes, not
+                // used to invent a second plan outline.
+                if let Some(unit) = elevation_unit {
+                    row["actual_corroborating_plate_notes"] = json!(inv["native_label_evidence"]
+                        ["labels"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|l| foundation_note(
+                            selection.plate_role,
+                            l["native_row"]["display_text"].as_str().unwrap_or(""),
+                            unit,
+                            top_mm
+                        ) == Some(depth))
+                        .collect::<Vec<_>>());
+                }
+            }
         }
     }
     if rows.is_empty() {
@@ -566,6 +754,211 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
     save(&req.out.join("component-draft.json"), &result)?;
     Ok(result)
 }
+/// Discover the foundation from the actual registered plan and the independent
+/// structural level table. Ground-slab geometry uses only an explicitly
+/// separate nominal concept when its own plan boundary is not established.
+pub(crate) fn foundation_stage_request(
+    source: &Value,
+    registration: &Path,
+    registration_sha: &str,
+    table: &Path,
+    table_sha: &str,
+    datums: &Value,
+    native: &Path,
+    native_sha: &str,
+    role: PlateRole,
+) -> Result<Option<Value>> {
+    let source: InventoryPin =
+        serde_json::from_value(source.clone()).map_err(|_| bad("foundation source pin"))?;
+    let inventory = load_inventory(&source, native, native_sha)?;
+    let reg = read(registration, registration_sha)?;
+    let levels = read(table, table_sha)?;
+    let top_key = if role == PlateRole::FoundationRaft {
+        "raft_top"
+    } else {
+        "floor_1"
+    };
+    let top = levels["consensus_level_rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| {
+            v["level_key"] == top_key
+                && v["table_role"] == "structural_elevation"
+                && v["state"] == "consistent_source_table_elevation"
+        })
+        .collect::<Vec<_>>();
+    let [top] = top.as_slice() else {
+        return Ok(None);
+    };
+    let Some(top_mm) = top["nominal_elevation_m"].as_f64().and_then(mm) else {
+        return Ok(None);
+    };
+    let units = levels["actual_tables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["table_role"] == "structural_elevation")
+        .filter_map(|v| v["source_unit_to_metres"].as_f64().map(f64::to_bits))
+        .collect::<std::collections::BTreeSet<_>>();
+    let Some(unit) = units
+        .iter()
+        .next()
+        .copied()
+        .filter(|_| units.len() == 1)
+        .map(f64::from_bits)
+    else {
+        return Ok(None);
+    };
+    let owner = datums["paired_architectural_structural_datums"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|v| v["source_level_key"] == "floor_1" || v["level_key"] == "floor_1");
+    let Some(owner_level) = owner
+        .and_then(|v| v["architectural_elevation_mm"].as_f64())
+        .map(|v| v / 1000.)
+    else {
+        return Ok(None);
+    };
+    let selections=inventory["sheet_grid_scopes"]["sheet_grid_candidates"].as_array().into_iter().flatten()
+        .filter(|s|role_foundation(s))
+        .filter_map(|s|{
+            let id=s["sheet_grid_candidate_id"].as_str()?;
+            let compare=reg["source_sheet_comparisons"].as_array().into_iter().flatten().find(|v|v["sheet_grid_candidate_id"]==id && v["source_id"]==source.source_id && v["source_sha256"]==source.source_sha256 && v["inventory_sha256"]==source.inventory_sha256)?;
+            let map=&compare["comparison"]["nominal_mapping"];
+            let bounds: [f64;4]=serde_json::from_value(s["grid_bounds_xy_m"].clone()).ok()?;
+            if !map.is_object()||!label_rows(&inventory,bounds,map).iter().any(|(_,l)|foundation_note(role,l["native_row"]["display_text"].as_str().unwrap_or(""),unit,top_mm).is_some()){
+                return None;
+            }
+            Some(json!({"scope_id":id,"upper_level_key":top_key,"owner_nominal_level_m":owner_level,"plate_role":role}))
+        }).collect::<Vec<_>>();
+    if selections.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"schema":"tomoai.dxf-explicit-source-plate-request/1","source":source,
+        "registration":registration,"registration_sha256":registration_sha,"level_table":table,"level_table_sha256":table_sha,
+        "native":native,"native_sha256":native_sha,"allow_isolated_draft":true,"selections":selections}),
+    ))
+}
+/// Promote only the actual source raft (not a shared-boundary ground concept)
+/// whose material is disjoint from the already verified source-stage bodies.
+pub(crate) fn run_foundation_stage(
+    mut request: Value,
+    out: &Path,
+    supports: &[Value],
+) -> Result<Value> {
+    request["out"] = json!(out);
+    let mut draft = run_explicit_plate_request(
+        &serde_json::to_vec(&request).map_err(|_| bad("foundation request encoding"))?,
+    )?;
+    if draft["accepted_component_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|r| r["actual_plate_role"] != "foundation_raft")
+    {
+        return Ok(draft);
+    }
+    let mut prior = Vec::new();
+    for p in supports {
+        let path = PathBuf::from(
+            p["path"]
+                .as_str()
+                .ok_or_else(|| bad("foundation support path"))?,
+        );
+        let d = read(
+            &path,
+            p["sha256"]
+                .as_str()
+                .ok_or_else(|| bad("foundation support pin"))?,
+        )?;
+        let cp = path
+            .parent()
+            .ok_or_else(|| bad("foundation support owner"))?
+            .join("native/document/master.checkpoint.json");
+        if d["native_geometry_written"] != true
+            || d["native_result"]["native_document"]["native_graph_verified"] != true
+            || digest_file(&cp, MAX_NATIVE_CHECKPOINT_BYTES as u64)?
+                != d["native_checkpoint_sha256"].as_str().unwrap_or("")
+        {
+            return Err(bad("foundation prior native stage differs"));
+        }
+        prior.extend(
+            d["accepted_component_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+    }
+    let mut admitted = true;
+    let mut conflicts = Vec::new();
+    let mut notices = Vec::new();
+    for row in draft["accepted_component_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let outer: Vec<P> =
+            serde_json::from_value(row["nominal_source_plate_profile_mm"]["outer"].clone())
+                .map_err(|_| bad("foundation material profile"))?;
+        let holes = serde_json::from_value(row["nominal_source_plate_profile_mm"]["holes"].clone())
+            .map_err(|_| bad("foundation material holes"))?;
+        let b: crate::dxf_component_draft::SolidBox =
+            serde_json::from_value(row["nominal_world_bounds_mm"].clone())
+                .map_err(|_| bad("foundation material bounds"))?;
+        let Some(cells) =
+            crate::dxf_component_draft::joint_plate_cells(outer, holes, b[0][2], b[1][2])
+        else {
+            admitted = false;
+            continue;
+        };
+        for other in &prior {
+            let Ok(ob) = serde_json::from_value::<crate::dxf_component_draft::SolidBox>(
+                other["nominal_world_bounds_mm"].clone(),
+            ) else {
+                admitted = false;
+                continue;
+            };
+            if crate::dxf_component_draft::box_overlap(b, ob) {
+                let parts = serde_json::from_value::<Vec<crate::dxf_component_draft::SolidBox>>(
+                    other["actual_material_boxes_mm"].clone(),
+                )
+                .unwrap_or_default();
+                if parts.is_empty()
+                    || cells.iter().any(|a| {
+                        parts
+                            .iter()
+                            .any(|p| crate::dxf_component_draft::box_overlap(*a, *p))
+                    })
+                {
+                    admitted = false;
+                    conflicts.push(json!({"foundation_component_id":row["component_id"],"prior_component_id":other["component_id"],"prior_material_clearance_unresolved_or_overlapping":true}));
+                }
+            }
+            if other["class"] == "column"
+                && (0..2).all(|k| b[0][k] < ob[1][k] && ob[0][k] < b[1][k])
+                && (0..2).any(|k| ob[0][k] < b[0][k] || ob[1][k] > b[1][k])
+            {
+                notices.push(json!({"kind":"column_outline_extends_outside_source_raft_plan_boundary",
+                    "classification":"source_geometry_review","foundation_component_id":row["component_id"],
+                    "prior_column_component_id":other["component_id"],"actual_nominal_raft_bounds_mm":b,
+                    "actual_nominal_column_bounds_mm":ob,"requires_architect_confirmation":true,
+                    "structural_support_verified":false,"action":"preserve_actual_source_dimensions"}));
+            }
+        }
+    }
+    draft["append_eligible"] = json!(admitted);
+    draft["actual_foundation_material_clearance_verified"] = json!(admitted);
+    draft["actual_foundation_material_conflicts"] = json!(conflicts);
+    draft["design_confirmation_notices"] = json!(notices);
+    // The gross witness stays immutable; this disposition is part of the
+    // same fresh stage and never changes the actual native checkpoint.
+    save(&out.join("component-draft.json"), &draft)?;
+    Ok(draft)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,5 +1012,142 @@ mod tests {
         assert_eq!(actual["joint_material_partition_verified"], false);
         assert_eq!(digest_file(&source_request, u64::MAX).unwrap(), original);
         assert_eq!(digest_file(&source.drawing, u64::MAX).unwrap(), before);
+    }
+    #[test]
+    fn explicit_raft_and_ground_slab_notes_are_distinct() {
+        assert_eq!(
+            foundation_note(
+                PlateRole::FoundationRaft,
+                "raft slab thickness 300 top elevation -0.4",
+                1.,
+                -400
+            ),
+            Some(300)
+        );
+        assert_eq!(
+            foundation_note(
+                PlateRole::GroundSlabSharedBoundaryConcept,
+                "ground floor slab thickness 175 top elevation -225 mm",
+                1.,
+                -225
+            ),
+            Some(175)
+        );
+        assert_eq!(
+            foundation_note(
+                PlateRole::FoundationRaft,
+                "ground floor slab thickness 175 top elevation -225 mm",
+                1.,
+                -225
+            ),
+            None
+        );
+        assert_eq!(
+            foundation_note(
+                PlateRole::FoundationRaft,
+                "raft thickness 300 top -0.4",
+                1.,
+                -500
+            ),
+            None
+        );
+        assert!(foundation_layer("S-FOUNDATION"));
+        assert!(!foundation_layer("S-SLAB"));
+    }
+    #[test]
+    #[ignore = "actual retained structural source foundation and separate editable ground concept"]
+    fn actual_retained_source_foundation_and_ground_concept() {
+        let beam = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_BEAM_REQUEST").unwrap());
+        let datum = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FOUNDATION_DATUMS").unwrap());
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FOUNDATION_PRIOR").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FOUNDATION_OUT").unwrap());
+        let bp = digest_file(&beam, u64::MAX).unwrap();
+        let dp = digest_file(&datum, u64::MAX).unwrap();
+        let pp = digest_file(&prior, u64::MAX).unwrap();
+        let b = read(&beam, &bp).unwrap();
+        let d = read(&datum, &dp).unwrap();
+        let before = read(&prior, &pp).unwrap();
+        let s = &b["scoped_registration"];
+        let source = s["inventories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["source_id"] == "structural")
+            .unwrap();
+        let path = |v: &Value| PathBuf::from(v.as_str().unwrap());
+        let native = path(&b["native"]);
+        let sha = b["native_sha256"].as_str().unwrap();
+        let request = |role| {
+            foundation_stage_request(
+                source,
+                &path(&s["registration"]),
+                s["registration_sha256"].as_str().unwrap(),
+                &path(&s["level_table_receipt"]["path"]),
+                s["level_table_receipt"]["sha256"].as_str().unwrap(),
+                &d,
+                &native,
+                sha,
+                role,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let supports = before["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| json!({"path":v["component_draft_path"],"sha256":v["component_draft_sha256"]}))
+            .collect::<Vec<_>>();
+        fs::create_dir(&out).unwrap();
+        let raft_out = out.join("foundation-native");
+        let raft =
+            run_foundation_stage(request(PlateRole::FoundationRaft), &raft_out, &supports).unwrap();
+        assert_eq!(raft["actual_foundation_material_clearance_verified"], true);
+        assert_eq!(raft["append_eligible"], true);
+        assert!(raft["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["actual_plate_role"] == "foundation_raft"
+                && r["native_binding_verified"] == true
+                && r["native_part_count"] == 1
+                && r["source_boundary_verified"] == true));
+        let slab = run_foundation_stage(
+            request(PlateRole::GroundSlabSharedBoundaryConcept),
+            &out.join("ground-slab-concept"),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(slab["append_eligible"], false);
+        assert!(slab["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(
+                |r| r["actual_plate_role"] == "ground_slab_shared_boundary_concept"
+                    && r["native_binding_verified"] == true
+                    && r["native_part_count"] == 1
+                    && r["source_boundary_verified"] == false
+            ));
+        let receipt = raft_out.join("component-draft.json");
+        let append = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":sha,"out":out.join("append"),
+            "prior":{"receipt_path":prior,"receipt_sha256":pp},"stages":[{"component_draft_path":receipt,"component_draft_sha256":digest_file(&receipt,u64::MAX).unwrap(),"checkpoint_path":raft_out.join("native/document/master.checkpoint.json"),"checkpoint_sha256":raft["native_checkpoint_sha256"]}]});
+        let actual = crate::dxf_progressive_append::run_append_request(
+            &serde_json::to_vec(&append).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(actual["source_stages_unchanged"], true);
+        assert_eq!(actual["native_graph_verified"], true);
+        assert_eq!(
+            actual["logical_component_count"].as_u64().unwrap(),
+            before["logical_component_count"].as_u64().unwrap()
+                + raft["accepted_component_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .len() as u64
+        );
+        assert_eq!(digest_file(&beam, u64::MAX).unwrap(), bp);
+        assert_eq!(digest_file(&datum, u64::MAX).unwrap(), dp);
+        assert_eq!(digest_file(&prior, u64::MAX).unwrap(), pp);
     }
 }
