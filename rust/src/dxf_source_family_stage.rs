@@ -363,6 +363,12 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
         .rev()
         .find_map(|e| e.get("document").filter(|x| x.is_object()))
         .ok_or_else(|| bad("actual native document graph absent"))?;
+    // Replay the exact identifier lowering used by the analytic native compiler.
+    // Keep raw source keys for evidence identity, and require the lowered group and
+    // instance identities to match actual native membership (never select by proximity).
+    let mut normalized_recipe = recipe.clone();
+    let aliases = crate::component_layout::normalize_identifiers(&mut normalized_recipe)?;
+    let native_key = |key: &str| aliases.get(key).cloned().unwrap_or_else(|| key.to_owned());
     let mut accepted = Vec::new();
     let mut levels: BTreeMap<String, (i64, Value)> = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -370,6 +376,7 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
     let witnesses = arr(&binding["stage_witnesses"])?;
     for w in witnesses {
         let key = text(w, "key")?;
+        let actual_key = native_key(key);
         let (class, logical_name, family, rel, occ) = {
             let mut found = None;
             for (class, collection, proof, logical) in [
@@ -393,7 +400,7 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
                                 .as_array()
                                 .into_iter()
                                 .flatten()
-                                .find(|r| r[logical]["instance_key"] == key)
+                                .find(|r| r[logical]["instance_key"] == actual_key)
                                 .ok_or_else(|| bad("actual native family relation absent"))?;
                             if found.is_some() {
                                 return Err(bad("source family instance key ambiguous"));
@@ -408,16 +415,18 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
         let logical = &rel[logical_name];
         let instance = find(&graph["instances"], "id", &logical["instance_uuid"])?;
         let definition = find(&graph["definitions"], "id", &logical["definition_uuid"])?;
-        if instance["name"] != key
+        if instance["name"] != actual_key
             || instance["definition"] != definition["id"]
             || !instances.insert(text(instance, "id")?.to_owned())
         {
             return Err(bad("native logical family instance differs"));
         }
+        let declared_group = text(occ, "group")?;
+        let expected_group = native_key(declared_group);
         let group = arr(&graph["groups"])?
             .iter()
             .find(|g| {
-                g["name"] == occ["group"]
+                g["name"] == expected_group
                     && g["members"]
                         .as_array()
                         .is_some_and(|m| m.contains(&instance["id"]))
@@ -427,7 +436,7 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
         let level = occ["origin_mm"][2]
             .as_i64()
             .ok_or_else(|| bad("nominal family datum missing"))?;
-        let basis = json!({"basis":"explicit_adjustable_source_family_nominal_datum","source_witness":w,"assumptions":binding["assumptions"],"measurement_verified":false});
+        let basis = json!({"basis":"explicit_adjustable_source_family_nominal_datum","source_witness":w,"declared_level_group":declared_group,"native_level_group":group_name,"assumptions":binding["assumptions"],"measurement_verified":false});
         if levels.get(&group_name).is_some_and(|(v, _)| *v != level) {
             return Err(bad("source family group datum conflict"));
         }
@@ -475,7 +484,7 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
                 .expect("serializable source component identity"),
         );
         accepted.push(json!({"component_id":component_id,"class":class,"level_group":group_name,"nominal_level_elevation_mm":level,
-         "source_id":scope["source_id"],"source_scope_id":w["scope_id"],"native_instance_key":key,"native_prototype_key":definition["name"],
+         "source_id":scope["source_id"],"source_scope_id":w["scope_id"],"native_instance_key":actual_key,"declared_instance_key":key,"declared_level_group":declared_group,"native_prototype_key":definition["name"],
          "native_part_count":occurrences.len(),"native_binding_verified":true,"native_occurrences":occurrences,
          "ifc_geometry_profile":if class=="stair"{"planar_facets"}else{"strict_default"},"source_segment_references":refs,
          "vertical_dimension_basis":"explicit_adjustable_native_family_from_source_evidence","vertical_datum_evidence":basis,
