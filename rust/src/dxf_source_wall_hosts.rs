@@ -48,6 +48,47 @@ fn positive(b: B) -> bool {
 fn intersects(a: B, b: B) -> bool {
     (0..3).all(|i| a[0][i].max(b[0][i]) < a[1][i].min(b[1][i]))
 }
+type Cell = (usize, usize, B);
+struct Aperture {
+    fill: usize,
+    axis: usize,
+    sides: [Cell; 2],
+    open: B,
+    extra: Vec<B>,
+}
+fn volume(b: B) -> i128 {
+    size(b).into_iter().map(i128::from).product()
+}
+fn same_cell(a: &Aperture, b: &Aperture) -> bool {
+    a.sides
+        .iter()
+        .any(|(i, j, _)| b.sides.iter().any(|(k, l, _)| i == k && j == l))
+}
+// Connectivity is on actual material cells, not logical wall roots: a root
+// can contain multiple disconnected cells, only some of which are consumed.
+fn aperture_groups(candidates: &[Aperture]) -> Vec<Vec<usize>> {
+    let mut pending: BTreeSet<_> = (0..candidates.len()).collect();
+    let mut groups = Vec::new();
+    while let Some(first) = pending.pop_first() {
+        let mut group = vec![first];
+        let mut cursor = 0;
+        while cursor < group.len() {
+            let connected: Vec<_> = pending
+                .iter()
+                .copied()
+                .filter(|&i| same_cell(&candidates[group[cursor]], &candidates[i]))
+                .collect();
+            for i in connected {
+                pending.remove(&i);
+                group.push(i);
+            }
+            cursor += 1;
+        }
+        group.sort_unstable();
+        groups.push(group);
+    }
+    groups
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -87,11 +128,22 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         .filter_map(|r| r["component_id"].as_str())
         .collect();
     let mut all = Vec::<Value>::new();
+    let mut bound_hosts = BTreeSet::new();
+    let mut bound_fills = BTreeSet::new();
     for s in arr(&prior["stages"]) {
         let d = read(
             Path::new(strv(&s["component_draft_path"])?),
             strv(&s["component_draft_sha256"])?,
         )?;
+        for binding in arr(&d["accepted_opening_bindings"])
+            .filter(|r| r["native_host_binding_verified"] == true)
+        {
+            let host = strv(&binding["host_component_id"])?;
+            if !retired.contains(host) {
+                bound_hosts.insert(host.to_owned());
+                bound_fills.insert(strv(&binding["filling_component_id"])?.to_owned());
+            }
+        }
         for c in arr(&d["accepted_component_candidates"]) {
             if retired.contains(strv(&c["component_id"])?) {
                 continue;
@@ -117,7 +169,7 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
             }
         }
     }
-    let mut chosen = BTreeSet::<usize>::new();
+    let mut candidates = Vec::<Aperture>::new();
     let mut rows = vec![];
     let mut families = vec![];
     let mut prototypes = vec![];
@@ -126,9 +178,10 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
     let mut potential = vec![];
     let mut groups = BTreeMap::new();
     let mut additions = Vec::<B>::new();
-    for f in &all {
+    for (fill, f) in all.iter().enumerate() {
         if !(f["class"] == "door" || f["class"] == "window")
             || f["actual_opening_footprint_basis"] != "actual_source_wall_jamb_pair"
+            || bound_fills.contains(strv(&f["component_id"])?)
         {
             continue;
         }
@@ -160,12 +213,14 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         }
         let (li, lj, l) = *left[0];
         let (ri, rj, r) = *right[0];
-        if chosen.contains(&li)
-            || chosen.contains(&ri)
+        if bound_hosts.contains(strv(&all[li]["component_id"])?)
+            || bound_hosts.contains(strv(&all[ri]["component_id"])?)
             || l[0][2] != r[0][2]
             || l[1][2] != r[1][2]
             || all[li]["level_group"] != all[ri]["level_group"]
             || all[li]["level_group"] != f["level_group"]
+            || all[li]["nominal_level_elevation_mm"] != f["nominal_level_elevation_mm"]
+            || all[ri]["nominal_level_elevation_mm"] != f["nominal_level_elevation_mm"]
         {
             continue;
         }
@@ -174,8 +229,6 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         {
             continue;
         }
-        let mut gross = l;
-        gross[1][ax] = r[1][ax];
         let mut head = open;
         head[0][2] = open[1][2];
         head[1][2] = l[1][2];
@@ -193,93 +246,204 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
             continue;
         }
         additions.extend(extra.iter().copied());
-        chosen.insert(li);
-        chosen.insert(ri);
+        candidates.push(Aperture {
+            fill,
+            axis: ax,
+            sides: [(li, lj, l), (ri, rj, r)],
+            open,
+            extra,
+        });
+    }
+    // Validate each connected straight span as one exact material partition.
+    // Every old cell is counted once, even when two apertures share its pier.
+    additions.clear();
+    let mut consumed = BTreeMap::<usize, BTreeMap<usize, (B, String)>>::new();
+    let mut host_refs = BTreeMap::<usize, Vec<Value>>::new();
+    let mut replacement_groups = BTreeMap::<usize, String>::new();
+    for group in aperture_groups(&candidates) {
+        let first = &candidates[group[0]];
+        let f = &all[first.fill];
+        let ax = first.axis;
+        let tr = 1 - ax;
+        let mut gross = first.sides[0].2;
+        let mut cells = BTreeMap::<(usize, usize), B>::new();
+        let mut extra = Vec::new();
+        let mut apertures = Vec::new();
+        let mut compatible = true;
+        for &idx in &group {
+            let a = &candidates[idx];
+            if a.axis != ax
+                || all[a.fill]["level_group"] != f["level_group"]
+                || all[a.fill]["nominal_level_elevation_mm"] != f["nominal_level_elevation_mm"]
+                || a.sides.iter().any(|(_, _, b)| {
+                    (b[0][tr], b[1][tr], b[0][2], b[1][2])
+                        != (gross[0][tr], gross[1][tr], gross[0][2], gross[1][2])
+                })
+            {
+                compatible = false;
+                break;
+            }
+            for &(i, j, b) in &a.sides {
+                cells.insert((i, j), b);
+                gross[0][ax] = gross[0][ax].min(b[0][ax]);
+                gross[1][ax] = gross[1][ax].max(b[1][ax]);
+            }
+            extra.extend(a.extra.iter().copied());
+            apertures.push(a.open);
+        }
+        if !compatible {
+            continue;
+        }
+        let mut material: Vec<_> = cells.values().copied().collect();
+        material.extend(extra.iter().copied());
+        let parts: Vec<_> = material.iter().chain(&apertures).copied().collect();
+        if parts
+            .iter()
+            .any(|b| (0..3).any(|k| b[0][k] < gross[0][k] || b[1][k] > gross[1][k]))
+            || parts
+                .iter()
+                .enumerate()
+                .any(|(i, b)| parts[i + 1..].iter().any(|p| intersects(*b, *p)))
+            || parts.iter().copied().map(volume).sum::<i128>() != volume(gross)
+        {
+            continue;
+        }
+        additions.extend(extra);
         let n = families.len() + 1;
-        // Native seed identity includes the prototype key, not the building key.
-        // Bind every host stage to its verified predecessor receipt so independently
-        // corrected layers do not recycle historical body identities.
+        // Bind native seed identity to predecessor; no historical BodyId reuse.
         let key = format!("h{}-{n}", &req.prior_receipt_sha256[..10]);
         let inst = format!("host-occ-{n}");
-        let group = format!("wall-replacement-level-{}", groups.len() + 1);
+        let group_name = format!("wall-replacement-level-{}", groups.len() + 1);
         let g = groups
             .entry(format!(
                 "{}:{}",
                 strv(&f["level_group"])?,
                 f["nominal_level_elevation_mm"]
             ))
-            .or_insert((group, f["nominal_level_elevation_mm"].clone()))
+            .or_insert((group_name, f["nominal_level_elevation_mm"].clone()))
             .0
             .clone();
-        let oldids = vec![
-            all[li]["component_id"].clone(),
-            all[ri]["component_id"].clone(),
-        ];
-        let id = crate::agent_loop::hash(
-            &serde_json::to_vec(&json!([
-                "native-wall-host",
-                oldids,
-                f["component_id"],
-                gross,
-                open
-            ]))
-            .unwrap(),
-        );
-        families.push(json!({"family_id":"straight_wall_openings/1","key":key,"span_axis":if ax==0{"positive_x"}else{"positive_y"},"length_mm":size(gross)[ax],"thickness_mm":size(gross)[tr],"height_mm":size(gross)[2],"material":"nominal","openings":[{"key":"rough","kind":f["class"],"offset_mm":open[0][ax]-gross[0][ax],"bottom_mm":open[0][2]-gross[0][2],"width_mm":size(open)[ax],"height_mm":size(open)[2]}],"occurrences":[{"key":inst,"group":g,"origin_mm":gross[0]}]}));
-        let mut material = vec![l, r];
-        material.extend(extra.clone());
-        let mut refs: Vec<Value> = arr(&all[li]["source_segment_references"])
-            .cloned()
-            .collect();
-        refs.extend(arr(&all[ri]["source_segment_references"]).cloned());
-        refs.extend(arr(&f["actual_wall_jamb_references"]).cloned());
-        rows.push(json!({"component_id":id,"class":"wall","source_id":all[li]["source_id"],"source_scope_id":all[li]["source_scope_id"],"source_segment_references":refs,"geometry_basis":"actual_source_jamb_and_adjacent_native_wall_material_continuous_host","native_instance_key":inst,"native_prototype_key":key,"nominal_world_bounds_mm":gross,"actual_material_boxes_mm":material,"material_partition_scope":"verified_native_continuous_wall_material_cells","native_part_count":1,"level_group":g,"nominal_level_elevation_mm":f["nominal_level_elevation_mm"],"vertical_dimension_basis":"actual_adjacent_source_wall_span","semantic_verified":false,"ifc_geometry_profile":"planar_facets"}));
-        potential.push(json!({"host_component_id":id,"filling_component_id":f["component_id"],"opening_id":crate::agent_loop::hash(&serde_json::to_vec(&json!(["rough",id,open])).unwrap()),"rough_opening_mm":{"origin_mm":open[0],"size_mm":size(open)},"source_references":f["actual_wall_jamb_references"],"occurrence_key":inst}));
-        let distinct: BTreeSet<_> = [li, ri].into_iter().collect();
-        for i in distinct {
-            let original = &all[i];
-            let remaining: Vec<_> = boxes(original)
-                .into_iter()
-                .enumerate()
-                .filter(|(j, _)| !((i == li && *j == lj) || (i == ri && *j == rj)))
+        let id = if group.len() == 1 {
+            let [(li, _, _), (ri, _, _)] = first.sides;
+            crate::agent_loop::hash(
+                &serde_json::to_vec(&json!([
+                    "native-wall-host",
+                    [all[li]["component_id"], all[ri]["component_id"]],
+                    f["component_id"],
+                    gross,
+                    first.open
+                ]))
+                .unwrap(),
+            )
+        } else {
+            let ids: Vec<_> = cells
+                .keys()
+                .map(|(i, j)| json!([all[*i]["component_id"], j]))
                 .collect();
-            let mut remainders = Vec::new();
-            if !remaining.is_empty() {
-                let mut envelope = remaining[0].1;
-                for (_, b) in &remaining {
-                    for ax in 0..3 {
-                        envelope[0][ax] = envelope[0][ax].min(b[0][ax]);
-                        envelope[1][ax] = envelope[1][ax].max(b[1][ax]);
-                    }
-                }
-                let p = format!("r{}-{}", &req.prior_receipt_sha256[..10], rows.len());
-                let rid = crate::agent_loop::hash(
-                    &serde_json::to_vec(&json!([
-                        "wall-remainder",
-                        original["component_id"],
-                        remaining
-                    ]))
-                    .unwrap(),
-                );
-                let parts:Vec<_>=remaining.iter().map(|(j,b)|json!({"key":format!("wall-{j}"),"role":"wall","material":"nominal","shape":{"kind":"planar_plate_prism","origin_mm":std::array::from_fn::<_,3,_>(|ax|b[0][ax]-envelope[0][ax]),"profile":{"outer_mm":[[0,0],[size(*b)[0],0],[size(*b)[0],size(*b)[1]],[0,size(*b)[1]]],"holes_mm":[]},"depth_mm":size(*b)[2]},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Retained exact source wall material partition."})).collect();
-                prototypes.push(
-                    json!({"key":p,"extent_mm":size(envelope),"parts":parts,"protected_voids":[]}),
-                );
-                instances.push(json!({"key":p,"prototype":p,"group":g,"origin_mm":envelope[0]}));
-                rows.push(json!({"component_id":rid,"class":"wall","source_id":original["source_id"],"source_scope_id":original["source_scope_id"],"source_segment_references":original["source_segment_references"],"geometry_basis":"retained_source_wall_material_partition","native_instance_key":p,"native_prototype_key":p,"nominal_world_bounds_mm":envelope,"actual_material_boxes_mm":remaining.iter().map(|(_,b)|b).collect::<Vec<_>>(),"native_part_count":remaining.len(),"level_group":g,"nominal_level_elevation_mm":f["nominal_level_elevation_mm"],"vertical_dimension_basis":original["vertical_dimension_basis"],"semantic_verified":false,"ifc_geometry_profile":"planar_facets"}));
-                remainders.extend(
-                    remaining.iter().map(
-                        |(j, b)| json!({"component_id":rid,"original_box_index":j,"box_mm":b}),
-                    ),
-                );
+            let fills: Vec<_> = group
+                .iter()
+                .map(|&idx| {
+                    json!([
+                        all[candidates[idx].fill]["component_id"],
+                        candidates[idx].open
+                    ])
+                })
+                .collect();
+            crate::agent_loop::hash(
+                &serde_json::to_vec(&json!(["native-wall-host-group", ids, fills, gross])).unwrap(),
+            )
+        };
+        let mut refs = Vec::new();
+        let mut owners = BTreeSet::new();
+        for (&(i, j), &b) in &cells {
+            if owners.insert(i) {
+                refs.extend(arr(&all[i]["source_segment_references"]).cloned());
             }
-            let host_indices: Vec<_> = [(li, lj, l), (ri, rj, r)]
-                .into_iter()
-                .filter(|(oi, _, _)| *oi == i)
-                .map(|(_, j, b)| json!({"original_box_index":j,"box_mm":b}))
-                .collect();
-            lineage.push(json!({"old_component_id":original["component_id"],"new_host_component_id":id,"host_original_cells":host_indices,"retained_remainders":remainders,"source_jamb_references":f["actual_wall_jamb_references"],"original_native_occurrences":original["native_occurrences"]}));
+            consumed.entry(i).or_default().insert(j, (b, id.clone()));
+            replacement_groups.insert(i, g.clone());
         }
+        let mut openings = Vec::new();
+        for (n, &idx) in group.iter().enumerate() {
+            let a = &candidates[idx];
+            let f = &all[a.fill];
+            let open = a.open;
+            let opening_key = if group.len() == 1 {
+                "rough".to_owned()
+            } else {
+                format!("rough-{}", n + 1)
+            };
+            openings.push(json!({"key":opening_key,"kind":f["class"],"offset_mm":open[0][ax]-gross[0][ax],"bottom_mm":open[0][2]-gross[0][2],"width_mm":size(open)[ax],"height_mm":size(open)[2]}));
+            refs.extend(arr(&f["actual_wall_jamb_references"]).cloned());
+            for i in a.sides.iter().map(|s| s.0).collect::<BTreeSet<_>>() {
+                host_refs
+                    .entry(i)
+                    .or_default()
+                    .extend(arr(&f["actual_wall_jamb_references"]).cloned());
+            }
+            potential.push(json!({"host_component_id":id,"filling_component_id":f["component_id"],"opening_id":crate::agent_loop::hash(&serde_json::to_vec(&json!(["rough",id,open])).unwrap()),"rough_opening_mm":{"origin_mm":open[0],"size_mm":size(open)},"source_references":f["actual_wall_jamb_references"],"occurrence_key":inst}));
+        }
+        families.push(json!({"family_id":"straight_wall_openings/1","key":key,"span_axis":if ax==0{"positive_x"}else{"positive_y"},"length_mm":size(gross)[ax],"thickness_mm":size(gross)[tr],"height_mm":size(gross)[2],"material":"nominal","openings":openings,"occurrences":[{"key":inst,"group":g,"origin_mm":gross[0]}]}));
+        let original = &all[first.sides[0].0];
+        rows.push(json!({"component_id":id,"class":"wall","source_id":original["source_id"],"source_scope_id":original["source_scope_id"],"source_segment_references":refs,"geometry_basis":"actual_source_jamb_and_adjacent_native_wall_material_continuous_host","native_instance_key":inst,"native_prototype_key":key,"nominal_world_bounds_mm":gross,"actual_material_boxes_mm":material,"material_partition_scope":"verified_native_continuous_wall_material_cells","native_part_count":1,"level_group":g,"nominal_level_elevation_mm":f["nominal_level_elevation_mm"],"vertical_dimension_basis":"actual_adjacent_source_wall_span","semantic_verified":false,"ifc_geometry_profile":"planar_facets"}));
+    }
+    // Retire each original root exactly once, and preserve every unused cell
+    // even if separate host groups consumed other cells of that same root.
+    for (i, used) in consumed {
+        let original = &all[i];
+        let g = &replacement_groups[&i];
+        let remaining: Vec<_> = boxes(original)
+            .into_iter()
+            .enumerate()
+            .filter(|(j, _)| !used.contains_key(j))
+            .collect();
+        let mut remainders = Vec::new();
+        if !remaining.is_empty() {
+            let mut envelope = remaining[0].1;
+            for (_, b) in &remaining {
+                for ax in 0..3 {
+                    envelope[0][ax] = envelope[0][ax].min(b[0][ax]);
+                    envelope[1][ax] = envelope[1][ax].max(b[1][ax]);
+                }
+            }
+            let p = format!("r{}-{}", &req.prior_receipt_sha256[..10], rows.len());
+            let rid = crate::agent_loop::hash(
+                &serde_json::to_vec(&json!([
+                    "wall-remainder",
+                    original["component_id"],
+                    remaining
+                ]))
+                .unwrap(),
+            );
+            let parts:Vec<_>=remaining.iter().map(|(j,b)|json!({"key":format!("wall-{j}"),"role":"wall","material":"nominal","shape":{"kind":"planar_plate_prism","origin_mm":std::array::from_fn::<_,3,_>(|ax|b[0][ax]-envelope[0][ax]),"profile":{"outer_mm":[[0,0],[size(*b)[0],0],[size(*b)[0],size(*b)[1]],[0,size(*b)[1]]],"holes_mm":[]},"depth_mm":size(*b)[2]},"repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Retained exact source wall material partition."})).collect();
+            prototypes.push(
+                json!({"key":p,"extent_mm":size(envelope),"parts":parts,"protected_voids":[]}),
+            );
+            instances.push(json!({"key":p,"prototype":p,"group":g,"origin_mm":envelope[0]}));
+            rows.push(json!({"component_id":rid,"class":"wall","source_id":original["source_id"],"source_scope_id":original["source_scope_id"],"source_segment_references":original["source_segment_references"],"geometry_basis":"retained_source_wall_material_partition","native_instance_key":p,"native_prototype_key":p,"nominal_world_bounds_mm":envelope,"actual_material_boxes_mm":remaining.iter().map(|(_,b)|b).collect::<Vec<_>>(),"native_part_count":remaining.len(),"level_group":g,"nominal_level_elevation_mm":original["nominal_level_elevation_mm"],"vertical_dimension_basis":original["vertical_dimension_basis"],"semantic_verified":false,"ifc_geometry_profile":"planar_facets"}));
+            remainders.extend(
+                remaining
+                    .iter()
+                    .map(|(j, b)| json!({"component_id":rid,"original_box_index":j,"box_mm":b})),
+            );
+        }
+        let hosts: BTreeSet<_> = used.values().map(|(_, id)| id).collect();
+        let host_indices: Vec<_> = used
+            .iter()
+            .map(|(j, (b, id))| {
+                let mut cell = json!({"original_box_index":j,"box_mm":b});
+                if hosts.len() > 1 {
+                    cell["new_host_component_id"] = json!(id);
+                }
+                cell
+            })
+            .collect();
+        let mut row = json!({"old_component_id":original["component_id"],"host_original_cells":host_indices,"retained_remainders":remainders,"source_jamb_references":host_refs[&i],"original_native_occurrences":original["native_occurrences"]});
+        if hosts.len() == 1 {
+            row["new_host_component_id"] = json!(hosts.first().unwrap());
+        } else {
+            row["new_host_component_ids"] = json!(hosts);
+        }
+        lineage.push(row);
     }
     fs::create_dir(&req.out).map_err(|_| bad("fresh wall host output"))?;
     let namespace = crate::agent_loop::hash(&serde_json::to_vec(&lineage).unwrap());
