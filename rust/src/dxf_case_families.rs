@@ -1,0 +1,317 @@
+//! Optional registered source family choices in the isolated DXF case host.
+//! Model-facing MCP arguments contain only typed choices, never local paths.
+use crate::{
+    dxf_source_family_register::{RegisteredSourceFamilySession, TOOL},
+    mcp::LocalAgentMcp,
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+fn raw(v: &Value) -> Result<Vec<u8>> {
+    serde_json::to_vec(v).map_err(|_| bad("family stage JSON"))
+}
+fn save(p: &Path, v: &Value) -> Result<()> {
+    fs::write(p, raw(v)?).map_err(|_| bad("source family receipt publication"))
+}
+fn pin(p: &Path) -> Result<String> {
+    digest_file(p, u64::MAX)
+}
+fn rpc(host: &mut LocalAgentMcp, id: u64, method: &str, params: Value) -> Result<Value> {
+    let q = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+    let r = host
+        .exchange(&raw(&q)?, Instant::now() + Duration::from_secs(60))?
+        .ok_or_else(|| bad("MCP source family response missing"))?;
+    serde_json::from_slice(&r).map_err(|_| bad("source family RPC result"))
+}
+fn bind(req: &Value) -> Result<LocalAgentMcp> {
+    let session = RegisteredSourceFamilySession::open(&raw(req)?)?;
+    let mut host = LocalAgentMcp::with_registered_source_families(session);
+    let init = rpc(
+        &mut host,
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tomoai-local-dxf-case-host","version":"1"}}),
+    )?;
+    if !init["result"].is_object() {
+        return Err(bad("family MCP initialization"));
+    }
+    host.exchange(
+        br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        Instant::now() + Duration::from_secs(60),
+    )?;
+    let list = rpc(&mut host, 2, "tools/list", json!({}))?;
+    if !list["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|x| x["name"] == TOOL)
+    {
+        return Err(bad("bound family MCP unavailable"));
+    }
+    Ok(host)
+}
+fn call(host: &mut LocalAgentMcp, id: u64, args: Value) -> Result<Value> {
+    let r = rpc(
+        host,
+        id,
+        "tools/call",
+        json!({"name":TOOL,"arguments":args}),
+    )?;
+    if r["result"]["isError"] != false {
+        return Err(bad("registered source family MCP call refused"));
+    }
+    Ok(r)
+}
+/// Host-only source root and exact inventory/registration/table pins; the
+/// following compact catalog is built by the ordinary registered-family MCP.
+pub(crate) fn review(
+    out: &Path,
+    native: &Path,
+    native_sha: &str,
+    inventories: &Value,
+    registration: &Path,
+    registration_sha: &str,
+    level_table: &Path,
+    level_table_sha: &str,
+) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh family review directory"))?;
+    let mut reviews = vec![];
+    for (index, source) in inventories
+        .as_array()
+        .ok_or_else(|| bad("family inventory pins"))?
+        .iter()
+        .enumerate()
+    {
+        let evidence = crate::dxf_stair_railing_source::run_source_request(&raw(
+            &json!({"schema":"tomoai.dxf-stair-railing-request/1","source":source,"native":native,"native_sha256":native_sha,"nominal_rounding_tolerance_mm":0.5}),
+        )?)?;
+        let p = out.join(format!("source-{index:03}-review.json"));
+        save(&p, &evidence)?;
+        reviews.push(json!({"path":p,"sha256":pin(&p)?}));
+    }
+    let req = json!({"schema":"tomoai.dxf-source-family-registration-request/1","source_reviews":reviews,"registration":{"path":registration,"sha256":registration_sha},"level_table":{"path":level_table,"sha256":level_table_sha},"out":out.join("catalog-host")});
+    let mut host = bind(&req)?;
+    let mut pages = vec![];
+    let mut scopes = vec![];
+    let mut offset = 0;
+    let mut id = 3;
+    let mut source_audit = Value::Null;
+    let mut intervals = Value::Null;
+    loop {
+        let result = call(
+            &mut host,
+            id,
+            json!({"operation":"catalog","offset":offset,"limit":64}),
+        )?;
+        let p = &result["result"]["structuredContent"];
+        if source_audit.is_null() {
+            source_audit = p["source_evidence_sha256"].clone();
+            intervals = p["actual_structural_interval_candidates"].clone();
+        }
+        if source_audit != p["source_evidence_sha256"] {
+            return Err(bad("family catalog pin changed"));
+        }
+        scopes.extend(
+            p["scopes"]
+                .as_array()
+                .ok_or_else(|| bad("family catalog scopes"))?
+                .clone(),
+        );
+        pages.push(result);
+        let next = pages
+            .last()
+            .and_then(|v| v["result"]["structuredContent"]["next_offset"].as_u64());
+        let Some(next) = next else { break };
+        if next <= offset {
+            return Err(bad("family catalog next offset"));
+        }
+        offset = next;
+        id += 1;
+    }
+    let actual_mapped_candidate_count = scopes
+        .iter()
+        .filter(|s| s["nominal_registration_state"] == "actual_nominal_mapping")
+        .map(|s| {
+            s["railing_candidates"].as_array().map_or(0, Vec::len)
+                + s["stair_return_candidates"].as_array().map_or(0, Vec::len)
+        })
+        .sum::<usize>();
+    let v = json!({"schema":"tomoai.dxf-case-family-catalog/1","state":"source_family_catalog_ready","host_request":req,"source_evidence_sha256":source_audit,"actual_mapped_candidate_count":actual_mapped_candidate_count,"scopes":scopes,"actual_structural_interval_candidates":intervals,"actual_catalog_mcp_responses":pages,"native_geometry_written":false,"provider_calls":0,"project_write_authorized":false});
+    save(&out.join("catalog.json"), &v)?;
+    Ok(v)
+}
+pub(crate) fn execute(
+    out: &Path,
+    catalog: &Value,
+    decision: &Value,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Value> {
+    if decision["isolated_draft_approved"] != true
+        || decision["tool_arguments"]["operation"] != "prepare"
+    {
+        return Err(bad("explicit isolated family choice approval required"));
+    }
+    fs::create_dir(out).map_err(|_| bad("fresh family execution directory"))?;
+    let mut host_req = catalog["host_request"].clone();
+    host_req["out"] = json!(out.join("execute-host"));
+    let mut host = bind(&host_req)?;
+    let cat = call(&mut host, 3, json!({"operation":"catalog","limit":1}))?;
+    if cat["result"]["structuredContent"]["source_evidence_sha256"]
+        != catalog["source_evidence_sha256"]
+    {
+        return Err(bad("selected family evidence differs"));
+    }
+    let prepared = call(&mut host, 4, decision["tool_arguments"].clone())?;
+    save(&out.join("actual-prepare-mcp-response.json"), &prepared)?;
+    let prepared_result = &prepared["result"]["structuredContent"];
+    if prepared_result["receipt"]["explicit_accepted_family_count"]
+        .as_u64()
+        .unwrap_or(0)
+        == 0
+    {
+        let v = json!({"state":"source_family_choices_unresolved","actual_prepare":prepared_result,"native_geometry_written":false});
+        save(&out.join("result.json"), &v)?;
+        return Ok(v);
+    }
+    // The owning host consumes the exact once-only prepared artifacts via the
+    // normal bridge. It does not trust geometry supplied in the model call.
+    let result = crate::dxf_source_family_execute::execute_registered_source_family_stage(
+        &mut host,
+        &crate::dxf_source_family_execute::SourceFamilyStageHost {
+            native,
+            native_sha256: native_sha,
+            out: &out.join("draft"),
+            isolated_draft_approved: true,
+        },
+    )?;
+    save(&out.join("result.json"), &result)?;
+    Ok(result)
+}
+
+// A known receipt-admission failure is recoverable from the retained native
+// checkpoint and the actual original MCP preparation, without generating
+// any geometry or executing a new tool request.
+pub(crate) fn recover_receipt(out: &Path, previous: &Path) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh family receipt recovery directory"))?;
+    let prepare: Value = serde_json::from_slice(
+        &fs::read(previous.join("actual-prepare-mcp-response.json"))
+            .map_err(|_| bad("retained family prepare response"))?,
+    )
+    .map_err(|_| bad("retained family prepare JSON"))?;
+    let receipt = &prepare["result"]["structuredContent"]["receipt"];
+    if prepare["result"]["isError"] != false
+        || receipt["explicit_accepted_family_count"]
+            .as_u64()
+            .unwrap_or(0)
+            == 0
+    {
+        return Err(bad("retained accepted family prepare required"));
+    }
+    let prepared = previous.join("execute-host/prepared-000001");
+    let native_result = previous.join("draft/native/agent-draft-result.json");
+    let cp = previous.join("draft/native/document/master.checkpoint.json");
+    let component_out = out.join("component");
+    let request = json!({"schema":"tomoai.dxf-source-family-stage-receipt-request/1",
+        "recipe":{"path":prepared.join("source-stage-recipe.json"),"sha256":receipt["source_recipe_sha256"]},
+        "source_binding":{"path":prepared.join("source-stage-binding.json"),"sha256":receipt["source_binding_sha256"]},
+        "source_audit":{"path":prepared.join("source-evidence.json"),"sha256":receipt["source_evidence_sha256"]},
+        "native_result":{"path":native_result,"sha256":pin(&native_result)?},
+        "native_checkpoint":{"path":cp,"sha256":pin(&cp)?},"out":component_out});
+    let component =
+        crate::dxf_source_family_stage::run_source_family_stage_receipt(&raw(&request)?)?;
+    let draft = component_out.join("component-draft.json");
+    let v = json!({"schema":"tomoai.registered-source-family-execution/1","state":"retained_native_source_family_stage_verified","component_draft_path":draft,"component_draft_sha256":pin(&draft)?,"checkpoint_path":cp,"checkpoint_sha256":pin(&cp)?,"native_geometry_written":component["native_geometry_written"],"native_geometry_regenerated":false,"source_prepare_replayed":false,"apply_performed":false});
+    save(&out.join("result.json"), &v)?;
+    Ok(v)
+}
+
+// Rebind only the explicit source-family exchange profile. Validate the new
+// binder output against the already admitted draft, preserving native IDs,
+// original graph, source evidence, append proof and all original files.
+pub(crate) fn rebind_planar_exchange(out: &Path, root: &Path, prior: &Path) -> Result<Value> {
+    fs::create_dir(out).map_err(|_| bad("fresh profile review directory"))?;
+    let retained = recover_receipt(&out.join("family-receipt"), &root.join("family-native"))?;
+    let new_path = std::path::PathBuf::from(
+        retained["component_draft_path"]
+            .as_str()
+            .ok_or_else(|| bad("retained family receipt path"))?,
+    );
+    let mut new: Value =
+        serde_json::from_slice(&fs::read(&new_path).map_err(|_| bad("new family receipt"))?)
+            .map_err(|_| bad("new family receipt JSON"))?;
+    let mut progressive: Value =
+        serde_json::from_slice(&fs::read(prior).map_err(|_| bad("previous progressive receipt"))?)
+            .map_err(|_| bad("previous progressive receipt JSON"))?;
+    let stages = progressive["stages"]
+        .as_array_mut()
+        .ok_or_else(|| bad("progressive stages"))?;
+    let mut changed = 0;
+    for stage in stages {
+        if stage["checkpoint_sha256"] != retained["checkpoint_sha256"] {
+            continue;
+        }
+        let old_path = std::path::PathBuf::from(
+            stage["component_draft_path"]
+                .as_str()
+                .ok_or_else(|| bad("previous family receipt path"))?,
+        );
+        if pin(&old_path)? != stage["component_draft_sha256"] {
+            return Err(bad("previous family receipt changed"));
+        }
+        let old: Value = serde_json::from_slice(
+            &fs::read(&old_path).map_err(|_| bad("previous family receipt"))?,
+        )
+        .map_err(|_| bad("previous family receipt JSON"))?;
+        let previous = old["accepted_component_candidates"]
+            .as_array()
+            .ok_or_else(|| bad("prior accepted family"))?;
+        let updated = new["accepted_component_candidates"]
+            .as_array_mut()
+            .ok_or_else(|| bad("new accepted family"))?;
+        if previous.len() != updated.len() {
+            return Err(bad("family candidate count differs"));
+        }
+        for (a, b) in previous.iter().zip(updated.iter_mut()) {
+            if a["class"] != "railing" && a["class"] != "stair" {
+                return Err(bad("not a witnessed planar family"));
+            }
+            if b["ifc_geometry_profile"] != "planar_facets" {
+                return Err(bad("new planar profile missing"));
+            }
+            b["ifc_geometry_profile"] = a["ifc_geometry_profile"].clone();
+        }
+        if new != old {
+            return Err(bad(
+                "replacement family receipt differs beyond exchange profile",
+            ));
+        }
+        if stage["source_collection_sha256"] != new["source_collection_sha256"] {
+            return Err(bad("source collection changed"));
+        }
+        stage["component_draft_path"] = json!(new_path);
+        stage["component_draft_sha256"] = json!(pin(&new_path)?);
+        changed += 1;
+    }
+    if changed != 1 {
+        return Err(bad("expected one exact retained family stage"));
+    }
+    let cp = std::path::PathBuf::from(
+        progressive["native_checkpoint_path"]
+            .as_str()
+            .ok_or_else(|| bad("progressive checkpoint"))?,
+    );
+    if pin(&cp)? != progressive["native_checkpoint_sha256"] {
+        return Err(bad("progressive checkpoint changed"));
+    }
+    save(&out.join("progressive-component-draft.json"), &progressive)?;
+    Ok(progressive)
+}

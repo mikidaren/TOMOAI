@@ -2696,6 +2696,18 @@ fn main() {
             1024 * 1024,
             tomoai_core::dxf_progressive_append::run_append_request,
         ),
+        Some("dxf-reconstruct-case") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_reconstruct_case::run_reconstructed_case_request,
+        ),
+        Some("dxf-case-vertical-draft") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_pipeline::run_case_vertical_draft,
+        ),
+        Some("dxf-case-registration-resume") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_case_pipeline::resume_case_registration,
+        ),
         Some("dxf-case-envelope-plan") => raw_mode(
             1024 * 1024,
             tomoai_core::dxf_case_envelope::run_envelope_plan_request,
@@ -2715,6 +2727,18 @@ fn main() {
         Some("dxf-spatial-roi") => raw_mode(
             MAX_INPUT_BYTES,
             tomoai_core::dxf_spatial_roi_candidates::run_request,
+        ),
+        Some("dxf-register-source-families") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_family_register::run_registered_source_family_request,
+        ),
+        Some("dxf-source-family-stage-receipt") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_source_family_stage::run_source_family_stage_receipt,
+        ),
+        Some("dxf-stair-railing-source") => raw_mode(
+            1024 * 1024,
+            tomoai_core::dxf_stair_railing_source::run_source_request,
         ),
         Some("dxf-semantic-inventory") => raw_mode(
             1024 * 1024,

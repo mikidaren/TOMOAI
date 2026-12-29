@@ -261,3 +261,531 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
     save(&req.out.join("result.json"), &result)?;
     Ok(result)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistrationResumeRequest {
+    case_result: PathBuf,
+    case_result_sha256: String,
+    native: PathBuf,
+    native_sha256: String,
+    out: PathBuf,
+    axis_match_tolerance_mm: f64,
+}
+fn read_json(p: &Path) -> Result<Value> {
+    serde_json::from_reader(std::io::BufReader::new(
+        fs::File::open(p).map_err(|_| bad("retained case receipt read"))?,
+    ))
+    .map_err(|_| bad("retained case receipt JSON"))
+}
+/// Reuse complete actual semantic inventories and the immutable owner text.
+/// No fresh native carrier parsing, semantic inference, or model edits.
+pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
+    let req: RegistrationResumeRequest = serde_json::from_value(
+        crate::request::strict_json(bytes).map_err(|_| bad("case registration request JSON"))?,
+    )
+    .map_err(|_| bad("case registration request fields"))?;
+    if !req.case_result.is_absolute()
+        || !req.native.is_absolute()
+        || !req.out.is_absolute()
+        || req.out.exists()
+        || digest_file(&req.case_result, u64::MAX)? != req.case_result_sha256
+        || digest_file(&req.native, 256 * 1024 * 1024)? != req.native_sha256
+        || !req.axis_match_tolerance_mm.is_finite()
+        || req.axis_match_tolerance_mm <= 0.
+    {
+        return Err(bad(
+            "pinned retained case result, native carrier and fresh output required",
+        ));
+    }
+    let old = read_json(&req.case_result)?;
+    if old["schema"] != "tomoai.dxf-case-source-pipeline/1"
+        || old["state"] != "full_case_sources_ready"
+        || old["native_sha256"] != req.native_sha256
+    {
+        return Err(bad("complete same carrier source pipeline required"));
+    }
+    let parent = req
+        .case_result
+        .parent()
+        .ok_or_else(|| bad("case result owner path"))?;
+    let inp = parent.join("case-input/case-inputs.json");
+    if digest_file(&inp, u64::MAX)? != old["case_input_sha256"] {
+        return Err(bad("retained case input receipt differs"));
+    }
+    let input = read_json(&inp)?;
+    let instruction = parent.join("case-input/instruction.md");
+    if digest_file(&instruction, u64::MAX)? != input["instruction_sha256"] {
+        return Err(bad("owner instruction pin differs"));
+    }
+    let text = fs::read_to_string(&instruction).map_err(|_| bad("owner instruction read"))?;
+    let mut hints = input["owner_hints"].clone();
+    hints["reference_plan_hint"] = json!(crate::dxf_case_input::reference_plan_anchor_hint(&text));
+    let pins = old["inventory_pins"]
+        .as_array()
+        .ok_or_else(|| bad("retained inventory pins missing"))?;
+    let reference_pin: crate::dxf_sheet_registration::InventoryPin = serde_json::from_value(
+        pins.iter()
+            .find(|p| p["source_id"] == "architectural")
+            .ok_or_else(|| bad("architectural inventory missing"))?
+            .clone(),
+    )
+    .map_err(|_| bad("retained architectural inventory pin fields"))?;
+    let inv = crate::dxf_sheet_registration::load_inventory(
+        &reference_pin,
+        &req.native,
+        &req.native_sha256,
+    )?;
+    let scopes = inv["sheet_grid_scopes"]["sheet_grid_candidates"]
+        .as_array()
+        .ok_or_else(|| bad("actual sheet scope inventory"))?;
+    let (selected, evidence) = choose_reference_scope(scopes, &hints);
+    fs::create_dir(&req.out).map_err(|_| bad("fresh case registration output"))?;
+    let mut result = json!({"schema":"tomoai.dxf-case-registration-resume/1","state":"unresolved_reference_scope",
+        "previous_case_result_sha256":req.case_result_sha256,"case_input_sha256":old["case_input_sha256"],
+        "reference_selection":evidence,"inventory_pins":pins,"reused_native_source_pages":true,
+        "native_source_reparse":false,"semantic_inventory_recomputed":false,
+        "physical_registration_verified":false,"geometry_written":false,"provider_calls":0});
+    if let Some(scope) = selected {
+        let reg_out = req.out.join("registration");
+        let reg_req = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":req.native,
+            "native_sha256":req.native_sha256,"out":reg_out,"reference_source_id":"architectural",
+            "reference_scope_id":scope["sheet_grid_candidate_id"],"sources":pins,"axis_match_tolerance_mm":req.axis_match_tolerance_mm});
+        match crate::dxf_sheet_registration::run_registration_request(&raw(&reg_req)?) {
+            Ok(reg) => {
+                let p = reg_out.join("sheet-registration.json");
+                result["state"] = json!("nominal_candidates_ready");
+                result["registration_sha256"] = json!(digest_file(&p, u64::MAX)?);
+                result["registration_leaf"] = json!("registration/sheet-registration.json");
+                result["unique_nominal_mapping_count"] =
+                    reg["unique_nominal_mapping_count"].clone();
+            }
+            Err(f) => {
+                result["state"] = json!("registration_unresolved");
+                result["registration_fault"] = fault_value(f);
+            }
+        }
+    }
+    save(&req.out.join("result.json"), &result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires a retained actual owner source result"]
+    fn actual_shared_reference_title_resolution() {
+        let result_path = std::env::var("TOMOAI_ACTUAL_TITLE_CASE_RESULT").unwrap();
+        let result: Value = serde_json::from_slice(&fs::read(result_path).unwrap()).unwrap();
+        let pin = &result["inventory_pins"][0];
+        let raw = fs::read(pin["inventory"].as_str().unwrap()).unwrap();
+        let inventory: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(inventory["source_sha256"], pin["source_sha256"]);
+        let owner = serde_json::json!({"reference_plan_hint":result["reference_selection"]["owner_reference_plan_hint"],"sheet_anchor_hints":{}});
+        let (selected, evidence) = choose_reference_scope(
+            inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                .as_array()
+                .unwrap(),
+            &owner,
+        );
+        assert_eq!(
+            evidence["basis"],
+            "unique_owner_compatible_shared_title_association"
+        );
+        assert!(selected.is_some());
+        assert!(evidence["measurement_verified"] == false);
+        println!(
+            "actual title scope count {} matches {} selected {}",
+            evidence["eligible_nominal_candidate_count"],
+            evidence["title_matching_candidate_count"],
+            evidence["basis"]
+        );
+    }
+    #[test]
+    fn reference_selection_uses_unique_actual_plan_title() {
+        let hint = crate::dxf_case_input::reference_plan_anchor_hint(
+            "Use the second architectural floor plan as the reference.",
+        )
+        .unwrap();
+        let owner = json!({"reference_plan_hint":hint,"sheet_anchor_hints":{}});
+        let scope = |id: &str, title: &str| json!({"sheet_grid_candidate_id":id,"nominal_mapping":{"linear_matrix":[[1,0],[0,1]],"matches_explicit_origin":false},"title_candidates":[{"raw_text":title}]});
+        let scopes = vec![
+            scope("a", "FIRST FLOOR PLAN"),
+            scope("b", "SECOND FLOOR PLAN"),
+            scope("c", "SECOND FLOOR SECTION"),
+            scope("d", "SECOND FLOOR THIRD FLOOR PLAN"),
+        ];
+        let (actual, evidence) = choose_reference_scope(&scopes, &owner);
+        assert_eq!(actual.unwrap()["sheet_grid_candidate_id"], "b");
+        assert_eq!(
+            evidence["basis"],
+            "unique_owner_reference_plan_and_actual_title"
+        );
+        let mut with_conflict = scopes;
+        with_conflict.push(scope("e", "SECOND FLOOR PLAN"));
+        assert!(choose_reference_scope(&with_conflict, &owner).0.is_none());
+        assert!(crate::dxf_case_input::actual_plan_title_matches(
+            "二~四层结构平面图",
+            "floor_3"
+        ));
+        assert!(!crate::dxf_case_input::actual_plan_title_matches(
+            "二~四层结构平面图",
+            "floor_5"
+        ));
+        assert!(!crate::dxf_case_input::actual_plan_title_matches(
+            "竖向构件平面布置图3",
+            "floor_3"
+        ));
+        assert!(crate::dxf_case_input::actual_plan_title_matches(
+            "FLOORS 2-4 STRUCTURAL PLAN",
+            "floor_4"
+        ));
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerticalDraftRequest {
+    registration_result: PathBuf,
+    registration_result_sha256: String,
+    case_result: PathBuf,
+    case_result_sha256: String,
+    level_table: PathBuf,
+    level_table_sha256: String,
+    native: PathBuf,
+    native_sha256: String,
+    out: PathBuf,
+    allow_isolated_draft: bool,
+    #[serde(default)]
+    all_source_intervals: bool,
+    #[serde(default)]
+    plan_only: bool,
+}
+/// Conservative source-bound vertical draft from a stated reference plan,
+/// a unique primary actual structural title and a consistent actual interval.
+/// Other geometry classes are not forced through the vertical span.
+pub fn run_case_vertical_draft(bytes: &[u8]) -> Result<Value> {
+    let req: VerticalDraftRequest = serde_json::from_value(
+        crate::request::strict_json(bytes).map_err(|_| bad("case vertical draft request JSON"))?,
+    )
+    .map_err(|_| bad("case vertical draft request fields"))?;
+    if !req.allow_isolated_draft || !req.out.is_absolute() || req.out.exists() {
+        return Err(bad("fresh authorized isolated vertical draft required"));
+    }
+    for (path, sha) in [
+        (&req.registration_result, &req.registration_result_sha256),
+        (&req.case_result, &req.case_result_sha256),
+        (&req.level_table, &req.level_table_sha256),
+        (&req.native, &req.native_sha256),
+    ] {
+        if !path.is_absolute() || digest_file(path, u64::MAX)? != *sha {
+            return Err(bad("retained vertical case source pin differs"));
+        }
+    }
+    let prior = read_json(&req.case_result)?;
+    let reg_result = read_json(&req.registration_result)?;
+    let table = read_json(&req.level_table)?;
+    let same_fresh_registration = req.registration_result_sha256 == req.case_result_sha256
+        && reg_result["schema"] == "tomoai.dxf-case-source-pipeline/1"
+        && reg_result["registration_state"] == "nominal_candidates_ready";
+    let resumed_registration = reg_result["schema"] == "tomoai.dxf-case-registration-resume/1"
+        && reg_result["state"] == "nominal_candidates_ready"
+        && reg_result["previous_case_result_sha256"] == req.case_result_sha256;
+    if prior["schema"] != "tomoai.dxf-case-source-pipeline/1"
+        || prior["state"] != "full_case_sources_ready"
+        || !(same_fresh_registration || resumed_registration)
+        || prior["native_sha256"] != req.native_sha256
+        || table["schema"] != "tomoai.dxf-source-level-tables/1"
+        || table["native_sha256"] != req.native_sha256
+    {
+        return Err(bad(
+            "same retained case, actual registration and source table required",
+        ));
+    }
+    let owner_dir = req
+        .case_result
+        .parent()
+        .ok_or_else(|| bad("case result owner"))?
+        .join("case-input");
+    let input_path = owner_dir.join("case-inputs.json");
+    if digest_file(&input_path, u64::MAX)? != prior["case_input_sha256"] {
+        return Err(bad("case input pin differs"));
+    }
+    let input = read_json(&input_path)?;
+    let instruction = owner_dir.join("instruction.md");
+    if digest_file(&instruction, u64::MAX)? != input["instruction_sha256"] {
+        return Err(bad("owner instruction pin differs"));
+    }
+    let hint = crate::dxf_case_input::reference_plan_anchor_hint(
+        &fs::read_to_string(&instruction).map_err(|_| bad("owner instruction read"))?,
+    );
+    let key = hint.as_ref().and_then(|v| v["level_key"].as_str());
+    let reg_path = req
+        .registration_result
+        .parent()
+        .ok_or_else(|| bad("registration result owner"))?
+        .join("registration/sheet-registration.json");
+    if digest_file(&reg_path, u64::MAX)? != reg_result["registration_sha256"] {
+        return Err(bad("registration receipt pin differs"));
+    }
+    let registration = read_json(&reg_path)?;
+    let mappings = registration["source_sheet_comparisons"]
+        .as_array()
+        .ok_or_else(|| bad("registration comparisons required"))?;
+    if req.all_source_intervals {
+        return run_all_vertical_intervals(
+            &req,
+            &input,
+            &table,
+            &registration,
+            &reg_path,
+            &reg_result,
+            &prior,
+        );
+    }
+    let matching = mappings
+        .iter()
+        .filter(|s| {
+            s["source_id"] == "structural"
+                && s["comparison"]["nominal_mapping"].is_object()
+                && key.is_some_and(|k| {
+                    let Some(titles) = s["title_candidates"].as_array() else {
+                        return false;
+                    };
+                    let Some(first) = titles.first() else {
+                        return false;
+                    };
+                    let Some(d) = first["distance_to_grid_bounds_m"].as_f64() else {
+                        return false;
+                    };
+                    let nearest = titles
+                        .iter()
+                        .filter(|t| t["distance_to_grid_bounds_m"].as_f64() == Some(d))
+                        .collect::<Vec<_>>();
+                    !nearest.is_empty()
+                        && nearest.iter().all(|t| {
+                            crate::dxf_case_input::actual_plan_title_matches(
+                                t["raw_text"].as_str().unwrap_or(""),
+                                k,
+                            )
+                        })
+                })
+        })
+        .collect::<Vec<_>>();
+    let levels = input["owner_hints"]["finished_level_elevations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| {
+            key.is_some_and(|k| {
+                crate::dxf_case_input::plan_level_key(l["label"].as_str().unwrap_or("")).as_deref()
+                    == Some(k)
+            })
+        })
+        .collect::<Vec<_>>();
+    let intervals = table["consensus_interval_rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            key.is_some_and(|k| r["interval_key"] == k)
+                && r["state"] == "consistent_source_structural_interval"
+        })
+        .collect::<Vec<_>>();
+    fs::create_dir(&req.out).map_err(|_| bad("fresh vertical case output"))?;
+    let mut result = json!({"schema":"tomoai.dxf-case-vertical-draft/1","state":"source_vertical_scope_unresolved",
+        "owner_reference_plan_hint":hint,"primary_structural_plan_candidate_count":matching.len(),
+        "owner_finished_level_candidate_count":levels.len(),"source_structural_interval_candidate_count":intervals.len(),
+        "registration_result_sha256":req.registration_result_sha256,"level_table_sha256":req.level_table_sha256,
+        "native_geometry_written":false,"provider_calls":0,"physical_registration_verified":false,"ifc_export_performed":false,
+        "scope":"only source-supported vertical wall and column nominal spans; other classes not attempted"});
+    if let ([scope], [owner], [interval]) =
+        (matching.as_slice(), levels.as_slice(), intervals.as_slice())
+    {
+        let owner_level = owner["elevation_m"]
+            .as_f64()
+            .ok_or_else(|| bad("owner nominal elevation unavailable"))?;
+        let sel = json!({"source_id":"structural","sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
+            "owner_nominal_level_m":owner_level,"allowed_classes":["column","wall"],"vertical_level_binding":{
+                "mode":"span_structure_levels","lower_level_key":interval["lower_level_key"],"upper_level_key":interval["upper_level_key"]}});
+        let draft_req = json!({"schema":"tomoai.dxf-component-draft-request/1","native":req.native,
+            "native_sha256":req.native_sha256,"out":req.out.join("draft"),"sources":[],"vertical_rules":{},
+            "allow_isolated_draft":true,"allow_nominal_band_end_closure":false,"join_overlapping_material":true,
+            "nominal_quantization_max_residual_mm":0.5,
+            "scoped_registration":{"registration":reg_path,"registration_sha256":reg_result["registration_sha256"],
+                "inventories":prior["inventory_pins"],"level_table_receipt":{"path":req.level_table,"sha256":req.level_table_sha256},"selections":[sel]}});
+        result["source_selection"] = json!({"primary_actual_title":scope["title_candidates"][0],"selection":sel,
+            "basis":"unique_primary_actual_structural_plan_title_matching_owner_reference_ordinal",
+            "actual_structural_interval":interval,"nominal_selection_only":true});
+        save(&req.out.join("draft-request.json"), &draft_req)?;
+        match crate::dxf_component_draft::run_draft_request(&raw(&draft_req)?) {
+            Ok(draft) => {
+                let p = req.out.join("draft/component-draft.json");
+                result["state"] = json!(if draft["native_geometry_written"] == true {
+                    "native_vertical_draft_ready"
+                } else {
+                    "native_vertical_draft_unavailable"
+                });
+                result["native_geometry_written"] = draft["native_geometry_written"].clone();
+                result["draft_receipt_sha256"] = json!(digest_file(&p, u64::MAX)?);
+                result["draft_receipt_leaf"] = json!("draft/component-draft.json");
+                result["native_checkpoint_sha256"] = draft["native_checkpoint_sha256"].clone();
+                result["accepted_component_count"] = json!(draft["accepted_component_candidates"]
+                    .as_array()
+                    .map(Vec::len));
+                result["unresolved_component_count"] = json!(draft
+                    ["unresolved_component_candidates"]
+                    .as_array()
+                    .map(Vec::len));
+                result["native_fault"] = draft["fault"].clone();
+            }
+            Err(f) => {
+                result["state"] = json!("native_vertical_draft_unavailable");
+                result["fault"] = fault_value(f);
+            }
+        }
+    }
+    save(&req.out.join("result.json"), &result)?;
+    Ok(result)
+}
+
+fn run_all_vertical_intervals(
+    req: &VerticalDraftRequest,
+    input: &Value,
+    table: &Value,
+    registration: &Value,
+    reg_path: &Path,
+    reg_result: &Value,
+    prior: &Value,
+) -> Result<Value> {
+    let mappings = registration["source_sheet_comparisons"]
+        .as_array()
+        .ok_or_else(|| bad("registered source candidates required"))?;
+    let mut evidence = Vec::new();
+    let mut selections = Vec::new();
+    for interval in table["consensus_interval_rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(key) = interval["interval_key"].as_str() else {
+            continue;
+        };
+        let matching = mappings
+            .iter()
+            .filter(|s| {
+                s["source_id"] == "structural"
+                    && s["comparison"]["nominal_mapping"].is_object()
+                    && s["title_candidates"]
+                        .as_array()
+                        .and_then(|titles| titles.first().map(|first| (titles, first)))
+                        .is_some_and(|(titles, first)| {
+                            let Some(d) = first["distance_to_grid_bounds_m"].as_f64() else {
+                                return false;
+                            };
+                            titles
+                                .iter()
+                                .filter(|t| t["distance_to_grid_bounds_m"].as_f64() == Some(d))
+                                .all(|t| {
+                                    crate::dxf_case_input::actual_plan_title_matches(
+                                        t["raw_text"].as_str().unwrap_or(""),
+                                        key,
+                                    )
+                                })
+                        })
+            })
+            .collect::<Vec<_>>();
+        let owners = input["owner_hints"]["finished_level_elevations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| {
+                crate::dxf_case_input::plan_level_key(l["label"].as_str().unwrap_or("")).as_deref()
+                    == Some(key)
+            })
+            .collect::<Vec<_>>();
+        let owner_levels = owners
+            .iter()
+            .filter_map(|l| l["elevation_m"].as_f64().map(f64::to_bits))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut decision = json!({"source_interval_key":key,"source_interval":interval,
+            "candidate_count":matching.len(),"candidate_scope_ids":matching.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
+            "owner_finished_elevation_evidence":owners,"state":"unresolved"});
+        if let [scope] = matching.as_slice() {
+            if interval["state"] == "consistent_source_structural_interval"
+                && owner_levels.len() <= 1
+            {
+                let Some(lower) = interval["lower_elevation_m"].as_f64() else {
+                    evidence.push(decision);
+                    continue;
+                };
+                let basis = if owner_levels.is_empty() {
+                    "source_structural_interval_lower"
+                } else {
+                    "owner_finished_floor"
+                };
+                let elevation = owner_levels
+                    .iter()
+                    .next()
+                    .map(|v| f64::from_bits(*v))
+                    .unwrap_or(lower);
+                let selection = json!({"source_id":"structural","sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
+                    "owner_nominal_level_m":elevation,"nominal_level_basis":basis,"logical_level_instance":format!("interval_{key}"),
+                    "allowed_classes":["column","wall"],"vertical_level_binding":{"mode":"span_structure_levels",
+                    "lower_level_key":interval["lower_level_key"],"upper_level_key":interval["upper_level_key"]}});
+                selections.push(selection.clone());
+                decision["state"] = json!("source_span_selection_ready");
+                decision["selection"] = selection;
+                decision["primary_actual_title"] = scope["title_candidates"][0].clone();
+                decision["basis"]=json!("unique_primary_actual_plan_title_explicit_ordinal_or_range_and_consistent_source_interval");
+            }
+        }
+        evidence.push(decision);
+    }
+    fs::create_dir(&req.out).map_err(|_| bad("fresh multi-interval case output"))?;
+    let mut result = json!({"schema":"tomoai.dxf-case-vertical-draft/1","state":if selections.is_empty(){"source_vertical_scope_unresolved"}else{"source_span_selections_ready"},
+        "source_selections":evidence,"selected_interval_count":selections.len(),"source_interval_count":table["consensus_interval_rows"].as_array().map(Vec::len),
+        "scope":"source vertical spans only; nonvertical components not attempted","registration_result_sha256":req.registration_result_sha256,
+        "level_table_sha256":req.level_table_sha256,"native_geometry_written":false,"provider_calls":0,"physical_registration_verified":false,"ifc_export_performed":false});
+    if !selections.is_empty() {
+        let draft_req = json!({"schema":"tomoai.dxf-component-draft-request/1","native":req.native,
+            "native_sha256":req.native_sha256,"out":req.out.join("draft"),"sources":[],"vertical_rules":{},
+            "allow_isolated_draft":true,"allow_nominal_band_end_closure":false,"join_overlapping_material":true,
+            "nominal_quantization_max_residual_mm":0.5,
+            "scoped_registration":{"registration":reg_path,"registration_sha256":reg_result["registration_sha256"],
+                "inventories":prior["inventory_pins"],"level_table_receipt":{"path":req.level_table,"sha256":req.level_table_sha256},"selections":selections}});
+        save(&req.out.join("draft-request.json"), &draft_req)?;
+        if !req.plan_only {
+            match crate::dxf_component_draft::run_draft_request(&raw(&draft_req)?) {
+                Ok(draft) => {
+                    let p = req.out.join("draft/component-draft.json");
+                    result["state"] = json!(if draft["native_geometry_written"] == true {
+                        "native_vertical_draft_ready"
+                    } else {
+                        "native_vertical_draft_unavailable"
+                    });
+                    result["native_geometry_written"] = draft["native_geometry_written"].clone();
+                    result["draft_receipt_sha256"] = json!(digest_file(&p, u64::MAX)?);
+                    result["draft_receipt_leaf"] = json!("draft/component-draft.json");
+                    result["native_checkpoint_sha256"] = draft["native_checkpoint_sha256"].clone();
+                    result["accepted_component_count"] = json!(draft
+                        ["accepted_component_candidates"]
+                        .as_array()
+                        .map(Vec::len));
+                    result["unresolved_component_count"] = json!(draft
+                        ["unresolved_component_candidates"]
+                        .as_array()
+                        .map(Vec::len));
+                    result["native_fault"] = draft["fault"].clone();
+                }
+                Err(f) => {
+                    result["state"] = json!("native_vertical_draft_unavailable");
+                    result["fault"] = fault_value(f);
+                }
+            }
+        }
+    }
+    save(&req.out.join("result.json"), &result)?;
+    Ok(result)
+}

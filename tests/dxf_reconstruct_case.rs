@@ -1,0 +1,264 @@
+//! Cold owner case through real native source, staged append, and explicit resume.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+fn hash(p: &Path) -> String {
+    Sha256::digest(fs::read(p).unwrap())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+fn make_drawing(reference: bool) -> Vec<u8> {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n8\n");
+    for layer in [
+        "GRID",
+        "G-SHET-NAME",
+        "COLU",
+        "LEVEL",
+        "A-WALL",
+        "A-DOOR",
+        "TABLE",
+        "ELEV",
+    ] {
+        s.push_str(&format!(
+            "0\nLAYER\n2\n{layer}\n70\n0\n62\n7\n6\nCONTINUOUS\n"
+        ));
+    }
+    s.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+    let mut id = 100;
+    let map = |p: [i64; 2], offset: i64| {
+        if reference {
+            [p[0] + offset, p[1]]
+        } else {
+            [-p[1] + 25000, p[0] + 18000]
+        }
+    };
+    let offsets: Vec<i64> = if reference { vec![0, 30000] } else { vec![0] };
+    for offset in offsets {
+        for (a, b, label, lpos) in [
+            ([0, -1000], [0, 11000], "1", [0, -1300]),
+            ([3000, -1000], [3000, 11000], "2", [3000, -1300]),
+            ([7000, -1000], [7000, 11000], "3", [7000, -1300]),
+            ([-1000, 0], [8000, 0], "A", [-1300, 0]),
+            ([-1000, 4000], [8000, 4000], "B", [-1300, 4000]),
+            ([-1000, 10000], [8000, 10000], "C", [-1300, 10000]),
+        ] {
+            let a = map(a, offset);
+            let b = map(b, offset);
+            s.push_str(&format!(
+                "0\nLINE\n5\n{id:X}\n8\nGRID\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+                a[0], a[1], b[0], b[1]
+            ));
+            id += 1;
+            {
+                let p = map(lpos, offset);
+                s.push_str(&format!(
+                    "0\nTEXT\n5\n{id:X}\n8\nGRID\n10\n{}\n20\n{}\n30\n0\n40\n200\n1\n{label}\n",
+                    p[0], p[1]
+                ));
+                id += 1
+            }
+        }
+        let p = map([3000, -2000], offset);
+        let title = if reference && offset == 0 {
+            "FIRST FLOOR PLAN"
+        } else if reference {
+            "SECOND FLOOR PLAN"
+        } else {
+            "FIRST FLOOR COLUMN PLAN"
+        };
+        s.push_str(&format!(
+            "0\nTEXT\n5\n{id:X}\n8\nG-SHET-NAME\n10\n{}\n20\n{}\n30\n0\n40\n200\n1\n{title}\n",
+            p[0], p[1]
+        ));
+        id += 1;
+    }
+    if !reference {
+        // This is independent native source text, never inferred from body bounds.
+        for (raw, x, y) in [
+            ("Structural level schedule", 41000, -1500),
+            ("Main storey number", 40000, 0),
+            ("Elevation (m)", 42000, 0),
+            ("Structural datum", 42000, 400),
+            ("Storey height (m)", 44000, 0),
+            ("-0.20", 41500, 1000),
+            ("1", 40000, 1500),
+            ("2.70", 43500, 1500),
+            ("2.50", 41500, 2000),
+            ("2", 40000, 2500),
+            ("2.8", 43500, 2500),
+            ("5.30", 41500, 3000),
+        ] {
+            s.push_str(&format!(
+                "0\nTEXT\n5\n{id:X}\n8\nLEVEL\n10\n{x}\n20\n{y}\n30\n0\n40\n200\n1\n{raw}\n"
+            ));
+            id += 1;
+        }
+        for i in 0..6i64 {
+            let x = (i % 8) * 750 + 100;
+            let y = (i / 8) * 1300 + 100;
+            let size = if i == 40 { 100 } else { 100 + i * 10 };
+            s.push_str(&format!(
+                "0\nLWPOLYLINE\n5\n{id:X}\n8\nCOLU\n90\n4\n70\n1\n"
+            ));
+            id += 1;
+            if i == 0 {
+                s.push_str("43\n20\n");
+            }
+            for p in [[x, y], [x + size, y], [x + size, y + 100], [x, y + 100]] {
+                let p = map(p, 0);
+                s.push_str(&format!("10\n{}\n20\n{}\n", p[0], p[1]));
+            }
+        }
+    }
+    if reference {
+        // Independent two source elevation-marker columns and actual scheduled
+        // wall jamb gap. All dimensions are authored drawing evidence.
+        for x in [48000, 53000] {
+            for (raw, z) in [
+                ("0.000 (first floor)", 0),
+                ("2.700 (second floor)", 2700),
+                ("5.500 (roof)", 5500),
+            ] {
+                s.push_str(&format!(
+                    "0\nTEXT\n5\n{id:X}\n8\nELEV\n10\n{x}\n20\n{}\n30\n0\n40\n120\n1\n{raw}\n",
+                    10000 + z
+                ));
+                id += 1;
+            }
+        }
+        for (a, b, l) in [
+            ([500, 1000], [1800, 1000], "A-WALL"),
+            ([1800, 1000], [1800, 1200], "A-WALL"),
+            ([1800, 1200], [500, 1200], "A-WALL"),
+            ([500, 1200], [500, 1000], "A-WALL"),
+            ([2700, 1000], [4500, 1000], "A-WALL"),
+            ([4500, 1000], [4500, 1200], "A-WALL"),
+            ([4500, 1200], [2700, 1200], "A-WALL"),
+            ([2700, 1200], [2700, 1000], "A-WALL"),
+            ([10700, 6700], [14300, 6700], "TABLE"),
+            ([10700, 6000], [14300, 6000], "TABLE"),
+        ] {
+            s.push_str(&format!(
+                "0\nLINE\n5\n{id:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+                a[0], a[1], b[0], b[1]
+            ));
+            id += 1;
+        }
+        for (xy, raw, l) in [
+            ([2250, 1100], "D1", "A-DOOR"),
+            ([11000, 7000], "TYPE", "TABLE"),
+            ([12000, 7000], "MARK", "TABLE"),
+            ([13000, 7000], "OPENING SIZE", "TABLE"),
+            ([13500, 7000], "(mm)", "TABLE"),
+            ([11000, 6300], "DOOR", "TABLE"),
+            ([12000, 6300], "D1", "TABLE"),
+            ([13000, 6300], "900x2100", "TABLE"),
+        ] {
+            s.push_str(&format!(
+                "0\nTEXT\n5\n{id:X}\n8\n{l}\n10\n{}\n20\n{}\n30\n0\n40\n100\n1\n{raw}\n",
+                xy[0], xy[1]
+            ));
+            id += 1;
+        }
+    }
+    s.push_str("0\nENDSEC\n0\nEOF\n");
+    s.into_bytes()
+}
+
+fn launch(req: &Value) -> Value {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tomoai"))
+        .arg("dxf-reconstruct-case")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(req).unwrap())
+        .unwrap();
+    let result = c.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+#[test]
+#[ignore = "real frozen native local carrier"]
+fn actual_cold_case_pause_resume() {
+    let root = PathBuf::from(std::env::var_os("TOMOAI_RECONSTRUCT_CASE_OUT").unwrap());
+    let retained = root.join("pipeline/request.json").is_file();
+    let case = root.join("case");
+    if !retained {
+        fs::create_dir(&root).unwrap();
+
+        fs::create_dir_all(case.join("input")).unwrap();
+        for (file, reference) in [("architecture.dxf", true), ("structure.dxf", false)] {
+            fs::write(case.join("input").join(file), make_drawing(reference)).unwrap();
+        }
+        fs::write(case.join("instruction.md"),"Drawing units: mm. Architectural DXF origin: (0, 0) mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m.
+First floor plan. Ground finished floor elevation: 0 m.").unwrap();
+    }
+    let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+    let export_native = PathBuf::from(std::env::var_os("TOMOAI_IFC_NATIVE").unwrap());
+    let mut req = json!({"schema":"tomoai.dxf-reconstruct-case-request/1","case_root":case,"out":root.join("pipeline"),"native":native,"native_sha256":hash(&native),"axis_match_tolerance_mm":1,"allow_isolated_draft":true,"stop_after_stage":"sources"});
+    req["export_native"] = json!(export_native);
+    req["export_native_sha256"] = json!(hash(&export_native));
+    if !retained {
+        let initial = launch(&req);
+        fs::write(
+            root.join("initial.json"),
+            serde_json::to_vec_pretty(&initial).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            initial["state"], "case_paused_at_completed_stage",
+            "{initial}"
+        );
+    }
+    req.as_object_mut().unwrap().remove("stop_after_stage");
+    if root.join("pipeline/ifc.json").is_file() {
+        req["retry_failed_ifc"] = json!(true);
+    }
+    let next = launch(&req);
+    fs::write(
+        root.join("continued.json"),
+        serde_json::to_vec_pretty(&next).unwrap(),
+    )
+    .unwrap();
+    assert!(next["reused_stage_count"].as_u64().unwrap() >= 1);
+    assert_eq!(next["state"], "source_bound_partial_ifc_ready", "{next}");
+    assert!(
+        next["native_head"]["logical_component_count"]
+            .as_u64()
+            .unwrap()
+            >= 6
+    );
+    assert!(next["ifc"]["receipt"]["actual_ifc_exported"] == true);
+    assert_eq!(next["ifc"]["receipt"]["linked_openings"], 1);
+    let again = launch(&req);
+    fs::write(
+        root.join("cold-reuse.json"),
+        serde_json::to_vec_pretty(&again).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(again["native_head"], next["native_head"]);
+    assert_eq!(
+        again["reused_stage_count"],
+        next["stages"].as_array().unwrap().len()
+    );
+    for row in ["architecture.dxf", "structure.dxf"] {
+        assert_eq!(
+            fs::read(case.join("input").join(row)).unwrap(),
+            make_drawing(row == "architecture.dxf")
+        );
+    }
+}

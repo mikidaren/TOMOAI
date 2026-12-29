@@ -1,0 +1,519 @@
+//! Bind a native-authored stair/rail parameter family stage to the ordinary
+//! source component-draft receipt. No geometry is reconstructed or exported here.
+use crate::{
+    reference_runner::digest_file,
+    types::{ErrorCode, Fault, Result},
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+fn bad(s: &str) -> Fault {
+    Fault::new(ErrorCode::InvalidIntent, s)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    path: PathBuf,
+    sha256: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    schema: String,
+    recipe: Pin,
+    source_binding: Pin,
+    source_audit: Pin,
+    native_result: Pin,
+    native_checkpoint: Pin,
+    out: PathBuf,
+}
+fn read(p: &Pin) -> Result<(Vec<u8>, Value)> {
+    if digest_file(&p.path, 512 * 1024 * 1024)? != p.sha256 {
+        return Err(bad("source family stage artifact hash differs"));
+    }
+    let raw = fs::read(&p.path).map_err(|_| bad("source family stage artifact read"))?;
+    let v = serde_json::from_slice(&raw).map_err(|_| bad("source family stage artifact JSON"))?;
+    Ok((raw, v))
+}
+fn arr(v: &Value) -> Result<&Vec<Value>> {
+    v.as_array()
+        .ok_or_else(|| bad("source family stage rows missing"))
+}
+fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    v[k].as_str()
+        .filter(|x| !x.is_empty())
+        .ok_or_else(|| bad("source family stage identity missing"))
+}
+fn find<'a>(rows: &'a Value, key: &str, value: &Value) -> Result<&'a Value> {
+    arr(rows)?
+        .iter()
+        .find(|r| r[key] == *value)
+        .ok_or_else(|| bad("actual source/native row missing"))
+}
+fn save(path: &Path, raw: &[u8]) -> Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(raw))
+        .map_err(|_| bad("fresh source family receipt write failed"))
+}
+fn references(scope: &Value, w: &Value, class: &str) -> Result<Vec<Value>> {
+    let source = &scope["source_geometry_candidates"];
+    let id = &w["candidate_id"];
+    let mut refs = Vec::new();
+    let mut append = |v: &Value| {
+        for r in v.as_array().into_iter().flatten() {
+            refs.push(r.clone());
+        }
+    };
+    if class == "stair" {
+        let c = find(
+            &source["parallel_return_flight_candidates"],
+            "candidate_id",
+            id,
+        )?;
+        for fid in arr(&c["flight_ids"])? {
+            let f = find(&source["stair_flight_candidates"], "candidate_id", fid)?;
+            append(&f["source_lines"]);
+        }
+        let placement = arr(&scope["registered_candidate_placements"])?
+            .iter()
+            .find(|p| p["return_candidate_id"] == *id && **p == w["actual_registered_plan_corners"])
+            .ok_or_else(|| bad("selected actual registered stair placement differs"))?;
+        let mapped_platform = arr(&placement["registered_nominal_platform_corners_mm"])?;
+        let mapping = &scope["actual_nominal_mapping"];
+        let m: [[f64; 2]; 2] = serde_json::from_value(mapping["linear_matrix"].clone())
+            .map_err(|_| bad("registered platform matrix"))?;
+        let t: [f64; 2] = serde_json::from_value(mapping["translation_m"].clone())
+            .map_err(|_| bad("registered platform translation"))?;
+        let mut platforms = Vec::new();
+        for p in arr(&c["platform_outline_candidates"])? {
+            if p["actual_far_edge_continuous"] != true {
+                continue;
+            }
+            let b: [f64; 4] = serde_json::from_value(p["nominal_platform_region_xy_mm"].clone())
+                .map_err(|_| bad("actual platform bounds"))?;
+            let mut world = Vec::new();
+            for x in [b[0], b[2]] {
+                for y in [b[1], b[3]] {
+                    world.push([
+                        m[0][0] * x + m[0][1] * y + t[0] * 1000.,
+                        m[1][0] * x + m[1][1] * y + t[1] * 1000.,
+                    ]);
+                }
+            }
+            if mapped_platform.len() == 4
+                && world.iter().zip(mapped_platform).all(|(a, b)| {
+                    b.as_array().is_some_and(|b| {
+                        b.len() == 2
+                            && (0..2)
+                                .all(|i| b[i].as_f64().is_some_and(|x| (x - a[i]).abs() < 1e-6))
+                    })
+                })
+            {
+                platforms.push(p);
+            }
+        }
+        if platforms.len() != 1 {
+            return Err(bad(
+                "source platform selection does not identify one actual outline",
+            ));
+        }
+        let p = platforms[0];
+        for v in arr(&p["outer_side_source_lines"])? {
+            append(v);
+        }
+        append(&p["far_edge_source_lines"]);
+    } else {
+        let r = source["railing_path_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(
+                source["railing_strip_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+            .find(|r| r["candidate_id"] == *id)
+            .ok_or_else(|| bad("actual rail source path missing"))?;
+        append(&r["source_lines"]);
+        append(&r["parallel_source_lines"]);
+        for v in r["end_source_lines"].as_array().into_iter().flatten() {
+            append(v);
+        }
+        let placement = arr(&scope["registered_candidate_placements"])?
+            .iter()
+            .find(|r| r["rail_candidate_id"] == *id)
+            .ok_or_else(|| bad("actual registered rail path missing"))?;
+        if placement["registered_nominal_path_xy_mm"]
+            .as_array()
+            .map(Vec::len)
+            != w["actual_registered_source_path_xy_mm"]
+                .as_array()
+                .map(Vec::len)
+        {
+            return Err(bad("registered rail path cardinality differs"));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    refs.retain(|r| seen.insert(serde_json::to_string(r).unwrap_or_default()));
+    if refs.is_empty() {
+        return Err(bad("family has no actual source references"));
+    }
+    Ok(refs)
+}
+fn point2(v: &Value) -> Result<[f64; 2]> {
+    Ok([
+        v[0].as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| bad("source family point"))?,
+        v[1].as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| bad("source family point"))?,
+    ])
+}
+fn bounds(points: &Value) -> Result<[[f64; 2]; 2]> {
+    let mut b = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for p in arr(points)? {
+        let q = point2(p)?;
+        for i in 0..2 {
+            b[0][i] = b[0][i].min(q[i]);
+            b[1][i] = b[1][i].max(q[i]);
+        }
+    }
+    if b[0].iter().chain(&b[1]).any(|x| !x.is_finite()) {
+        return Err(bad("actual source extent absent"));
+    }
+    Ok(b)
+}
+fn extent_matches(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> bool {
+    (0..2).all(|i| (0..2).all(|j| (a[i][j] - b[i][j]).abs() <= 0.5 + 1e-8))
+}
+fn verify_recipe_source(
+    scope: &Value,
+    w: &Value,
+    f: &Value,
+    occ: &Value,
+    class: &str,
+) -> Result<()> {
+    let origin = point2(&occ["origin_mm"])?;
+    let z = occ["origin_mm"][2]
+        .as_i64()
+        .ok_or_else(|| bad("actual family nominal level"))?;
+    if class == "stair" {
+        let interval = &w["actual_structural_interval"];
+        if !arr(&scope["matching_source_structural_interval_candidates"])?.contains(interval)
+            && !scope["selected_nominal_source_interval_candidates"]
+                .as_array()
+                .is_some_and(|rows| rows.contains(interval))
+        {
+            return Err(bad(
+                "nominal stair interval not observed in actual source audit",
+            ));
+        }
+        let lower = interval["lower_elevation_m"]
+            .as_f64()
+            .ok_or_else(|| bad("actual interval lower"))?
+            * 1000.;
+        let upper = interval["upper_elevation_m"]
+            .as_f64()
+            .ok_or_else(|| bad("actual interval upper"))?
+            * 1000.;
+        let flights = arr(&f["flights"])?;
+        let total = flights
+            .iter()
+            .try_fold(0i64, |sum, fl| sum.checked_add(fl["rise_mm"].as_i64()?))
+            .ok_or_else(|| bad("stair rise"))?;
+        if (z as f64 - lower).abs() > 0.5 + 1e-8 || ((z + total) as f64 - upper).abs() > 0.5 + 1e-8
+        {
+            return Err(bad(
+                "stair nominal endpoints differ from selected structural interval",
+            ));
+        }
+        let placement = &w["actual_registered_plan_corners"];
+        let expected = arr(&placement["registered_nominal_flight_plan_corners_mm"])?
+            .iter()
+            .map(bounds)
+            .collect::<Result<Vec<_>>>()?;
+        let mut actual = Vec::new();
+        for fl in flights {
+            let (axis, sign) = match fl["direction"].as_str() {
+                Some("positive_x") => (0, 1.),
+                Some("negative_x") => (0, -1.),
+                Some("positive_y") => (1, 1.),
+                Some("negative_y") => (1, -1.),
+                _ => return Err(bad("stair direction")),
+            };
+            let raw = point2(&fl["origin_xy_mm"])?;
+            let start = [raw[0] + origin[0], raw[1] + origin[1]];
+            let length = fl["riser_count"]
+                .as_f64()
+                .zip(fl["tread_depth_mm"].as_f64())
+                .map(|(a, b)| a * b)
+                .ok_or_else(|| bad("flight run"))?;
+            let width = fl["clear_width_mm"]
+                .as_f64()
+                .ok_or_else(|| bad("flight width"))?;
+            let mut lo = start;
+            let mut hi = start;
+            lo[axis] = (start[axis] + sign * length).min(start[axis]);
+            hi[axis] = (start[axis] + sign * length).max(start[axis]);
+            hi[1 - axis] += width;
+            actual.push([lo, hi]);
+        }
+        if expected.len() != 2
+            || actual.len() != 2
+            || !((extent_matches(expected[0], actual[0]) && extent_matches(expected[1], actual[1]))
+                || (extent_matches(expected[0], actual[1])
+                    && extent_matches(expected[1], actual[0])))
+        {
+            return Err(bad(
+                "recipe stair plan spans differ from actual registered source",
+            ));
+        }
+        let po = point2(&f["platform"]["origin_xy_mm"])?;
+        let size = point2(&f["platform"]["size_xy_mm"])?;
+        let p0 = [po[0] + origin[0], po[1] + origin[1]];
+        if !extent_matches(
+            [p0, [p0[0] + size[0], p0[1] + size[1]]],
+            bounds(&placement["registered_nominal_platform_corners_mm"])?,
+        ) {
+            return Err(bad(
+                "recipe platform footprint differs from selected actual outline",
+            ));
+        }
+    } else {
+        let placement = arr(&scope["registered_candidate_placements"])?
+            .iter()
+            .find(|p| p["rail_candidate_id"] == w["candidate_id"])
+            .ok_or_else(|| bad("registered rail source placement"))?;
+        let expected = arr(&placement["registered_nominal_path_xy_mm"])?;
+        let actual = arr(&f["path_xy_mm"])?;
+        if actual.len() != expected.len() {
+            return Err(bad("rail source path count differs"));
+        }
+        for (a, b) in actual.iter().zip(expected) {
+            let a = point2(a)?;
+            let b = point2(b)?;
+            if (0..2).any(|i| (a[i] + origin[i] - b[i]).abs() > 0.5 + 1e-8) {
+                return Err(bad("recipe railing path differs from actual source"));
+            }
+        }
+        if w["declared_nominal_railing_datum_mm"]
+            .as_i64()
+            .or_else(|| w["first_floor_owner_finished_datum_mm"].as_i64())
+            != Some(z)
+        {
+            return Err(bad(
+                "rail nominal datum differs from declared adjustable datum",
+            ));
+        }
+    }
+    Ok(())
+}
+pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
+    let req: Request =
+        serde_json::from_slice(raw).map_err(|_| bad("invalid source family receipt request"))?;
+    if req.schema != "tomoai.dxf-source-family-stage-receipt-request/1"
+        || !req.out.is_absolute()
+        || req.out.exists()
+    {
+        return Err(bad("fresh source family receipt destination required"));
+    }
+    let (_, recipe) = read(&req.recipe)?;
+    let (_, binding) = read(&req.source_binding)?;
+    let (audit_raw, audit) = read(&req.source_audit)?;
+    let (_, native) = read(&req.native_result)?;
+    let (_, cp) = read(&req.native_checkpoint)?;
+    if binding["source_recipe_sha256"] != req.recipe.sha256
+        || binding["source_evidence_audit_sha256"] != req.source_audit.sha256
+        || native["binding"]["source_evidence"]["source_stage_binding"] != binding
+        || native["actual_geometry_generated"] != true
+        || native["state"] != "isolated_native_document_verified"
+        || native["project_write_authorized"] != false
+    {
+        return Err(bad(
+            "native result does not identify actual accepted source family stage",
+        ));
+    }
+    let doc = &native["native_document"];
+    if doc["native_graph_verified"] != true
+        || doc["actual_native_document_written"] != true
+        || doc["native_checkpoint_sha256"] != req.native_checkpoint.sha256
+        || doc["native_revision"] != cp["revision"]
+    {
+        return Err(bad("native family checkpoint or graph proof differs"));
+    }
+    let edits = arr(&cp["edits"])?;
+    let cursor = cp["cursor"]
+        .as_u64()
+        .ok_or_else(|| bad("checkpoint cursor"))? as usize;
+    if cursor != edits.len() {
+        return Err(bad("native source stage is not current history head"));
+    }
+    let graph = edits
+        .iter()
+        .rev()
+        .find_map(|e| e.get("document").filter(|x| x.is_object()))
+        .ok_or_else(|| bad("actual native document graph absent"))?;
+    // Replay the exact identifier lowering used by the analytic native compiler.
+    // Keep raw source keys for evidence identity, and require the lowered group and
+    // instance identities to match actual native membership (never select by proximity).
+    let mut normalized_recipe = recipe.clone();
+    let aliases = crate::component_layout::normalize_identifiers(&mut normalized_recipe)?;
+    let native_key = |key: &str| aliases.get(key).cloned().unwrap_or_else(|| key.to_owned());
+    let mut accepted = Vec::new();
+    let mut levels: BTreeMap<String, (i64, Value)> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut instances = BTreeSet::new();
+    let witnesses = arr(&binding["stage_witnesses"])?;
+    for w in witnesses {
+        let key = text(w, "key")?;
+        let actual_key = native_key(key);
+        let (class, logical_name, family, rel, occ) = {
+            let mut found = None;
+            for (class, collection, proof, logical) in [
+                (
+                    "stair",
+                    "switchback_stair_families",
+                    "switchback_stair_family_proof",
+                    "logical_stair",
+                ),
+                (
+                    "railing",
+                    "railing_families",
+                    "rectangular_railing_family_proof",
+                    "logical_railing",
+                ),
+            ] {
+                for f in recipe[collection].as_array().into_iter().flatten() {
+                    for o in arr(&f["occurrences"])? {
+                        if o["key"] == key {
+                            let rel = native[proof]["native_relations"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|r| r[logical]["instance_key"] == actual_key)
+                                .ok_or_else(|| bad("actual native family relation absent"))?;
+                            if found.is_some() {
+                                return Err(bad("source family instance key ambiguous"));
+                            }
+                            found = Some((class, logical, f, rel, o));
+                        }
+                    }
+                }
+            }
+            found.ok_or_else(|| bad("source family recipe instance absent"))?
+        };
+        let logical = &rel[logical_name];
+        let instance = find(&graph["instances"], "id", &logical["instance_uuid"])?;
+        let definition = find(&graph["definitions"], "id", &logical["definition_uuid"])?;
+        if instance["name"] != actual_key
+            || instance["definition"] != definition["id"]
+            || !instances.insert(text(instance, "id")?.to_owned())
+        {
+            return Err(bad("native logical family instance differs"));
+        }
+        let declared_group = text(occ, "group")?;
+        let expected_group = native_key(declared_group);
+        let group = arr(&graph["groups"])?
+            .iter()
+            .find(|g| {
+                g["name"] == expected_group
+                    && g["members"]
+                        .as_array()
+                        .is_some_and(|m| m.contains(&instance["id"]))
+            })
+            .ok_or_else(|| bad("actual native family group absent"))?;
+        let group_name = text(group, "name")?.to_owned();
+        let level = occ["origin_mm"][2]
+            .as_i64()
+            .ok_or_else(|| bad("nominal family datum missing"))?;
+        let basis = json!({"basis":"explicit_adjustable_source_family_nominal_datum","source_witness":w,"declared_level_group":declared_group,"native_level_group":group_name,"assumptions":binding["assumptions"],"measurement_verified":false});
+        if levels.get(&group_name).is_some_and(|(v, _)| *v != level) {
+            return Err(bad("source family group datum conflict"));
+        }
+        levels
+            .entry(group_name.clone())
+            .or_insert((level, basis.clone()));
+        let members = arr(&logical["members"])?;
+        let def_members = arr(&definition["members"])?;
+        if members.len() != def_members.len() {
+            return Err(bad("family native member count differs"));
+        }
+        let mut occurrences = Vec::new();
+        for member in members {
+            let object = find(&graph["objects"], "id", &member["object_uuid"])?;
+            if !def_members.contains(&object["id"])
+                || !seen.insert(format!("{key}:{}", text(object, "id")?))
+            {
+                return Err(bad("actual native family member duplicate or absent"));
+            }
+            let entity = &object["geometry"]["entity"];
+            if entity["kind"] != "body" {
+                return Err(bad("native family member not an actual body"));
+            }
+            let archive: Value = serde_json::from_str(text(entity, "archive")?)
+                .map_err(|_| bad("native family archive JSON"))?;
+            if archive["schema"] != "tomo.brep/2" || archive["id"] != member["body_id"] {
+                return Err(bad("native family body archive identity differs"));
+            }
+            occurrences.push(json!({"source_body_id":archive["id"],"object_id":object["id"],"instance_path":[instance["id"]],
+              "definition_id":definition["id"],"metre_transform":instance["metre_transform"],"logical_part_role":member.get("kind").cloned().unwrap_or(json!("material_part"))}));
+        }
+        let scope = audit["source_scope_evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|s| {
+                s["scope_id"] == w["scope_id"]
+                    && s["source_review_sha256"] == w["source_review_sha256"]
+            })
+            .ok_or_else(|| bad("actual source family witness scope absent"))?;
+        verify_recipe_source(scope, w, family, occ, class)?;
+        let refs = references(scope, w, class)?;
+        let component_id = crate::agent_loop::hash(
+            &serde_json::to_vec(&json!([req.source_audit.sha256, w["candidate_id"], key]))
+                .expect("serializable source component identity"),
+        );
+        accepted.push(json!({"component_id":component_id,"class":class,"level_group":group_name,"nominal_level_elevation_mm":level,
+         "source_id":scope["source_id"],"source_scope_id":w["scope_id"],"native_instance_key":actual_key,"declared_instance_key":key,"declared_level_group":declared_group,"native_prototype_key":definition["name"],
+         "native_part_count":occurrences.len(),"native_binding_verified":true,"native_occurrences":occurrences,
+         "ifc_geometry_profile":"planar_facets","source_segment_references":refs,
+         "vertical_dimension_basis":"explicit_adjustable_native_family_from_source_evidence","vertical_datum_evidence":basis,
+         "source_family_recipe":family,"native_family_relation":rel,"semantic_verified":false,"geometry_basis":"actual_source_bound_native_parameter_family"}));
+    }
+    if seen.len() as u64
+        != native["analytic_occurrence_proof"]["verified_world_component_count"]
+            .as_u64()
+            .unwrap_or(0)
+        || instances.len() != graph["instances"].as_array().map(Vec::len).unwrap_or(0)
+    {
+        return Err(bad(
+            "native occurrence coverage differs from source family stage",
+        ));
+    }
+    let levels = levels
+        .into_iter()
+        .map(|(g, (z, b))| json!({"level_group":g,"elevation_mm":z,"basis":b}))
+        .collect::<Vec<_>>();
+    fs::create_dir(&req.out).map_err(|_| bad("fresh source family receipt directory"))?;
+    save(&req.out.join("source-collection.json"), &audit_raw)?;
+    let result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-collection.json","source_collection_sha256":req.source_audit.sha256,
+      "native_checkpoint_sha256":req.native_checkpoint.sha256,"native_geometry_written":true,"native_result":native,
+      "level_elevations_mm":levels,"accepted_component_candidates":accepted,"unresolved_component_candidates":binding["unresolved_candidates"],
+      "planned_logical_instances":instances.len(),"planned_native_material_parts":seen.len(),"planned_unique_definitions":doc["native_definition_count"],
+      "measurement_verified":false,"physical_registration_verified":false,"provider_calls":0});
+    save(
+        &req.out.join("component-draft.json"),
+        &serde_json::to_vec(&result).map_err(|_| bad("source family component draft JSON"))?,
+    )?;
+    Ok(result)
+}
