@@ -98,14 +98,60 @@ fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a
     } else {
         (None, "ambiguous_or_missing_owner_reference_scope")
     };
+    let compatible = if explicit_origin && exact.len() == 1 {
+        &exact
+    } else if hint.is_null() {
+        candidates
+    } else {
+        &matches
+    };
     let evidence = selected.map(|s| s["title_candidates"].clone());
     (
         selected,
         json!({"basis":basis,"eligible_nominal_candidate_count":eligible.len(),"owner_origin_candidate_count":exact.len(),
         "owner_reference_plan_hint":hint,"title_matching_candidate_count":matches.len(),"selected_scope_id":selected.map(|s|&s["sheet_grid_candidate_id"]),
         "actual_selected_title_evidence":evidence,"eligible_scope_ids":eligible.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
+        "owner_compatible_scope_ids":compatible.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
+        "owner_compatible_scope_candidates":compatible.iter().map(|s|json!({"reference_scope_id":s["sheet_grid_candidate_id"],"title_candidates":s["title_candidates"],"grid_bounds_xy_m":s["grid_bounds_xy_m"]})).collect::<Vec<_>>(),
+        "owner_selection_required":selected.is_none()&&compatible.len()>1,
         "identity_verified":false,"measurement_verified":false}),
     )
+}
+/// A host-selected reference scope is a selector over actual retained nominal
+/// candidates, never a supplied coordinate transformation.
+fn choose_resumed_reference_scope<'a>(
+    scopes: &'a [Value],
+    owner: &Value,
+    choice: Option<&str>,
+) -> Result<(Option<&'a Value>, Value)> {
+    let (auto, mut evidence) = choose_reference_scope(scopes, owner);
+    let Some(id) = choice else {
+        return Ok((auto, evidence));
+    };
+    let compatible = evidence["owner_compatible_scope_ids"]
+        .as_array()
+        .ok_or_else(|| bad("actual owner-compatible reference scopes"))?;
+    if !compatible.iter().any(|v| v == id)
+        || auto.is_some_and(|row| row["sheet_grid_candidate_id"] != id)
+    {
+        return Err(bad(
+            "selected reference scope is not an owner-compatible actual nominal candidate",
+        ));
+    }
+    let mut selected = scopes.iter().filter(|row| {
+        row["sheet_grid_candidate_id"] == id && row["nominal_mapping"]["linear_matrix"].is_array()
+    });
+    let row = selected
+        .next()
+        .ok_or_else(|| bad("actual nominal reference scope unavailable"))?;
+    if selected.next().is_some() {
+        return Err(bad("selected reference scope identity is ambiguous"));
+    }
+    evidence["basis"] = json!("explicit_owner_reference_scope");
+    evidence["selected_scope_id"] = json!(id);
+    evidence["actual_selected_title_evidence"] = row["title_candidates"].clone();
+    evidence["owner_selection_required"] = json!(false);
+    Ok((Some(row), evidence))
 }
 pub fn run_case_sources(value: Value) -> Result<Value> {
     let req: Request =
@@ -271,6 +317,8 @@ struct RegistrationResumeRequest {
     native_sha256: String,
     out: PathBuf,
     axis_match_tolerance_mm: f64,
+    #[serde(default)]
+    reference_scope_id: Option<String>,
 }
 fn read_json(p: &Path) -> Result<Value> {
     serde_json::from_reader(std::io::BufReader::new(
@@ -278,35 +326,27 @@ fn read_json(p: &Path) -> Result<Value> {
     ))
     .map_err(|_| bad("retained case receipt JSON"))
 }
-/// Reuse complete actual semantic inventories and the immutable owner text.
-/// No fresh native carrier parsing, semantic inference, or model edits.
-pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
-    let req: RegistrationResumeRequest = serde_json::from_value(
-        crate::request::strict_json(bytes).map_err(|_| bad("case registration request JSON"))?,
-    )
-    .map_err(|_| bad("case registration request fields"))?;
-    if !req.case_result.is_absolute()
-        || !req.native.is_absolute()
-        || !req.out.is_absolute()
-        || req.out.exists()
-        || digest_file(&req.case_result, u64::MAX)? != req.case_result_sha256
-        || digest_file(&req.native, 256 * 1024 * 1024)? != req.native_sha256
-        || !req.axis_match_tolerance_mm.is_finite()
-        || req.axis_match_tolerance_mm <= 0.
+fn retained_registration_context(
+    case_result: &Path,
+    case_result_sha256: &str,
+    native: &Path,
+    native_sha256: &str,
+) -> Result<(Value, Value, Vec<Value>)> {
+    if !case_result.is_absolute()
+        || !native.is_absolute()
+        || digest_file(case_result, u64::MAX)? != case_result_sha256
+        || digest_file(native, 256 * 1024 * 1024)? != native_sha256
     {
-        return Err(bad(
-            "pinned retained case result, native carrier and fresh output required",
-        ));
+        return Err(bad("retained source result/carrier pin differs"));
     }
-    let old = read_json(&req.case_result)?;
+    let old = read_json(case_result)?;
     if old["schema"] != "tomoai.dxf-case-source-pipeline/1"
         || old["state"] != "full_case_sources_ready"
-        || old["native_sha256"] != req.native_sha256
+        || old["native_sha256"] != native_sha256
     {
         return Err(bad("complete same carrier source pipeline required"));
     }
-    let parent = req
-        .case_result
+    let parent = case_result
         .parent()
         .ok_or_else(|| bad("case result owner path"))?;
     let inp = parent.join("case-input/case-inputs.json");
@@ -331,15 +371,107 @@ pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
             .clone(),
     )
     .map_err(|_| bad("retained architectural inventory pin fields"))?;
-    let inv = crate::dxf_sheet_registration::load_inventory(
-        &reference_pin,
-        &req.native,
-        &req.native_sha256,
-    )?;
+    let inv = crate::dxf_sheet_registration::load_inventory(&reference_pin, native, native_sha256)?;
     let scopes = inv["sheet_grid_scopes"]["sheet_grid_candidates"]
         .as_array()
         .ok_or_else(|| bad("actual sheet scope inventory"))?;
-    let (selected, evidence) = choose_reference_scope(scopes, &hints);
+    Ok((old, hints, scopes.clone()))
+}
+/// A host may replace derived recognition, never the actual source evidence.
+pub(crate) fn verify_retained_source_successor(
+    previous: &Path,
+    successor: &Path,
+    successor_sha: &str,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Value> {
+    let (old, _, _) = retained_registration_context(
+        previous,
+        &digest_file(previous, u64::MAX)?,
+        native,
+        native_sha,
+    )?;
+    let (next, _, _) = retained_registration_context(successor, successor_sha, native, native_sha)?;
+    if successor == previous {
+        return Err(bad("source successor must be a new derived result"));
+    }
+    let inputs = |p: &Path| read_json(&p.parent().unwrap().join("case-input/case-inputs.json"));
+    let a = inputs(previous)?;
+    let b = inputs(successor)?;
+    if a["instruction_sha256"] != b["instruction_sha256"] {
+        return Err(bad("source successor owner instruction differs"));
+    }
+    for role in ["architectural", "structural"] {
+        let find = |v: &Value, key: &str| -> Result<Value> {
+            v[key]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["source_id"] == role))
+                .cloned()
+                .ok_or_else(|| bad("source successor role missing"))
+        };
+        let a = find(&old, "inventory_pins")?;
+        let b = find(&next, "inventory_pins")?;
+        let sa = find(&old, "source_results")?;
+        let sb = find(&next, "source_results")?;
+        if a["source_sha256"] != b["source_sha256"]
+            || a["unit_assumption"] != b["unit_assumption"]
+            || sa["prepared_pages"] != sb["prepared_pages"]
+            || sb["cache_reused"] != true
+        {
+            return Err(bad(
+                "source successor must reuse the same native source pages and units",
+            ));
+        }
+        for row in [a, b] {
+            let ip: crate::dxf_sheet_registration::InventoryPin = serde_json::from_value(row)
+                .map_err(|_| bad("source successor inventory fields"))?;
+            let inv = crate::dxf_sheet_registration::load_inventory(&ip, native, native_sha)?;
+            if inv["prepared_pages"] != sa["prepared_pages"] {
+                return Err(bad("source successor native page pin differs"));
+            }
+        }
+    }
+    Ok(next)
+}
+pub(crate) fn inspect_case_registration_selection(
+    case_result: &Path,
+    case_result_sha256: &str,
+    native: &Path,
+    native_sha256: &str,
+) -> Result<Value> {
+    let (_, hints, scopes) =
+        retained_registration_context(case_result, case_result_sha256, native, native_sha256)?;
+    Ok(choose_reference_scope(&scopes, &hints).1)
+}
+
+/// Reuse complete actual semantic inventories and the immutable owner text.
+/// No fresh native carrier parsing, semantic inference, or model edits.
+pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
+    let req: RegistrationResumeRequest = serde_json::from_value(
+        crate::request::strict_json(bytes).map_err(|_| bad("case registration request JSON"))?,
+    )
+    .map_err(|_| bad("case registration request fields"))?;
+    if !req.out.is_absolute()
+        || req.out.exists()
+        || !req.axis_match_tolerance_mm.is_finite()
+        || req.axis_match_tolerance_mm <= 0.
+    {
+        return Err(bad(
+            "pinned retained case result, native carrier and fresh output required",
+        ));
+    }
+    let (old, hints, scopes) = retained_registration_context(
+        &req.case_result,
+        &req.case_result_sha256,
+        &req.native,
+        &req.native_sha256,
+    )?;
+    let pins = old["inventory_pins"]
+        .as_array()
+        .ok_or_else(|| bad("retained inventory pins missing"))?;
+    let (selected, evidence) =
+        choose_resumed_reference_scope(&scopes, &hints, req.reference_scope_id.as_deref())?;
+
     fs::create_dir(&req.out).map_err(|_| bad("fresh case registration output"))?;
     let mut result = json!({"schema":"tomoai.dxf-case-registration-resume/1","state":"unresolved_reference_scope",
         "previous_case_result_sha256":req.case_result_sha256,"case_input_sha256":old["case_input_sha256"],
