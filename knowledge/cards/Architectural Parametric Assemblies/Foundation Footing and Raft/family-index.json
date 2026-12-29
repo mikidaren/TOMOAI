@@ -1,0 +1,23 @@
+{
+  "schema": "tomoai.original-foundation-family-index/1",
+  "card_jsonl": "cards-01.jsonl",
+  "raw_card_sha256": "e5e0883a58ce6b210b4b9cfd1071e590e71b061cf35aebaf2778928f2084ccba",
+  "canonical_definition": "Compact UTF-8 JSON recursively sorted keys, quarantine only.",
+  "items": [
+    {
+      "card_id": "tomoai-foundation-stepped-pad",
+      "manifest": "models/tomoai-foundation-stepped-pad/manifest.json",
+      "manifest_sha256": "f18647580a30b2e7259933348ab34bb9cc8b1bea6d6169420d4e64e42d61c8a6"
+    },
+    {
+      "card_id": "tomoai-foundation-wall-strip",
+      "manifest": "models/tomoai-foundation-wall-strip/manifest.json",
+      "manifest_sha256": "e01963b5f404c8dce2d48c9cdeb3372eca4da067cc02fd6b7e733022e59972f6"
+    },
+    {
+      "card_id": "tomoai-foundation-piled-raft",
+      "manifest": "models/tomoai-foundation-piled-raft/manifest.json",
+      "manifest_sha256": "580c1876eab0b0d6bbd3e5c2a4a9cff839b2fceb6aafe67b6a12c11700e8fadc"
+    }
+  ]
+}

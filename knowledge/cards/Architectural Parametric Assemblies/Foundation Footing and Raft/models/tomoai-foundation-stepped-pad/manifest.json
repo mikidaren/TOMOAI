@@ -1,0 +1,358 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-foundation-stepped-pad",
+      "model_file": "tomoai-foundation-stepped-pad.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "stepped-pad",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：stepped-pad",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "foundation-blinding": "FOUNDATION_BLINDING",
+        "pad": "PAD",
+        "pedestal": "PEDESTAL",
+        "column": "COLUMN",
+        "grade-seat": "GRADE_SEAT",
+        "grade-beam": "GRADE_BEAM",
+        "floor": "FLOOR",
+        "finish": "FINISH",
+        "membrane": "MEMBRANE",
+        "subfloor-blinding": "SUBFLOOR_BLINDING",
+        "opening": "OPENING",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "655a7b7d4957e0dd01ccde8196ee18415ccc9d22348bc64453191b97f1529be0",
+        "bytes": 203760,
+        "objects": 12,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 10,
+          "PolylineCurve": 1,
+          "LineCurve": 1
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "project_zero_mm": 0,
+          "finished_floor_mm": 0,
+          "structural_floor_top_mm": -46,
+          "structural_floor_soffit_mm": -210,
+          "finish_to_structural_top_mm": 46,
+          "finish_to_soffit_mm": 210,
+          "membrane_below_structure_mm": 6,
+          "blinding_bottom_outside_penetrations_mm": -306,
+          "pad_base_mm": -1950,
+          "pad_step_top_mm": -1605,
+          "column_foot_mm": -1265,
+          "grade_beam_top_mm": -650,
+          "grade_beam_soffit_mm": -1060,
+          "grade_beam_seat_length_mm": 220,
+          "beam_to_floor_vertical_clearance_mm": 440,
+          "column_floor_isolation_each_mm": 32,
+          "floor_isolation_opening_checks": 4,
+          "measured_signed_elevations_um": {
+            "project_zero_um": 0,
+            "finished_floor_um": 0,
+            "structural_floor_top_um": -46000,
+            "structural_floor_soffit_um": -210000,
+            "blinding_bottom_outside_penetrations_um": -306000,
+            "pad_base_um": -1950000,
+            "pad_step_top_um": -1605000,
+            "column_foot_um": -1265000,
+            "grade_beam_top_um": -650000,
+            "grade_beam_soffit_um": -1060000
+          }
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "lower-step",
+            "b": "upper-step",
+            "area_mm2": 890000.0,
+            "method": "planar face loops, actual holes excluded"
+          },
+          {
+            "a": "upper-step",
+            "b": "column",
+            "area_mm2": 193500.0,
+            "method": "planar face loops, actual holes excluded"
+          },
+          {
+            "a": "upper-step",
+            "b": "grade-seat",
+            "area_mm2": 81400.0,
+            "method": "planar face loops, actual holes excluded"
+          },
+          {
+            "a": "grade-seat",
+            "b": "grade-beam",
+            "area_mm2": 81400.0,
+            "method": "planar face loops, actual holes excluded"
+          }
+        ],
+        "object_details": [
+          {
+            "key": "footing-blinding",
+            "role": "foundation-blinding",
+            "object_uuid": "74726011-1cb0-5aaa-9f4a-f87b41d3f4e0",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -1020.0,
+                -940.0,
+                -2040.0
+              ],
+              [
+                1020.0,
+                940.0,
+                -1950.0
+              ]
+            ]
+          },
+          {
+            "key": "lower-step",
+            "role": "pad",
+            "object_uuid": "d80c4097-75d0-5853-aa44-e34b31a17183",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -930.0,
+                -850.0,
+                -1950.0
+              ],
+              [
+                930.0,
+                850.0,
+                -1605.0
+              ]
+            ]
+          },
+          {
+            "key": "upper-step",
+            "role": "pedestal",
+            "object_uuid": "8632ed61-2735-5f2a-a91e-f589680992a1",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -500.0,
+                -445.0,
+                -1605.0
+              ],
+              [
+                500.0,
+                445.0,
+                -1265.0
+              ]
+            ]
+          },
+          {
+            "key": "column",
+            "role": "column",
+            "object_uuid": "bbae1d84-ffa0-5898-bb31-5977ed46bc3c",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -225.0,
+                -215.0,
+                -1265.0
+              ],
+              [
+                225.0,
+                215.0,
+                620.0
+              ]
+            ]
+          },
+          {
+            "key": "grade-seat",
+            "role": "grade-seat",
+            "object_uuid": "70b0bfe9-363f-508f-9131-1fa6d185abee",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                225.0,
+                -185.0,
+                -1265.0
+              ],
+              [
+                445.0,
+                185.0,
+                -1060.0
+              ]
+            ]
+          },
+          {
+            "key": "grade-beam",
+            "role": "grade-beam",
+            "object_uuid": "9d54b3cc-459f-5174-bb42-4f15c8078d4c",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                225.0,
+                -185.0,
+                -1060.0
+              ],
+              [
+                3020.0,
+                185.0,
+                -650.0
+              ]
+            ]
+          },
+          {
+            "key": "ground-floor",
+            "role": "floor",
+            "object_uuid": "550e5baa-8287-55ce-b557-1678219242ee",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -1420.0,
+                -1130.0,
+                -210.0
+              ],
+              [
+                2910.0,
+                1130.0,
+                -46.0
+              ]
+            ]
+          },
+          {
+            "key": "ground-finish",
+            "role": "finish",
+            "object_uuid": "10763285-0eb0-5a00-9d4a-b51509f3dc1c",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -1420.0,
+                -1130.0,
+                -46.0
+              ],
+              [
+                2910.0,
+                1130.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "ground-membrane",
+            "role": "membrane",
+            "object_uuid": "d68d71b5-53af-5f25-9795-9c7f0fc70918",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -1420.0,
+                -1130.0,
+                -216.0
+              ],
+              [
+                2910.0,
+                1130.0,
+                -210.0
+              ]
+            ]
+          },
+          {
+            "key": "ground-blinding",
+            "role": "subfloor-blinding",
+            "object_uuid": "09ffcdaa-7830-53c8-b6eb-02a99e7a7638",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                -1420.0,
+                -1130.0,
+                -306.0
+              ],
+              [
+                2910.0,
+                1130.0,
+                -216.0
+              ]
+            ]
+          },
+          {
+            "key": "column-isolation-boundary",
+            "role": "opening",
+            "object_uuid": "f35f64e3-35e5-5615-bc83-3db033952085",
+            "type": "PolylineCurve",
+            "exact_bounds_mm": [
+              [
+                -257.0,
+                -247.0,
+                -46.0
+              ],
+              [
+                257.0,
+                247.0,
+                -46.0
+              ]
+            ]
+          },
+          {
+            "key": "zero",
+            "role": "datum",
+            "object_uuid": "5f6b7eec-bf3a-5aa2-bdc3-5039194556c1",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                -1420.0,
+                970.0,
+                0.0
+              ],
+              [
+                2910.0,
+                970.0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-foundation-stepped-pad.link.json",
+      "sidecar_sha256": "780160b2eef879da7bb56b7cf874b6bf286eaccca467726021be38100040c496",
+      "card_canonical_sha256": "4ea7a35b4239030ccbeb033644070abc45c3640d5e2d642364f4b924b4ab6940",
+      "preview_file": "tomoai-foundation-stepped-pad-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-foundation-stepped-pad-axon.png",
+          "sha256": "116edc04b0bf11ab14151eb083f8bd82d5ff340cc851d1ad54ab2ab541eac8ba"
+        },
+        "section": {
+          "file": "tomoai-foundation-stepped-pad-section.png",
+          "sha256": "148ed7121ac7e7a65b8bcdab0ed7e7f3adb5277adfa21e1a28e7ba3102d9650e"
+        }
+      },
+      "model_use": "Original foundation geometry/reference assembly. Does not authorize engineering or excavation.",
+      "assumptions": [
+        "Project zero is the ground-floor finished plane; basement FFL has its own negative Z.",
+        "Depth keys in the sidecar are positive magnitudes below project zero; manifest readings and card Z ranges preserve signs.",
+        "Representative exact bearing interfaces use source +Z; not assessed for strength or load.",
+        "Concrete, bedding, floor finish and moisture arrangements are editable exact envelopes only."
+      ],
+      "unknown_geometry": [
+        "Soil and water levels, load/settlement design, piles below stated cut, structural steel/reinforcement, and anchors.",
+        "Cap penetration waterproofing, sleeves and trims, laps and actual project materials.",
+        "Ring beam corners, grade beam far termination, foundation geotechnical and project service design."
+      ]
+    }
+  ]
+}

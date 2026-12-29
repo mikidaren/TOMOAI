@@ -1,0 +1,593 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-foundation-piled-raft",
+  "card_canonical_sha256": "8324abddfdec5065379df312c533cf541fd7037f1f9a8393678780e172167fb1",
+  "asset": {
+    "asset_id": "tomoai-foundation-piled-raft-v1",
+    "source_sha256": "8dc6234e9b7240fd044a3172e6a357109741272f993273b9935bcf2be18ee5cb",
+    "source_bytes": 217367,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "raft",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "cd458ef6-f0f4-518f-b318-27b11dfc41fd"
+      },
+      "role": "slab",
+      "declared_layer": "RAFT",
+      "card_component_role": "raft",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "floor-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "ee59085a-8af1-5cf1-85b4-6a81a7211785"
+      },
+      "role": "finish",
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "declared_material_label": "finish-build-up-envelope"
+    },
+    {
+      "key": "underside-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "369f9d93-5650-5ffe-9814-9753ff67fe56"
+      },
+      "role": "seal",
+      "declared_layer": "MEMBRANE",
+      "card_component_role": "membrane",
+      "declared_material_label": "damp-proof-membrane-envelope"
+    },
+    {
+      "key": "raft-blinding",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6caf72fb-ee5a-5e82-9a31-3f418db442a8"
+      },
+      "role": "foundation",
+      "declared_layer": "SUBFLOOR_BLINDING",
+      "card_component_role": "subfloor-blinding",
+      "declared_material_label": "blinding-envelope"
+    },
+    {
+      "key": "pile-cap",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1a1aa200-3eb8-5f26-b641-178350f81128"
+      },
+      "role": "foundation",
+      "declared_layer": "PILE_CAP",
+      "card_component_role": "pile-cap",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "pile-0-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7eed7218-8fc0-58b0-ab16-719f1114a10b"
+      },
+      "role": "foundation",
+      "declared_layer": "PILE",
+      "card_component_role": "pile",
+      "declared_material_label": "concrete-pile-envelope"
+    },
+    {
+      "key": "pile-0-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a893af33-b24b-5343-94d9-344a2c97a949"
+      },
+      "role": "foundation",
+      "declared_layer": "PILE",
+      "card_component_role": "pile",
+      "declared_material_label": "concrete-pile-envelope"
+    },
+    {
+      "key": "pile-1-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6cd79e60-0692-5ef4-b14c-3b793b14473e"
+      },
+      "role": "foundation",
+      "declared_layer": "PILE",
+      "card_component_role": "pile",
+      "declared_material_label": "concrete-pile-envelope"
+    },
+    {
+      "key": "pile-1-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9550a96b-7fae-5c34-ba68-819a60542496"
+      },
+      "role": "foundation",
+      "declared_layer": "PILE",
+      "card_component_role": "pile",
+      "declared_material_label": "concrete-pile-envelope"
+    },
+    {
+      "key": "basement-column",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9b1de7e9-50c9-519e-be04-31993cbce86e"
+      },
+      "role": "column",
+      "declared_layer": "COLUMN",
+      "card_component_role": "column",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "pit-opening",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "869a9165-7274-5284-8365-a538cda34c53"
+      },
+      "role": "reference",
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    },
+    {
+      "key": "finish-isolation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "531eba15-76ce-57ed-8f73-ad32bd16baf1"
+      },
+      "role": "reference",
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    },
+    {
+      "key": "cap-footprint",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d2c25306-6d18-5502-8e33-0ee5447845d1"
+      },
+      "role": "reference",
+      "declared_layer": "OPENING",
+      "card_component_role": "opening",
+      "declared_material_label": null
+    },
+    {
+      "key": "project-zero",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f9f10a64-58a5-5e72-ba3e-b82464b1b3f1"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    },
+    {
+      "key": "basement-ffl",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "787e20ba-5578-59d7-9006-ed63859ea709"
+      },
+      "role": "reference",
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "raft",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "floor-finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "levels",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "raft-blinding",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "underside-membrane",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "underside-membrane",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "raft",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pile-cap",
+        "boundary_label": "cap-top"
+      },
+      "b": {
+        "member": "raft",
+        "boundary_label": "local-raft-soffit"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pile-0-0",
+        "boundary_label": "circular-pile-head"
+      },
+      "b": {
+        "member": "pile-cap",
+        "boundary_label": "cap-soffit"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pile-0-1",
+        "boundary_label": "circular-pile-head"
+      },
+      "b": {
+        "member": "pile-cap",
+        "boundary_label": "cap-soffit"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pile-1-0",
+        "boundary_label": "circular-pile-head"
+      },
+      "b": {
+        "member": "pile-cap",
+        "boundary_label": "cap-soffit"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pile-1-1",
+        "boundary_label": "circular-pile-head"
+      },
+      "b": {
+        "member": "pile-cap",
+        "boundary_label": "cap-soffit"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "raft",
+        "boundary_label": "local-raft-top"
+      },
+      "b": {
+        "member": "basement-column",
+        "boundary_label": "column-foot"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "pit-opening",
+        "boundary_label": "hole-boundary"
+      },
+      "b": {
+        "member": "raft",
+        "boundary_label": "top-true-trim"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "finish-isolation",
+        "boundary_label": "column-clearance-line"
+      },
+      "b": {
+        "member": "floor-finish",
+        "boundary_label": "finish-cutout"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "basement-column",
+        "boundary_label": "column-side"
+      },
+      "b": {
+        "member": "floor-finish",
+        "boundary_label": "isolated-finish-cut"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "a": {
+        "member": "cap-footprint",
+        "boundary_label": "cap-boundary"
+      },
+      "b": {
+        "member": "underside-membrane",
+        "boundary_label": "unresolved-cap-penetration"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "moisture-layers"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "cap-plan-x",
+      "value_um": 2220000,
+      "allowed_um": [
+        1810000,
+        2670000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "cap-plan-y",
+      "value_um": 1870000,
+      "allowed_um": [
+        1510000,
+        2300000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pile-cap-depth",
+      "value_um": 680000,
+      "allowed_um": [
+        510000,
+        890000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pile-diameter",
+      "value_um": 435000,
+      "allowed_um": [
+        335000,
+        565000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pile-x-spacing",
+      "value_um": 1240000,
+      "allowed_um": [
+        960000,
+        1560000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pile-y-spacing",
+      "value_um": 1130000,
+      "allowed_um": [
+        850000,
+        1460000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "illustrated-pile-length",
+      "value_um": 760000,
+      "allowed_um": [
+        550000,
+        1080000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    },
+    {
+      "key": "pit-opening-width",
+      "value_um": 960000,
+      "allowed_um": [
+        720000,
+        1250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "pit-opening-length",
+      "value_um": 1150000,
+      "allowed_um": [
+        850000,
+        1450000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "finish-column-clear",
+      "value_um": 22000,
+      "allowed_um": [
+        12000,
+        35000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-and-isolation"
+    },
+    {
+      "key": "basement-ffl-depth-below-zero",
+      "value_um": 3210000,
+      "allowed_um": [
+        2600000,
+        3970000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "raft-structure-top-depth-below-zero",
+      "value_um": 3270000,
+      "allowed_um": [
+        2640000,
+        4045000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "cap-top-depth-below-zero",
+      "value_um": 3695000,
+      "allowed_um": [
+        2960000,
+        4565000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "cap-bottom-depth-below-zero",
+      "value_um": 4375000,
+      "allowed_um": [
+        3470000,
+        5455000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 60000,
+      "allowed_um": [
+        25000,
+        85000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "structural-floor-depth",
+      "value_um": 425000,
+      "allowed_um": [
+        120000,
+        530000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "ffl-to-structure-soffit",
+      "value_um": 485000,
+      "allowed_um": [
+        145000,
+        605000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "levels"
+    },
+    {
+      "key": "membrane-envelope-thickness",
+      "value_um": 7000,
+      "allowed_um": [
+        3000,
+        11000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    },
+    {
+      "key": "blinding-thickness",
+      "value_um": 95000,
+      "allowed_um": [
+        60000,
+        130000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "moisture-layers"
+    }
+  ],
+  "evidence_keys": [
+    "bearing",
+    "levels",
+    "moisture-layers",
+    "opening-and-isolation"
+  ]
+}

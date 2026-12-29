@@ -1,0 +1,113 @@
+{
+  "tomoai-foundation-stepped-pad": {
+    "mode": "stepped-pad",
+    "section_y_mm": 0,
+    "pad_x_mm": 1860,
+    "pad_y_mm": 1700,
+    "pad_bottom_mm": -1950,
+    "pad_step_mm": -1605,
+    "pedestal_top_mm": -1265,
+    "col_foot_mm": -1265,
+    "beam_top_mm": -650,
+    "beam_soffit_mm": -1060,
+    "beam_seat_mm": 220,
+    "floor_finish_mm": 0,
+    "floor_top_mm": -46,
+    "floor_soffit_mm": -210,
+    "isolation": 32,
+    "column_opening_mm": [
+      -257.0,
+      257.0,
+      -247.0,
+      247.0
+    ],
+    "membrane_mm": 6,
+    "blind_mm": 90
+  },
+  "tomoai-foundation-wall-strip": {
+    "mode": "wall-strip",
+    "section_y_mm": 0,
+    "section_x_mm": 2390,
+    "width_mm": 1110,
+    "foot_bottom_mm": -1700,
+    "foot_top_mm": -1345,
+    "stem_mm": 295,
+    "ring_top_mm": -325,
+    "ring_soffit_mm": -660,
+    "ring_width_mm": 365,
+    "dpc_mm": 7,
+    "port_rect": [
+      2245.0,
+      2535.0,
+      -1100,
+      -921
+    ],
+    "wall_floor_clear_mm": 29,
+    "floor_top_mm": -44,
+    "floor_soffit_mm": -218,
+    "floor_finish_mm": 0,
+    "membrane_mm": 6,
+    "blind_mm": 85
+  },
+  "tomoai-foundation-piled-raft": {
+    "mode": "piled-raft",
+    "floor_finish_mm": -3210,
+    "floor_top_mm": -3270,
+    "floor_soffit_mm": -3695,
+    "cap_top_mm": -3695,
+    "cap_bottom_mm": -4375,
+    "cap_rect": [
+      690.0,
+      2910.0,
+      1185.0,
+      3055.0
+    ],
+    "pit_rect": [
+      4425,
+      5385,
+      970,
+      2120
+    ],
+    "column_clearance_rect": [
+      1533.0,
+      2067.0,
+      1853.0,
+      2387.0
+    ],
+    "membrane_mm": 7,
+    "blind_mm": 95,
+    "piles": [
+      [
+        "pile-0-0",
+        1180.0,
+        1555.0
+      ],
+      [
+        "pile-0-1",
+        1180.0,
+        2685.0
+      ],
+      [
+        "pile-1-0",
+        2420.0,
+        1555.0
+      ],
+      [
+        "pile-1-1",
+        2420.0,
+        2685.0
+      ]
+    ],
+    "pile_d_mm": 435,
+    "pile_len_mm": 760,
+    "pile_pitch_x_mm": 1240,
+    "pile_pitch_y_mm": 1130,
+    "section_y_mm": 1555.0,
+    "section_alt_y_mm": 2120,
+    "column_core": [
+      1800,
+      2120
+    ],
+    "side_clear_mm": 22
+  }
+}

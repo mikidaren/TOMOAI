@@ -1,0 +1,420 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-foundation-piled-raft",
+      "model_file": "tomoai-foundation-piled-raft.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "piled-raft",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：piled-raft",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "raft": "RAFT",
+        "finish": "FINISH",
+        "membrane": "MEMBRANE",
+        "subfloor-blinding": "SUBFLOOR_BLINDING",
+        "pile-cap": "PILE_CAP",
+        "pile": "PILE",
+        "column": "COLUMN",
+        "opening": "OPENING",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "8dc6234e9b7240fd044a3172e6a357109741272f993273b9935bcf2be18ee5cb",
+        "bytes": 217367,
+        "objects": 15,
+        "readback": true,
+        "reader": "rhino3dm 8.17.0",
+        "archive_version": 80,
+        "mesh_objects": 0,
+        "geometry_types": {
+          "Brep": 10,
+          "PolylineCurve": 3,
+          "LineCurve": 2
+        },
+        "tomo3d_tested": false,
+        "dimensions": {
+          "project_zero_mm": 0,
+          "finished_floor_mm": -3210,
+          "structural_floor_top_mm": -3270,
+          "structural_floor_soffit_mm": -3695,
+          "finish_to_structural_top_mm": 60,
+          "finish_to_soffit_mm": 485,
+          "membrane_below_structure_mm": 7,
+          "blinding_bottom_outside_penetrations_mm": -3797,
+          "cap_top_mm": -3695,
+          "cap_bottom_mm": -4375,
+          "analytical_pile_count": 4,
+          "pile_diameter_mm": 435,
+          "pile_head_z_mm": -4375,
+          "pile_bearing_area_each_mm2": 148616.967469,
+          "slab_opening_width_mm": 960,
+          "slab_opening_length_mm": 1150,
+          "slab_opening_clear_ray_count": 9,
+          "basement_finish_isolation_mm": 22,
+          "measured_signed_elevations_um": {
+            "project_zero_um": 0,
+            "finished_floor_um": -3210000,
+            "structural_floor_top_um": -3270000,
+            "structural_floor_soffit_um": -3695000,
+            "blinding_bottom_outside_penetrations_um": -3797000,
+            "cap_top_um": -3695000,
+            "cap_bottom_um": -4375000,
+            "pile_head_z_um": -4375000
+          }
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "pile-cap",
+            "b": "raft",
+            "area_mm2": 4151400.0,
+            "method": "planar face loops, actual holes excluded"
+          },
+          {
+            "a": "pile-0-0",
+            "b": "pile-cap",
+            "area_mm2": 148616.967469,
+            "method": "exact circular cap inside rectangular underside"
+          },
+          {
+            "a": "pile-0-1",
+            "b": "pile-cap",
+            "area_mm2": 148616.967469,
+            "method": "exact circular cap inside rectangular underside"
+          },
+          {
+            "a": "pile-1-0",
+            "b": "pile-cap",
+            "area_mm2": 148616.967469,
+            "method": "exact circular cap inside rectangular underside"
+          },
+          {
+            "a": "pile-1-1",
+            "b": "pile-cap",
+            "area_mm2": 148616.967469,
+            "method": "exact circular cap inside rectangular underside"
+          },
+          {
+            "a": "raft",
+            "b": "basement-column",
+            "area_mm2": 240100.0,
+            "method": "planar face loops, actual holes excluded"
+          }
+        ],
+        "object_details": [
+          {
+            "key": "raft",
+            "role": "raft",
+            "object_uuid": "cd458ef6-f0f4-518f-b318-27b11dfc41fd",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -3695.0
+              ],
+              [
+                6040.0,
+                4350.0,
+                -3270.0
+              ]
+            ]
+          },
+          {
+            "key": "floor-finish",
+            "role": "finish",
+            "object_uuid": "ee59085a-8af1-5cf1-85b4-6a81a7211785",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -3270.0
+              ],
+              [
+                6040.0,
+                4350.0,
+                -3210.0
+              ]
+            ]
+          },
+          {
+            "key": "underside-membrane",
+            "role": "membrane",
+            "object_uuid": "369f9d93-5650-5ffe-9814-9753ff67fe56",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -3702.0
+              ],
+              [
+                6040.0,
+                4350.0,
+                -3695.0
+              ]
+            ]
+          },
+          {
+            "key": "raft-blinding",
+            "role": "subfloor-blinding",
+            "object_uuid": "6caf72fb-ee5a-5e82-9a31-3f418db442a8",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -3797.0
+              ],
+              [
+                6040.0,
+                4350.0,
+                -3702.0
+              ]
+            ]
+          },
+          {
+            "key": "pile-cap",
+            "role": "pile-cap",
+            "object_uuid": "1a1aa200-3eb8-5f26-b641-178350f81128",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                690.0,
+                1185.0,
+                -4375.0
+              ],
+              [
+                2910.0,
+                3055.0,
+                -3695.0
+              ]
+            ]
+          },
+          {
+            "key": "pile-0-0",
+            "role": "pile",
+            "object_uuid": "7eed7218-8fc0-58b0-ab16-719f1114a10b",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                962.5,
+                1337.5,
+                -5135.0
+              ],
+              [
+                1397.5,
+                1772.5,
+                -4375.0
+              ]
+            ]
+          },
+          {
+            "key": "pile-0-1",
+            "role": "pile",
+            "object_uuid": "a893af33-b24b-5343-94d9-344a2c97a949",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                962.5,
+                2467.5,
+                -5135.0
+              ],
+              [
+                1397.5,
+                2902.5,
+                -4375.0
+              ]
+            ]
+          },
+          {
+            "key": "pile-1-0",
+            "role": "pile",
+            "object_uuid": "6cd79e60-0692-5ef4-b14c-3b793b14473e",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                2202.5,
+                1337.5,
+                -5135.0
+              ],
+              [
+                2637.5,
+                1772.5,
+                -4375.0
+              ]
+            ]
+          },
+          {
+            "key": "pile-1-1",
+            "role": "pile",
+            "object_uuid": "9550a96b-7fae-5c34-ba68-819a60542496",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                2202.5,
+                2467.5,
+                -5135.0
+              ],
+              [
+                2637.5,
+                2902.5,
+                -4375.0
+              ]
+            ]
+          },
+          {
+            "key": "basement-column",
+            "role": "column",
+            "object_uuid": "9b1de7e9-50c9-519e-be04-31993cbce86e",
+            "type": "Brep",
+            "exact_bounds_mm": [
+              [
+                1555.0,
+                1875.0,
+                -3270.0
+              ],
+              [
+                2045.0,
+                2365.0,
+                -2565.0
+              ]
+            ]
+          },
+          {
+            "key": "pit-opening",
+            "role": "opening",
+            "object_uuid": "869a9165-7274-5284-8365-a538cda34c53",
+            "type": "PolylineCurve",
+            "exact_bounds_mm": [
+              [
+                4425.0,
+                970.0,
+                -3270.0
+              ],
+              [
+                5385.0,
+                2120.0,
+                -3270.0
+              ]
+            ]
+          },
+          {
+            "key": "finish-isolation",
+            "role": "opening",
+            "object_uuid": "531eba15-76ce-57ed-8f73-ad32bd16baf1",
+            "type": "PolylineCurve",
+            "exact_bounds_mm": [
+              [
+                1533.0,
+                1853.0,
+                -3210.0
+              ],
+              [
+                2067.0,
+                2387.0,
+                -3210.0
+              ]
+            ]
+          },
+          {
+            "key": "cap-footprint",
+            "role": "opening",
+            "object_uuid": "d2c25306-6d18-5502-8e33-0ee5447845d1",
+            "type": "PolylineCurve",
+            "exact_bounds_mm": [
+              [
+                690.0,
+                1185.0,
+                -3695.0
+              ],
+              [
+                2910.0,
+                3055.0,
+                -3695.0
+              ]
+            ]
+          },
+          {
+            "key": "project-zero",
+            "role": "datum",
+            "object_uuid": "f9f10a64-58a5-5e72-ba3e-b82464b1b3f1",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                4130.0,
+                0.0
+              ],
+              [
+                6040.0,
+                4130.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "basement-ffl",
+            "role": "datum",
+            "object_uuid": "787e20ba-5578-59d7-9006-ed63859ea709",
+            "type": "LineCurve",
+            "exact_bounds_mm": [
+              [
+                0.0,
+                4010.0,
+                -3210.0
+              ],
+              [
+                6040.0,
+                4010.0,
+                -3210.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-foundation-piled-raft.link.json",
+      "sidecar_sha256": "f6cfe48f945052d1bd8a372cb7bb4e30f38ac7a90e08779a70cfb7bc93bee573",
+      "card_canonical_sha256": "8324abddfdec5065379df312c533cf541fd7037f1f9a8393678780e172167fb1",
+      "preview_file": "tomoai-foundation-piled-raft-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-foundation-piled-raft-axon.png",
+          "sha256": "9e5f19d9095da706356bcce6f0e88ba19004c20b99860197f8f728a5b0178219"
+        },
+        "section": {
+          "file": "tomoai-foundation-piled-raft-section.png",
+          "sha256": "6578e3dbbc832569a11be79ecd72337e1d368db8c917f115336867f0d5528783"
+        }
+      },
+      "model_use": "Original foundation geometry/reference assembly. Does not authorize engineering or excavation.",
+      "assumptions": [
+        "Project zero is the ground-floor finished plane; basement FFL has its own negative Z.",
+        "Depth keys in the sidecar are positive magnitudes below project zero; manifest readings and card Z ranges preserve signs.",
+        "Representative exact bearing interfaces use source +Z; not assessed for strength or load.",
+        "Concrete, bedding, floor finish and moisture arrangements are editable exact envelopes only."
+      ],
+      "unknown_geometry": [
+        "Soil and water levels, load/settlement design, piles below stated cut, structural steel/reinforcement, and anchors.",
+        "Cap penetration waterproofing, sleeves and trims, laps and actual project materials.",
+        "Ring beam corners, grade beam far termination, foundation geotechnical and project service design."
+      ]
+    }
+  ]
+}
