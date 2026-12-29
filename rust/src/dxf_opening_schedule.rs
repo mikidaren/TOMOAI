@@ -1317,6 +1317,90 @@ mod direct_mark_tests {
         .unwrap();
     }
     #[test]
+    #[ignore = "explicit retained source requests and prior native structural stage"]
+    fn actual_retained_openings_native_hosts_ifc() {
+        use std::{
+            fs,
+            path::{Path, PathBuf},
+        };
+        let hash = |p: &Path| crate::reference_runner::digest_file(p, u64::MAX).unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_OPENING_NATIVE_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_OPENING_PRIOR_RECEIPT").unwrap());
+        let prior_sha = hash(&prior);
+        assert_eq!(
+            prior_sha,
+            std::env::var("TOMOAI_OPENING_PRIOR_SHA").unwrap()
+        );
+        let prior_json: Value = serde_json::from_slice(&fs::read(&prior).unwrap()).unwrap();
+        let old_cp = PathBuf::from(prior_json["native_checkpoint_path"].as_str().unwrap());
+        let old_sha = hash(&old_cp);
+        let requests = std::env::var("TOMOAI_OPENING_DRAFT_REQUESTS").unwrap();
+        let mut stages = Vec::new();
+        let mut carrier = Value::Null;
+        let mut carrier_pin = Value::Null;
+        let mut fills = 0;
+        for (i, r) in requests.split(';').enumerate() {
+            let p = Path::new(r);
+            let original = hash(p);
+            let mut req: Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            if i == 0 {
+                carrier = req["native"].clone();
+                carrier_pin = req["native_sha256"].clone();
+            } else {
+                assert_eq!(carrier, req["native"]);
+                assert_eq!(carrier_pin, req["native_sha256"]);
+            }
+            let stage = out.join(format!("floor-{i}"));
+            req["out"] = json!(stage);
+            let actual =
+                crate::dxf_component_draft::run_draft_request(&serde_json::to_vec(&req).unwrap())
+                    .unwrap();
+            assert_eq!(actual["native_geometry_written"], true);
+            fills += actual["accepted_component_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| matches!(c["class"].as_str(), Some("door" | "window")))
+                .count();
+            let draft = stage.join("component-draft.json");
+            let cp = stage.join("native/document/master.checkpoint.json");
+            stages.push(json!({"component_draft_path":draft,"component_draft_sha256":hash(&draft),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)}));
+            assert_eq!(hash(p), original);
+        }
+        println!("actual opening fillings {fills}");
+        assert!(fills > 0);
+        let accumulated = out.join("accumulated");
+        let a=crate::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":carrier,"native_sha256":carrier_pin,"out":accumulated,"stages":stages,"prior":{"receipt_path":prior,"receipt_sha256":prior_sha}})).unwrap()).unwrap();
+        assert_eq!(a["native_graph_verified"], true);
+        let acc_receipt = accumulated.join("progressive-component-draft.json");
+        let host_dir = out.join("hosts");
+        let host=crate::dxf_source_wall_hosts::run_wall_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-source-wall-hosts-request/1","prior_receipt":acc_receipt,"prior_receipt_sha256":hash(&acc_receipt),"native":carrier,"native_sha256":carrier_pin,"out":host_dir})).unwrap()).unwrap();
+        let links = host["accepted_opening_bindings"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0);
+        println!("actual native host bindings {links}");
+        assert!(links > 0);
+        assert_eq!(host["native_geometry_written"], true);
+        let draft = host_dir.join("component-draft.json");
+        let cp = host_dir.join("native/document/master.checkpoint.json");
+        let final_dir = out.join("hosted");
+        let final_result=crate::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":carrier,"native_sha256":carrier_pin,"out":final_dir,"stages":[{"component_draft_path":draft,"component_draft_sha256":hash(&draft),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)}],"prior":{"receipt_path":acc_receipt,"receipt_sha256":hash(&acc_receipt)}})).unwrap()).unwrap();
+        let final_receipt = final_dir.join("progressive-component-draft.json");
+        let final_cp = Path::new(final_result["native_checkpoint_path"].as_str().unwrap());
+        crate::cad2bim_ifc_progressive_mapping::export_cad2bim_ifc_progressive(
+            &final_receipt,
+            final_cp,
+            Path::new(carrier.as_str().unwrap()),
+            carrier_pin.as_str().unwrap(),
+            &out.join("ifc"),
+        )
+        .unwrap();
+        assert_eq!(hash(&prior), prior_sha);
+        assert_eq!(hash(&old_cp), old_sha);
+    }
+    #[test]
     fn standalone_code_requires_unique_drawn_schedule_width_jamb_pair() {
         let seg = |x: f64, y: f64| Segment {
             a: [x, y],
