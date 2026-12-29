@@ -241,11 +241,76 @@ fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> 
     })
 }
 
+// Verified source-wall replacements inherit their original source-level
+// claim, but never infer it from the replacement's name or elevation.
+fn replacement_storey_claims(
+    draft: &Value,
+    retired: &[RetiredLogicalComponent],
+    prior: &BTreeMap<(String, String), StoreyClaim>,
+) -> BTreeMap<String, StoreyClaim> {
+    let mut claims = BTreeMap::<String, Option<StoreyClaim>>::new();
+    for line in draft["wall_replacement_lineage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let old = line["old_component_id"].as_str().unwrap_or("");
+        let mut matches = retired.iter().filter(|r| {
+            r.component_id == old
+                && r.source_reclassification_evidence["wall_replacement_lineage"] == *line
+        });
+        let claim = matches.next().and_then(|r| {
+            if matches.next().is_some() {
+                None
+            } else {
+                prior
+                    .get(&(r.stage_id.clone(), r.component_id.clone()))
+                    .cloned()
+            }
+        });
+        for id in std::iter::once(&line["new_host_component_id"])
+            .chain(
+                line["retained_remainders"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| &r["component_id"]),
+            )
+            .filter_map(Value::as_str)
+        {
+            claims
+                .entry(id.to_owned())
+                .and_modify(|old_claim| {
+                    if *old_claim != claim {
+                        *old_claim = None;
+                    }
+                })
+                .or_insert_with(|| claim.clone());
+        }
+    }
+    claims
+        .into_iter()
+        .filter_map(|(id, c)| c.map(|c| (id, c)))
+        .collect()
+}
+fn actual_component_storey_claim(
+    c: &Value,
+    collection: &Value,
+    inherited: &BTreeMap<String, StoreyClaim>,
+) -> Option<StoreyClaim> {
+    component_storey_claim(c, collection).or_else(|| {
+        let claim = inherited.get(c["component_id"].as_str()?)?;
+        (c["source_id"] == claim.role.as_str()
+            && c["nominal_level_elevation_mm"].as_i64() == Some(claim.nominal_mm))
+        .then_some(claim.clone())
+    })
+}
 fn stage_storey_claim(
     group: &str,
     actual_draft: &Value,
     collection: &Value,
     retired: &BTreeSet<&str>,
+    inherited: &BTreeMap<String, StoreyClaim>,
 ) -> Option<StoreyClaim> {
     let mut components = actual_draft["accepted_component_candidates"]
         .as_array()?
@@ -256,9 +321,9 @@ fn stage_storey_claim(
                     .as_str()
                     .is_some_and(|id| retired.contains(id))
         });
-    let first = component_storey_claim(components.next()?, collection)?;
+    let first = actual_component_storey_claim(components.next()?, collection, inherited)?;
     components
-        .all(|c| component_storey_claim(c, collection).as_ref() == Some(&first))
+        .all(|c| actual_component_storey_claim(c, collection, inherited).as_ref() == Some(&first))
         .then_some(first)
 }
 
@@ -490,6 +555,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut project = Value::Null;
     let mut spatial = Vec::<Value>::new();
     let mut storey_claims = BTreeMap::<String, StoreyClaim>::new();
+    let mut prior_component_storey_claims = BTreeMap::<(String, String), StoreyClaim>::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
     let mut native_occurrences = Vec::new();
@@ -653,6 +719,22 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             .filter(|x| x.stage_id == stage.stage_id)
             .map(|x| x.component_id.as_str())
             .collect::<BTreeSet<_>>();
+        let inherited = replacement_storey_claims(
+            &actual_draft,
+            &r.retired_components,
+            &prior_component_storey_claims,
+        );
+        for c in rows(&actual_draft["accepted_component_candidates"])? {
+            if let Some(claim) = actual_component_storey_claim(c, &collection, &inherited) {
+                prior_component_storey_claims.insert(
+                    (
+                        stage.stage_id.clone(),
+                        required(c, "component_id")?.to_owned(),
+                    ),
+                    claim,
+                );
+            }
+        }
         let mut storey_ids = BTreeMap::<String, String>::new();
         if i == 0 {
             project = b.manifest["mapping"]["project"].clone();
@@ -672,6 +754,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 &actual_draft,
                 &collection,
                 &retired_ids,
+                &inherited,
             );
             let same = if claim.is_none() {
                 spatial.iter().find(|s| {
