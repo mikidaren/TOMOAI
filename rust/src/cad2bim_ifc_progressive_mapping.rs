@@ -3,8 +3,8 @@
 //! geometry edits, guessed layer heights or reference-answer data.
 use crate::{
     cad2bim_ifc_mapping::{
-        actual_explicit_plate_witness, fault, hash_file, prepare_cad2bim_ifc_factorized_mapping,
-        read_json, required, Cad2bimIfcMapping,
+        actual_explicit_plate_witness, actual_foundation_raft_witness, fault, hash_file,
+        prepare_cad2bim_ifc_factorized_mapping, read_json, required, Cad2bimIfcMapping,
     },
     cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
@@ -186,6 +186,47 @@ fn plate_interval(c: &Value, collection: &Value) -> Option<PlateInterval> {
         top_key: top["level_key"].as_str()?.to_owned(),
         top_mm: top_mm.round() as i64,
         lower_nominal_mm: c["nominal_level_elevation_mm"].as_i64()?,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FoundationStorey {
+    registration: String,
+    structural_source: (String, String, String),
+    key: String,
+    pair: DatumPair,
+}
+
+fn foundation_storey(c: &Value, collection: &Value) -> Option<FoundationStorey> {
+    if !actual_foundation_raft_witness(c, collection) {
+        return None;
+    }
+    let source = &collection["source"];
+    let evidence = &c["architectural_datum_evidence"];
+    let key = c["source_level_key"].as_str()?;
+    if source["source_id"] != "structural"
+        || evidence["source_level_key"] != key
+        || c["nominal_level_elevation_mm"].as_i64()?
+            != evidence["architectural_elevation_mm"].as_i64()?
+        || c["actual_source_top_level"]["state"] != "consistent_source_table_elevation"
+    {
+        return None;
+    }
+    Some(FoundationStorey {
+        registration: collection["registration_sha256"].as_str()?.to_owned(),
+        structural_source: (
+            source["source_id"].as_str()?.to_owned(),
+            source["source_sha256"].as_str()?.to_owned(),
+            source["inventory_sha256"].as_str()?.to_owned(),
+        ),
+        key: key.to_owned(),
+        pair: DatumPair {
+            receipt_sha256: evidence["actual_architectural_datum_receipt_sha256"]
+                .as_str()?
+                .to_owned(),
+            architectural_mm: evidence["architectural_elevation_mm"].as_i64()?,
+            structural_mm: evidence["structural_datum_mm"].as_i64()?,
+        },
     })
 }
 
@@ -384,12 +425,92 @@ fn actual_component_storey_claim(
         .then_some(claim.clone())
     })
 }
+// The family recipe retains the exact registered architectural scope rather
+// than the regular component planner's stage-local level label.
+type FamilyScopeKey = (String, String, String, String);
+type FamilyScopeClaims = BTreeMap<FamilyScopeKey, Option<StoreyClaim>>;
+
+fn family_storey_claim(
+    c: &Value,
+    collection: &Value,
+    prior: &FamilyScopeClaims,
+) -> Option<StoreyClaim> {
+    if collection["schema"] != "tomoai.dxf-registered-source-family-evidence/1"
+        || c["source_id"] != "architectural"
+        || c["native_binding_verified"] != true
+        || !matches!(c["class"].as_str(), Some("stair" | "railing"))
+    {
+        return None;
+    }
+    let w = &c["vertical_datum_evidence"]["source_witness"];
+    let scope_id = c["source_scope_id"].as_str()?;
+    if w["scope_id"] != scope_id {
+        return None;
+    }
+    let mut scopes = collection["source_scope_evidence"]
+        .as_array()?
+        .iter()
+        .filter(|scope| {
+            scope["scope_id"] == scope_id
+                && scope["source_id"] == "architectural"
+                && scope["source_review_sha256"] == w["source_review_sha256"]
+                && scope["nominal_registration_state"] == "actual_nominal_mapping"
+        });
+    let scope = scopes.next()?;
+    if scopes.next().is_some() {
+        return None;
+    }
+    let candidate_id = w["candidate_id"].as_str()?;
+    let mut selections = scope["observed_source_family_selections"]
+        .as_array()?
+        .iter()
+        .filter(|e| {
+            e["scope_id"] == scope_id
+                && e["candidate_id"] == candidate_id
+                && e["source_id"] == "architectural"
+                && e["kind"] == c["class"]
+        });
+    let selection = selections.next()?;
+    if selections.next().is_some() {
+        return None;
+    }
+    let key = (
+        collection["registration_sha256"].as_str()?.to_owned(),
+        scope["source_sha256"].as_str()?.to_owned(),
+        scope["source_inventory_sha256"].as_str()?.to_owned(),
+        scope_id.to_owned(),
+    );
+    let claim = prior.get(&key)?.as_ref()?;
+    let datum = c["nominal_level_elevation_mm"].as_i64()?;
+    if claim.nominal_mm != datum || claim.pair.is_none() {
+        return None;
+    }
+    // Scope identity supplies the physical level. Numeric datum equality
+    // only confirms the already selected source scope; never select by Z.
+    if c["class"] == "stair" {
+        let interval = &w["actual_structural_interval"];
+        if interval["lower_level_key"] != scope_id
+            || interval["interval_key"] != selection["interval_key"]
+            || interval["lower_elevation_m"].as_f64()? * 1000.0 != datum as f64
+            || !scope["actual_finished_interval_candidates"]
+                .as_array()?
+                .contains(interval)
+        {
+            return None;
+        }
+    } else if w["declared_nominal_railing_datum_mm"].as_i64()? != datum {
+        return None;
+    }
+    Some(claim.clone())
+}
+
 fn stage_storey_claim(
     group: &str,
     actual_draft: &Value,
     collection: &Value,
     retired: &BTreeSet<&str>,
     inherited: &BTreeMap<String, StoreyClaim>,
+    family_scopes: &FamilyScopeClaims,
 ) -> Option<StoreyClaim> {
     let mut components = actual_draft["accepted_component_candidates"]
         .as_array()?
@@ -400,9 +521,13 @@ fn stage_storey_claim(
                     .as_str()
                     .is_some_and(|id| retired.contains(id))
         });
-    let first = actual_component_storey_claim(components.next()?, collection, inherited)?;
+    let get_claim = |c| {
+        actual_component_storey_claim(c, collection, inherited)
+            .or_else(|| family_storey_claim(c, collection, family_scopes))
+    };
+    let first = get_claim(components.next()?)?;
     components
-        .all(|c| actual_component_storey_claim(c, collection, inherited).as_ref() == Some(&first))
+        .all(|c| get_claim(c).as_ref() == Some(&first))
         .then_some(first)
 }
 
@@ -635,6 +760,8 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut spatial = Vec::<Value>::new();
     let mut storey_claims = BTreeMap::<String, StoreyClaim>::new();
     let mut plate_storeys = BTreeMap::<String, PlateInterval>::new();
+    let mut foundation_storeys = BTreeMap::<String, FoundationStorey>::new();
+    let mut family_scopes = FamilyScopeClaims::new();
     let mut horizontal_intervals = BTreeMap::<PlateInterval, Option<StoreyClaim>>::new();
     let mut prior_component_storey_claims = BTreeMap::<(String, String), StoreyClaim>::new();
     let mut occurrences = Vec::new();
@@ -817,6 +944,32 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                         })
                         .or_insert_with(|| Some(claim.clone()));
                 }
+                // Retain direct source scope identity even when a later
+                // verified wall correction retires the original wall root.
+                if claim.role == "architectural" && claim.pair.is_some() {
+                    if let (Some(scope), Some((_, sha, inventory))) = (
+                        c["source_scope_id"].as_str(),
+                        claim
+                            .level
+                            .sources
+                            .iter()
+                            .find(|(id, _, _)| id == "architectural"),
+                    ) {
+                        family_scopes
+                            .entry((
+                                claim.level.registration.clone(),
+                                sha.clone(),
+                                inventory.clone(),
+                                scope.to_owned(),
+                            ))
+                            .and_modify(|old| {
+                                if old.as_ref() != Some(&claim) {
+                                    *old = None;
+                                }
+                            })
+                            .or_insert_with(|| Some(claim.clone()));
+                    }
+                }
                 prior_component_storey_claims.insert(
                     (
                         stage.stage_id.clone(),
@@ -846,6 +999,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 &collection,
                 &retired_ids,
                 &inherited,
+                &family_scopes,
             );
             let group = required(row, "name")?;
             let mut plate_rows = rows(&actual_draft["accepted_component_candidates"])?
@@ -857,12 +1011,24 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 .filter(|first| {
                     plate_rows.all(|c| plate_interval(c, &collection).as_ref() == Some(first))
                 });
-            let same = if claim.is_none() && plate.is_none() {
+            let mut foundation_rows = rows(&actual_draft["accepted_component_candidates"])?
+                .iter()
+                .filter(|c| c["level_group"] == group);
+            let foundation = foundation_rows
+                .next()
+                .and_then(|c| foundation_storey(c, &collection))
+                .filter(|first| {
+                    foundation_rows
+                        .all(|c| foundation_storey(c, &collection).as_ref() == Some(first))
+                });
+            let same = if claim.is_none() && plate.is_none() && foundation.is_none() {
                 spatial.iter().find(|s| {
                     s["kind"] == "storey"
                         && s["world_frame"] == row["world_frame"]
                         && s["id"].as_str().is_none_or(|id| {
-                            !storey_claims.contains_key(id) && !plate_storeys.contains_key(id)
+                            !storey_claims.contains_key(id)
+                                && !plate_storeys.contains_key(id)
+                                && !foundation_storeys.contains_key(id)
                         })
                 })
             } else {
@@ -883,6 +1049,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 }
                 if let Some(plate) = plate {
                     plate_storeys.insert(id.to_owned(), plate);
+                }
+                if let Some(foundation) = foundation {
+                    foundation_storeys.insert(id.to_owned(), foundation);
                 }
                 id.to_owned()
             };
@@ -1016,6 +1185,37 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 });
             }
             storey_claims.insert(id, claim.clone());
+        }
+    }
+    // A raft is not a horizontal floor interval. Only the actual independent
+    // owner datum pair and registered structural source can bind its storey.
+    for (id, foundation) in foundation_storeys {
+        let candidates = storey_claims
+            .values()
+            .filter(|claim| {
+                claim.role == "architectural"
+                    && claim.level.registration == foundation.registration
+                    && claim.level.key == foundation.key
+                    && claim.level.sources.contains(&foundation.structural_source)
+                    && claim.pair.as_ref() == Some(&foundation.pair)
+            })
+            .collect::<Vec<_>>();
+        if let Some(first) = candidates.first() {
+            if candidates.iter().all(|claim| claim.level == first.level) {
+                let claim = (**first).clone();
+                for row in bindings
+                    .iter_mut()
+                    .filter(|b| b["cumulative_storey_id"] == id)
+                {
+                    row["source_foundation_storey_evidence"] = json!({
+                        "source_level_key": foundation.key, "actual_architectural_datum_receipt_sha256":foundation.pair.receipt_sha256,
+                        "architectural_elevation_mm":foundation.pair.architectural_mm,
+                        "structural_datum_mm":foundation.pair.structural_mm,
+                        "measurement_verified":false
+                    });
+                }
+                storey_claims.insert(id, claim);
+            }
         }
     }
     coalesce_physical_storeys(

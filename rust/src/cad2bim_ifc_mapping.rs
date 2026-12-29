@@ -294,6 +294,27 @@ pub(crate) fn actual_explicit_plate_witness(component: &Value, collection: &Valu
         .all(|k| witness[*k] == component[*k])
 }
 
+pub(crate) fn actual_foundation_raft_witness(component: &Value, collection: &Value) -> bool {
+    actual_explicit_plate_witness(component, collection)
+        && component["actual_plate_role"] == "foundation_raft"
+        && component["ifc_predefined_type_candidate"] == "BASESLAB"
+        && component["source_boundary_verified"] == true
+        && collection["components"].as_array().is_some_and(|rows| {
+            rows.iter().any(|w| {
+                w["component_id"] == component["component_id"]
+                    && [
+                        "actual_plate_role",
+                        "source_level_key",
+                        "ifc_predefined_type_candidate",
+                        "source_boundary_verified",
+                        "architectural_datum_evidence",
+                    ]
+                    .iter()
+                    .all(|k| w[*k] == component[*k])
+            })
+        })
+}
+
 fn prepare_mapping(
     draft_receipt: &Path,
     checkpoint: &Path,
@@ -452,8 +473,13 @@ fn prepare_mapping(
                     "unknown IFC geometry profile",
                 ));
             }
-            occurrences.push(json!({"body_id":body_id,"uuid":uuid(scope,"product",&key),"name":format!("{ifc_class}-{id}"),
-            "storey_id":storey_id,"containment_uuid":uuid(scope,"containment",&key),"class":ifc_class,"material":null,"quantity":null}));
+            let foundation = actual_foundation_raft_witness(component, &collection);
+            let mut occurrence = json!({"body_id":body_id,"uuid":uuid(scope,"product",&key),"name":format!("{ifc_class}-{id}"),
+            "storey_id":storey_id,"containment_uuid":uuid(scope,"containment",&key),"class":ifc_class,"material":null,"quantity":null});
+            if foundation {
+                occurrence["predefined_type"] = json!("BASESLAB");
+            }
+            occurrences.push(occurrence);
             profiles.push(json!({"body_id":body_id,"profile":profile}));
             source_occurrences.push(json!({"body_id":body_id,"source_body_id":source_body,"object_id":object,"instance_path":path}));
             logical_body_ids.push(body_id.clone());
@@ -467,6 +493,11 @@ fn prepare_mapping(
           "nominal_level_group":group,"nominal_elevation_mm":level.elevation_mm,"level_basis":level.basis,
           "semantic_verified":component["semantic_verified"],"native_occurrence":part,
           "source_segment_references":component["source_segment_references"],"vertical_dimension_basis":component["vertical_dimension_basis"]});
+            if foundation {
+                binding["ifc_predefined_type"] = json!("BASESLAB");
+                binding["actual_plate_role"] = component["actual_plate_role"].clone();
+                binding["actual_source_top_level"] = component["actual_source_top_level"].clone();
+            }
             if source_plate_planar {
                 binding["ifc_exchange_profile"] = json!("planar_facets");
                 binding["ifc_exchange_profile_basis"] =

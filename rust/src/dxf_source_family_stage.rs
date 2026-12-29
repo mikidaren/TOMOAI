@@ -217,6 +217,236 @@ fn bounds(points: &Value) -> Result<[[f64; 2]; 2]> {
 fn extent_matches(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> bool {
     (0..2).all(|i| (0..2).all(|j| (a[i][j] - b[i][j]).abs() <= 0.5 + 1e-8))
 }
+/// Host-only source-rail terminal resolution. Read the pinned progressive
+/// source receipts, then prove an actual live native face before changing an
+/// endpoint. It never edits the current document or the original source path.
+pub(crate) fn resolve_railing_terminals(
+    prior_path: &Path,
+    prior_sha: &str,
+    scope: &Value,
+    witness: &Value,
+    family: &Value,
+) -> Result<Value> {
+    use crate::reference_runner::read_checkpoint;
+    let (_, prior) = read(&Pin {
+        path: prior_path.to_path_buf(),
+        sha256: prior_sha.into(),
+    })?;
+    if prior["schema"] != "tomoai.dxf-progressive-component-draft/1"
+        || prior["native_graph_verified"] != true
+    {
+        return Err(bad("prior native family support graph"));
+    }
+    let cp = read_checkpoint(
+        Path::new(text(&prior, "native_checkpoint_path")?),
+        text(&prior, "native_checkpoint_sha256")?,
+    )?;
+    let retired: BTreeSet<_> = arr(&prior["retired_components"])?
+        .iter()
+        .filter_map(|r| r["component_id"].as_str())
+        .collect();
+    let mut columns = Vec::new();
+    for stage in arr(&prior["stages"])? {
+        let (_, draft) = read(&Pin {
+            path: PathBuf::from(text(stage, "component_draft_path")?),
+            sha256: text(stage, "component_draft_sha256")?.into(),
+        })?;
+        for c in arr(&draft["accepted_component_candidates"])? {
+            if c["class"] == "column"
+                && c["native_binding_verified"] == true
+                && !retired.contains(text(c, "component_id")?)
+                && c["native_occurrences"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == 1)
+                && c["actual_material_boxes_mm"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == 1)
+            {
+                let b: [[i64; 3]; 2] =
+                    serde_json::from_value(c["actual_material_boxes_mm"][0].clone())
+                        .map_err(|_| bad("source column box"))?;
+                columns.push((c.clone(), b));
+            }
+        }
+    }
+    resolve_rail_with_live_columns(
+        &cp,
+        prior_sha,
+        text(&prior, "native_checkpoint_sha256")?,
+        &columns,
+        scope,
+        witness,
+        family,
+    )
+}
+fn resolve_rail_with_live_columns(
+    cp: &Value,
+    prior_sha: &str,
+    cp_sha: &str,
+    columns: &[(Value, [[i64; 3]; 2])],
+    scope: &Value,
+    w: &Value,
+    family: &Value,
+) -> Result<Value> {
+    use crate::switchback_stair_family::existing_native_side_face;
+    let occurrences = arr(&family["occurrences"])?;
+    if family["closed"] != false
+        || occurrences.len() != 1
+        || scope["scope_id"] != w["scope_id"]
+        || scope["source_review_sha256"] != w["source_review_sha256"]
+    {
+        return Err(bad("one open source railing occurrence required"));
+    }
+    verify_recipe_source(scope, w, family, &occurrences[0], "railing")?;
+    let origin: [i64; 3] = serde_json::from_value(occurrences[0]["origin_mm"].clone())
+        .map_err(|_| bad("rail origin"))?;
+    let raw: Vec<[i64; 2]> =
+        serde_json::from_value(family["path_xy_mm"].clone()).map_err(|_| bad("rail path"))?;
+    let original: Vec<[i64; 2]> = raw
+        .iter()
+        .map(|p| [p[0] + origin[0], p[1] + origin[1]])
+        .collect();
+    let mut path = original.clone();
+    if path.len() < 2 {
+        return Err(bad("rail source endpoints"));
+    }
+    let mut faces = Vec::new();
+    let mut external = [false, false];
+    let z0 = origin[2] + family["base_mm"].as_i64().ok_or_else(|| bad("rail base"))?;
+    let z = [
+        z0,
+        z0 + family["height_mm"]
+            .as_i64()
+            .ok_or_else(|| bad("rail height"))?,
+    ];
+    let half = family["handrail_width_mm"]
+        .as_i64()
+        .ok_or_else(|| bad("rail width"))?
+        / 2;
+    for end in 0..2 {
+        let (k, n) = if end == 0 {
+            (0, 1)
+        } else {
+            (path.len() - 1, path.len() - 2)
+        };
+        let p = path[k];
+        let q = path[n];
+        let axis = if p[0] != q[0] && p[1] == q[1] {
+            0
+        } else if p[1] != q[1] && p[0] == q[0] {
+            1
+        } else {
+            return Err(bad("non-cardinal rail terminal"));
+        };
+        let cross = [p[1 - axis] - half, p[1 - axis] + half];
+        let inside: Vec<_> = columns
+            .iter()
+            .filter(|(_, b)| {
+                (0..2).all(|d| b[0][d] <= p[d] && p[d] <= b[1][d])
+                    && b[0][2] <= z[0]
+                    && b[1][2] >= z[1]
+            })
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        if inside.len() != 1 {
+            return Err(bad("ambiguous native terminal column"));
+        }
+        let (c, b) = inside[0];
+        let plane = if q[axis] > p[axis] {
+            b[1][axis]
+        } else {
+            b[0][axis]
+        };
+        if (plane - p[axis]) * (q[axis] - p[axis]) < 0
+            || (plane - p[axis]).abs() >= (q[axis] - p[axis]).abs()
+        {
+            return Err(bad("terminal face outside finite source edge"));
+        }
+        let face =
+            existing_native_side_face(cp, &c["native_occurrences"][0], axis, plane, cross, z)?;
+        path[k][axis] = plane;
+        external[end] = true;
+        faces.push(json!({"end":end,"axis":axis,"source_endpoint_mm":p,"clipped_endpoint_mm":path[k],"component_id":c["component_id"],"source_segment_references":c["source_segment_references"],"native_face":face}));
+    }
+    let r = find(
+        &scope["source_geometry_candidates"]["railing_path_candidates"],
+        "candidate_id",
+        &w["candidate_id"],
+    )?;
+    let map = &scope["actual_nominal_mapping"];
+    let m = &map["linear_matrix"];
+    let tr = &map["translation_m"];
+    let mut stations = BTreeMap::<[i64; 2], Value>::new();
+    for post in arr(&r["actual_post_candidates"])? {
+        let b = bounds(&post["nominal_source_path_xyz_mm"])?;
+        let p = [(b[0][0] + b[1][0]) / 2., (b[0][1] + b[1][1]) / 2.];
+        let mut xy = [0i64; 2];
+        for i in 0..2 {
+            let a = m[i][0].as_f64().ok_or_else(|| bad("source post map"))? * p[0]
+                + m[i][1].as_f64().ok_or_else(|| bad("source post map"))? * p[1]
+                + tr[i]
+                    .as_f64()
+                    .ok_or_else(|| bad("source post translation"))?
+                    * 1000.;
+            xy[i] = a.round() as i64;
+        }
+        if stations.insert(xy, post.clone()).is_some() {
+            return Err(bad("duplicate actual source post station"));
+        }
+    }
+    let mut removed = Vec::new();
+    for end in 0..2 {
+        if external[end] {
+            let k = if end == 0 { 0 } else { original.len() - 1 };
+            let p = stations
+                .remove(&original[k])
+                .ok_or_else(|| bad("source endpoint post absent"))?;
+            removed.push(p);
+        }
+    }
+    let mut used = BTreeSet::new();
+    let mut offsets = Vec::new();
+    for e in path.windows(2) {
+        let (p, q) = (e[0], e[1]);
+        let axis = if p[0] != q[0] { 0 } else { 1 };
+        let length = (q[axis] - p[axis]).abs();
+        let mut a = vec![0, length];
+        for k in stations.keys() {
+            if k[1 - axis] == p[1 - axis]
+                && k[axis] >= p[axis].min(q[axis])
+                && k[axis] <= p[axis].max(q[axis])
+            {
+                a.push((k[axis] - p[axis]).abs());
+                used.insert(*k);
+            }
+        }
+        a.sort_unstable();
+        a.dedup();
+        offsets.push(a);
+    }
+    if used.len() != stations.len()
+        || path
+            .iter()
+            .enumerate()
+            .any(|(i, p)| i > 0 && i + 1 < path.len() && !stations.contains_key(p))
+    {
+        return Err(bad("source post station not preserved on finite rail path"));
+    }
+    let mut recipe = family.clone();
+    recipe["occurrences"][0]["origin_mm"] = json!([path[0][0], path[0][1], origin[2]]);
+    recipe["path_xy_mm"] = json!(path
+        .iter()
+        .map(|p| [p[0] - path[0][0], p[1] - path[0][1]])
+        .collect::<Vec<_>>());
+    recipe["explicit_station_offsets_mm"] = json!(offsets);
+    recipe["terminal_supports"] = json!(external);
+    Ok(
+        json!({"schema":"tomoai.source-railing-terminal-resolution/1","prior_progressive_receipt_sha256":prior_sha,"prior_checkpoint_sha256":cp_sha,"original_registered_path_mm":original,"corrected_path_mm":path,"original_source_witness":w,"actual_terminal_faces":faces,"removed_source_terminal_posts":removed,"retained_source_posts":stations.values().collect::<Vec<_>>(),"recipe":recipe,"source_support_surface_verified":false,"measurement_verified":false,"structural_load_verified":false}),
+    )
+}
+
 fn verify_recipe_source(
     scope: &Value,
     w: &Value,
@@ -504,7 +734,21 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
                     && s["source_review_sha256"] == w["source_review_sha256"]
             })
             .ok_or_else(|| bad("actual source family witness scope absent"))?;
-        verify_recipe_source(scope, w, family, occ, class)?;
+        if class == "railing" && w["actual_terminal_resolution"].is_object() {
+            let prior = &w["actual_terminal_resolution"];
+            let replay = resolve_railing_terminals(
+                Path::new(text(prior, "prior_receipt_path")?),
+                text(prior, "prior_progressive_receipt_sha256")?,
+                scope,
+                &prior["original_source_witness"],
+                &prior["original_recipe"],
+            )?;
+            if replay != prior["resolution"] || replay["recipe"] != *family {
+                return Err(bad("actual source rail terminal resolution differs"));
+            }
+        } else {
+            verify_recipe_source(scope, w, family, occ, class)?;
+        }
         let refs = references(scope, w, class)?;
         let component_id = crate::agent_loop::hash(
             &serde_json::to_vec(&json!([req.source_audit.sha256, w["candidate_id"], key]))

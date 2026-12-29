@@ -573,6 +573,121 @@ fn contact_face(
     }
     Ok(candidates.remove(0))
 }
+/// Exact current native occurrence and raw rectangular side face. Restrict this
+/// witness to translation-only cardinal bodies; a transformed source requires
+/// a different geometric proof, not an axis-aligned bounding-box substitute.
+#[cfg(not(target_arch = "wasm32"))]
+fn existing_native_occurrence_body(
+    cp: &Value,
+    occurrence: &Value,
+) -> Result<(Value, [f64; 3], Value)> {
+    let g = graph(cp)?;
+    let path = arr(&occurrence["instance_path"])?;
+    if path.len() != 1 {
+        return Err(bad("external support must be a direct rectangular face"));
+    }
+    let i = one(g, "instances", "id", st(&path[0])?)?;
+    let o = one(g, "objects", "id", st(&occurrence["object_id"])?)?;
+    let matrix = &i["metre_transform"];
+    if i["definition"] != occurrence["definition_id"]
+        || matrix != &occurrence["metre_transform"]
+        || !(0..3)
+            .all(|r| (0..3).all(|c| matrix[r][c].as_f64() == Some(if r == c { 1. } else { 0. })))
+        || matrix[3] != json!([0.0, 0.0, 0.0, 1.0])
+    {
+        return Err(bad("external support occurrence transform differs"));
+    }
+    let definition = one(g, "definitions", "id", st(&i["definition"])?)?;
+    if !arr(&definition["members"])?.contains(&o["id"]) {
+        return Err(bad("external support object not in actual definition"));
+    }
+    let body: Value = serde_json::from_str(st(&o["geometry"]["entity"]["archive"])?)
+        .map_err(|_| bad("external support body archive"))?;
+    let origin = xyz(&body["placement"]["origin"])?;
+    let translation = [
+        matrix[0][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support X"))?,
+        matrix[1][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support Y"))?,
+        matrix[2][3]
+            .as_f64()
+            .ok_or_else(|| bad("external support Z"))?,
+    ];
+    let shift = std::array::from_fn(|j| origin[j] + translation[j]);
+    let identity = json!({"body_id":body["id"],"native_object_uuid":o["id"],"native_definition_uuid":definition["id"],"native_instance_uuid":i["id"]});
+    if body["id"] != occurrence["source_body_id"]
+        || xyz(&body["placement"]["x_axis"])? != [1., 0., 0.]
+        || xyz(&body["placement"]["y_axis"])? != [0., 1., 0.]
+        || xyz(&body["placement"]["normal"])? != [0., 0., 1.]
+    {
+        return Err(bad("external support body identity or placement differs"));
+    }
+    Ok((body, shift, identity))
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn existing_native_side_face(
+    cp: &Value,
+    occurrence: &Value,
+    axis: usize,
+    plane: i64,
+    cross: [i64; 2],
+    z: [i64; 2],
+) -> Result<Value> {
+    if axis > 1 || cross[0] >= cross[1] || z[0] >= z[1] {
+        return Err(bad("external support face extent"));
+    }
+    let (body, shift, identity) = existing_native_occurrence_body(cp, occurrence)?;
+    let face = contact_face(&body, shift, axis, plane, cross, z)?;
+    if arr(&face["actual_world_vertices_m"])?.len() != 4 {
+        return Err(bad(
+            "external column side is not a four-corner native rectangle",
+        ));
+    }
+    Ok(json!({"actual_occurrence":identity,"actual_contact_face":face}))
+}
+
+/// Actual rectangular side-face geometry for an isolated already-authored
+/// family and existing slab/column. Raw world face vertices are preserved.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn existing_native_rectangular_side_faces(
+    cp: &Value,
+    occurrence: &Value,
+) -> Result<Vec<Value>> {
+    let (body, shift, id) = existing_native_occurrence_body(cp, occurrence)?;
+    let mut rows = Vec::new();
+    for f in arr(&body["faces"])? {
+        if f["surface"]["kind"] != "plane" || !arr(&f["inner_loops"])?.is_empty() {
+            continue;
+        }
+        let pts = loop_points(&body, shift, st(&f["outer_loop"])?)?;
+        if pts.len() != 4 {
+            continue;
+        }
+        let lo: [f64; 3] =
+            std::array::from_fn(|i| pts.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min));
+        let hi: [f64; 3] =
+            std::array::from_fn(|i| pts.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max));
+        for axis in 0..2 {
+            let c = 1 - axis;
+            if hi[axis] - lo[axis] > TOL || hi[c] - lo[c] <= TOL || hi[2] - lo[2] <= TOL {
+                continue;
+            }
+            if ![lo[c], hi[c]].into_iter().all(|v| {
+                [lo[2], hi[2]].into_iter().all(|z| {
+                    pts.iter()
+                        .any(|p| (p[c] - v).abs() <= TOL && (p[2] - z).abs() <= TOL)
+                })
+            }) {
+                continue;
+            }
+            rows.push(json!({"actual_occurrence":id,"face_id":f["id"],"axis":axis,"plane_m":lo[axis],"cross_range_m":[lo[c],hi[c]],"z_range_m":[lo[2],hi[2]],"actual_world_vertices_m":pts}));
+        }
+    }
+    Ok(rows)
+}
+
 /// Resolve the optional source-declared existing slab body, not a new invented
 /// opening or a guessed nearest slab. The actual plan has already certified no
 /// positive material overlap; this adds exact hole/upper-level identity.

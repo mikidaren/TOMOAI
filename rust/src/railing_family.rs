@@ -52,6 +52,10 @@ struct Rail {
     base_mm: i64,
     height_mm: i64,
     max_post_spacing_mm: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    explicit_station_offsets_mm: Option<Vec<Vec<i64>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal_supports: Option<[bool; 2]>,
     post_size_mm: i64,
     handrail_width_mm: i64,
     handrail_height_mm: i64,
@@ -153,6 +157,20 @@ fn compile(f: &Rail) -> Result<(Vec<Part>, Vec<P2>, Vec<Value>)> {
     } else {
         f.path_xy_mm.len() - 1
     };
+    let external = f.terminal_supports.unwrap_or([false, false]);
+    if f.closed && external.iter().any(|v| *v) {
+        return Err(bad(
+            "external terminal supports are only valid on open rail paths",
+        ));
+    }
+    if f.explicit_station_offsets_mm
+        .as_ref()
+        .is_some_and(|s| s.len() != edges)
+    {
+        return Err(bad(
+            "explicit railing stations must cover each authored edge",
+        ));
+    }
     for i in 0..edges {
         let a = f.path_xy_mm[i];
         let b = f.path_xy_mm[(i + 1) % f.path_xy_mm.len()];
@@ -166,16 +184,30 @@ fn compile(f: &Rail) -> Result<(Vec<Part>, Vec<P2>, Vec<Value>)> {
         let delta = b[ax] - a[ax];
         let len = delta.abs();
         let n = (len + pitch - 1) / pitch;
-        if n > 256 {
-            return Err(bad(
-                "railing station count exceeds existing prototype part-row budget",
-            ));
-        }
-        for j in 1..=n {
+        let offsets = if let Some(s) = &f.explicit_station_offsets_mm {
+            let row = &s[i];
+            if row.len() < 2
+                || row.len() > 257
+                || row.first() != Some(&0)
+                || row.last() != Some(&len)
+                || row.windows(2).any(|w| w[1] <= w[0] || w[1] - w[0] > pitch)
+            {
+                return Err(bad("actual explicit station offsets must be ordered edge stations including both ends and respect maximum spacing"));
+            }
+            row[1..].to_vec()
+        } else {
+            if n > 256 {
+                return Err(bad(
+                    "railing station count exceeds existing prototype part-row budget",
+                ));
+            }
+            (1..=n).map(|j| len * j / n).collect::<Vec<_>>()
+        };
+        for (j, offset) in offsets.iter().enumerate() {
             let mut p = a;
-            p[ax] += delta.signum() * (len * j / n);
+            p[ax] += delta.signum() * offset;
             let prev = stations.len() - 1;
-            let next = if f.closed && i + 1 == edges && j == n {
+            let next = if f.closed && i + 1 == edges && j + 1 == offsets.len() {
                 0
             } else {
                 if !seen.insert(p) {
@@ -197,8 +229,14 @@ fn compile(f: &Rail) -> Result<(Vec<Part>, Vec<P2>, Vec<Value>)> {
             segments.push((prev, next, ax));
         }
     }
+    let is_external = |i: usize| {
+        (!f.closed) && ((i == 0 && external[0]) || (i + 1 == stations.len() && external[1]))
+    };
     let mut parts = Vec::new();
     for (i, p) in stations.iter().enumerate() {
+        if is_external(i) {
+            continue;
+        }
         put(
             &mut parts,
             format!("post-{i:03}"),
@@ -223,18 +261,33 @@ fn compile(f: &Rail) -> Result<(Vec<Part>, Vec<P2>, Vec<Value>)> {
         let lo = a[ax].min(b[ax]);
         let hi = a[ax].max(b[ax]);
         let cross_pos = a[1 - ax];
+        let (li, hi_idx) = if a[ax] < b[ax] { (ai, bi) } else { (bi, ai) };
+        let margin = |idx: usize, section: i64| if is_external(idx) { 0 } else { section / 2 };
+        let rail_lo = lo + margin(li, rail);
+        let rail_hi = hi - margin(hi_idx, rail);
         let name = format!("rail-{i:03}");
         put(
             &mut parts,
             name.clone(),
             "handrail",
             &f.handrail_material,
-            cross(a, ax, lo + rail / 2, cross_pos - rail / 2, zt),
-            dimensions(ax, hi - lo - rail, rail, rh),
+            cross(a, ax, rail_lo, cross_pos - rail / 2, zt),
+            dimensions(ax, rail_hi - rail_lo, rail, rh),
         )?;
-        connections.push(json!({"handrail":name,"junctions":[format!("cap-{ai:03}"),format!("cap-{bi:03}")],"station_indices":[ai,bi],"actual_pitch_mm":hi-lo}));
-        let inner = lo + post / 2;
-        let clear = hi - lo - post;
+        let internal = [ai, bi]
+            .into_iter()
+            .filter(|idx| !is_external(*idx))
+            .collect::<Vec<_>>();
+        let mut relation = json!({"handrail":name,"junctions":internal.iter().map(|idx|format!("cap-{idx:03}")).collect::<Vec<_>>(),"station_indices":internal,"actual_pitch_mm":hi-lo});
+        if external.iter().any(|v| *v) {
+            relation["external_terminal_station_indices"] = json!([ai, bi]
+                .into_iter()
+                .filter(|idx| is_external(*idx))
+                .collect::<Vec<_>>());
+        }
+        connections.push(relation);
+        let inner = lo + margin(li, post);
+        let clear = hi - margin(hi_idx, post) - inner;
         let (kind, depth, bottom, top, mat, baluster) = match &f.infill {
             Infill::None => continue,
             Infill::GlassPanel {
@@ -361,12 +414,15 @@ pub(crate) fn schema() -> Value {
             json!({"kind":{"const":kind},"depth_mm":dim,"bottom_clearance_mm":zero,"top_clearance_mm":zero,"material":key}),
         )
     };
-    json!({"type":"array","minItems":1,"description":"Explicit horizontal straight or orthogonal folded railing; closed true means close the given last-to-first edge. Path coordinates are support centrelines; no inferred accessible roof or code compliance.","items":obj(json!({
+    let mut schema = json!({"type":"array","minItems":1,"description":"Explicit horizontal straight or orthogonal folded railing; closed true means close the given last-to-first edge. Path coordinates are support centrelines; no inferred accessible roof or code compliance.","items":obj(json!({
         "family_id":{"const":FAMILY_ID},"key":key,"path_xy_mm":{"type":"array","minItems":2,"items":{"type":"array","minItems":2,"maxItems":2,"items":coord}},"closed":{"type":"boolean"},"base_mm":coord,"height_mm":dim,"max_post_spacing_mm":dim,"post_size_mm":dim,"handrail_width_mm":dim,"handrail_height_mm":dim,"post_material":key,"handrail_material":key,
         "edge_role":{"enum":["roof_edge","landing_edge","balcony_edge","other_edge"]},
         "infill":{"oneOf":[obj(json!({"kind":{"const":"none"}})),panel("glass_panel"),panel("solid_panel"),obj(json!({"kind":{"const":"vertical_balusters"},"depth_mm":dim,"width_mm":dim,"max_clear_gap_mm":dim,"bottom_clearance_mm":zero,"lower_rail_height_mm":dim,"material":key}))]},
         "occurrences":{"type":"array","minItems":1,"items":obj(json!({"key":key,"group":key,"origin_mm":{"type":"array","minItems":3,"maxItems":3,"items":coord}}))}
-    }))})
+    }))});
+    schema["items"]["properties"]["explicit_station_offsets_mm"] = json!({"type":"array","description":"Optional actual per-edge station offsets from start; include 0 and edge length, preserve interior post centers.","items":{"type":"array","minItems":2,"items":zero},"maxItems":256});
+    schema["items"]["properties"]["terminal_supports"] = json!({"type":"array","description":"Optional open-path start/end terminate at an external support face; omit duplicate internal endpoint post/cap. External source contact requires independent verification.","minItems":2,"maxItems":2,"items":{"type":"boolean"}});
+    schema
 }
 pub(crate) fn catalog_entry() -> Value {
     json!({"family_id":FAMILY_ID,"version":1,"source":"self_authored_builtin","display_name":"Horizontal rectangular-section railing, open or closed path","parameter_schema":schema()["items"],"native_compiler":"tomoai_prepare_component_layout / railing_families","native_representation":"single logical Block, shared corner caps and separate exact posts, rails and infill","regenerate_from_parameter_recipe":true,"native_blueprint_binding_persisted":false,"source_boundary_support_verified":false,"code_compliance_verified":false})
@@ -410,11 +466,24 @@ pub(crate) fn expand(v: &mut Value, analytic: bool) -> Result<Option<Value>> {
             instances.push(
                 json!({"key":o.key,"prototype":f.key,"group":o.group,"origin_mm":o.origin_mm}),
             );
+            let ext = f.terminal_supports.unwrap_or([false, false]);
+            let is_external = |i: usize| (i == 0 && ext[0]) || (i + 1 == stations.len() && ext[1]);
             let support = stations
                 .iter()
-                .map(|p| add(o.origin_mm, [p[0], p[1], f.base_mm]))
+                .enumerate()
+                .filter(|(i, _)| !is_external(*i))
+                .map(|(_, p)| add(o.origin_mm, [p[0], p[1], f.base_mm]))
                 .collect::<Result<Vec<_>>>()?;
-            bindings.push(json!({"occurrence_key":o.key,"group":o.group,"instance_origin_mm":o.origin_mm,"bounds_mm":{"origin_mm":add(o.origin_mm,lo)?,"size_mm":extent},"nominal_support_points_mm":support}));
+            let mut binding = json!({"occurrence_key":o.key,"group":o.group,"instance_origin_mm":o.origin_mm,"bounds_mm":{"origin_mm":add(o.origin_mm,lo)?,"size_mm":extent},"nominal_support_points_mm":support});
+            if ext.iter().any(|v| *v) {
+                binding["external_terminal_nominal_points_mm"] = json!(stations
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| is_external(*i))
+                    .map(|(_, p)| add(o.origin_mm, [p[0], p[1], f.base_mm]))
+                    .collect::<Result<Vec<_>>>()?);
+            }
+            bindings.push(binding);
         }
         receipts.push(json!({"family_id":FAMILY_ID,"prototype":f.key,"parameter_recipe":f,"bindings":bindings,"member_roles":roles,"handrail_connections":connections,"station_count":stations.len(),"one_logical_product_per_occurrence":true,"source_support_surface_verified":false,"roof_accessibility_inferred":false}));
     }
@@ -563,7 +632,14 @@ pub(crate) fn verify_native(
                     }
                 }
             }
-            for n in 0..f["station_count"].as_u64().unwrap() {
+            let station_count = f["station_count"].as_u64().unwrap();
+            let ext = f["parameter_recipe"]["terminal_supports"].as_array();
+            for n in 0..station_count {
+                if ext.is_some_and(|v| {
+                    (n == 0 && v[0] == true) || (n + 1 == station_count && v[1] == true)
+                }) {
+                    continue;
+                }
                 if !touching(
                     matched[format!("post-{n:03}").as_str()],
                     matched[format!("cap-{n:03}").as_str()],
@@ -571,7 +647,13 @@ pub(crate) fn verify_native(
                     return Err(bad("native support post does not meet cap"));
                 }
             }
-            relations.push(json!({"family_id":FAMILY_ID,"occurrence_key":i,"logical_railing":native,"bounds_mm":r["bounds_mm"],"nominal_support_points_mm":r["nominal_support_points_mm"],"verified_nominal_handrail_cap_contacts":contacts,"verified_nominal_lower_rail_post_contacts":lower_contacts,"verified_nominal_baluster_end_contacts":baluster_contacts,"closed_boundary":f["parameter_recipe"]["closed"],"station_count":f["station_count"],"edge_role":f["parameter_recipe"]["edge_role"]}));
+            let mut relation = json!({"family_id":FAMILY_ID,"occurrence_key":i,"logical_railing":native,"bounds_mm":r["bounds_mm"],"nominal_support_points_mm":r["nominal_support_points_mm"],"verified_nominal_handrail_cap_contacts":contacts,"verified_nominal_lower_rail_post_contacts":lower_contacts,"verified_nominal_baluster_end_contacts":baluster_contacts,"closed_boundary":f["parameter_recipe"]["closed"],"station_count":f["station_count"],"edge_role":f["parameter_recipe"]["edge_role"]});
+            if ext.is_some_and(|v| v.iter().any(|x| x == true)) {
+                relation["external_terminal_supports"] =
+                    f["parameter_recipe"]["terminal_supports"].clone();
+                relation["external_support_faces_verified"] = json!(false);
+            }
+            relations.push(relation);
         }
     }
     Ok(
@@ -623,6 +705,78 @@ mod tests {
             f["infill"] = json!({"kind":"vertical_balusters","depth_mm":20,"width_mm":20,"max_clear_gap_mm":120,"bottom_clearance_mm":100,"lower_rail_height_mm":40,"material":"infill"});
         }
         r
+    }
+    fn external_terminal_request() -> Value {
+        let mut r = request(true);
+        let f = &mut r["railing_families"][0];
+        f["path_xy_mm"] = json!([[0, 0], [2600, 0], [2600, 1800]]);
+        f["closed"] = json!(false);
+        f["edge_role"] = json!("balcony_edge");
+        f["explicit_station_offsets_mm"] = json!([[0, 850, 1850, 2600], [0, 900, 1800]]);
+        f["terminal_supports"] = json!([true, true]);
+        r
+    }
+    #[test]
+    fn external_terminal_faces_remove_duplicate_posts_and_keep_explicit_stations() {
+        let r = external_terminal_request();
+        let plan = crate::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&r).unwrap(),
+        )
+        .unwrap();
+        let f = &plan["rectangular_railing_families"]["families"][0];
+        assert_eq!(f["station_count"], 6);
+        let b = &f["bindings"][0];
+        assert_eq!(
+            b["nominal_support_points_mm"],
+            json!([[850, 0, 0], [1850, 0, 0], [2600, 0, 0], [2600, 900, 0]])
+        );
+        assert_eq!(
+            b["external_terminal_nominal_points_mm"],
+            json!([[0, 0, 0], [2600, 1800, 0]])
+        );
+        let roles = f["member_roles"].as_array().unwrap();
+        for absent in ["post-000", "cap-000", "post-005", "cap-005"] {
+            assert!(!roles.iter().any(|p| p["part"] == absent));
+        }
+        let first = roles.iter().find(|x| x["part"] == "rail-000").unwrap();
+        assert_eq!(first["bounds_mm"]["origin_mm"][0], 0);
+        assert_eq!(first["bounds_mm"]["size_mm"][0], 820);
+        let mut bad = r.clone();
+        bad["railing_families"][0]["explicit_station_offsets_mm"] =
+            json!([[0, 900, 2600], [0, 900, 1800]]);
+        assert!(
+            crate::component_layout_analytic::prepare_analytic_component_layout(
+                &serde_json::to_vec(&bad).unwrap()
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    #[ignore = "requires actual pinned local native CLI"]
+    fn actual_external_terminal_railing_native() {
+        let native = std::path::PathBuf::from(std::env::var_os("TOMOAI_NATIVE_CLI").unwrap());
+        let pin = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let out = std::path::PathBuf::from(
+            std::env::var_os("TOMOAI_RAILING_EXTERNAL_NATIVE_OUT").unwrap(),
+        );
+        let r = external_terminal_request();
+        let plan = crate::component_layout_analytic::prepare_analytic_component_layout(
+            &serde_json::to_vec(&r).unwrap(),
+        )
+        .unwrap();
+        let actual = crate::reference_runner::run_agent_draft(
+            &plan,
+            &json!({"source_evidence":{"state":"explicit_concept"}}),
+            &native,
+            &pin,
+            &out,
+        )
+        .unwrap();
+        let proof = &actual["rectangular_railing_family_proof"]["native_relations"][0];
+        assert_eq!(proof["external_terminal_supports"], json!([true, true]));
+        assert_eq!(proof["external_support_faces_verified"], false);
+        assert_eq!(proof["verified_nominal_handrail_cap_contacts"], 8);
+        assert_eq!(actual["actual_geometry_generated"], true);
     }
     #[test]
     fn rectangle_closes_all_edges_without_duplicate_corner_posts() {
