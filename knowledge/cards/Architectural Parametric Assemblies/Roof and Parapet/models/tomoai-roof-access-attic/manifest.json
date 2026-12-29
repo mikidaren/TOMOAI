@@ -1,0 +1,521 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-roof-access-attic",
+      "model_file": "tomoai-roof-access-attic.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "access-attic",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：access-attic",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "deck": "DECK",
+        "insulation": "INSULATION",
+        "weather-finish": "WEATHER_FINISH",
+        "attic-ceiling": "ATTIC_CEILING",
+        "trimmer": "TRIMMER",
+        "access-wall": "ACCESS_WALL",
+        "door-head": "DOOR_HEAD",
+        "threshold": "THRESHOLD",
+        "landing-finish": "LANDING_FINISH",
+        "access-cap": "ACCESS_CAP",
+        "opening": "OPENING"
+      },
+      "verification": {
+        "sha256": "ed45099c9985d71b27fb14ac8fd179ac4fcd257a24fecee46e8764556d737ef3",
+        "bytes": 281353,
+        "objects": 19,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 16,
+          "PolylineCurve": 3
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "roof_opening_width_mm": 1840,
+          "roof_opening_length_mm": 1370,
+          "opening_clear_ray_count": 9,
+          "structural_top_mm": 0,
+          "structural_soffit_mm": -220,
+          "roof_finish_mm": 148,
+          "roof_finish_to_structure_soffit_mm": 368,
+          "attic_ceiling_mm": -510,
+          "solid_inside_landing_depth_mm": 910,
+          "entry_rough_width_mm": 970,
+          "threshold_above_roof_finish_mm": 36,
+          "entry_clear_z_to_lintel_soffit_mm": 2060
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "west-opening-trimmer",
+            "b": "deck",
+            "area_mm2": 246600.0
+          },
+          {
+            "a": "deck",
+            "b": "west-enclosure-wall",
+            "area_mm2": 410400.0
+          },
+          {
+            "a": "east-opening-trimmer",
+            "b": "deck",
+            "area_mm2": 246600.0
+          },
+          {
+            "a": "deck",
+            "b": "east-enclosure-wall",
+            "area_mm2": 410400.0
+          },
+          {
+            "a": "deck",
+            "b": "back-enclosure-wall",
+            "area_mm2": 396000.0
+          },
+          {
+            "a": "deck",
+            "b": "door-left-wall",
+            "area_mm2": 110700.0
+          },
+          {
+            "a": "door-left-wall",
+            "b": "door-lintel",
+            "area_mm2": 26100.0
+          },
+          {
+            "a": "deck",
+            "b": "door-right-wall",
+            "area_mm2": 110700.0
+          },
+          {
+            "a": "door-right-wall",
+            "b": "door-lintel",
+            "area_mm2": 26100.0
+          },
+          {
+            "a": "door-lintel",
+            "b": "above-door-wall",
+            "area_mm2": 226800.0
+          },
+          {
+            "a": "deck",
+            "b": "threshold",
+            "area_mm2": 174600.0
+          },
+          {
+            "a": "deck",
+            "b": "inner-landing",
+            "area_mm2": 1674400.0
+          },
+          {
+            "a": "west-enclosure-wall",
+            "b": "machine-room-cap",
+            "area_mm2": 410400.0
+          },
+          {
+            "a": "east-enclosure-wall",
+            "b": "machine-room-cap",
+            "area_mm2": 410400.0
+          },
+          {
+            "a": "back-enclosure-wall",
+            "b": "machine-room-cap",
+            "area_mm2": 396000.0
+          },
+          {
+            "a": "above-door-wall",
+            "b": "machine-room-cap",
+            "area_mm2": 396000.0
+          }
+        ],
+        "object_details": [
+          {
+            "key": "deck",
+            "role": "deck",
+            "object_uuid": "480c3033-2fb5-5a72-aebf-27d914456589",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -220.0
+              ],
+              [
+                5900.0,
+                4800.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "roof-insulation",
+            "role": "insulation",
+            "object_uuid": "6cc151d7-7399-5c3e-85b3-7b7509f0baf4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                5900.0,
+                4800.0,
+                110.0
+              ]
+            ]
+          },
+          {
+            "key": "roof-finish",
+            "role": "weather-finish",
+            "object_uuid": "38791ad8-6b01-5f9e-a959-d5b2191163cc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                110.0
+              ],
+              [
+                5900.0,
+                4800.0,
+                148.0
+              ]
+            ]
+          },
+          {
+            "key": "attic-ceiling",
+            "role": "attic-ceiling",
+            "object_uuid": "d1afec0f-9f3c-54e1-89b5-793135c7ed36",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -558.0
+              ],
+              [
+                5900.0,
+                4800.0,
+                -510.0
+              ]
+            ]
+          },
+          {
+            "key": "west-opening-trimmer",
+            "role": "trimmer",
+            "object_uuid": "2938f1f0-ca13-5e4e-bf26-63848ff7138c",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                2170.0,
+                -460.0
+              ],
+              [
+                1710.0,
+                3540.0,
+                -220.0
+              ]
+            ]
+          },
+          {
+            "key": "west-enclosure-wall",
+            "role": "access-wall",
+            "object_uuid": "fd29b5d2-950d-50a1-9f48-29b5cc44adf5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                1260.0,
+                0.0
+              ],
+              [
+                1710.0,
+                3540.0,
+                2504.0
+              ]
+            ]
+          },
+          {
+            "key": "east-opening-trimmer",
+            "role": "trimmer",
+            "object_uuid": "3e95099a-84dc-5215-bd3c-69190f4cdd5f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3550.0,
+                2170.0,
+                -460.0
+              ],
+              [
+                3730.0,
+                3540.0,
+                -220.0
+              ]
+            ]
+          },
+          {
+            "key": "east-enclosure-wall",
+            "role": "access-wall",
+            "object_uuid": "4d876b21-bf02-5b9e-9717-7c733184e5a0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3550.0,
+                1260.0,
+                0.0
+              ],
+              [
+                3730.0,
+                3540.0,
+                2504.0
+              ]
+            ]
+          },
+          {
+            "key": "back-enclosure-wall",
+            "role": "access-wall",
+            "object_uuid": "e5e56fd1-a138-54bb-a196-cfe9ec1850dc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                3540.0,
+                0.0
+              ],
+              [
+                3730.0,
+                3720.0,
+                2504.0
+              ]
+            ]
+          },
+          {
+            "key": "door-left-wall",
+            "role": "access-wall",
+            "object_uuid": "74e52175-7194-5691-9c08-85fa0c6e0d71",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                1080.0,
+                0.0
+              ],
+              [
+                2145.0,
+                1260.0,
+                2244.0
+              ]
+            ]
+          },
+          {
+            "key": "door-right-wall",
+            "role": "access-wall",
+            "object_uuid": "f47bb109-cd99-56e0-a368-9bd581e3c415",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                3115.0,
+                1080.0,
+                0.0
+              ],
+              [
+                3730.0,
+                1260.0,
+                2244.0
+              ]
+            ]
+          },
+          {
+            "key": "door-lintel",
+            "role": "door-head",
+            "object_uuid": "24c65586-93e7-546b-aa6a-c9eb6f415b47",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2000.0,
+                1080.0,
+                2244.0
+              ],
+              [
+                3260.0,
+                1260.0,
+                2424.0
+              ]
+            ]
+          },
+          {
+            "key": "above-door-wall",
+            "role": "access-wall",
+            "object_uuid": "a54abc1a-ddcc-5952-af4d-b86fcfb279d5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                1080.0,
+                2424.0
+              ],
+              [
+                3730.0,
+                1260.0,
+                2504.0
+              ]
+            ]
+          },
+          {
+            "key": "threshold",
+            "role": "threshold",
+            "object_uuid": "24e715b9-924c-5d9b-86dc-68b096da2800",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2145.0,
+                1080.0,
+                0.0
+              ],
+              [
+                3115.0,
+                1260.0,
+                184.0
+              ]
+            ]
+          },
+          {
+            "key": "inner-landing",
+            "role": "landing-finish",
+            "object_uuid": "94a820ce-a067-5725-8a3d-3de4fc9dce31",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1710.0,
+                1260.0,
+                0.0
+              ],
+              [
+                3550.0,
+                2170.0,
+                184.0
+              ]
+            ]
+          },
+          {
+            "key": "machine-room-cap",
+            "role": "access-cap",
+            "object_uuid": "cc4e6c40-e6ad-51e5-bed8-2262c5581f7b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1530.0,
+                1080.0,
+                2504.0
+              ],
+              [
+                3730.0,
+                3720.0,
+                2674.0
+              ]
+            ]
+          },
+          {
+            "key": "roof-opening",
+            "role": "opening",
+            "object_uuid": "007b0959-2ccc-5d91-963f-9cd455847c94",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                1710.0,
+                2170.0,
+                0.0
+              ],
+              [
+                3550.0,
+                3540.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "attic-opening",
+            "role": "opening",
+            "object_uuid": "f3161b8c-fcd3-5f7c-a88d-b76411bf2636",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                1710.0,
+                2170.0,
+                -510.0
+              ],
+              [
+                3550.0,
+                3540.0,
+                -510.0
+              ]
+            ]
+          },
+          {
+            "key": "entry-opening",
+            "role": "opening",
+            "object_uuid": "efe823c2-d0f4-5d8d-abeb-9d74f8b96d98",
+            "type": "PolylineCurve",
+            "vertex_bounds_mm": [
+              [
+                2145.0,
+                1080.0,
+                184.0
+              ],
+              [
+                3115.0,
+                1080.0,
+                2244.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-roof-access-attic.link.json",
+      "sidecar_sha256": "52a6e6d13243d57d1959e858d8e6b24c5b2b73a470bfc1100745dc62e2d28dab",
+      "card_canonical_sha256": "42432a1ed33241edeac57733c61ad0a1abfe21ff9a4beb64d07a33598dab24ba",
+      "preview_file": "tomoai-roof-access-attic-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-roof-access-attic-axon.png",
+          "sha256": "73cf03e8a4f587f40b74596b770f54f91eb6b25844e4ab85bd4f1ea213c6cb7c"
+        },
+        "section": {
+          "file": "tomoai-roof-access-attic-section.png",
+          "sha256": "a07918023f451d27ef08efaaf1a8952c95d85c24461f9c12c2dc1bd45edd2f44"
+        }
+      },
+      "model_use": "Original editable roof interface reference; not engineering or a waterproofing specification.",
+      "assumptions": [
+        "All elevations, slopes and widths are geometric example inputs or read-back results.",
+        "Asymmetric gable layer thicknesses are vertical; horizontal beam caps and sloped seats are distinct faces.",
+        "Plan openings represent 3D voids only where independently read back in the actual slab or attic geometry.",
+        "Previews are extracted from independently reopened exact native archive geometry."
+      ],
+      "unknown_geometry": [
+        "Actual product build-ups, drainage sumps, coping drip cuts, movement joints, membrane laps and penetrations.",
+        "Concrete rebar, load design, roof anchorage and facade/firestop assemblies.",
+        "Equipment and full stair flight below roof access, project shaft liner or approvals."
+      ]
+    }
+  ]
+}

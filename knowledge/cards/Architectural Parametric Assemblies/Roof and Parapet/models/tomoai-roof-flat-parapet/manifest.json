@@ -1,0 +1,273 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-roof-flat-parapet",
+      "model_file": "tomoai-roof-flat-parapet.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "flat-parapet",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：flat-parapet",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "deck": "DECK",
+        "edge-beam": "EDGE_BEAM",
+        "parapet": "PARAPET",
+        "coping": "COPING",
+        "insulation": "INSULATION",
+        "fall": "FALL",
+        "waterproofing": "WATERPROOFING",
+        "weather-finish": "WEATHER_FINISH",
+        "datum": "DATUM"
+      },
+      "verification": {
+        "sha256": "fb3eaed406a379b758c606b5fa06e5285e8f67ab305177684609de010ed6522e",
+        "bytes": 128825,
+        "objects": 9,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 8,
+          "LineCurve": 1
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "structural_top_mm": 0,
+          "structural_soffit_mm": -220,
+          "high_ffl_from_structural_top_mm": 255.92375,
+          "low_ffl_from_structural_top_mm": 195.0,
+          "high_ffl_from_structural_soffit_mm": 475.92375,
+          "low_ffl_from_structural_soffit_mm": 415.0,
+          "roofing_fall_percent": 1.525,
+          "parapet_above_high_ffl_mm": 724.07625,
+          "finish_layer_probe_stations": 3,
+          "flash_upturn_from_substrate_mm": 205,
+          "coping_overhang_mm": 45
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "edge-beam",
+            "b": "deck",
+            "area_mm2": 988250.0
+          },
+          {
+            "a": "deck",
+            "b": "parapet",
+            "area_mm2": 590000.0
+          },
+          {
+            "a": "parapet",
+            "b": "coping",
+            "area_mm2": 590000.0
+          }
+        ],
+        "object_details": [
+          {
+            "key": "deck",
+            "role": "deck",
+            "object_uuid": "2baaf863-8396-59f7-af30-d71dc4c25f43",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -220.0
+              ],
+              [
+                4200.0,
+                2950.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "edge-beam",
+            "role": "edge-beam",
+            "object_uuid": "c66b3a20-c193-5ae2-ae6a-87e3bee1fcb9",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                -505.0
+              ],
+              [
+                335.0,
+                2950.0,
+                -220.0
+              ]
+            ]
+          },
+          {
+            "key": "parapet",
+            "role": "parapet",
+            "object_uuid": "f31b34c1-3fb2-5666-a97f-b4a5a0c0b39a",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                200.0,
+                2950.0,
+                980.0
+              ]
+            ]
+          },
+          {
+            "key": "coping",
+            "role": "coping",
+            "object_uuid": "f5fe0b08-5275-5c97-886b-74d583b45e2f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -45.0,
+                0.0,
+                980.0
+              ],
+              [
+                245.0,
+                2950.0,
+                1035.0
+              ]
+            ]
+          },
+          {
+            "key": "insulation",
+            "role": "insulation",
+            "object_uuid": "1685bd34-0a9c-57af-8497-c7eb0dac33e4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                200.0,
+                0.0,
+                0.0
+              ],
+              [
+                4200.0,
+                2950.0,
+                115.0
+              ]
+            ]
+          },
+          {
+            "key": "tapered-screed",
+            "role": "fall",
+            "object_uuid": "77245660-19ff-50e7-971b-4899aa4010b5",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                200.0,
+                0.0,
+                115.0
+              ],
+              [
+                4200.0,
+                2950.0,
+                211.0
+              ]
+            ]
+          },
+          {
+            "key": "folded-membrane",
+            "role": "waterproofing",
+            "object_uuid": "247f2f80-4579-52bf-b337-e84a14cab8f0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                200.0,
+                0.0,
+                150.0
+              ],
+              [
+                4200.0,
+                2950.0,
+                416.0
+              ]
+            ]
+          },
+          {
+            "key": "surface-finish",
+            "role": "weather-finish",
+            "object_uuid": "76bf5991-e95c-50f0-aece-25b829fc7704",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                205.0,
+                0.0,
+                155.0
+              ],
+              [
+                4200.0,
+                2950.0,
+                255.92375
+              ]
+            ]
+          },
+          {
+            "key": "runoff-reference",
+            "role": "datum",
+            "object_uuid": "6898d206-36cf-5dcf-9ddf-19d9a2131e04",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                205.0,
+                1475.0,
+                195.0
+              ],
+              [
+                4200.0,
+                1475.0,
+                255.92375
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-roof-flat-parapet.link.json",
+      "sidecar_sha256": "7ae84f85ede390c3531a0d4a7aa7efa196040dcde95dce6cfe44f7d9acbcb7e1",
+      "card_canonical_sha256": "716b214c4cd5d843aa2e4edb2bb0b622bfa1846185c1366a16835e81ba9418a2",
+      "preview_file": "tomoai-roof-flat-parapet-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-roof-flat-parapet-axon.png",
+          "sha256": "56e283ab15ef55e517acb498f8cb70537073379996a7a4ac907cf5a4703c1d05"
+        },
+        "section": {
+          "file": "tomoai-roof-flat-parapet-section.png",
+          "sha256": "0ebeb7995ca0967bd30556da8af2038eefeeeb51ab66edb94f8c38fd3f1fd207"
+        }
+      },
+      "model_use": "Original editable roof interface reference; not engineering or a waterproofing specification.",
+      "assumptions": [
+        "All elevations, slopes and widths are geometric example inputs or read-back results.",
+        "Asymmetric gable layer thicknesses are vertical; horizontal beam caps and sloped seats are distinct faces.",
+        "Plan openings represent 3D voids only where independently read back in the actual slab or attic geometry.",
+        "Previews are extracted from independently reopened exact native archive geometry."
+      ],
+      "unknown_geometry": [
+        "Actual product build-ups, drainage sumps, coping drip cuts, movement joints, membrane laps and penetrations.",
+        "Concrete rebar, load design, roof anchorage and facade/firestop assemblies.",
+        "Equipment and full stair flight below roof access, project shaft liner or approvals."
+      ]
+    }
+  ]
+}

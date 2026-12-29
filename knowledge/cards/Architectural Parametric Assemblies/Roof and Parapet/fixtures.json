@@ -1,0 +1,72 @@
+{
+  "tomoai-roof-flat-parapet": {
+    "mode": "flat-parapet",
+    "width_mm": 4200,
+    "length_mm": 2950,
+    "wall_mm": 200,
+    "structural_depth_mm": 220,
+    "insulation_mm": 115,
+    "membrane_mm": 5,
+    "finish_mm": 40,
+    "screed_high_mm": 96,
+    "screed_low_mm": 35,
+    "parapet_top_mm": 980,
+    "return_height_mm": 205,
+    "coping_overhang_mm": 45,
+    "finish_high_mm": 255.92375,
+    "finish_low_mm": 195,
+    "section_y_mm": 1475.0
+  },
+  "tomoai-roof-asymmetric-gable": {
+    "mode": "asymmetric-gable",
+    "left_run_mm": 2700,
+    "right_run_mm": 3500,
+    "left_rise_mm": 1060,
+    "right_rise_mm": 880,
+    "left_eave_wall_top_mm": 2900,
+    "right_eave_wall_top_mm": 3080.0,
+    "ridge_top_mm": 3960,
+    "ridge_beam_bottom_mm": 3392.8888888888887,
+    "seat_mm": 240,
+    "eave_overhang_mm": 440,
+    "fin_overhang_mm": 125,
+    "width_mm": 6200,
+    "length_mm": 5200,
+    "soffit_vertical_offset_mm": 180,
+    "finish_above_structural_top_mm": 143,
+    "section_y_mm": 92.5
+  },
+  "tomoai-roof-access-attic": {
+    "mode": "access-attic",
+    "width_mm": 5900,
+    "length_mm": 4800,
+    "hole_mm": [
+      1710,
+      3550,
+      2170,
+      3540
+    ],
+    "structural_depth_mm": 220,
+    "roof_finish_mm": 148,
+    "threshold_mm": 184,
+    "threshold_above_roof_mm": 36,
+    "door_height_mm": 2060,
+    "door_width_mm": 970,
+    "ceiling_drop_mm": 510,
+    "landing_depth_mm": 910,
+    "room_top_mm": 2504,
+    "section_x_mm": 2630.0,
+    "doorway_mm": [
+      2145,
+      3115,
+      1080,
+      1260
+    ],
+    "landing_mm": [
+      1710,
+      3550,
+      1260,
+      2170
+    ]
+  }
+}

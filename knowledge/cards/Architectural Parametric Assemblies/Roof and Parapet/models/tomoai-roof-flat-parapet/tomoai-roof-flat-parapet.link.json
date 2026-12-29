@@ -1,0 +1,440 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-roof-flat-parapet",
+  "card_canonical_sha256": "716b214c4cd5d843aa2e4edb2bb0b622bfa1846185c1366a16835e81ba9418a2",
+  "asset": {
+    "asset_id": "tomoai-roof-flat-parapet-v1",
+    "source_sha256": "fb3eaed406a379b758c606b5fa06e5285e8f67ab305177684609de010ed6522e",
+    "source_bytes": 128825,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "members": [
+    {
+      "key": "deck",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2baaf863-8396-59f7-af30-d71dc4c25f43"
+      },
+      "declared_layer": "DECK",
+      "card_component_role": "deck",
+      "role": "slab",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "edge-beam",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c66b3a20-c193-5ae2-ae6a-87e3bee1fcb9"
+      },
+      "declared_layer": "EDGE_BEAM",
+      "card_component_role": "edge-beam",
+      "role": "beam",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "parapet",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f31b34c1-3fb2-5666-a97f-b4a5a0c0b39a"
+      },
+      "declared_layer": "PARAPET",
+      "card_component_role": "parapet",
+      "role": "wall",
+      "declared_material_label": "concrete-envelope"
+    },
+    {
+      "key": "coping",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "f5fe0b08-5275-5c97-886b-74d583b45e2f"
+      },
+      "declared_layer": "COPING",
+      "card_component_role": "coping",
+      "role": "head",
+      "declared_material_label": "cap-envelope"
+    },
+    {
+      "key": "insulation",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1685bd34-0a9c-57af-8497-c7eb0dac33e4"
+      },
+      "declared_layer": "INSULATION",
+      "card_component_role": "insulation",
+      "role": "insulation",
+      "declared_material_label": "insulation-envelope"
+    },
+    {
+      "key": "tapered-screed",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "77245660-19ff-50e7-971b-4899aa4010b5"
+      },
+      "declared_layer": "FALL",
+      "card_component_role": "fall",
+      "role": "finish",
+      "declared_material_label": "screed-envelope"
+    },
+    {
+      "key": "folded-membrane",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "247f2f80-4579-52bf-b337-e84a14cab8f0"
+      },
+      "declared_layer": "WATERPROOFING",
+      "card_component_role": "waterproofing",
+      "role": "seal",
+      "declared_material_label": "waterproofing-envelope"
+    },
+    {
+      "key": "surface-finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "76bf5991-e95c-50f0-aece-25b829fc7704"
+      },
+      "declared_layer": "WEATHER_FINISH",
+      "card_component_role": "weather-finish",
+      "role": "finish",
+      "declared_material_label": "roof-finish-envelope"
+    },
+    {
+      "key": "runoff-reference",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6898d206-36cf-5dcf-9ddf-19d9a2131e04"
+      },
+      "declared_layer": "DATUM",
+      "card_component_role": "datum",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "edge-beam",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "deck",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "parapet",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "parapet",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "coping",
+        "boundary_label": "underside"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "bearing",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "deck",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "insulation",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "insulation",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "tapered-screed",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "tapered-screed",
+        "boundary_label": "slope-top"
+      },
+      "b": {
+        "member": "folded-membrane",
+        "boundary_label": "slope-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "parapet",
+        "boundary_label": "inside-vertical-face"
+      },
+      "b": {
+        "member": "folded-membrane",
+        "boundary_label": "upturn-back"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "flash-return",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "folded-membrane",
+        "boundary_label": "sloping-face"
+      },
+      "b": {
+        "member": "surface-finish",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "a": {
+        "member": "folded-membrane",
+        "boundary_label": "upturn-front"
+      },
+      "b": {
+        "member": "surface-finish",
+        "boundary_label": "edge-threshold"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "flash-return",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "coping",
+        "boundary_label": "underside"
+      },
+      "b": {
+        "member": "folded-membrane",
+        "boundary_label": "upturn-top"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "flash-return"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "roof-run",
+      "value_um": 4000000,
+      "allowed_um": [
+        3200000,
+        5200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "roof-slab-depth",
+      "value_um": 220000,
+      "allowed_um": [
+        165000,
+        270000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "insulation-layer",
+      "value_um": 115000,
+      "allowed_um": [
+        75000,
+        160000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "screed-high",
+      "value_um": 96000,
+      "allowed_um": [
+        60000,
+        125000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "screed-low",
+      "value_um": 35000,
+      "allowed_um": [
+        22000,
+        55000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-layer",
+      "value_um": 40000,
+      "allowed_um": [
+        25000,
+        60000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "membrane-envelope-thickness",
+      "value_um": 5000,
+      "allowed_um": [
+        3000,
+        8000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-high-above-structure-top",
+      "value_um": 255924,
+      "allowed_um": [
+        150000,
+        355000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-low-above-structure-top",
+      "value_um": 195000,
+      "allowed_um": [
+        100000,
+        285000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-high-above-soffit",
+      "value_um": 475924,
+      "allowed_um": [
+        315000,
+        625000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "finish-low-above-soffit",
+      "value_um": 415000,
+      "allowed_um": [
+        265000,
+        555000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "roof-layers"
+    },
+    {
+      "key": "parapet-above-high-finish",
+      "value_um": 724076,
+      "allowed_um": [
+        520000,
+        1000000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "flash-return"
+    },
+    {
+      "key": "flash-upturn",
+      "value_um": 205000,
+      "allowed_um": [
+        150000,
+        275000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "flash-return"
+    },
+    {
+      "key": "coping-overhang",
+      "value_um": 45000,
+      "allowed_um": [
+        30000,
+        70000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "flash-return"
+    },
+    {
+      "key": "edge-bearing-width",
+      "value_um": 335000,
+      "allowed_um": [
+        270000,
+        430000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "bearing"
+    }
+  ],
+  "evidence_keys": [
+    "bearing",
+    "flash-return",
+    "roof-layers"
+  ]
+}

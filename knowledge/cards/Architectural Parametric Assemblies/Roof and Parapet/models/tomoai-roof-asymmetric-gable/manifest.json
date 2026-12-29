@@ -1,0 +1,481 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-roof-asymmetric-gable",
+      "model_file": "tomoai-roof-asymmetric-gable.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造与几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "asymmetric-gable",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：asymmetric-gable",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "deck": "DECK",
+        "insulation": "INSULATION",
+        "weather-finish": "WEATHER_FINISH",
+        "ridge-cover": "RIDGE_COVER",
+        "datum": "DATUM",
+        "ridge-beam": "RIDGE_BEAM",
+        "seat": "SEAT",
+        "gable-wall": "GABLE_WALL",
+        "edge-beam": "EDGE_BEAM"
+      },
+      "verification": {
+        "sha256": "768b644e9d167c6188c7e68fd33c0f413f4afdb81c8b80aa9e3a05a9fcbb9e80",
+        "bytes": 305331,
+        "objects": 19,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 18,
+          "LineCurve": 1
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "ridge_structural_top_mm": 3960,
+          "ridge_structure_soffit_mm": 3780,
+          "ridge_roof_finish_mm": 4103,
+          "left_rise_mm": 1060,
+          "left_run_mm": 2700,
+          "right_rise_mm": 880,
+          "right_run_mm": 3500,
+          "left_slope_percent": 39.259259,
+          "right_slope_percent": 25.142857,
+          "ridge_beam_soffit_mm": 3392.8888888888887,
+          "finish_to_structure_top_mm": 143,
+          "finish_to_structure_soffit_mm": 323,
+          "eave_overhang_each_mm": 440,
+          "gable_verge_overhang_each_mm": 125
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "ridge-beam",
+            "b": "ridge-west-seat",
+            "area_mm2": 624000.0
+          },
+          {
+            "a": "ridge-beam",
+            "b": "ridge-east-seat",
+            "area_mm2": 624000.0
+          },
+          {
+            "a": "west-wall",
+            "b": "west-eave-beam",
+            "area_mm2": 1248000.0
+          },
+          {
+            "a": "west-eave-beam",
+            "b": "west-eave-seat",
+            "area_mm2": 1248000.0
+          },
+          {
+            "a": "east-wall",
+            "b": "east-eave-beam",
+            "area_mm2": 1248000.0
+          },
+          {
+            "a": "east-eave-beam",
+            "b": "east-eave-seat",
+            "area_mm2": 1248000.0
+          },
+          {
+            "a": "front-gable",
+            "b": "ridge-beam",
+            "area_mm2": 44400.0
+          },
+          {
+            "a": "rear-gable",
+            "b": "ridge-beam",
+            "area_mm2": 44400.0
+          }
+        ],
+        "object_details": [
+          {
+            "key": "west-slab",
+            "role": "deck",
+            "object_uuid": "e751cf8a-56a0-5f28-a3c1-768840e4874e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -440.0,
+                -125.0,
+                2547.259259
+              ],
+              [
+                2700.0,
+                5325.0,
+                3960.0
+              ]
+            ]
+          },
+          {
+            "key": "west-insulation",
+            "role": "insulation",
+            "object_uuid": "71829b02-180b-5860-8d21-358dfbfd8fbc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -440.0,
+                -125.0,
+                2727.259259
+              ],
+              [
+                2700.0,
+                5325.0,
+                4065.0
+              ]
+            ]
+          },
+          {
+            "key": "west-finish",
+            "role": "weather-finish",
+            "object_uuid": "9d88800d-ba2c-5509-a21a-5a35130f95eb",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                -440.0,
+                -125.0,
+                2832.259259
+              ],
+              [
+                2700.0,
+                5325.0,
+                4103.0
+              ]
+            ]
+          },
+          {
+            "key": "east-slab",
+            "role": "deck",
+            "object_uuid": "3ccdb4b3-8205-58c5-bb7f-b40f46d7e6a1",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2700.0,
+                -125.0,
+                2789.371429
+              ],
+              [
+                6640.0,
+                5325.0,
+                3960.0
+              ]
+            ]
+          },
+          {
+            "key": "east-insulation",
+            "role": "insulation",
+            "object_uuid": "89dc47cf-e391-53d8-aed1-379d02afc6f1",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2700.0,
+                -125.0,
+                2969.371429
+              ],
+              [
+                6640.0,
+                5325.0,
+                4065.0
+              ]
+            ]
+          },
+          {
+            "key": "east-finish",
+            "role": "weather-finish",
+            "object_uuid": "49dd5be5-8bc5-545e-a476-f0c88db52898",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2700.0,
+                -125.0,
+                3074.371429
+              ],
+              [
+                6640.0,
+                5325.0,
+                4103.0
+              ]
+            ]
+          },
+          {
+            "key": "ridge-cover",
+            "role": "ridge-cover",
+            "object_uuid": "c0cc76b6-2f26-5c36-8192-17f7e89b1910",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2540.0,
+                -125.0,
+                4040.185185
+              ],
+              [
+                2860.0,
+                5325.0,
+                4119.0
+              ]
+            ]
+          },
+          {
+            "key": "ridge-line",
+            "role": "datum",
+            "object_uuid": "47c63c31-689d-5f55-8126-da2864865a87",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                2700.0,
+                -125.0,
+                3960.0
+              ],
+              [
+                2700.0,
+                5325.0,
+                3960.0
+              ]
+            ]
+          },
+          {
+            "key": "ridge-beam",
+            "role": "ridge-beam",
+            "object_uuid": "6b024088-e20f-5f62-8289-f61790afa2cc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2580.0,
+                0.0,
+                3392.888889
+              ],
+              [
+                2820.0,
+                5200.0,
+                3687.888889
+              ]
+            ]
+          },
+          {
+            "key": "ridge-west-seat",
+            "role": "seat",
+            "object_uuid": "56b0b55a-b692-5717-abcd-26990ecfc583",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2580.0,
+                0.0,
+                3687.888889
+              ],
+              [
+                2700.0,
+                5200.0,
+                3780.0
+              ]
+            ]
+          },
+          {
+            "key": "ridge-east-seat",
+            "role": "seat",
+            "object_uuid": "f90cc8ec-d836-52b7-b7c1-afb45da70d7f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2700.0,
+                0.0,
+                3687.888889
+              ],
+              [
+                2820.0,
+                5200.0,
+                3780.0
+              ]
+            ]
+          },
+          {
+            "key": "west-wall",
+            "role": "gable-wall",
+            "object_uuid": "c4cb87a2-6acc-5fe3-b28c-51f49121c8d0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                240.0,
+                5200.0,
+                2380.0
+              ]
+            ]
+          },
+          {
+            "key": "west-eave-beam",
+            "role": "edge-beam",
+            "object_uuid": "db2edb50-df81-584d-b3f0-79fa95a425b6",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                2380.0
+              ],
+              [
+                240.0,
+                5200.0,
+                2675.0
+              ]
+            ]
+          },
+          {
+            "key": "west-eave-seat",
+            "role": "seat",
+            "object_uuid": "62175b00-5561-5483-8af3-43b66e295ae4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                0.0,
+                2675.0
+              ],
+              [
+                240.0,
+                5200.0,
+                2814.222222
+              ]
+            ]
+          },
+          {
+            "key": "east-wall",
+            "role": "gable-wall",
+            "object_uuid": "b9059475-913e-5ba7-8515-cf7bc2b4a6d4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                5960.0,
+                0.0,
+                0.0
+              ],
+              [
+                6200.0,
+                5200.0,
+                2560.0
+              ]
+            ]
+          },
+          {
+            "key": "east-eave-beam",
+            "role": "edge-beam",
+            "object_uuid": "9be59d28-85cd-5228-998d-03311ed30f6b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                5960.0,
+                0.0,
+                2560.0
+              ],
+              [
+                6200.0,
+                5200.0,
+                2855.0
+              ]
+            ]
+          },
+          {
+            "key": "east-eave-seat",
+            "role": "seat",
+            "object_uuid": "2374984d-bf40-5187-83b4-7ec7a7caa2b1",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                5960.0,
+                0.0,
+                2855.0
+              ],
+              [
+                6200.0,
+                5200.0,
+                2960.342857
+              ]
+            ]
+          },
+          {
+            "key": "front-gable",
+            "role": "gable-wall",
+            "object_uuid": "64543268-f1a9-5d25-b264-81ddad2a292b",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                240.0,
+                0.0,
+                0.0
+              ],
+              [
+                5960.0,
+                185.0,
+                3749.828571
+              ]
+            ]
+          },
+          {
+            "key": "rear-gable",
+            "role": "gable-wall",
+            "object_uuid": "68dfdf97-679a-5693-95b7-9a5c777c2dc4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                240.0,
+                5015.0,
+                0.0
+              ],
+              [
+                5960.0,
+                5200.0,
+                3749.828571
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "sidecar_file": "tomoai-roof-asymmetric-gable.link.json",
+      "sidecar_sha256": "1ec071cf8a08607f5f30a85ef2757be4bf41997eb450ef043c75ab289574eaa1",
+      "card_canonical_sha256": "77ecd2e30a9ea59ab4a624bc683003af4def3da5c0476001c588f41f22f26ef9",
+      "preview_file": "tomoai-roof-asymmetric-gable-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-roof-asymmetric-gable-axon.png",
+          "sha256": "fefb0ae777945af6e13e65392e6848a242ed92b7ba42234a9430f2590edd80ef"
+        },
+        "section": {
+          "file": "tomoai-roof-asymmetric-gable-section.png",
+          "sha256": "8afa22c4c4669b784059745afa97784566a8cef0af379f207d24db6700eac03e"
+        }
+      },
+      "model_use": "Original editable roof interface reference; not engineering or a waterproofing specification.",
+      "assumptions": [
+        "All elevations, slopes and widths are geometric example inputs or read-back results.",
+        "Asymmetric gable layer thicknesses are vertical; horizontal beam caps and sloped seats are distinct faces.",
+        "Plan openings represent 3D voids only where independently read back in the actual slab or attic geometry.",
+        "Previews are extracted from independently reopened exact native archive geometry."
+      ],
+      "unknown_geometry": [
+        "Actual product build-ups, drainage sumps, coping drip cuts, movement joints, membrane laps and penetrations.",
+        "Concrete rebar, load design, roof anchorage and facade/firestop assemblies.",
+        "Equipment and full stair flight below roof access, project shaft liner or approvals."
+      ]
+    }
+  ]
+}
