@@ -1389,11 +1389,15 @@ mod direct_mark_tests {
         let final_result=crate::dxf_progressive_append::run_append_request(&serde_json::to_vec(&json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":carrier,"native_sha256":carrier_pin,"out":final_dir,"stages":[{"component_draft_path":draft,"component_draft_sha256":hash(&draft),"checkpoint_path":cp,"checkpoint_sha256":hash(&cp)}],"prior":{"receipt_path":acc_receipt,"receipt_sha256":hash(&acc_receipt)}})).unwrap()).unwrap();
         let final_receipt = final_dir.join("progressive-component-draft.json");
         let final_cp = Path::new(final_result["native_checkpoint_path"].as_str().unwrap());
+        let ifc_native = std::env::var("TOMOAI_OPENING_IFC_NATIVE")
+            .unwrap_or_else(|_| carrier.as_str().unwrap().into());
+        let ifc_pin = std::env::var("TOMOAI_OPENING_IFC_NATIVE_PIN")
+            .unwrap_or_else(|_| carrier_pin.as_str().unwrap().into());
         crate::cad2bim_ifc_progressive_mapping::export_cad2bim_ifc_progressive(
             &final_receipt,
             final_cp,
-            Path::new(carrier.as_str().unwrap()),
-            carrier_pin.as_str().unwrap(),
+            Path::new(&ifc_native),
+            &ifc_pin,
             &out.join("ifc"),
         )
         .unwrap();
