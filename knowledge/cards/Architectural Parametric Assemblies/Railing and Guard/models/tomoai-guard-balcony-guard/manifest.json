@@ -1,0 +1,668 @@
+{
+  "schema": "tomoai.original-model-sidecar/1",
+  "items": [
+    {
+      "card_id": "tomoai-guard-balcony-guard",
+      "model_file": "tomoai-guard-balcony-guard.3dm",
+      "source": {
+        "authors": [
+          "TOMOAI"
+        ],
+        "book_title": "TOMOAI Architectural Parametric Assemblies",
+        "citation": "本库原创通用构造和几何，无外部资料。",
+        "edition": "原创参考例 v1",
+        "figure_detail_id": "balcony-guard",
+        "isbn": null,
+        "pdf_page_index": null,
+        "pdf_sha256": null,
+        "printed_page": "原创稿未分页：balcony-guard",
+        "publisher": null,
+        "year": null
+      },
+      "status": "schematic",
+      "units": "mm",
+      "role_layers": {
+        "slab": "SLAB",
+        "finish": "FINISH",
+        "opening-edge": "OPENING_EDGE",
+        "finished-datum": "FINISHED_DATUM",
+        "edge-upstand": "EDGE_UPSTAND",
+        "cap-rail": "CAP_RAIL",
+        "base-plate": "BASE_PLATE",
+        "post": "POST",
+        "lower-rail": "LOWER_RAIL",
+        "baluster": "BALUSTER"
+      },
+      "verification": {
+        "sha256": "e87e28dd9caa4dc51986f768958c7766df4bfe0b3e4adef38d9364d4b78b6955",
+        "bytes": 435218,
+        "objects": 30,
+        "readback": true,
+        "archive_version": 80,
+        "reader": "rhino3dm 8.17.0",
+        "geometry_types": {
+          "Brep": 28,
+          "LineCurve": 2
+        },
+        "mesh_objects": 0,
+        "tomo3d_tested": false,
+        "dimensions": {
+          "rail_height_from_finished_mm": 1100,
+          "finish_to_structure_top_mm": 35,
+          "max_picket_clear_mm": 106.666667,
+          "picket_openings_checked": 18,
+          "finish_to_upstand_mm": 125,
+          "gap_from_upstand_to_lower_rail_mm": 80
+        },
+        "checked_bearing_interfaces": [
+          {
+            "a": "slab",
+            "b": "edge-upstand",
+            "area_mm2": 412490.0
+          },
+          {
+            "a": "edge-upstand",
+            "b": "post-0-plate",
+            "area_mm2": 8100.0
+          },
+          {
+            "a": "post-0-plate",
+            "b": "post-0",
+            "area_mm2": 3600.0
+          },
+          {
+            "a": "edge-upstand",
+            "b": "post-1-plate",
+            "area_mm2": 8100.0
+          },
+          {
+            "a": "post-1-plate",
+            "b": "post-1",
+            "area_mm2": 3600.0
+          },
+          {
+            "a": "edge-upstand",
+            "b": "post-2-plate",
+            "area_mm2": 8100.0
+          },
+          {
+            "a": "post-2-plate",
+            "b": "post-2",
+            "area_mm2": 3600.0
+          }
+        ],
+        "checked_structural_anchorage_interfaces": [],
+        "object_details": [
+          {
+            "key": "slab",
+            "role": "slab",
+            "object_uuid": "918afaca-3a96-568c-86a5-6ccd9499e8cd",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -90.0,
+                -235.0
+              ],
+              [
+                2470.0,
+                1200.0,
+                -35.0
+              ]
+            ]
+          },
+          {
+            "key": "finish",
+            "role": "finish",
+            "object_uuid": "0c982c54-b2d4-5e2c-bd2f-7a52f8f200e0",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                110.0,
+                -35.0
+              ],
+              [
+                2470.0,
+                1200.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "open-edge",
+            "role": "opening-edge",
+            "object_uuid": "85107ddb-1120-550a-bc68-6ac2c13522ad",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -90.0,
+                -35.0
+              ],
+              [
+                2470.0,
+                -90.0,
+                -35.0
+              ]
+            ]
+          },
+          {
+            "key": "walking-datum",
+            "role": "finished-datum",
+            "object_uuid": "b9dd0221-db7a-53c9-b941-e283d7dcf7a8",
+            "type": "LineCurve",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                250.0,
+                0.0
+              ],
+              [
+                2470.0,
+                250.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "key": "edge-upstand",
+            "role": "edge-upstand",
+            "object_uuid": "50b2c4b5-5c01-5fe2-88e4-c9de83b5a6dc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                0.0,
+                -80.0,
+                -35.0
+              ],
+              [
+                2470.0,
+                87.0,
+                125.0
+              ]
+            ]
+          },
+          {
+            "key": "top-rail",
+            "role": "cap-rail",
+            "object_uuid": "1ee830ec-1e41-5a0f-b703-b67d8a26377e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                25.0,
+                -30.0,
+                1055.0
+              ],
+              [
+                2445.0,
+                30.0,
+                1100.0
+              ]
+            ]
+          },
+          {
+            "key": "post-0-plate",
+            "role": "base-plate",
+            "object_uuid": "34c128b8-1984-5dc0-b9e0-aedb54a45a96",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                10.0,
+                -45.0,
+                125.0
+              ],
+              [
+                100.0,
+                45.0,
+                137.0
+              ]
+            ]
+          },
+          {
+            "key": "post-0",
+            "role": "post",
+            "object_uuid": "cbc79201-a6b8-5c7d-9587-de9ee54a7db6",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                25.0,
+                -30.0,
+                137.0
+              ],
+              [
+                85.0,
+                30.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "post-1-plate",
+            "role": "base-plate",
+            "object_uuid": "de0ad8a2-dbc7-519c-8a4a-715dbb3e9502",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1190.0,
+                -45.0,
+                125.0
+              ],
+              [
+                1280.0,
+                45.0,
+                137.0
+              ]
+            ]
+          },
+          {
+            "key": "post-1",
+            "role": "post",
+            "object_uuid": "a406d3f6-2b42-5988-a31f-14c42e83a78f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1205.0,
+                -30.0,
+                137.0
+              ],
+              [
+                1265.0,
+                30.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "post-2-plate",
+            "role": "base-plate",
+            "object_uuid": "75698650-ebbb-5faa-af54-605fa98d5c82",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2370.0,
+                -45.0,
+                125.0
+              ],
+              [
+                2460.0,
+                45.0,
+                137.0
+              ]
+            ]
+          },
+          {
+            "key": "post-2",
+            "role": "post",
+            "object_uuid": "eb09abb1-c3c5-5339-beab-6bc245aaa830",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2385.0,
+                -30.0,
+                137.0
+              ],
+              [
+                2445.0,
+                30.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "bottom-rail-0",
+            "role": "lower-rail",
+            "object_uuid": "30cbc426-c54b-5fe2-a4c8-f2b8b4128978",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                85.0,
+                -23.0,
+                205.0
+              ],
+              [
+                1205.0,
+                23.0,
+                250.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-0",
+            "role": "baluster",
+            "object_uuid": "a3978a79-7305-5693-87ca-fe5788c80fec",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                191.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                211.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-1",
+            "role": "baluster",
+            "object_uuid": "08f46fee-453c-5b41-aac3-74cb8d9e0b7f",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                318.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                338.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-2",
+            "role": "baluster",
+            "object_uuid": "ef0e07f5-c6c2-5e37-9349-b2b5fbc946b8",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                445.0,
+                -10.0,
+                250.0
+              ],
+              [
+                465.0,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-3",
+            "role": "baluster",
+            "object_uuid": "82c5e332-1a46-5323-8f6c-50312c46a0fe",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                571.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                591.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-4",
+            "role": "baluster",
+            "object_uuid": "c3554c79-570a-506b-ae54-5574addc0dd2",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                698.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                718.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-5",
+            "role": "baluster",
+            "object_uuid": "81cf964b-c13c-5a2c-842b-90db5012999d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                825.0,
+                -10.0,
+                250.0
+              ],
+              [
+                845.0,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-6",
+            "role": "baluster",
+            "object_uuid": "eff2b8c8-c00a-5ab7-ab2e-0fad6ab34d9d",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                951.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                971.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-0-7",
+            "role": "baluster",
+            "object_uuid": "9c6ba7c1-8288-5a46-90b0-0d284757d7bf",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1078.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                1098.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "bottom-rail-1",
+            "role": "lower-rail",
+            "object_uuid": "a7e1acf9-cdc3-5023-b002-9b2b4b75ffa4",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1265.0,
+                -23.0,
+                205.0
+              ],
+              [
+                2385.0,
+                23.0,
+                250.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-0",
+            "role": "baluster",
+            "object_uuid": "83a76bbe-d9f7-5c34-8638-392b26d76f93",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1371.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                1391.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-1",
+            "role": "baluster",
+            "object_uuid": "abb2d180-fde6-51d0-8f1d-aa990a408509",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1498.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                1518.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-2",
+            "role": "baluster",
+            "object_uuid": "ce25c5ed-bf4b-565e-8d94-698699849b1e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1625.0,
+                -10.0,
+                250.0
+              ],
+              [
+                1645.0,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-3",
+            "role": "baluster",
+            "object_uuid": "6ba6aa9f-d611-5b32-a89a-f8ec9dd3105e",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1751.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                1771.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-4",
+            "role": "baluster",
+            "object_uuid": "2181f8db-0a9c-5bd9-a920-47efd259f0cc",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                1878.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                1898.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-5",
+            "role": "baluster",
+            "object_uuid": "e51a8d42-81cf-586f-b828-132a1b6558ab",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2005.0,
+                -10.0,
+                250.0
+              ],
+              [
+                2025.0,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-6",
+            "role": "baluster",
+            "object_uuid": "de13c2cb-350a-57f9-b447-50199be5a553",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2131.666667,
+                -10.0,
+                250.0
+              ],
+              [
+                2151.666667,
+                10.0,
+                1055.0
+              ]
+            ]
+          },
+          {
+            "key": "baluster-1-7",
+            "role": "baluster",
+            "object_uuid": "d4819810-cee0-5366-81b2-fe15248791ec",
+            "type": "Brep",
+            "vertex_bounds_mm": [
+              [
+                2258.333333,
+                -10.0,
+                250.0
+              ],
+              [
+                2278.333333,
+                10.0,
+                1055.0
+              ]
+            ]
+          }
+        ]
+      },
+      "origin": "independently_authored",
+      "rights_status": "unknown_local_review_only",
+      "card_canonical_sha256": "6f86552e650c0c2118f969de03897e9600e5255358222689b71bb2edc4583ed4",
+      "sidecar_file": "tomoai-guard-balcony-guard.link.json",
+      "sidecar_sha256": "464527476bbd18dcaa1562b5863ab0eda49f2be596a2440a88ae688d4e2b2e10",
+      "preview_file": "tomoai-guard-balcony-guard-axon.png",
+      "previews": {
+        "axon": {
+          "file": "tomoai-guard-balcony-guard-axon.png",
+          "sha256": "beb8fc742b338e02e039eaec1bafdd7beedeb381ea80d33c0d5ff2d9cb28873e"
+        },
+        "section": {
+          "file": "tomoai-guard-balcony-guard-section.png",
+          "sha256": "c86f4271cca2162a6e39d30a194f927bd29f027d60b1c7b902a4615564cc5001"
+        }
+      },
+      "model_use": "Editable generic architectural guard reference; not a structural or code-compliance model.",
+      "unknown_geometry": [
+        "Anchors/bolts, concrete reinforcement, verified in-place dimensions and concealed buildup.",
+        "Guard profile wall thickness, glass/metal infill material design, tested load transfer and fire compliance.",
+        "Adjacent opening perimeter beyond the modeled local boundary."
+      ],
+      "assumptions": [
+        "Z is vertical. FFL or finished nosing is the height datum, not structural top or upstand.",
+        "Dimensions and ranges are fixture regeneration inputs, not prescriptive project rules.",
+        "Bearing and contact checks are geometric only. End plates are geometric envelopes; structural fixings are not engineered.",
+        "Both previews are directly derived from the reopened native geometry."
+      ]
+    }
+  ]
+}

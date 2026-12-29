@@ -1,0 +1,42 @@
+{
+  "tomoai-guard-stair-transition": {
+    "mode": "stair-transition",
+    "n": 8,
+    "run_mm": 1960,
+    "going_mm": 280,
+    "rise_mm": 165,
+    "landing_finish_mm": 1320,
+    "top_height_mm": 1000,
+    "finish_mm": 30,
+    "panel_gap_mm": 40,
+    "cut_x_mm": 2190
+  },
+  "tomoai-guard-balcony-guard": {
+    "mode": "balcony-guard",
+    "bays_mm": [
+      1180,
+      1180
+    ],
+    "min_x_mm": 55,
+    "max_x_mm": 2415,
+    "post_width_mm": 60,
+    "picket_width_mm": 20,
+    "picket_clear_max_mm": 110,
+    "post_spacing_count": 3,
+    "top_height_mm": 1100,
+    "finish_mm": 35,
+    "upstand_mm": 125,
+    "under_rail_gap_mm": 80,
+    "cut_x_mm": 55
+  },
+  "tomoai-guard-end-restraint": {
+    "mode": "end-restraint",
+    "end_mm": 2440,
+    "infill_gap_mm": 55,
+    "side_wall_gap_mm": 72,
+    "end_plate_mm": 12,
+    "top_height_mm": 1080,
+    "finish_mm": 30,
+    "cut_x_mm": 2280
+  }
+}

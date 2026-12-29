@@ -1,0 +1,635 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-guard-end-restraint",
+  "card_canonical_sha256": "0cb35ff9e69b365eecef08901e0452d3aabcf3253c8b289d856a074a7256d39b",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-guard-end-restraint-v1",
+    "source_sha256": "b2fab3f607077c9a7b7576943ee922d903926da90c1c97e443b28283fdf9e6d4",
+    "source_bytes": 270204,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "slab",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bda4f537-d202-5bbd-91e5-13db07d7c6b5"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c7f664e8-4393-5dff-8e36-2072f07b9b32"
+      },
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "open-edge",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "fca60019-8784-5f72-a40a-bc231a044c18"
+      },
+      "declared_layer": "OPENING_EDGE",
+      "card_component_role": "opening-edge",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "walking-datum",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c6734659-00da-5e93-a84e-ec28efa9cc19"
+      },
+      "declared_layer": "FINISHED_DATUM",
+      "card_component_role": "finished-datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "column",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e391cd2c-3b87-5a1c-a055-f07d413a2399"
+      },
+      "declared_layer": "COLUMN",
+      "card_component_role": "column",
+      "role": "column",
+      "declared_material_label": "existing-concrete"
+    },
+    {
+      "key": "column-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "384a5631-99d8-5039-8296-017d302e3cef"
+      },
+      "declared_layer": "END_PLATE",
+      "card_component_role": "end-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "top-rail",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "d4e16960-ebb2-519a-9ab8-4af160dcba5a"
+      },
+      "declared_layer": "CAP_RAIL",
+      "card_component_role": "cap-rail",
+      "role": "beam",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "infill-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2fa9091d-9e52-5e3c-8cb6-a29b34130db2"
+      },
+      "declared_layer": "INFILL_WALL",
+      "card_component_role": "infill-wall",
+      "role": "wall",
+      "declared_material_label": "existing-infill"
+    },
+    {
+      "key": "end-gap-witness",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "1bc73eff-1602-5d44-9bbd-8dc98f75621c"
+      },
+      "declared_layer": "END_CLEARANCE",
+      "card_component_role": "end-clearance",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "shear-wall",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "a9b5a504-0f1b-5424-bbf9-91c58615b708"
+      },
+      "declared_layer": "SHEAR_WALL",
+      "card_component_role": "shear-wall",
+      "role": "wall",
+      "declared_material_label": "existing-concrete"
+    },
+    {
+      "key": "wall-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "bb2cdc82-4cc4-5464-a5da-cf8b213d153d"
+      },
+      "declared_layer": "END_PLATE",
+      "card_component_role": "end-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "side-bracket",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4058542a-1e3e-588e-a6c9-2c1cb5d51ea9"
+      },
+      "declared_layer": "BRACKET",
+      "card_component_role": "bracket",
+      "role": "brace",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "start-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "6835bdd3-91fa-5329-a078-b1e300ce0644"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "start-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "5a2ffcb1-7392-5a94-9b26-d0057db9e910"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "middle-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "2fb5649d-3f6a-5b69-9a55-dc569f2c0360"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "middle-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7e193ebd-e18a-5328-a11a-ab41c8a1814c"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "end-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "4e31f98a-4267-59f4-b60f-187081f07d25"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "end-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "93b162ee-3c56-5163-bc71-3ed4c15b9469"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "panel-0",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e0201e7a-5547-5b4e-ba05-81edb6667827"
+      },
+      "declared_layer": "INFILL",
+      "card_component_role": "infill",
+      "role": "reference",
+      "declared_material_label": "infill-envelope"
+    },
+    {
+      "key": "panel-1",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c72eb51d-b176-57b0-8653-b9c0154f9826"
+      },
+      "declared_layer": "INFILL",
+      "card_component_role": "infill",
+      "role": "reference",
+      "declared_material_label": "infill-envelope"
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "finish",
+        "boundary_label": "bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "column",
+        "boundary_label": "east-face"
+      },
+      "b": {
+        "member": "column-plate",
+        "boundary_label": "west-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "structural-anchorage",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "column-plate",
+        "boundary_label": "east-face"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "west-end"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "structural-anchorage",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "top-rail",
+        "boundary_label": "east-end"
+      },
+      "b": {
+        "member": "infill-wall",
+        "boundary_label": "west-face"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "existing-clearance",
+      "source_normal_a_to_b": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "shear-wall",
+        "boundary_label": "north-face"
+      },
+      "b": {
+        "member": "wall-plate",
+        "boundary_label": "south-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "structural-anchorage",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "wall-plate",
+        "boundary_label": "north-face"
+      },
+      "b": {
+        "member": "side-bracket",
+        "boundary_label": "south-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "structural-anchorage",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "side-bracket",
+        "boundary_label": "north-face"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "south-face"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "structural-anchorage",
+      "source_normal_a_to_b": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "start-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "start-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "start-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "start-post",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "middle-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "middle-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "middle-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "middle-post",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "slab",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "end-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "end-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "end-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "end-post",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "panel-0",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "panel-1",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "top-rail",
+        "boundary_label": "underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "panel-opening",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "parameters": [
+    {
+      "key": "rail-height-vertical",
+      "value_um": 1080000,
+      "allowed_um": [
+        950000,
+        1250000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "railing-length",
+      "value_um": 2440000,
+      "allowed_um": [
+        1850000,
+        3000000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "key": "wall-end-clear",
+      "value_um": 55000,
+      "allowed_um": [
+        35000,
+        100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "existing-clearance"
+    },
+    {
+      "key": "sidewall-to-rail-face-gap",
+      "value_um": 72000,
+      "allowed_um": [
+        50000,
+        140000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "existing-clearance"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        50000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "anchor-plate-envelope",
+      "value_um": 12000,
+      "allowed_um": [
+        8000,
+        18000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "structural-anchorage"
+    },
+    {
+      "key": "panel-bottom-gap",
+      "value_um": 75000,
+      "allowed_um": [
+        45000,
+        100000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "panel-opening"
+    }
+  ],
+  "evidence_keys": [
+    "existing-clearance",
+    "finish-datum",
+    "opening-edge",
+    "panel-opening",
+    "structural-anchorage",
+    "support-interface"
+  ]
+}

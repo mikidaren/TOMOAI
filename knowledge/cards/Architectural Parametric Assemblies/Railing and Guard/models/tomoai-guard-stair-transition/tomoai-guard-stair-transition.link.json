@@ -1,0 +1,449 @@
+{
+  "schema": "tomoai.construction-cad-sidecar/1",
+  "card_id": "tomoai-guard-stair-transition",
+  "card_canonical_sha256": "dddb16aea0b400090ebf16875a68bf4a28a74fb6352294aa46d85d2438c73077",
+  "frame": {
+    "signed_axes": [
+      1,
+      2,
+      3
+    ],
+    "datum_um": [
+      0,
+      0,
+      0
+    ]
+  },
+  "asset": {
+    "asset_id": "tomoai-guard-stair-transition-v1",
+    "source_sha256": "0c7a7abee5eee6d1ee7a02302aa8e759dd4d3daf2c73775ce62cf94a4907b39d",
+    "source_bytes": 381012,
+    "format": "native3dm",
+    "declared_units": "mm",
+    "origin": "independently_authored"
+  },
+  "members": [
+    {
+      "key": "stair-and-landing",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "0e254072-ab10-513f-8af7-52a943367347"
+      },
+      "declared_layer": "SLAB",
+      "card_component_role": "slab",
+      "role": "slab",
+      "declared_material_label": "concrete"
+    },
+    {
+      "key": "finish",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "872a518d-bb80-5c4f-8aad-428936d79417"
+      },
+      "declared_layer": "FINISH",
+      "card_component_role": "finish",
+      "role": "finish",
+      "declared_material_label": "generic-finish-build-up"
+    },
+    {
+      "key": "walking-datum",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "9c32819c-6d30-5235-a295-ec9dd07feb04"
+      },
+      "declared_layer": "FINISHED_DATUM",
+      "card_component_role": "finished-datum",
+      "role": "reference",
+      "declared_material_label": null
+    },
+    {
+      "key": "continuous-top-rail",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "e1709bc8-c3a5-56ec-9a01-062ecaa22661"
+      },
+      "declared_layer": "CAP_RAIL",
+      "card_component_role": "cap-rail",
+      "role": "beam",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "first-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "326c84ed-7642-5d5f-955a-1f7bcdc17bae"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "first-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "7fe744fc-72bf-585b-b59d-8f60986ae381"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "turn-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "c04e50fe-9abb-5336-90a5-aa5dd31f65f3"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "turn-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "62a93811-1dbc-5191-bd83-de592b1407db"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "end-post-plate",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "adbfbd61-34d0-564f-9624-da3b12f71062"
+      },
+      "declared_layer": "BASE_PLATE",
+      "card_component_role": "base-plate",
+      "role": "anchor",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "end-post",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "09b56824-3306-514f-a594-9ce044153136"
+      },
+      "declared_layer": "POST",
+      "card_component_role": "post",
+      "role": "column",
+      "declared_material_label": "steel-envelope"
+    },
+    {
+      "key": "stair-panel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "52b3d117-1d49-526f-8fcc-9ca5c24b8e6b"
+      },
+      "declared_layer": "INFILL",
+      "card_component_role": "infill",
+      "role": "reference",
+      "declared_material_label": "infill-envelope"
+    },
+    {
+      "key": "landing-panel",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "af3ed6b9-3607-5002-8740-94a1a6bfd0c2"
+      },
+      "declared_layer": "INFILL",
+      "card_component_role": "infill",
+      "role": "reference",
+      "declared_material_label": "infill-envelope"
+    },
+    {
+      "key": "open-edge",
+      "selector": {
+        "kind": "archive_object",
+        "object_uuid": "aee2becd-4418-5eaa-948b-9777b6375091"
+      },
+      "declared_layer": "OPENING_EDGE",
+      "card_component_role": "opening-edge",
+      "role": "reference",
+      "declared_material_label": null
+    }
+  ],
+  "contacts": [
+    {
+      "a": {
+        "member": "stair-and-landing",
+        "boundary_label": "stepped-top"
+      },
+      "b": {
+        "member": "finish",
+        "boundary_label": "stepped-bottom"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "a": {
+        "member": "stair-and-landing",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "first-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "first-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "first-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "first-post",
+        "boundary_label": "fitting-top"
+      },
+      "b": {
+        "member": "continuous-top-rail",
+        "boundary_label": "rail-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "a": {
+        "member": "stair-and-landing",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "turn-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "turn-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "turn-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "turn-post",
+        "boundary_label": "fitting-top"
+      },
+      "b": {
+        "member": "continuous-top-rail",
+        "boundary_label": "rail-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "a": {
+        "member": "stair-and-landing",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "end-post-plate",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "end-post-plate",
+        "boundary_label": "top"
+      },
+      "b": {
+        "member": "end-post",
+        "boundary_label": "bottom"
+      },
+      "intent": "bearing_transfer",
+      "evidence_key": "support-interface",
+      "source_normal_a_to_b": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "a": {
+        "member": "end-post",
+        "boundary_label": "fitting-top"
+      },
+      "b": {
+        "member": "continuous-top-rail",
+        "boundary_label": "rail-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "a": {
+        "member": "stair-panel",
+        "boundary_label": "panel-top"
+      },
+      "b": {
+        "member": "continuous-top-rail",
+        "boundary_label": "rail-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "a": {
+        "member": "stair-panel",
+        "boundary_label": "cut-bottom"
+      },
+      "b": {
+        "member": "stair-and-landing",
+        "boundary_label": "finished-step-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "panel-opening"
+    },
+    {
+      "a": {
+        "member": "landing-panel",
+        "boundary_label": "panel-top"
+      },
+      "b": {
+        "member": "continuous-top-rail",
+        "boundary_label": "rail-underside"
+      },
+      "intent": "intended_touch",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "a": {
+        "member": "landing-panel",
+        "boundary_label": "cut-bottom"
+      },
+      "b": {
+        "member": "stair-and-landing",
+        "boundary_label": "finished-step-edge"
+      },
+      "intent": "clearance_required",
+      "evidence_key": "panel-opening"
+    }
+  ],
+  "parameters": [
+    {
+      "key": "riser-height",
+      "value_um": 165000,
+      "allowed_um": [
+        145000,
+        185000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "going",
+      "value_um": 280000,
+      "allowed_um": [
+        260000,
+        320000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "landing-depth",
+      "value_um": 1350000,
+      "allowed_um": [
+        1100000,
+        1700000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "opening-edge"
+    },
+    {
+      "key": "rail-height-vertical",
+      "value_um": 1000000,
+      "allowed_um": [
+        900000,
+        1200000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "rail-transition"
+    },
+    {
+      "key": "finish-build-up",
+      "value_um": 30000,
+      "allowed_um": [
+        20000,
+        50000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "finish-datum"
+    },
+    {
+      "key": "solid-panel-base-gap",
+      "value_um": 40000,
+      "allowed_um": [
+        25000,
+        70000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "panel-opening"
+    },
+    {
+      "key": "stair-plate-vertical-depth",
+      "value_um": 190000,
+      "allowed_um": [
+        160000,
+        240000
+      ],
+      "basis": "caller_design_assumption",
+      "evidence_key": "support-interface"
+    }
+  ],
+  "evidence_keys": [
+    "finish-datum",
+    "opening-edge",
+    "panel-opening",
+    "rail-transition",
+    "support-interface"
+  ]
+}
