@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+#[path = "dxf_disconnected_axis_frames.rs"]
+mod disconnected;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SheetAnchorHints {
@@ -111,11 +113,53 @@ fn title(s: &str, layer: &str) -> bool {
         || layer.contains("标题")
         || s.chars().count() < 40)
 }
+fn dimension_axis_label_layer(s: &str) -> bool {
+    s.to_uppercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|t| matches!(t, "AXISDIM" | "GRIDDIM" | "AXISLABEL" | "GRIDLABEL"))
+}
+fn actual_label_anchor_allowance(row: &Value, p: [f64; 2]) -> f64 {
+    let layer = row["effective_layer"].as_str().unwrap_or("");
+    if !dimension_axis_label_layer(layer)
+        || !row["occurrence_path"]
+            .as_array()
+            .is_some_and(|a| a.is_empty())
+    {
+        return 0.05;
+    }
+    let Some(world) = point(&row["source_world_anchor_xyz"]) else {
+        return 0.05;
+    };
+    let Some(insert) = point(&row["source_insertion_xyz"]) else {
+        return 0.05;
+    };
+    let Some(align) = point(&row["source_alignment_xyz"]) else {
+        return 0.05;
+    };
+    let scales = (0..2)
+        .filter(|i| world[*i].abs() > 1e-8)
+        .map(|i| p[i] / world[i])
+        .collect::<Vec<_>>();
+    let Some(scale) = scales.first().copied() else {
+        return 0.05;
+    };
+    if !scale.is_finite() || scale <= 0. || scales.iter().any(|s| (*s - scale).abs() > scale * 1e-8)
+    {
+        return 0.05;
+    }
+    // Explicit authored text insertion/alignment displacement justifies a
+    // candidate locator allowance; it does not change the actual axis offset.
+    0.05 + scale * (align[0] - insert[0]).hypot(align[1] - insert[1])
+}
 fn label_text(row: &Value) -> Option<&str> {
     let s = row["display_text"].as_str()?.trim();
     let layer = row["effective_layer"].as_str().unwrap_or("");
     let tag = row["attribute_tag"].as_str().unwrap_or("");
-    if !grid_layer(layer) && !grid_layer(tag) {
+    if !grid_layer(layer)
+        && !grid_layer(tag)
+        && !dimension_axis_label_layer(layer)
+        && !dimension_axis_label_layer(tag)
+    {
         return None;
     }
     (s.chars().count() <= 6
@@ -246,6 +290,7 @@ fn mapping(
 fn main_plan_title(t: &str) -> bool {
     let l = t.to_lowercase();
     (t.contains("\u{5e73}\u{9762}\u{56fe}")
+        || t.contains("\u{5e73}\u{9762}\u{5e03}\u{7f6e}\u{56fe}")
         || t.contains("\u{914d}\u{7b4b}\u{56fe}")
         || l.contains("plan"))
         && ![
@@ -573,6 +618,11 @@ pub(super) fn find_scopes(
             Some((l, r, p))
         })
         .collect::<Vec<_>>();
+    let axis_labels = labels
+        .iter()
+        .filter(|(_, r, _)| label_text(r).is_some())
+        .copied()
+        .collect::<Vec<_>>();
     for ids in groups.values() {
         if !ids.iter().any(|i| axes[*i].a == 0) || !ids.iter().any(|i| axes[*i].a == 1) {
             unmatched += ids.len();
@@ -610,7 +660,10 @@ pub(super) fn find_scopes(
                     let a = &axes[*i];
                     let gap = (p[1 - a.a] - a.offset).abs();
                     let span = a.hi - a.lo;
-                    if gap > 0.05 || p[a.a] < a.lo - span * 0.2 || p[a.a] > a.hi + span * 0.2 {
+                    if gap > actual_label_anchor_allowance(r, *p).min(span * 0.2)
+                        || p[a.a] < a.lo - span * 0.2
+                        || p[a.a] > a.hi + span * 0.2
+                    {
                         return None;
                     }
                     Some((*i, gap))
@@ -632,12 +685,32 @@ pub(super) fn find_scopes(
         let refs = ids.iter().map(|i| &axes[*i].reference).collect::<Vec<_>>();
         let id = crate::agent_loop::hash(&serde_json::to_vec(&refs).expect("source refs"));
         let transform = hints.and_then(|h| mapping(h, ids, &axes, &located));
-        if let Some(scope) = perimeter_scope(&axes, bounds, &titles, &labels, hints) {
+        if let Some(scope) = perimeter_scope(&axes, bounds, &titles, &axis_labels, hints) {
             scopes.push(scope);
         }
         scopes.push(json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":bounds,"native_axis_segment_count":ids.len(),"actual_axis_references":refs,
             "title_candidates":titles.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"located_axis_labels":located.iter().map(|(label,rows)|json!({"label":label,"occurrences":rows.iter().map(|(_,v,d)|json!({"source":v,"line_distance_m":d})).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "nominal_mapping":transform,"sheet_identity_verified":false}));
+    }
+    // When the native intersection grouping cannot associate a real plan
+    // title at all, recover four-side frames from actual independent leaders.
+    // Preserve original connected/perimeter candidates unchanged on known sheets.
+    let has_primary = |s: &Value| {
+        s["title_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|t| t["raw_text"].as_str().is_some_and(main_plan_title))
+    };
+    if !scopes.iter().any(|s| {
+        has_primary(s) && (hints.is_none() || s["nominal_mapping"]["linear_matrix"].is_array())
+    }) {
+        let recovered = disconnected::recover(&axes, &labels, hints);
+        scopes.extend(recovered);
+        if let Some(h) = hints {
+            let corners = disconnected::recover_corners(&axes, &scopes, h);
+            scopes.extend(corners);
+        }
     }
     json!({"schema":"tomoai.dxf-sheet-grid-scopes/1","input_basis":"native source axis segments and actual located source labels; grid bounds are navigation candidates, not verified sheet boundaries","axis_segments":axes.len(),"actual_orthogonal_intersections":intersections,"axis_segments_without_orthogonal_group":unmatched,"sheet_grid_candidates":scopes,"source_anchor_hints":hints,"measurement_verified":false})
 }

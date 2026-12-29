@@ -256,11 +256,89 @@ fn wide_closed_outline(row: &Value, scope: Option<[f64; 4]>) -> Option<Value> {
         "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}),
     )
 }
+/// Native filled/face outlines are distinct read-only source witnesses, never strict import curves.
+fn planar_face_outline(row: &Value, scope: Option<[f64; 4]>) -> Option<Value> {
+    if row["native_disposition"] != "omitted" || row["semantic_candidates"].as_array()?.len() != 1 {
+        return None;
+    }
+    let kind = row["source_record_reference"]["entity_kind"].as_str()?;
+    let witness = match kind {
+        "3DFACE"
+            if row["face_outline_evidence"]["source_planar_convex_outline_candidate"] == true =>
+        {
+            &row["face_outline_evidence"]
+        }
+        "SOLID" if row["solid_fill_evidence"]["source_thickness"].as_f64() == Some(0.) => {
+            &row["solid_fill_evidence"]
+        }
+        _ => return None,
+    };
+    let points = witness["world_outline_metres"].as_array()?;
+    let segments = witness["outline_segments"].as_array()?;
+    if points.len() < 3 || segments.len() != points.len() {
+        return None;
+    }
+    let ring: Vec<[f64; 3]> = points
+        .iter()
+        .map(|v| {
+            let p = [v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?];
+            p.iter().all(|x| x.is_finite()).then_some(p)
+        })
+        .collect::<Option<_>>()?;
+    if ring.iter().any(|p| p[2] != ring[0][2])
+        || ring.iter().map(|p| key(*p)).collect::<BTreeSet<_>>().len() != ring.len()
+    {
+        return None;
+    }
+    if scope.is_some_and(|b| {
+        ring.iter()
+            .any(|p| p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3])
+    }) {
+        return None;
+    }
+    let mut sign = 0.;
+    let mut refs = Vec::new();
+    for (i, segment) in segments.iter().enumerate() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        let c = ring[(i + 2) % ring.len()];
+        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if cross == 0. || (sign != 0. && cross.signum() != sign) {
+            return None;
+        }
+        sign = cross.signum();
+        let curve = &segment["curve"];
+        if curve["kind"] != "line"
+            || super::xyz(&curve["start"])? != a
+            || super::xyz(&curve["end"])? != b
+        {
+            return None;
+        }
+        let mut r = row["source_record_reference"].clone();
+        r["segment"] = segment["segment"].clone();
+        r["native_planar_outline_evidence_receipt_sha256"] =
+            r["native_record_receipt_sha256"].clone();
+        refs.push(r);
+    }
+    let role = &row["semantic_candidates"];
+    let rect = cardinal_rect(&ring);
+    Some(
+        json!({"component_candidate_id":id(&refs,role),"semantic_candidates":role,
+      "geometry_basis":"actual_native_source_planar_fill_outline_candidate","source_segment_references":refs,
+      "nominal_outline_xyz_m":ring,"nominal_exact_cardinal_rectangle_xy_m":rect,
+      "planar_outline_interpretation":{"source_entity_kind":kind,"native_strict_curve_import_admitted":false,"physical_component_boundary_verified":false,"candidate_only":true},
+      "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}),
+    )
+}
 pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m: f64) -> Value {
     let mut sets = BTreeMap::<String, (Value, Vec<Edge>)>::new();
     let mut nonline_refs = 0;
     let mut wide_closed = Vec::new();
+    let mut planar_closed = Vec::new();
     for row in records {
+        if let Some(c) = planar_face_outline(row, scope) {
+            planar_closed.push(c);
+        }
         if let Some(c) = wide_closed_outline(row, scope) {
             wide_closed.push(c);
         }
@@ -361,7 +439,9 @@ pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m
     }
     let wide_count = wide_closed.len();
     components.extend(wide_closed);
-    json!({"schema":"tomoai.dxf-source-component-candidates/1","actual_closed_drawn_centerline_candidates":wide_count,"grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
+    let planar_count = planar_closed.len();
+    components.extend(planar_closed);
+    json!({"schema":"tomoai.dxf-source-component-candidates/1","actual_closed_drawn_centerline_candidates":wide_count,"actual_planar_face_outline_candidates":planar_count,"grouping":"actual exact shared endpoints within same native layer and occurrence path; distinct parallel-band candidates may overlap; neither is a final component count","connected_line_candidates":components,"parallel_band_candidates":bands,"classified_line_segments_grouped":covered,"nonline_segments_pending_grouping":nonline_refs,"measurement_verified":false,"geometry_written":false})
 }
 
 /// Resolve actual parallel edges using widths observed in a registered structural

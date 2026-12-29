@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 const CAP: usize = 8 * 1024 * 1024;
+// Local executable digest only (64 KiB streaming); source page and provider budgets are unchanged.
+const MAX_SOURCE_CARRIER_BYTES: u64 = 1024 * 1024 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -27,7 +29,7 @@ pub(crate) struct PreparedDxfPages {
 }
 fn check_inputs(source: &Path, sha: &str, native: &Path, native_sha: &str) -> Result<()> {
     if digest_local_drawing_source(source, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)? != sha
-        || crate::reference_runner::digest_file(native, 256 * 1024 * 1024)? != native_sha
+        || crate::reference_runner::digest_file(native, MAX_SOURCE_CARRIER_BYTES)? != native_sha
     {
         return Err(Fault::new(
             ErrorCode::Stale,

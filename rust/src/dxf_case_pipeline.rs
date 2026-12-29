@@ -41,6 +41,72 @@ fn save(p: &Path, v: &Value) -> Result<()> {
 fn fault_value(f: Fault) -> Value {
     json!({"code":f.code,"message":f.message})
 }
+fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a Value>, Value) {
+    let eligible = scopes
+        .iter()
+        .filter(|s| s["nominal_mapping"]["linear_matrix"].is_array())
+        .collect::<Vec<_>>();
+    let exact = eligible
+        .iter()
+        .filter(|s| s["nominal_mapping"]["matches_explicit_origin"] == true)
+        .copied()
+        .collect::<Vec<_>>();
+    let hint = &owner["reference_plan_hint"];
+    let explicit_origin = owner["sheet_anchor_hints"]["source_origin_xy_m"].is_array();
+    let candidates = if explicit_origin { &exact } else { &eligible };
+    let matches = candidates
+        .iter()
+        .filter(|s| {
+            hint["level_key"].as_str().is_some_and(|key| {
+                s["title_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|t| {
+                        crate::dxf_case_input::actual_plan_title_matches(
+                            t["raw_text"].as_str().unwrap_or(""),
+                            key,
+                        )
+                    })
+            })
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let shared_title =
+        crate::dxf_reference_title_association::resolve_shared_title(&matches, |t| {
+            hint["level_key"].as_str().is_some_and(|key| {
+                crate::dxf_case_input::actual_plan_title_matches(
+                    t["raw_text"].as_str().unwrap_or(""),
+                    key,
+                )
+            })
+        });
+    let (selected, basis) = if explicit_origin && exact.len() == 1 {
+        (Some(exact[0]), "explicit_owner_origin")
+    } else if matches.len() == 1 {
+        (
+            Some(matches[0]),
+            "unique_owner_reference_plan_and_actual_title",
+        )
+    } else if let Some(scope) = shared_title {
+        (
+            Some(scope),
+            "unique_owner_compatible_shared_title_association",
+        )
+    } else if hint.is_null() && candidates.len() == 1 {
+        (Some(candidates[0]), "single_nominal_candidate")
+    } else {
+        (None, "ambiguous_or_missing_owner_reference_scope")
+    };
+    let evidence = selected.map(|s| s["title_candidates"].clone());
+    (
+        selected,
+        json!({"basis":basis,"eligible_nominal_candidate_count":eligible.len(),"owner_origin_candidate_count":exact.len(),
+        "owner_reference_plan_hint":hint,"title_matching_candidate_count":matches.len(),"selected_scope_id":selected.map(|s|&s["sheet_grid_candidate_id"]),
+        "actual_selected_title_evidence":evidence,"eligible_scope_ids":eligible.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
+        "identity_verified":false,"measurement_verified":false}),
+    )
+}
 pub fn run_case_sources(value: Value) -> Result<Value> {
     let req: Request =
         serde_json::from_value(value).map_err(|_| bad("case source pipeline request fields"))?;
@@ -166,22 +232,8 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
         "partial_case_sources"
     });
     if pins.len() == 2 {
-        let eligible: Vec<_> = reference_scopes
-            .iter()
-            .filter(|s| s["nominal_mapping"]["linear_matrix"].is_array())
-            .collect();
-        let owner_exact: Vec<_> = eligible
-            .iter()
-            .filter(|s| s["nominal_mapping"]["matches_explicit_origin"] == true)
-            .copied()
-            .collect();
-        let selected = if owner_exact.len() == 1 {
-            Some(owner_exact[0])
-        } else if owner_exact.is_empty() && eligible.len() == 1 {
-            Some(eligible[0])
-        } else {
-            None
-        };
+        let (selected, evidence) = choose_reference_scope(&reference_scopes, &input["owner_hints"]);
+        result["reference_selection"] = evidence;
         if let Some(scope) = selected {
             let reg_out = req.out.join("registration");
             let reg_req = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":req.native,

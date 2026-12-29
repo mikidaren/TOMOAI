@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -244,7 +244,157 @@ fn best_axis(reference: &[Offset], target: &[Offset], sign: f64, tol: f64) -> Ve
     }
     candidates
 }
-fn compare(reference: &[Vec<Offset>; 2], target: &[Vec<Offset>; 2], tol: f64) -> Value {
+#[derive(Clone)]
+struct NamedAxis {
+    family: usize,
+    value: f64,
+    source: Value,
+}
+fn label_locator_key(pin: &Value, source: &Value, path: &Value, label: &str) -> String {
+    json!([pin, source, path, label]).to_string()
+}
+fn actual_label_locators(inventory: &Value) -> BTreeSet<String> {
+    inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let r = &l["native_row"];
+            Some(label_locator_key(
+                &l["native_label_receipt_sha256"],
+                &r["source"],
+                &r["occurrence_path"],
+                r["display_text"].as_str()?.trim(),
+            ))
+        })
+        .collect()
+}
+fn named_axes(
+    scope: &Value,
+    label_locators: &BTreeSet<String>,
+    records: &BTreeMap<u64, &Value>,
+    tol: f64,
+) -> BTreeMap<String, NamedAxis> {
+    let mut result = BTreeMap::new();
+    for name in scope["located_axis_labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(label) = name["label"].as_str() else {
+            continue;
+        };
+        let mut refs = Vec::new();
+        for occ in name["occurrences"].as_array().into_iter().flatten() {
+            let loc = &occ["source"];
+            let reference = &loc["axis_source_reference"];
+            if !scope["actual_axis_references"]
+                .as_array()
+                .is_some_and(|v| v.contains(reference))
+            {
+                continue;
+            }
+            let Some(row) = reference["record"].as_u64().and_then(|n| records.get(&n)) else {
+                continue;
+            };
+            let Some(seg) = row["actual_native_segments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|s| s["segment"] == reference["segment"])
+            else {
+                continue;
+            };
+            if seg["native_curve_receipt_sha256"] != reference["native_curve_receipt_sha256"]
+                || row["source_record_reference"]["native_record_receipt_sha256"]
+                    != reference["native_record_receipt_sha256"]
+            {
+                continue;
+            }
+            // A scoped label must still identify the actual native text row and page.
+            if !label_locators.contains(&label_locator_key(
+                &loc["native_label_receipt_sha256"],
+                &loc["source"],
+                &loc["occurrence_path"],
+                label,
+            )) {
+                continue;
+            }
+            let c = &seg["curve"];
+            if c["kind"] != "line" {
+                continue;
+            };
+            let (Some(a), Some(b)) = (xyz(&c["start"]), xyz(&c["end"])) else {
+                continue;
+            };
+            let family = usize::from((a[0] - b[0]).abs() >= (a[1] - b[1]).abs());
+            let value = (a[family] + b[family]) / 2.;
+            refs.push(NamedAxis {
+                family,
+                value,
+                source: loc.clone(),
+            });
+        }
+        if let Some(first) = refs.first() {
+            if refs
+                .iter()
+                .all(|n| n.family == first.family && (n.value - first.value).abs() <= tol)
+            {
+                result.insert(label.into(), first.clone());
+            }
+        }
+    }
+    result
+}
+fn named_world(
+    raw: &BTreeMap<String, NamedAxis>,
+    m: [[f64; 2]; 2],
+    t: [f64; 2],
+) -> BTreeMap<String, NamedAxis> {
+    raw.iter()
+        .filter_map(|(key, a)| {
+            let world = (0..2).find(|i| m[*i][a.family].abs() == 1.)?;
+            Some((
+                key.clone(),
+                NamedAxis {
+                    family: world,
+                    value: m[world][a.family] * a.value + t[world],
+                    source: a.source.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+fn named_orientation(
+    reference: &BTreeMap<String, NamedAxis>,
+    target: &BTreeMap<String, NamedAxis>,
+    m: [[f64; 2]; 2],
+    t: [f64; 2],
+    tol: f64,
+) -> Option<Value> {
+    let target = named_world(target, m, t);
+    let mut counts = [0usize; 2];
+    let mut evidence = Vec::new();
+    for (name, a) in reference {
+        let Some(b) = target.get(name) else {
+            continue;
+        };
+        if a.family != b.family || (a.value - b.value).abs() > tol {
+            return None;
+        };
+        counts[a.family] += 1;
+        evidence.push(json!({"axis_label":name,"world_family":a.family,"normal_residual_m":b.value-a.value,"reference_actual_label":a.source,"target_actual_label":b.source}));
+    }
+    (counts[0] >= 2 && counts[1] >= 2)
+        .then_some(json!({"named_distinct_axes":counts,"actual_named_axis_matches":evidence}))
+}
+fn compare(
+    reference: &[Vec<Offset>; 2],
+    target: &[Vec<Offset>; 2],
+    tol: f64,
+    reference_named: &BTreeMap<String, NamedAxis>,
+    target_named: &BTreeMap<String, NamedAxis>,
+) -> Value {
     let mut possible = Vec::<(i32, Vec<OffsetMatch>, [[f64; 2]; 2], [usize; 2])>::new();
     let mut best = 0usize;
     for swap in 0..2 {
@@ -285,15 +435,45 @@ fn compare(reference: &[Vec<Offset>; 2], target: &[Vec<Offset>; 2], tol: f64) ->
             }
         }
     }
-    let selected = if possible.len() == 1 && possible[0].0 == 1 {
-        let (_, rows, m, axes) = &possible[0];
+    let named = possible
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, rows, m, _))| {
+            named_orientation(
+                reference_named,
+                target_named,
+                *m,
+                [rows[0].translation, rows[1].translation],
+                tol,
+            )
+            .map(|e| (i, e))
+        })
+        .collect::<Vec<_>>();
+    let mut shared_counts = [0usize; 2];
+    for (name, a) in reference_named {
+        if target_named.contains_key(name) {
+            shared_counts[a.family] += 1;
+        }
+    }
+    let supported_names = shared_counts.iter().all(|n| *n >= 2);
+    let chosen =
+        if possible.len() == 1 && possible[0].0 == 1 && (!supported_names || !named.is_empty()) {
+            Some(0)
+        } else if named.len() == 1 && possible[named[0].0].0 == 1 {
+            Some(named[0].0)
+        } else {
+            None
+        };
+    let selected = if let Some(i) = chosen {
+        let (_, rows, m, axes) = &possible[i];
         let refs=(0..2).map(|a|rows[a].matched.iter().map(|(r,t,e)|json!({"reference_axis":reference[a][*r].reference,"target_axis":target[axes[a]][*t].reference,"normal_residual_m":e})).collect::<Vec<_>>()).collect::<Vec<_>>();
-        json!({"state":"unique_nominal_sheet_axis_signature_alignment","linear_matrix":m,"translation_m":[rows[0].translation,rows[1].translation],"matched_distinct_axes":[rows[0].matched.len(),rows[1].matched.len()],"max_normal_residual_m":rows[0].max_error.max(rows[1].max_error),"actual_axis_matches":refs,"measurement_verified":false,"physical_registration_verified":false})
+        let label_evidence = named.iter().find(|(ix, _)| *ix == i).map(|(_, e)| e);
+        json!({"state":"unique_nominal_sheet_axis_signature_alignment","linear_matrix":m,"translation_m":[rows[0].translation,rows[1].translation],"matched_distinct_axes":[rows[0].matched.len(),rows[1].matched.len()],"max_normal_residual_m":rows[0].max_error.max(rows[1].max_error),"actual_axis_matches":refs,"named_axis_orientation_evidence":label_evidence,"orientation_basis":if possible.len()>1{"actual_same_named_axes_resolve_geometric_symmetry"}else{"unique_geometric_axis_signature"},"measurement_verified":false,"physical_registration_verified":false})
     } else {
         Value::Null
     };
     json!({"nominal_mapping":selected,"best_distinct_axis_match_count":best,"best_alignment_count":possible.len(),
-        "ambiguous_or_reflected":possible.len()!=1||possible.first().is_some_and(|x|x.0!=1),"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]})
+        "ambiguous_or_reflected":chosen.is_none(),"named_alignment_count":named.len(),"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]})
 }
 pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
@@ -348,6 +528,16 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     )?;
     let mut results = Vec::new();
     let tol = req.axis_match_tolerance_mm * 0.001;
+    let reference_named = named_world(
+        &named_axes(
+            reference_scope,
+            &actual_label_locators(&reference_inventory),
+            &records(&reference_inventory)?,
+            tol,
+        ),
+        m,
+        t,
+    );
     for source in &req.sources {
         let inventory = if source.source_id == reference_pin.source_id {
             &reference_inventory
@@ -355,13 +545,15 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
             &load_inventory(source, &req.native, &req.native_sha256)?
         };
         let rows = records(inventory)?;
+        let label_locators = actual_label_locators(inventory);
         for scope in inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
             .as_array()
             .into_iter()
             .flatten()
         {
             let raw = scope_offsets(scope, &rows)?;
-            let c = compare(&world, &raw, tol);
+            let target_named = named_axes(scope, &label_locators, &rows, tol);
+            let c = compare(&world, &raw, tol, &reference_named, &target_named);
             results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"source_native_sha256":inventory["native_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
                 "grid_bounds_xy_m":scope["grid_bounds_xy_m"],"title_candidates":scope["title_candidates"],"comparison":c,"role_verified":false,"level_verified":false}));
         }

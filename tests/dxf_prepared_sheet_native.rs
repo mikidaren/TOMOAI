@@ -13,8 +13,8 @@ fn hash(p: &Path) -> String {
         .collect()
 }
 fn make_drawing(reference: bool) -> Vec<u8> {
-    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4\n");
-    for layer in ["GRID", "G-SHET-NAME", "COLU", "LEVEL"] {
+    let mut s=String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n6\n");
+    for layer in ["GRID", "G-SHET-NAME", "COLU", "LEVEL", "CL", "COLUMN-HOOP"] {
         s.push_str(&format!(
             "0\nLAYER\n2\n{layer}\n70\n0\n62\n7\n6\nCONTINUOUS\n"
         ));
@@ -38,6 +38,34 @@ fn make_drawing(reference: bool) -> Vec<u8> {
             ([-1000, 4000], [8000, 4000], "B", [-1300, 4000]),
             ([-1000, 10000], [8000, 10000], "C", [-1300, 10000]),
         ] {
+            if !reference {
+                // Independently terminated four-sided structural axes. Native
+                // source has no drawn interior crossing; opposing real labels
+                // establish a nominal frame without fabricating source lines.
+                let (mut p, mut q, mut r, mut t) = (a, a, b, b);
+                let k = usize::from(a[0] == b[0]);
+                p[k] -= 500;
+                q[k] += 500;
+                r[k] -= 500;
+                t[k] += 500;
+                let mut low = p;
+                low[k] -= 100;
+                let mut high = t;
+                high[k] += 100;
+                for (start, end, at) in [(p, q, low), (r, t, high)] {
+                    let start = map(start, offset);
+                    let end = map(end, offset);
+                    let at = map(at, offset);
+                    s.push_str(&format!("0\nLINE\n5\n{id:X}\n8\nGRID\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n", start[0],start[1],end[0],end[1]));
+                    id += 1;
+                    s.push_str(&format!(
+                        "0\nTEXT\n5\n{id:X}\n8\nGRID\n10\n{}\n20\n{}\n30\n0\n40\n200\n1\n{label}\n",
+                        at[0], at[1]
+                    ));
+                    id += 1;
+                }
+                continue;
+            }
             let a = map(a, offset);
             let b = map(b, offset);
             s.push_str(&format!(
@@ -90,8 +118,30 @@ fn make_drawing(reference: bool) -> Vec<u8> {
             let x = (i % 8) * 750 + 100;
             let y = (i / 8) * 1300 + 100;
             let size = if i == 40 { 100 } else { 100 + i * 10 };
+            // Same nominal footprint dimensions as the first wide outline,
+            // independently authored as a source-only planar face witness.
+            if i == 40 {
+                s.push_str(&format!("0\n3DFACE\n5\n{id:X}\n8\nCOLU\n70\n0\n"));
+                id += 1;
+                for (k, p) in [[x, y], [x + size, y], [x + size, y + 100], [x, y + 100]]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let p = map(p, 0);
+                    s.push_str(&format!(
+                        "{}\n{}\n{}\n{}\n{}\n0\n",
+                        10 + k,
+                        p[0],
+                        20 + k,
+                        p[1],
+                        30 + k
+                    ));
+                }
+                continue;
+            }
+            let layer = if i == 39 { "CL" } else { "COLU" };
             s.push_str(&format!(
-                "0\nLWPOLYLINE\n5\n{id:X}\n8\nCOLU\n90\n4\n70\n1\n"
+                "0\nLWPOLYLINE\n5\n{id:X}\n8\n{layer}\n90\n4\n70\n1\n"
             ));
             id += 1;
             if i == 0 {
@@ -101,13 +151,30 @@ fn make_drawing(reference: bool) -> Vec<u8> {
                 let p = map(p, 0);
                 s.push_str(&format!("10\n{}\n20\n{}\n", p[0], p[1]));
             }
+            if i == 39 {
+                // The ambiguous outlined CL is only a column candidate when
+                // its actual inner reinforcing hoop and sheet title agree.
+                s.push_str(&format!(
+                    "0\nLWPOLYLINE\n5\n{id:X}\n8\nCOLUMN-HOOP\n90\n4\n70\n1\n"
+                ));
+                id += 1;
+                for p in [
+                    [x + 20, y + 20],
+                    [x + size - 20, y + 20],
+                    [x + size - 20, y + 80],
+                    [x + 20, y + 80],
+                ] {
+                    let p = map(p, 0);
+                    s.push_str(&format!("10\n{}\n20\n{}\n", p[0], p[1]));
+                }
+            }
         }
     }
     s.push_str("0\nENDSEC\n0\nEOF\n");
     s.into_bytes()
 }
 #[test]
-#[ignore = "actual pinned native prepared-page and wide-centerline carrier; no provider"]
+#[ignore = "actual pinned native prepared-page, planar face and wide-centerline carrier; no provider"]
 fn actual_prepared_sheets_and_shared_native_components() {
     let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
     let native_sha = hash(&native);
@@ -158,6 +225,16 @@ fn actual_prepared_sheets_and_shared_native_components() {
             );
         } else {
             assert_eq!(inv["wide_centerline_candidate_records"], 1);
+            assert_eq!(
+                inv["sheet_grid_scopes"]["actual_orthogonal_intersections"],
+                0
+            );
+            let recovered = inv["sheet_grid_scopes"]["sheet_grid_candidates"]
+                .as_array()
+                .unwrap();
+            assert!(recovered.iter().any(|v| v["source_grid_basis"]
+                == "four_sided_labelled_axis_stub_frame"
+                && v["drawn_axis_intersection_verified"] == false));
         }
         let inventory = dir.join("semantic-inventory.json");
         sources.push(json!({"source_id":name,"drawing":drawing,"source_sha256":source_sha,"inventory":inventory,"inventory_sha256":hash(&inventory),"unit_assumption":"mm"}));
@@ -221,6 +298,31 @@ fn actual_prepared_sheets_and_shared_native_components() {
             .count(),
         1
     );
+    let corroborated = components
+        .iter()
+        .filter(|c| c["source_role_context"].is_object())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        corroborated.len(),
+        1,
+        "only one source-supported CL candidate"
+    );
+    assert_eq!(
+        corroborated[0]["source_role_context"]["reinforcement_source_segment_references"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let planar = components
+        .iter()
+        .find(|c| c["geometry_basis"] == "actual_native_source_planar_fill_outline_candidate")
+        .expect("native source-only planar face witness");
+    assert!(planar["source_segment_references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["native_planar_outline_evidence_receipt_sha256"].is_string()));
     assert!(components
         .iter()
         .all(|c| c["native_binding_verified"] == true));

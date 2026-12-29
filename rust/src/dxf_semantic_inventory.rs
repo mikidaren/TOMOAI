@@ -79,7 +79,14 @@ fn tokens(name: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+fn column_reinforcement_layer(name: &str) -> bool {
+    let l = name.to_uppercase();
+    (l.contains("COLUM") || l.contains("PILLAR")) && (l.contains("HOOP") || l.contains("TIE"))
+}
 fn auxiliary_layer(name: &str) -> bool {
+    if column_reinforcement_layer(name) {
+        return true;
+    }
     let t = tokens(name);
     let has = |names: &[&str]| t.iter().any(|x| names.contains(&x.as_str()));
     has(&[
@@ -156,7 +163,17 @@ fn categories(name: &str) -> Vec<&'static str> {
     hit(
         "column",
         &[
-            "COL", "COLS", "COLUMN", "COLUMNS", "PILLAR", "PILLARS", "COLU",
+            "COL",
+            "COLS",
+            "COLUMN",
+            "COLUMNS",
+            "PILLAR",
+            "PILLARS",
+            "COLU",
+            "COLUM",
+            "COLUMSECT",
+            "COLUMNSECTION",
+            "PCOLUMSECT",
         ],
         &["柱"],
     );
@@ -466,7 +483,11 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         let all_segments_seen = r["accepted_segments"].as_u64() == Some(rows.len() as u64);
         let state = if r["disposition"] == "omitted" {
             omitted += 1;
-            if r["wide_polyline_evidence"].is_object() && !classes.is_empty() {
+            if (r["face_outline_evidence"].is_object() || r["solid_fill_evidence"].is_object())
+                && !classes.is_empty()
+            {
+                "native_planar_face_outline_source_candidate"
+            } else if r["wide_polyline_evidence"].is_object() && !classes.is_empty() {
                 wide_candidates += 1;
                 "wide_centerline_source_candidate"
             } else {
@@ -503,9 +524,14 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         );
         let retain = req.retain_all_actual_segments
             || !classes.is_empty()
+            || column_reinforcement_layer(r["layer"].as_str().unwrap_or(""))
+            || (closed
+                && tokens(r["layer"].as_str().unwrap_or(""))
+                    .iter()
+                    .any(|t| t == "CL"))
             || sheet_scopes::grid_layer(r["layer"].as_str().unwrap_or(""))
             || schedule_layers.contains(r["layer"].as_str().unwrap_or(""));
-        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"wide_polyline_evidence":r["wide_polyline_evidence"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
+        out.push(json!({"candidate_id":component_id,"source_record_reference":source_ref,"semantic_candidates":classes,"semantic_state":state,"label_evidence":evidence,"native_disposition":r["disposition"],"native_omission_reason":r["reason"],"wide_polyline_evidence":r["wide_polyline_evidence"],"face_outline_evidence":r["face_outline_evidence"],"solid_fill_evidence":r["solid_fill_evidence"],"actual_native_segments_retained_inline":retain,"actual_native_segment_receipt_sha256s":rows.iter().map(|(_,p)|p).collect::<std::collections::BTreeSet<_>>(),"actual_native_segments":rows.iter().filter(|_|retain).map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>(),"geometry_basis":if closed{"closed_planar_native_line_profile"}else if geometric{"native_curve_evidence_only"}else{"no_admitted_own_geometry"},"all_record_segments_seen":all_segments_seen,"owner_nominal_level_m":req.owner_nominal_level_m,"semantic_verified":false,"native_brep_generated":false}));
     }
     if digest_local_drawing_source(&req.drawing, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)?
         != req.source_sha256
@@ -542,6 +568,121 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
     }
 }
 
+// An abbreviated closed source outline is not a column on its layer name alone.
+// Resolve only a source-located column plan with actual nested column hoop/tie evidence.
+fn scoped_abbreviated_column_candidates(
+    inventory: &Value,
+    rows: &[Value],
+    bounds: [f64; 4],
+    axis_tolerance_m: f64,
+) -> (Vec<Value>, Vec<Value>) {
+    let scopes = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| {
+            serde_json::from_value::<[f64; 4]>(s["grid_bounds_xy_m"].clone()).ok() == Some(bounds)
+        })
+        .collect::<Vec<_>>();
+    let [scope] = scopes.as_slice() else {
+        return (vec![], vec![]);
+    };
+    let Some(title) = scope["title_candidates"].get(0) else {
+        return (vec![], vec![]);
+    };
+    let Some(text) = title["raw_text"].as_str() else {
+        return (vec![], vec![]);
+    };
+    if !((text.contains("\u{67f1}") && text.contains("\u{5e73}\u{9762}\u{56fe}"))
+        || (text.to_lowercase().contains("column") && text.to_lowercase().contains("plan")))
+    {
+        return (vec![], vec![]);
+    }
+    let evidence_bounds = |r: &Value| -> Option<([f64; 4], Vec<Value>)> {
+        if r["native_disposition"] != "accepted" || r["all_record_segments_seen"] != true {
+            return None;
+        }
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let mut refs = Vec::new();
+        for segment in r["actual_native_segments"].as_array()? {
+            let c = &segment["curve"];
+            if c["kind"] != "line" {
+                continue;
+            }
+            let a = xyz(&c["start"])?;
+            let z = xyz(&c["end"])?;
+            for p in [a, z] {
+                b[0] = b[0].min(p[0]);
+                b[1] = b[1].min(p[1]);
+                b[2] = b[2].max(p[0]);
+                b[3] = b[3].max(p[1]);
+            }
+            let mut rr = r["source_record_reference"].clone();
+            rr["segment"] = segment["segment"].clone();
+            rr["native_curve_receipt_sha256"] = segment["native_curve_receipt_sha256"].clone();
+            refs.push(rr);
+        }
+        if refs.is_empty()
+            || b[0] < bounds[0]
+            || b[1] < bounds[1]
+            || b[2] > bounds[2]
+            || b[3] > bounds[3]
+        {
+            return None;
+        }
+        Some((b, refs))
+    };
+    let hoops = rows
+        .iter()
+        .filter(|r| {
+            column_reinforcement_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""))
+        })
+        .filter_map(evidence_bounds)
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut unresolved = Vec::new();
+    for r in rows {
+        let layer = r["source_record_reference"]["layer"].as_str().unwrap_or("");
+        if !tokens(layer).iter().any(|t| t == "CL")
+            || r["semantic_candidates"]
+                .as_array()
+                .is_none_or(|c| !c.is_empty())
+            || r["geometry_basis"] != "closed_planar_native_line_profile"
+        {
+            continue;
+        }
+        let Some((b, _)) = evidence_bounds(r) else {
+            continue;
+        };
+        let mut c = r.clone();
+        c["semantic_candidates"] = json!(["column"]);
+        let grouped = topology::group(&[c], Some(bounds), axis_tolerance_m);
+        let Some(v) = grouped["connected_line_candidates"].get(0) else {
+            continue;
+        };
+        if v["nominal_exact_cardinal_rectangle_xy_m"].is_null() {
+            continue;
+        }
+        let nested = hoops
+            .iter()
+            .filter(|(h, _)| h[0] > b[0] && h[1] > b[1] && h[2] < b[2] && h[3] < b[3])
+            .flat_map(|(_, r)| r.clone())
+            .collect::<Vec<_>>();
+        if nested.is_empty() {
+            unresolved.push(json!({"source_record_reference":r["source_record_reference"],"reason":"abbreviated_closed_outline_without_actual_nested_column_reinforcement"}));
+            continue;
+        }
+        let mut v = v.clone();
+        v["source_role_context"] = json!({"basis":"actual_primary_column_plan_title_and_nested_column_hoop_or_tie_line_evidence","actual_title_reference":title,"reinforcement_source_segment_references":nested,"candidate_only":true,"physical_component_boundary_verified":false});
+        out.push(v);
+    }
+    (out, unresolved)
+}
 /// Group actual retained source curves inside a selected verified inventory scope.
 pub(crate) fn scoped_component_candidates(
     inventory: &Value,
@@ -551,13 +692,18 @@ pub(crate) fn scoped_component_candidates(
     if !bounds.iter().all(|x| x.is_finite()) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
         return Err(bad("invalid actual scope bounds"));
     }
-    Ok(topology::group(
-        inventory["semantic_records"]
-            .as_array()
-            .ok_or_else(|| bad("retained source records missing"))?,
-        Some(bounds),
-        axis_tolerance_m,
-    ))
+    let rows = inventory["semantic_records"]
+        .as_array()
+        .ok_or_else(|| bad("retained source records missing"))?;
+    let mut grouped = topology::group(rows, Some(bounds), axis_tolerance_m);
+    let (columns, unresolved) =
+        scoped_abbreviated_column_candidates(inventory, rows, bounds, axis_tolerance_m);
+    grouped["connected_line_candidates"]
+        .as_array_mut()
+        .expect("topology candidate array")
+        .extend(columns);
+    grouped["unresolved_abbreviated_column_outline_candidates"] = json!(unresolved);
+    Ok(grouped)
 }
 
 pub(crate) fn observed_width_beam_bands(
