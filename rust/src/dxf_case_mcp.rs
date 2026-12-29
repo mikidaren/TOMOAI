@@ -637,7 +637,7 @@ fn compact_native_head_review(
     let retired = head["retired_components"]
         .as_array()?
         .iter()
-        .map(|r| Some((r["stage_id"].as_str()?, r["component_id"].as_str())))
+        .map(|r| Some((r["stage_id"].as_str()?, r["component_id"].as_str()?)))
         .collect::<Option<BTreeSet<_>>>()?;
     let mut classes = BTreeMap::<String, (usize, usize)>::new();
     let mut reasons = BTreeMap::<(String, String), usize>::new();
