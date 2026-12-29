@@ -3,14 +3,14 @@
 //! geometry edits, guessed layer heights or reference-answer data.
 use crate::{
     cad2bim_ifc_mapping::{
-        Cad2bimIfcMapping, fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json,
-        required,
+        fault, hash_file, prepare_cad2bim_ifc_factorized_mapping, read_json, required,
+        Cad2bimIfcMapping,
     },
-    cad2bim_ifc_opening_exchange::{OpeningIfcExport, export_bound},
+    cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -179,11 +179,6 @@ fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> 
     sources.sort();
     let structural = sources.iter().find(|(id, _, _)| id == "structural")?;
     sources.iter().find(|(id, _, _)| id == "architectural")?;
-    if c["vertical_datum_evidence"]["table_source_id"] != "structural"
-        || c["vertical_datum_evidence"]["table_source_sha256"] != structural.1.as_str()
-    {
-        return None;
-    }
     let (key, pair) = match role {
         "architectural" if basis == "source_architectural_finished_floor_candidate" => {
             let key = scope["architectural_level_key"].as_str()?;
@@ -215,6 +210,11 @@ fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> 
                 "source_structural_interval_lower" | "owner_finished_floor"
             ) =>
         {
+            if c["vertical_datum_evidence"]["table_source_id"] != "structural"
+                || c["vertical_datum_evidence"]["table_source_sha256"] != structural.1.as_str()
+            {
+                return None;
+            }
             // These prefixes are emitted by the actual structural interval and
             // horizontal planners. Member-specific endpoint keys may differ
             // legitimately; do not infer a storey from the member's minimum Z.
@@ -794,11 +794,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
                 return Err(err("duplicate appended native part identity"));
             }
             let mut row = s.clone();
-            row["storey_id"] = json!(
-                storey_ids
-                    .get(required(s, "storey_id")?)
-                    .ok_or_else(|| err("stage storey not mapped"))?
-            );
+            row["storey_id"] = json!(storey_ids
+                .get(required(s, "storey_id")?)
+                .ok_or_else(|| err("stage storey not mapped"))?);
             occurrences.push(row);
         }
         profiles.extend(rows(&b.manifest["profiles"])?.iter().cloned());
@@ -820,11 +818,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             p["progressive_stage_id"] = json!(stage.stage_id);
             p["source_stage_collection_sha256"] = json!(stage.source_collection_sha256);
             p["source_stage_checkpoint_sha256"] = json!(stage.checkpoint_sha256);
-            p["cumulative_storey_id"] = json!(
-                storey_ids
-                    .get(required(stage_part, "storey_id")?)
-                    .ok_or_else(|| err("stage part storey missing"))?
-            );
+            p["cumulative_storey_id"] = json!(storey_ids
+                .get(required(stage_part, "storey_id")?)
+                .ok_or_else(|| err("stage part storey missing"))?);
             bindings.push(p);
         }
         if let Some(os) = actual_draft["accepted_opening_bindings"].as_array() {
@@ -1046,11 +1042,9 @@ mod physical_storey_tests {
             bindings[0]["source_datum_pair"]["structural_datum_mm"],
             3050
         );
-        assert!(
-            spatial
-                .iter()
-                .any(|s| s["id"] == "separate-row" && s["name"] == "other")
-        );
+        assert!(spatial
+            .iter()
+            .any(|s| s["id"] == "separate-row" && s["name"] == "other"));
         assert!(spatial.iter().any(|s| s["id"] == "conflict-structural"));
         assert!(spatial.iter().any(|s| s["id"] == "conflict-architectural"));
     }
