@@ -462,6 +462,107 @@ fn append_native(
         reuse_ids,
     )
 }
+/// Adaptive native append can emit compact /7 automatically. This consumer
+/// reads the legacy native graph, so request legacy only from a carrier that
+/// explicitly advertises the option. Older carriers default to legacy and do
+/// not accept the option. Read-only help is cached by the already checked
+/// binary pin; no failed mutating command is ever used to detect capability.
+fn append_help_supports_legacy(raw: &str) -> Result<bool> {
+    let parsed = serde_json::from_str::<Value>(raw).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(|v| v["text"].as_str())
+        .unwrap_or(raw);
+    let usage = text
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            line.starts_with("tomo3d kernel append-document ")
+                || line.starts_with("kernel append-document ")
+        })
+        .ok_or_else(|| bad("native help lacks append-document usage"))?;
+    if usage.contains("--checkpoint-schema legacy|compact") {
+        Ok(true)
+    } else if usage.contains("--checkpoint-schema") {
+        Err(bad(
+            "native append checkpoint schema option is not understood",
+        ))
+    } else {
+        Ok(false)
+    }
+}
+
+fn append_legacy_carrier(native: &Path, verified_native_sha: &str) -> Result<bool> {
+    static HELP_BY_PIN: std::sync::OnceLock<std::sync::Mutex<BTreeMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    let mut known = HELP_BY_PIN
+        .get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
+        .lock()
+        .map_err(|_| bad("native append capability unavailable"))?;
+    if let Some(ready) = known.get(verified_native_sha) {
+        return Ok(*ready);
+    }
+    let help = Command::new(native)
+        .arg("help")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| bad("native append capability help unavailable"))?;
+    if !help.status.success() {
+        return Err(bad("native append capability help failed"));
+    }
+    let text = std::str::from_utf8(&help.stdout).map_err(|_| bad("native append help encoding"))?;
+    let legacy = append_help_supports_legacy(text)?;
+    known.insert(verified_native_sha.to_owned(), legacy);
+    Ok(legacy)
+}
+
+#[cfg(test)]
+mod append_carrier_help_tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires two exact pinned native carriers; read-only help, no modeling"]
+    fn actual_old_and_adaptive_native_append_help() {
+        for (path_var, pin_var, expected) in [
+            (
+                "TOMOAI_LEGACY_APPEND_NATIVE",
+                "TOMOAI_LEGACY_APPEND_NATIVE_SHA",
+                false,
+            ),
+            (
+                "TOMOAI_ADAPTIVE_APPEND_NATIVE",
+                "TOMOAI_ADAPTIVE_APPEND_NATIVE_SHA",
+                true,
+            ),
+        ] {
+            let native = PathBuf::from(std::env::var_os(path_var).unwrap());
+            let pin = std::env::var(pin_var).unwrap();
+            assert_eq!(digest_file(&native, 256 * 1024 * 1024).unwrap(), pin);
+            assert_eq!(append_legacy_carrier(&native, &pin).unwrap(), expected);
+            // Reuse the same capability by actual carrier SHA.
+            assert_eq!(append_legacy_carrier(&native, &pin).unwrap(), expected);
+        }
+    }
+    #[test]
+    fn actual_usage_shape_distinguishes_old_and_adaptive_append() {
+        let old = "tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]]";
+        let new = format!("{old} [--checkpoint-schema legacy|compact]");
+        assert!(!append_help_supports_legacy(old).unwrap());
+        assert!(append_help_supports_legacy(&new).unwrap());
+        let json_help = json!({"command":"help","text":format!("Other usage\n  {new}\n")});
+        assert!(append_help_supports_legacy(&json_help.to_string()).unwrap());
+        assert!(!append_help_supports_legacy(&format!(
+            "tomo3d kernel apply --checkpoint-schema legacy|compact\n{old}"
+        ))
+        .unwrap());
+        assert!(append_help_supports_legacy(
+            "tomo3d kernel apply --checkpoint-schema legacy|compact"
+        )
+        .is_err());
+        assert!(
+            append_help_supports_legacy(&format!("{old} [--checkpoint-schema compact]")).is_err()
+        );
+    }
+}
 pub(crate) fn append_native_checkpoint(
     native: &Path,
     native_sha: &str,
@@ -477,6 +578,7 @@ pub(crate) fn append_native_checkpoint(
     if digest_file(native, 256 * 1024 * 1024)? != native_sha {
         return Err(bad("native carrier pin differs"));
     }
+    let explicit_legacy = append_legacy_carrier(native, native_sha)?;
     let stdout = dir.join("append.stdout.json");
     let stderr = dir.join("append.stderr.txt");
     let file = |p: &Path| {
@@ -500,6 +602,9 @@ pub(crate) fn append_native_checkpoint(
         .arg(source_sha)
         .arg("--checkpoint-out")
         .arg(output);
+    if explicit_legacy {
+        command.args(["--checkpoint-schema", "legacy"]);
+    }
     if !reuse_ids.is_empty() {
         command
             .arg("--reuse-definitions")
