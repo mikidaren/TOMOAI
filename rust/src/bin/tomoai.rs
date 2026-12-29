@@ -1,4 +1,5 @@
 use tomoai_core::agent_compatible_cli;
+mod dxf_case_agent_cli;
 mod knowledge_catalog_cli;
 mod knowledge_import_cli;
 mod professional_dwg_batch_cli;
@@ -159,6 +160,24 @@ fn main() {
             Ok(v) => emit(&v, 0),
             Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         });
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("agent-dxf-case") {
+        if args.len() == 2 && args[1] == "--help" {
+            std::process::exit(emit(&dxf_case_agent_cli::help(), 0));
+        }
+        let action = args.get(1).and_then(|s| s.to_str()).unwrap_or("");
+        std::process::exit(raw_mode(MAX_INPUT_BYTES, |raw| {
+            if args.len() != 2 {
+                return Err(Fault::new(
+                    ErrorCode::InvalidIntent,
+                    "one headless DXF case action required",
+                ));
+            }
+            let value = strict_json(raw).map_err(|_| {
+                Fault::new(ErrorCode::InvalidIntent, "invalid headless DXF case JSON")
+            })?;
+            dxf_case_agent_cli::run(action, value)
+        }));
     }
     if args.first().and_then(|s| s.to_str()) == Some("agent-professional-dwg") {
         if args.len() == 2 && args[1] == "--help" {
