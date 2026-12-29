@@ -178,9 +178,11 @@ fn mapped_labels(
     rows.into_iter()
         .filter_map(|(l, a, txt, z)| {
             let reinforcement = is_slab_sheet
-                && a["effective_layer"]
-                    .as_str()
-                    .is_some_and(|l| steel_layers.contains(l))
+                && a["effective_layer"].as_str().is_some_and(|l| {
+                    steel_layers.contains(l)
+                        && !l.to_ascii_lowercase().contains("beam")
+                        && !l.contains("\u{6881}")
+                })
                 && (steel.is_match(txt) || txt.trim().parse::<u32>().is_ok());
             let thickness = if explicit_h_scope && thick.is_match(txt)
                 || a["effective_layer"]
@@ -461,11 +463,15 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
     if !matches.iter().all(|m| m.0 == value) {
         return None;
     }
-    Some((
-        value,
-        json!({"basis":"explicit_locally_bound_source_default_slab_thickness_note","actual_source_notes":matches.iter().map(|x|x.1).collect::<Vec<_>>(),"explicit_source_dimension_unit_notes":source_unit_rows,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false}),
-        matches.iter().any(|x| x.2),
-    ))
+    let mut evidence = json!({"basis":"explicit_locally_bound_source_default_slab_thickness_note","actual_source_notes":matches.iter().map(|x|x.1).collect::<Vec<_>>(),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"measurement_verified":false});
+    if matches.iter().any(|x| {
+        x.1["native_row"]["display_text"]
+            .as_str()
+            .is_some_and(|t| cast_slab_default.is_match(t))
+    }) {
+        evidence["explicit_source_dimension_unit_notes"] = json!(source_unit_rows);
+    }
+    Some((value, evidence, matches.iter().any(|x| x.2)))
 }
 /// Actual closed node/column-plan outlines can close a 2D boundary only at existing
 /// finite beam strips. They are not admitted as native material or bearing proof.
@@ -682,7 +688,9 @@ pub(super) fn derive(
         inventory,
         scope,
         mapping,
-        default.as_ref().is_some_and(|d| d.2),
+        default_thickness(inventory, scope)
+            .as_ref()
+            .is_some_and(|d| d.2),
     );
     for (s, m) in reference_scopes {
         marks.extend(mapped_labels(
