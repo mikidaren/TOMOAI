@@ -27,6 +27,8 @@ fn field(name: &str) -> bool {
             | "spandrel_material"
             | "post_material"
             | "handrail_material"
+            | "structure_material"
+            | "finish_material"
     )
 }
 fn visit_names(v: &Value, names: &mut BTreeSet<String>) {
@@ -173,4 +175,21 @@ pub(crate) fn normalize_identifiers(v: &mut Value) -> Result<BTreeMap<String, St
     rewrite(v, &map);
     map.retain(|old, new| old != new);
     Ok(map)
+}
+
+#[cfg(test)]
+mod stair_material_alias_tests {
+    use super::*;
+    #[test]
+    fn stair_material_alias_matches_declaration_and_preserves_short_key() {
+        let mut recipe = serde_json::json!({"materials":[{"key":"long-structural-material"},{"key":"finish"}],"switchback_stair_families":[{"structure_material":"long-structural-material","finish_material":"finish"}],"stair_plate_families":[{"structure_material":"long-structural-material","finish_material":"finish"}]});
+        let aliases = normalize_identifiers(&mut recipe).unwrap();
+        let actual = aliases.get("long-structural-material").unwrap();
+        assert!(actual.len() <= 16);
+        assert_eq!(recipe["materials"][0]["key"], actual.as_str());
+        for key in ["switchback_stair_families", "stair_plate_families"] {
+            assert_eq!(recipe[key][0]["structure_material"], actual.as_str());
+            assert_eq!(recipe[key][0]["finish_material"], "finish");
+        }
+    }
 }
