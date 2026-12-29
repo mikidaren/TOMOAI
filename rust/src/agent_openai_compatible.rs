@@ -25,6 +25,9 @@ mod scoped_box;
 #[path = "agent_compatible_storey.rs"]
 mod storey;
 pub use scoped_box::ScopedBoxDraft;
+#[path = "agent_compatible_source_families.rs"]
+mod source_families;
+pub use source_families::RegisteredSourceFamilyReview;
 
 #[path = "agent_compatible_registration_revision.rs"]
 mod registration_revision;
