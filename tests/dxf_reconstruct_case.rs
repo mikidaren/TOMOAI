@@ -478,3 +478,272 @@ fn actual_host_bound_case_mcp_start_read_continue() {
     )
     .unwrap();
 }
+#[test]
+#[ignore = "actual localhost scripted provider and real native carriers"]
+fn actual_embedded_provider_dxf_case_and_no_key_fallback() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tomoai_core::{
+        agent_provider::compatible::{
+            CancelToken, CompatibleConfig, CompatibleHost, CompatibleProvider,
+        },
+        desktop_agent_embedded::{
+            DesktopEmbeddedConfig, DesktopSourceContext, EmbeddedDesktopAgentRun,
+        },
+        desktop_agent_run::DesktopAgentGrant,
+        dxf_case_mcp::{DxfCaseBinding, DxfCaseSession, DxfCaseSource, TOOL},
+    };
+    let root = PathBuf::from(std::env::var_os("TOMOAI_CASE_PROVIDER_OUT").unwrap());
+    fs::create_dir(&root).unwrap();
+    let arch = root.join("user-selected-a.dxf");
+    let structure = root.join("user-selected-b.dxf");
+    fs::write(&arch, make_drawing(true)).unwrap();
+    fs::write(&structure, make_drawing(false)).unwrap();
+    let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+    let export_native = PathBuf::from(std::env::var_os("TOMOAI_IFC_NATIVE").unwrap());
+    let curl = PathBuf::from(std::env::var_os("TOMOAI_COMPAT_CURL").unwrap());
+    let binding = |leaf: &str| {
+        DxfCaseBinding{
+        architecture:DxfCaseSource{path:arch.clone(),sha256:hash(&arch)},
+        structure:DxfCaseSource{path:structure.clone(),sha256:hash(&structure)},
+        instruction:"Architectural DXF origin: (0, 0) mm. Positive X from axis 1 to axis 3, spacing 7 m. Positive Y from axis A to axis C, spacing 10 m. First floor plan. Ground finished floor elevation: 0 m.".into(),
+        shared_units:Some("mm".into()),
+        native:native.clone(),native_sha256:hash(&native),export_native:Some((export_native.clone(),hash(&export_native))),
+        out:root.join(leaf),axis_match_tolerance_mm:1.,source_time_budget_seconds:120,
+        adjustable_window_sill_concept_mm:Some(900),allow_isolated_draft:true,allow_local_preview:true
+    }
+    };
+    let prompt = "Build an editable architectural model from these two drawings.";
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        for n in 0..5 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = Some(v.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut bytes = vec![0; length.unwrap()];
+            reader.read_exact(&mut bytes).unwrap();
+            let wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let frame: Value =
+                serde_json::from_str(wire["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(frame["original"], prompt);
+            assert_eq!(frame["offers"][0]["tool"], TOOL);
+            assert!(!frame.to_string().contains("user-selected-a.dxf"));
+            assert!(!frame.to_string().contains("checkpoint_path"));
+            assert!(!frame.to_string().contains("instruction.md"));
+            let latest = &frame["latest_tool_result"];
+            let answer = match n {
+                0 => {
+                    json!({"type":"call","tool":TOOL,"arguments":{"operation":"start","stop_after":"sources"}})
+                }
+                1 => {
+                    assert_eq!(latest["state"], "case_paused_at_completed_stage");
+                    assert_eq!(latest["stages"][0]["stage"], "sources");
+                    json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
+                }
+                2 => {
+                    assert_eq!(latest["state"], "case_paused_at_completed_stage");
+                    json!({"type":"call","tool":TOOL,"arguments":{"operation":"continue"}})
+                }
+                3 => {
+                    assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
+                    assert!(latest["native_occurrence_count"].as_u64().unwrap() > 0);
+                    assert!(latest["design_confirmation_notices"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|v| v["confirmation_required"] == true
+                            && v["nominal_sill_mm"] == 900
+                            && v["actual_sill_verified"] == false));
+                    json!({"type":"call","tool":TOOL,"arguments":{"operation":"read"}})
+                }
+                _ => {
+                    assert_eq!(latest["state"], "source_bound_partial_ifc_ready");
+                    json!({"type":"stop","reason":"Partial isolated draft with actual pending source evidence."})
+                }
+            };
+            let chunk = json!({"object":"chat.completion.chunk","id":format!("case-{n}"),"model":"fixture","choices":[{"index":0,"delta":{"content":answer.to_string()},"finish_reason":"stop"}]});
+            let usage = json!({"object":"chat.completion.chunk","id":format!("case-{n}"),"model":"fixture","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":30,"total_tokens":130}});
+            let body = format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\n{}",body.len(),body).unwrap();
+        }
+    });
+    let config = DesktopEmbeddedConfig {
+        native: native.clone(),
+        native_sha: hash(&native),
+        curl: curl.clone(),
+        curl_sha: hash(&curl),
+        provider: CompatibleProvider::Local { port },
+        model: "fixture".into(),
+        pdf: None,
+        timeout_seconds: 180,
+        max_task_tokens: Some(200_000),
+        max_output_tokens: None,
+    };
+    let grants = DesktopAgentGrant {
+        public_text: true,
+        public_research: false,
+        researched_concept: false,
+        isolated_draft: true,
+        preview: true,
+    };
+    let source = DesktopSourceContext {
+        document_id: "generic-owner-doc".into(),
+        revision: 7,
+        selection_ids: vec![],
+    };
+    let mut worker = EmbeddedDesktopAgentRun::start_dxf_case(
+        &config,
+        &grants,
+        source.clone(),
+        binding("agent"),
+        prompt,
+        true,
+        false,
+    )
+    .unwrap();
+    let cutoff = Instant::now() + Duration::from_secs(200);
+    let mut saw_progress = false;
+    let status = loop {
+        let v = worker.poll();
+        if v["phase"] == "terminal" {
+            break v;
+        }
+        saw_progress |= v["dxf_case_progress"]["state"] == "running";
+        assert!(Instant::now() < cutoff);
+        thread::sleep(Duration::from_millis(100));
+    };
+    server.join().unwrap();
+    assert!(saw_progress);
+    assert!(worker.source_matches(&source));
+    assert_eq!(
+        status["state"], "isolated_native_draft_verified",
+        "{status}"
+    );
+    assert_eq!(
+        status["cli_reported_state"],
+        "source_bound_partial_ifc_ready"
+    );
+    assert_eq!(status["case_agent_state"], "case_agent_stopped");
+    assert_eq!(status["provider_mode"], "loopback_response");
+    assert_eq!(status["provider_boundary_attempts"], 5);
+    assert_eq!(status["reported_tokens"], 650);
+    assert_eq!(status["actual_remote_model_calls"], 0);
+    assert_eq!(status["project_write_authorized"], false);
+    assert_eq!(status["append_eligible"], true);
+    assert_eq!(status["native_preview_state"], "captured");
+    assert_eq!(
+        hash(
+            &root
+                .join("agent")
+                .join(status["preview_leaf"].as_str().unwrap())
+        ),
+        status["preview_sha256"]
+    );
+    let report_path = fs::read_dir(root.join("agent"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("case-agent-receipt-")
+        })
+        .unwrap()
+        .path();
+    let report: Value = serde_json::from_slice(&fs::read(report_path).unwrap()).unwrap();
+    assert!(report["provider_http_receipts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["state"] == "valid_reply"));
+    assert_eq!(
+        report["mcp_receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["actor"] == "model")
+            .count(),
+        4
+    );
+    assert_eq!(
+        report["mcp_receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["actor"] == "host_progress")
+            .count(),
+        2
+    );
+    assert!(status["design_confirmation_notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["confirmation_required"] == true));
+    fs::write(
+        root.join("embedded-status.json"),
+        serde_json::to_vec_pretty(&status).unwrap(),
+    )
+    .unwrap();
+
+    // No ambient key, no external request. Explicitly authorized deterministic
+    // fallback uses the same real engine, not a simulated provider result.
+    let mut no_key = CompatibleHost::new(
+        CompatibleConfig::new(CompatibleProvider::DeepSeek, "deepseek-chat", None, 120)
+            .unwrap()
+            .with_task_time_budget_seconds(180)
+            .unwrap(),
+        curl.clone(),
+        hash(&curl),
+        true,
+        CancelToken::default(),
+    )
+    .unwrap();
+    let fallback = no_key
+        .run_dxf_case_agent(
+            prompt,
+            DxfCaseSession::open(binding("fallback")).unwrap(),
+            true,
+            true,
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        fallback.receipt["state"],
+        "explicit_local_deterministic_fallback"
+    );
+    assert_eq!(fallback.receipt["mode"], "local_only");
+    assert_eq!(fallback.receipt["provider_boundary_attempts"], 0);
+    assert_eq!(fallback.receipt["actual_remote_model_calls"], 0);
+    assert_eq!(
+        fallback.receipt["case_status"]["state"],
+        "source_bound_partial_ifc_ready"
+    );
+    assert_eq!(
+        fallback.receipt["case_status"]["native_preview_state"],
+        "captured"
+    );
+    fs::write(
+        root.join("fallback-status.json"),
+        serde_json::to_vec_pretty(&fallback.receipt).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fs::read(&arch).unwrap(), make_drawing(true));
+    assert_eq!(fs::read(&structure).unwrap(), make_drawing(false));
+}

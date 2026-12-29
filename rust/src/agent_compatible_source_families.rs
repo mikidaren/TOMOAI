@@ -31,7 +31,7 @@ fn invalid(s: &str) -> crate::types::Fault {
     err(ErrorCode::InvalidIntent, s)
 }
 
-fn rpc(
+pub(super) fn rpc(
     host: &mut CompatibleHost,
     id: u32,
     method: &str,

@@ -18,7 +18,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, Receiver, Sender, TryRecvError},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -125,6 +125,7 @@ pub struct EmbeddedDesktopAgentRun {
     deadline_reached: Arc<AtomicBool>,
     source: Option<DesktopSourceContext>,
     supports_floor_pause: bool,
+    dxf_case_progress: Option<Arc<Mutex<Value>>>,
 }
 pub const MAX_DESKTOP_TASK_SECONDS: u64 = 10800;
 pub use crate::agent_provider::compatible::MAX_PROFESSIONAL_ROUNDS;
@@ -200,6 +201,132 @@ fn source_resume_contract(
         "total_token_budget":p.max_task_tokens,"time_budget_seconds":p.time_budget_seconds,"max_rounds":p.rounds,"operator_unit_assumption":units})
 }
 impl EmbeddedDesktopAgentRun {
+    /// Two actual owner-selected DXFs, roles, units and instruction are bound
+    /// before the provider can see the case tool. This is distinct from the
+    /// single-DXF Quick reference-edit path.
+    pub fn start_dxf_case(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        source: DesktopSourceContext,
+        binding: crate::dxf_case_mcp::DxfCaseBinding,
+        prompt: &str,
+        allow_derived_case_status: bool,
+        allow_local_fallback: bool,
+    ) -> Result<Self> {
+        if !g.isolated_draft
+            || g.public_research
+            || g.researched_concept
+            || !source.selection_ids.is_empty()
+            || source.document_id.is_empty()
+            || binding.native != c.native
+            || binding.native_sha256 != c.native_sha
+            || (binding.allow_local_preview && !g.preview)
+        {
+            return Err(bad("isolated selected source-case grant required"));
+        }
+        let mut config =
+            CompatibleConfig::from_selected_env(c.provider, &c.model, provider_call_timeout(c)?)?
+                .with_task_time_budget_seconds(c.timeout_seconds)?;
+        if let Some(n) = c.max_task_tokens {
+            config = config.with_max_task_tokens(n)?;
+        }
+        if let Some(n) = c.max_output_tokens {
+            config = config.with_max_output_tokens(n)?;
+        }
+        let root = binding.out.clone();
+        let session = crate::dxf_case_mcp::DxfCaseSession::open(binding)?;
+        let token = CancelToken::default();
+        let cancel = token.clone();
+        let curl = c.curl.clone();
+        let curl_sha = c.curl_sha.clone();
+        let allow_text = g.public_text;
+        let deadline_reached = Arc::new(AtomicBool::new(false));
+        let wall = task_wall(
+            cancel.clone(),
+            c.timeout_seconds,
+            Arc::clone(&deadline_reached),
+        );
+        let phase = Arc::new(AtomicU8::new(1));
+        let shared = Arc::new(Mutex::new(json!({"state":"source_case_ready"})));
+        let progress = Arc::clone(&shared);
+        let owner_root = root.clone();
+        let prompt = prompt.to_owned();
+        let (tx, rx) = mpsc::channel();
+        // Existing provider transport may own host-local thread state. The
+        // case worker's actual output remains isolated under owner_root.
+        thread::spawn(move || {
+            let update = |status: &Value| {
+                if let Ok(mut v) = progress.lock() {
+                    *v = status.clone();
+                }
+            };
+            let result = (|| -> Result<Value> {
+                let mut host = CompatibleHost::new(config, curl, curl_sha, allow_text, cancel)?;
+                let mut review = host.run_dxf_case_agent(
+                    &prompt,
+                    session,
+                    allow_derived_case_status,
+                    allow_local_fallback,
+                    update,
+                )?;
+                let mut actual = review.poll_case();
+                while actual["state"] == "running" {
+                    // Stop provider work at the wall budget/cancel. An already
+                    // begun local stage may finish; preserve actual progress.
+                    if let Ok(mut v) = progress.lock() {
+                        *v = actual.clone();
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                    actual = review.poll_case();
+                }
+                review.receipt["case_status"] = actual.clone();
+                let mut status = actual;
+                status["cli_reported_state"] = status["state"].clone();
+                status["case_agent_state"] = review.receipt["state"].clone();
+                status["provider_mode"] = review.receipt["mode"].clone();
+                for key in [
+                    "reported_tokens",
+                    "token_usage_complete",
+                    "provider_boundary_attempts",
+                    "actual_remote_model_calls",
+                ] {
+                    status[key] = review.receipt[key].clone();
+                }
+                status["orchestration"] = json!("embedded_tomoai_core");
+                status["state"] = json!(if status["append_eligible"] == true
+                    && status["checkpoint_leaf"].is_string()
+                    && status["checkpoint_sha256"].is_string()
+                {
+                    "isolated_native_draft_verified"
+                } else {
+                    "finished_without_verified_draft"
+                });
+                status["project_write_authorized"] = json!(false);
+                let leaf = format!(
+                    "case-agent-receipt-{}.json",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                );
+                write_new(&owner_root.join(leaf), &review.receipt)?;
+                Ok(status)
+            })();
+            drop(wall);
+            let _ = tx.send(result);
+        });
+        Ok(Self {
+            root,
+            cancel: token,
+            rx,
+            terminal: None,
+            phase,
+            deadline_reached,
+            source: Some(source),
+            supports_floor_pause: false,
+            dxf_case_progress: Some(shared),
+        })
+    }
     pub fn start(
         c: &DesktopEmbeddedConfig,
         g: &DesktopAgentGrant,
@@ -925,6 +1052,7 @@ impl EmbeddedDesktopAgentRun {
             deadline_reached,
             source: o.source_context.clone(),
             supports_floor_pause,
+            dxf_case_progress: None,
         })
     }
     /// Current-document planning only. The native owner constructed the
@@ -1046,6 +1174,7 @@ impl EmbeddedDesktopAgentRun {
             deadline_reached,
             source: Some(source.clone()),
             supports_floor_pause: false,
+            dxf_case_progress: None,
         })
     }
     /// Request pause at the next clean accepted-floor boundary. This never
@@ -1088,6 +1217,11 @@ impl EmbeddedDesktopAgentRun {
                 let mut status = json!({"state":if self.cancel.is_cancelled(){"cancellation_requested"}else{"running"},"deadline_reached":self.deadline_reached.load(Ordering::Acquire),"phase":match self.phase.load(Ordering::Relaxed){1=>"planning_and_native",2=>"dual_orchestration",3=>"capturing_native_preview",4=>"selected_planning",_=>"preparing_local_source"},"project_write_authorized":false,"automatic_replay_authorized":false});
                 if let Some(progress) = progressive_floor_progress(&self.root) {
                     status["progressive_floor_progress"] = progress;
+                }
+                if let Some(case) = &self.dxf_case_progress {
+                    if let Ok(case) = case.lock() {
+                        status["dxf_case_progress"] = case.clone();
+                    }
                 }
                 return status;
             }
