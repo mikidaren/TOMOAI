@@ -150,7 +150,20 @@ fn choose_reference_scope_mode<'a>(
             Some(*scope),
             "autonomous_same_actual_title_same_nominal_frame_inference",
         )
-    } else if local_candidates.len() == 1 {
+    } else if local_candidates.len() == 1
+        && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"].is_object()
+        && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"]
+            ["title_candidates"]
+            .as_array()
+            .is_some_and(|t| {
+                t.iter()
+                    .filter_map(|x| x["anchor_xy_m"].as_array())
+                    .map(|a| json!(a).to_string())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    > 1
+            })
+    {
         (
             Some(local_candidates[0]),
             "autonomous_actual_title_local_relative_reference",
@@ -403,6 +416,71 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
             }
         } else {
             result["registration_state"] = json!("unresolved_reference_scope");
+            // The lack of a chosen owner title is not a reason to erase
+            // actual dual-axis source hypotheses. Compare them once in the
+            // existing registration receipt without inventing an origin.
+            let ids = reference_scopes
+                .iter()
+                .filter(|s| s["relative_axis_chain_evidence"].is_object())
+                .filter_map(|s| s["sheet_grid_candidate_id"].as_str())
+                .collect::<Vec<_>>();
+            if !ids.is_empty() {
+                let reg_out = req.out.join("registration");
+                let compatible =
+                    result["reference_selection"]["owner_compatible_scope_ids"].clone();
+                let can_admit = req.source_resolution_mode.permits_autonomous_draft()
+                    && input["owner_hints"]["sheet_anchor_hints"]["source_origin_xy_m"].is_null()
+                    && input["owner_hints"]["named_axis_origin_candidates"]
+                        .as_array()
+                        .map_or(true, Vec::is_empty);
+                let reg_req = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":req.native,"native_sha256":req.native_sha256,"out":reg_out,"reference_source_id":"architectural","reference_scope_id":null,"sources":pins,"axis_match_tolerance_mm":req.axis_match_tolerance_mm,"allow_local_nominal_reference":can_admit,"reference_hypotheses":ids,"owner_compatible_hypotheses":compatible});
+                match crate::dxf_sheet_registration::run_registration_request(&raw(&reg_req)?) {
+                    Ok(reg) => {
+                        result["registration_state"] = json!(
+                            if reg["unique_nominal_mapping_count"].as_u64().unwrap_or(0) > 0 {
+                                "nominal_candidates_ready"
+                            } else {
+                                "relative_hypotheses_only"
+                            }
+                        );
+                        result["registration_sha256"] = json!(digest_file(
+                            &reg_out.join("sheet-registration.json"),
+                            u64::MAX
+                        )?);
+                        result["registration_leaf"] = json!("registration/sheet-registration.json");
+                        result["unique_nominal_mapping_count"] =
+                            reg["unique_nominal_mapping_count"].clone();
+                        if reg["reference_nominal_mapping"].is_object()
+                            && reg["reference_scope_id"].is_string()
+                        {
+                            result["reference_selection"]["basis"] =
+                                json!("autonomous_unique_actual_cross_source_station_rank");
+                            result["reference_selection"]["selected_scope_id"] =
+                                reg["reference_scope_id"].clone();
+                            result["reference_selection"]["owner_selection_required"] =
+                                json!(false);
+                            if let Some(scope) = reference_scopes
+                                .iter()
+                                .find(|s| s["sheet_grid_candidate_id"] == reg["reference_scope_id"])
+                            {
+                                let refs = scope["actual_axis_references"]
+                                    .as_array()
+                                    .cloned()
+                                    .unwrap_or_default();
+                                result["reference_selection"]["actual_selected_title_evidence"] =
+                                    scope["title_candidates"].clone();
+                                let assumption=serde_json::to_value(SourceAssumption::new(req.source_resolution_mode,SourceAssumptionBasis::SourceSupportedInference,refs,"Actual source-title candidate with unique independent two-direction station rank; local origin and direction convention remain nominal, not measured owner coordinates.".into())).unwrap_or(Value::Null);
+                                result["reference_selection"]["source_assumption"] =
+                                    assumption.clone();
+                                result["source_assumptions"] = json!([assumption]);
+                            }
+                        }
+                    }
+                    Err(f) => {
+                        result["registration_fault"] = fault_value(f);
+                    }
+                }
+            }
         }
     }
     save(&req.out.join("result.json"), &result)?;

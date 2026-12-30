@@ -41,6 +41,10 @@ struct Request {
     reference_scope_id: Option<String>,
     #[serde(default)]
     allow_local_nominal_reference: bool,
+    #[serde(default)]
+    reference_hypotheses: Vec<String>,
+    #[serde(default)]
+    owner_compatible_hypotheses: Vec<String>,
     sources: Vec<InventoryPin>,
     axis_match_tolerance_mm: f64,
 }
@@ -1430,6 +1434,7 @@ fn relative_registration(
     reference_pin: &InventoryPin,
     reference_inventory: &Value,
     reference_scope: &Value,
+    rankings: Option<Value>,
 ) -> Result<Value> {
     let reference = scope_offsets(reference_scope, &records(reference_inventory)?)?;
     let tol = req.axis_match_tolerance_mm * 0.001;
@@ -1475,12 +1480,136 @@ fn relative_registration(
             results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"source_native_sha256":inventory["native_sha256"],"source_grid_extent_basis":scope["source_grid_basis"].as_str().unwrap_or("connected_drawn_axes"),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"title_candidates":scope["title_candidates"],"grid_bounds_xy_m":scope["grid_bounds_xy_m"],"source_axis_frame":scope["source_axis_frame"],"comparison":c,"role_verified":false,"level_verified":false}));
         }
     }
-    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_source_sha256":reference_pin.source_sha256,"reference_inventory_sha256":reference_pin.inventory_sha256,"axis_match_tolerance_mm":req.axis_match_tolerance_mm,"reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":local,"reference_source_axis_frame":reference_scope["source_axis_frame"],"source_sheet_comparisons":results,"unique_nominal_mapping_count":results.iter().filter(|r|r["comparison"]["nominal_mapping"].is_object()).count(),"scope":if local.is_some(){"nominal source-local coordinate frame and uniquely supported relative sheets; absolute owner origin unverified"}else{"relative hypotheses only; no owner origin or model admission"},"measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
+    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_candidate_rankings":rankings,"reference_source_id":reference_pin.source_id,"reference_source_sha256":reference_pin.source_sha256,"reference_inventory_sha256":reference_pin.inventory_sha256,"axis_match_tolerance_mm":req.axis_match_tolerance_mm,"reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":local,"reference_source_axis_frame":reference_scope["source_axis_frame"],"source_sheet_comparisons":results,"unique_nominal_mapping_count":results.iter().filter(|r|r["comparison"]["nominal_mapping"].is_object()).count(),"scope":if local.is_some(){"nominal source-local coordinate frame and uniquely supported relative sheets; absolute owner origin unverified"}else{"relative hypotheses only; no owner origin or model admission"},"measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
     fs::write(
         req.out.join("sheet-registration.json"),
         serde_json::to_vec(&result).map_err(|_| bad("registration encoding"))?,
     )
     .map_err(|_| bad("registration receipt publication"))?;
+    Ok(result)
+}
+/// Compare actual local reference proposals against independent source charts.
+/// Candidate rank is station match cardinality; preserve tied hypotheses and
+/// never infer an owner title or coordinate when ranking is inconclusive.
+fn rank_relative_references(
+    req: &Request,
+    reference_pin: &InventoryPin,
+    inventory: &Value,
+    scopes: &[Value],
+) -> Result<Value> {
+    let tol = req.axis_match_tolerance_mm * 0.001;
+    let reference_records = records(inventory)?;
+    let hints = &inventory["sheet_grid_scopes"]["source_anchor_hints"];
+    let mut targets = Vec::new();
+    for pin in &req.sources {
+        if pin.source_id == reference_pin.source_id {
+            continue;
+        }
+        let inv = load_inventory(pin, &req.native, &req.native_sha256)?;
+        let records = records(&inv)?;
+        for s in inv["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let offsets = scope_offsets(s, &records)?;
+            if offsets.iter().all(|r| r.len() >= 2) {
+                targets.push((
+                    pin.source_id.clone(),
+                    s["sheet_grid_candidate_id"].clone(),
+                    offsets,
+                ));
+            }
+        }
+    }
+    let mut rankings = Vec::new();
+    let mut eligible = Vec::new();
+    for s in scopes {
+        let Some(id) = s["sheet_grid_candidate_id"].as_str() else {
+            continue;
+        };
+        if !req.reference_hypotheses.iter().any(|x| x == id) {
+            continue;
+        }
+        let offsets = scope_offsets(s, &reference_records)?;
+        if offsets.iter().any(|r| r.len() < 2) {
+            continue;
+        }
+        let mut best = 0;
+        let mut matches = Vec::new();
+        for (source, target, rows) in &targets {
+            let comparison = compare_relative_chains(&offsets, rows, tol);
+            let score = comparison["best_distinct_axis_match_count"]
+                .as_u64()
+                .unwrap_or(0);
+            if score == 0 || score < best {
+                continue;
+            }
+            if score > best {
+                best = score;
+                matches.clear();
+            }
+            matches.push(json!({"source_id":source,"sheet_grid_candidate_id":target,"comparison":comparison}));
+        }
+        let owner_title = req.owner_compatible_hypotheses.iter().any(|x| x == id);
+        let local = local_reference_mapping(s, &offsets, hints, tol);
+        let proper = matches
+            .iter()
+            .any(|m| m["comparison"]["nominal_relative_mapping"].is_object());
+        // A broad source neighborhood with multiple author titles is an
+        // admissible relative hypothesis, not an automatically named plan.
+        let ambiguous_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
+            ["title_candidates"]
+            .as_array()
+            .is_some_and(|t| {
+                t.iter()
+                    .filter_map(|x| x["anchor_xy_m"].as_array())
+                    .map(|a| json!(a).to_string())
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    > 1
+            });
+        let near_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
+            .as_object()
+            .map_or(true, |_| {
+                let b = &s["grid_bounds_xy_m"];
+                let diag = (b[2].as_f64().unwrap_or(0.) - b[0].as_f64().unwrap_or(0.))
+                    .hypot(b[3].as_f64().unwrap_or(0.) - b[1].as_f64().unwrap_or(0.));
+                s["title_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|t| {
+                        t["distance_to_grid_bounds_m"]
+                            .as_f64()
+                            .is_some_and(|gap| gap <= diag)
+                    })
+            });
+        if owner_title && local.is_some() && proper && !ambiguous_title && near_title {
+            eligible.push((best, s));
+        }
+        rankings.push(json!({"sheet_grid_candidate_id":id,"best_distinct_axis_match_count":best,"owner_title_candidate":owner_title,"local_source_frame_supported":local.is_some(),"competing_title_anchors":ambiguous_title,"best_independent_source_matches":matches}));
+    }
+    let max = eligible.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    let selected = eligible
+        .iter()
+        .filter(|(n, _)| *n == max)
+        .collect::<Vec<_>>();
+    if req.allow_local_nominal_reference && selected.len() == 1 {
+        return relative_registration(
+            req,
+            reference_pin,
+            inventory,
+            selected[0].1,
+            Some(json!(rankings)),
+        );
+    }
+    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_source_sha256":reference_pin.source_sha256,"reference_inventory_sha256":reference_pin.inventory_sha256,"reference_scope_id":null,"reference_nominal_mapping":null,"source_sheet_comparisons":[],"reference_candidate_rankings":rankings,"unique_nominal_mapping_count":0,"scope":"retained actual relative station/title hypotheses; no unique owner reference","measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
+    fs::write(
+        req.out.join("sheet-registration.json"),
+        serde_json::to_vec(&result).map_err(|_| bad("relative ranking encoding"))?,
+    )
+    .map_err(|_| bad("relative ranking publication"))?;
     Ok(result)
 }
 pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
@@ -1523,9 +1652,23 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
                 .iter()
                 .find(|s| s["sheet_grid_candidate_id"] == *id)
             {
-                return relative_registration(&req, reference_pin, &reference_inventory, scope);
+                return relative_registration(
+                    &req,
+                    reference_pin,
+                    &reference_inventory,
+                    scope,
+                    None,
+                );
             }
         }
+    }
+    if req.reference_scope_id.is_none() && !req.reference_hypotheses.is_empty() {
+        return rank_relative_references(
+            &req,
+            reference_pin,
+            &reference_inventory,
+            reference_scopes,
+        );
     }
     if eligible.len() != 1 {
         return Err(bad(
