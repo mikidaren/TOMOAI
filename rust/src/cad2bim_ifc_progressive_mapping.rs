@@ -390,6 +390,12 @@ fn replacement_storey_claims(
         });
         for id in std::iter::once(&line["new_host_component_id"])
             .chain(
+                line["new_host_component_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
                 line["retained_remainders"]
                     .as_array()
                     .into_iter()
@@ -1287,6 +1293,56 @@ mod physical_storey_tests {
             pair,
         }
     }
+    #[test]
+    fn shared_source_wall_lineage_inherits_each_native_host() {
+        let owner = claim(
+            "upper",
+            "architectural",
+            3200,
+            Some(DatumPair {
+                receipt_sha256: "actual-pair".into(),
+                architectural_mm: 3200,
+                structural_mm: 3050,
+            }),
+        );
+        let plural = json!({
+            "old_component_id": "old-shared-wall",
+            "new_host_component_ids": ["host-left", "host-right"],
+            "retained_remainders": [{"component_id":"remainder"}]
+        });
+        let single = json!({
+            "old_component_id": "old-adjacent-wall",
+            "new_host_component_id": "host-left",
+            "retained_remainders": []
+        });
+        let draft = json!({"wall_replacement_lineage":[plural.clone(), single.clone()]});
+        let retired = [("old-shared-wall", plural), ("old-adjacent-wall", single)]
+            .into_iter()
+            .map(|(id, line)| RetiredLogicalComponent {
+                component_id: id.into(),
+                stage_id: "old-stage".into(),
+                original_occurrence_bindings: vec![],
+                source_reclassification_evidence: json!({"wall_replacement_lineage":line}),
+                actual_removed_root_ids: vec![],
+            })
+            .collect::<Vec<_>>();
+        let prior = BTreeMap::from([
+            (
+                ("old-stage".into(), "old-shared-wall".into()),
+                owner.clone(),
+            ),
+            (
+                ("old-stage".into(), "old-adjacent-wall".into()),
+                owner.clone(),
+            ),
+        ]);
+        let inherited = replacement_storey_claims(&draft, &retired, &prior);
+        assert_eq!(inherited.len(), 3);
+        for id in ["host-left", "host-right", "remainder"] {
+            assert_eq!(inherited.get(id), Some(&owner));
+        }
+    }
+
     #[test]
     fn source_pair_coalesces_containment_without_grouping_same_name_or_nearby_z() {
         let pair = DatumPair {
