@@ -9,7 +9,8 @@ On resume fetch origin main, read this file on origin/main, inspect active workt
 - [x] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
 - [x] E5a · DXF evidence contract, synthetic matching and six-family knowledge audit.
 - [ ] E5b · Measure native extraction precision, recall and elapsed time on all 20 small E2 drawings.
-- [ ] E6 · BASELINE.md with ten-by-eight thresholds, memory and runtime budgets. Rehearse generation, disconnected execution, scoring and diagnostic report.
+- [x] E6a · One-command ten-by-eight gate, negative-control rehearsal and documented thresholds.
+- [ ] E6b · Run all ten with actual current native executables and publish aggregate evidence only.
 
 ## E1 evidence
 
@@ -61,4 +62,8 @@ Base `86e76e9166d856cfa8ee5a4bee0eeeba94c61d8a`. [PR 225](https://github.com/mik
 
 The E2 geometric oracle has 32 window/curtain-wall targets, 35 flights, 156 adjacent spans and 60 full chains. Synthetic packet tests cover matching, duplicates, missing results and changed files. No compatible native binary or complete native capture set was available on this Linux host. No extractor score is claimed.
 
-Next entry is E5b. Run the native command in CONTRACTS.md and record the actual evidence.json summary. Keep missing E2 predictions explicit in E6.
+## E6 evidence
+
+Base `a9815cda07074fae52973784e72ca9c056bbac1a`. Branch eval/e6-rehearsal. [Regression policy and runbook](BASELINE.md). Linux negative control used two executable test doubles outside Git for modeling and native lint. They returned a fixed unrelated synthetic model and a test-only digest check, with no reconstruction claim. Real network namespaces, generated E2 drawings, E1 checks, ZIP verification and E4 reports ran. Twenty attempts over ten cases yielded ten archive entries, 80 scored cells and a 152,106-byte HTML report. The gate rejected all ten totals and all 80 class cells, as intended. The run took 24.61 s. This is not a native performance baseline.
+
+Next entry is E5b. Run the native checks in CONTRACTS.md and record the evidence summary. Then execute E6b per BASELINE.md. Both need a host with the compatible executables. Keep missing predictions explicit and retain the negative control as a separate test.
