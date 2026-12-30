@@ -27,6 +27,7 @@ struct Axis {
     lo: f64,
     hi: f64,
     reference: Value,
+    native_chain_labels: Vec<Value>,
 }
 pub(super) fn grid_layer(s: &str) -> bool {
     let upper = s.to_uppercase();
@@ -73,6 +74,7 @@ fn axis_source(row: &Value, segment: &Value) -> Option<Axis> {
         lo,
         hi,
         reference,
+        native_chain_labels: Vec::new(),
     })
 }
 fn find(root: &mut [usize], mut n: usize) -> usize {
@@ -656,12 +658,12 @@ pub(super) fn find_scopes(
 ) -> Value {
     let mut axes = Vec::new();
     for row in records {
-        if !grid_layer(
+        let grid_role = grid_layer(
             row["source_record_reference"]["layer"]
                 .as_str()
                 .unwrap_or(""),
-        ) || row["all_record_segments_seen"] != true
-        {
+        );
+        if row["all_record_segments_seen"] != true {
             continue;
         }
         for seg in row["actual_native_segments"]
@@ -669,7 +671,18 @@ pub(super) fn find_scopes(
             .into_iter()
             .flatten()
         {
-            if let Some(a) = axis_source(row, seg) {
+            let native = row["native_axis_chain_labels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|w| w["segment"] == seg["segment"])
+                .map(|w| w["source"].clone())
+                .collect::<Vec<_>>();
+            if !grid_role && native.is_empty() {
+                continue;
+            }
+            if let Some(mut a) = axis_source(row, seg) {
+                a.native_chain_labels = native;
                 axes.push(a)
             }
         }
@@ -741,6 +754,26 @@ pub(super) fn find_scopes(
         let diagonal = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
         let mut titles = Vec::new();
         let mut located = BTreeMap::<String, Vec<(usize, Value, f64)>>::new();
+        let mut native_locators = std::collections::BTreeSet::new();
+        for &i in ids {
+            let a = &axes[i];
+            for witness in &a.native_chain_labels {
+                let (Some(name), Some(p)) =
+                    (witness["raw_text"].as_str(), point(&witness["anchor_xy_m"]))
+                else {
+                    continue;
+                };
+                let gap = (p[1 - a.a] - a.offset).abs();
+                native_locators
+                    .insert(json!([witness["source"], witness["occurrence_path"]]).to_string());
+                located
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push((i, witness.clone(), gap));
+            }
+        }
+        // Exact native label/line ownership takes precedence over a generic
+        // proximity match for the same locator; don't create contradictory labels.
         for (label_index, (l, r, p)) in labels.iter().enumerate() {
             let distance = bbox_distance(*p, bounds);
             if distance > diagonal * 0.35 {
@@ -749,6 +782,11 @@ pub(super) fn find_scopes(
             let text = r["display_text"].as_str().unwrap_or("");
             if title(text, r["effective_layer"].as_str().unwrap_or("")) {
                 titles.push((distance,json!({"raw_text":text,"anchor_xy_m":p,"native_label_receipt_sha256":l["native_label_receipt_sha256"],"source":r["source"],"occurrence_path":r["occurrence_path"],"layer":r["effective_layer"],"distance_to_grid_bounds_m":distance})));
+            }
+            if !native_locators.is_empty()
+                && native_locators.contains(&json!([r["source"], r["occurrence_path"]]).to_string())
+            {
+                continue;
             }
             if let Some((i, evidence)) = bubble_labels.get(&label_index) {
                 if ids.contains(i) {
@@ -795,7 +833,7 @@ pub(super) fn find_scopes(
         }
         scopes.push(json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":bounds,"native_axis_segment_count":ids.len(),"actual_axis_references":refs,
             "title_candidates":titles.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"located_axis_labels":located.iter().map(|(label,rows)|json!({"label":label,"occurrences":rows.iter().map(|(_,v,d)|json!({"source":v,"line_distance_m":d})).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-            "nominal_mapping":transform,"sheet_identity_verified":false}));
+            "nominal_mapping":transform,"native_axis_chain_added_label_witness_count":located.values().flatten().filter(|(_,v,_)| v["native_axis_chain_bubble_witness"].is_object()).count(),"sheet_identity_verified":false}));
     }
     // When the native intersection grouping cannot associate a real plan
     // title at all, recover four-side frames from actual independent leaders.
@@ -817,153 +855,254 @@ pub(super) fn find_scopes(
             scopes.extend(corners);
         }
     }
-    json!({"schema":"tomoai.dxf-sheet-grid-scopes/1","input_basis":"native source axis segments and actual located source labels; grid bounds are navigation candidates, not verified sheet boundaries","axis_segments":axes.len(),"actual_orthogonal_intersections":intersections,"axis_segments_without_orthogonal_group":unmatched,"sheet_grid_candidates":scopes,"source_anchor_hints":hints,"measurement_verified":false})
+    json!({"schema":"tomoai.dxf-sheet-grid-scopes/1","input_basis":"native source axis segments and actual located source labels; grid bounds are navigation candidates, not verified sheet boundaries","axis_segments":axes.len(),"native_axis_chain_cardinal_segments":axes.iter().filter(|a| !a.native_chain_labels.is_empty()).count(),"actual_orthogonal_intersections":intersections,"axis_segments_without_orthogonal_group":unmatched,"sheet_grid_candidates":scopes,"source_anchor_hints":hints,"measurement_verified":false})
 }
 
-/// Reuse native axis-chain label witnesses only for the exact source line
-/// already present inside a scoped grid. Never invent a line, reassign a label
-/// from another drawing, or expand a local scope to the entire building.
+/// Bind native bubble/line/label witnesses before the existing scope and
+/// owner mapping pass. Geometry still comes from the retained native curve
+/// page, including when an authored axis is on a general layer.
 pub(super) fn find_scopes_with_native(
-    records: &[Value],
+    records: &mut [Value],
+    curves: &BTreeMap<u64, Vec<(Value, String)>>,
     label_evidence: &Value,
     hints: Option<&SheetAnchorHints>,
     native_report: Option<&Value>,
 ) -> Value {
-    let mut result = find_scopes(records, label_evidence, hints);
-    let Some(report) = native_report else {
-        return result;
-    };
-    let Some(lines) = report["lines"].as_array() else {
-        return result;
-    };
-    let Some(native_labels) = report["labels"].as_array() else {
-        return result;
-    };
-    let label_key =
-        |source: &Value, path: &Value, text: &str| json!([source, path, text]).to_string();
-    let labels = label_evidence["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|l| {
-            let r = &l["native_row"];
-            let text = r["display_text"].as_str()?;
-            Some((label_key(&r["source"], &r["occurrence_path"], text), l))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let mut witnesses = BTreeMap::<(u64, u64), Vec<(&Value, &Value, &Value)>>::new();
-    for family in report["axis_grid"]["families"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        for axis in family["axes"].as_array().into_iter().flatten() {
-            let Some(name) = axis["label"].as_str() else {
-                continue;
-            };
-            for w in axis["witnesses"].as_array().into_iter().flatten() {
-                let Some(line) = w["line"].as_u64().and_then(|i| lines.get(i as usize)) else {
-                    continue;
-                };
-                let (Some(ord), Some(seg)) = (line["ordinal"].as_u64(), line["segment"].as_u64())
-                else {
-                    continue;
-                };
-                for bubble in w["bubbles"].as_array().into_iter().flatten() {
-                    let Some(label) = bubble["label"]
-                        .as_u64()
-                        .and_then(|i| native_labels.get(i as usize))
-                    else {
-                        continue;
-                    };
-                    let Some(text) = label["display_text"].as_str() else {
-                        continue;
-                    };
-                    if text.trim() != name {
-                        continue;
-                    }
-                    let Some(original) = labels.get(&label_key(
-                        &label["source"],
-                        &label["occurrence_path"],
-                        text,
-                    )) else {
-                        continue;
-                    };
-                    witnesses
-                        .entry((ord, seg))
-                        .or_default()
-                        .push((line, *original, bubble));
-                }
-            }
-        }
-    }
-    let Some(scopes) = result["sheet_grid_candidates"].as_array_mut() else {
-        return result;
-    };
-    for scope in scopes {
-        let mut located = scope["located_axis_labels"]
+    let mut families = 0usize;
+    let mut native_lines = BTreeMap::<(u64, u64), Vec<(&Value, &Value, &Value)>>::new();
+    let mut native_directions = Vec::new();
+    if let Some(report) = native_report {
+        let lines = report["lines"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let native_labels = report["labels"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let mut count = 0;
-        for r in scope["actual_axis_references"]
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let key =
+            |source: &Value, path: &Value, text: &str| json!([source, path, text]).to_string();
+        let labels = label_evidence["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| {
+                let r = &l["native_row"];
+                Some((
+                    key(
+                        &r["source"],
+                        &r["occurrence_path"],
+                        r["display_text"].as_str()?,
+                    ),
+                    l,
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        for family in report["axis_grid"]["families"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            let (Some(ord), Some(seg)) = (r["record"].as_u64(), r["segment"].as_u64()) else {
+            families += 1;
+            native_directions.push(json!({"axis_direction":family["axis_direction"],"station_direction":family["station_direction"],"axis_count":family["axes"].as_array().map(Vec::len).unwrap_or(0)}));
+            for axis in family["axes"].as_array().into_iter().flatten() {
+                let Some(name) = axis["label"].as_str() else {
+                    continue;
+                };
+                for w in axis["witnesses"].as_array().into_iter().flatten() {
+                    let Some(line) = w["line"].as_u64().and_then(|i| lines.get(i as usize)) else {
+                        continue;
+                    };
+                    let (Some(ord), Some(seg)) =
+                        (line["ordinal"].as_u64(), line["segment"].as_u64())
+                    else {
+                        continue;
+                    };
+                    for bubble in w["bubbles"].as_array().into_iter().flatten() {
+                        let Some(label) = bubble["label"]
+                            .as_u64()
+                            .and_then(|i| native_labels.get(i as usize))
+                        else {
+                            continue;
+                        };
+                        let Some(text) = label["display_text"].as_str() else {
+                            continue;
+                        };
+                        if text.trim() != name {
+                            continue;
+                        }
+                        let Some(original) =
+                            labels.get(&key(&label["source"], &label["occurrence_path"], text))
+                        else {
+                            continue;
+                        };
+                        native_lines
+                            .entry((ord, seg))
+                            .or_default()
+                            .push((line, *original, bubble));
+                    }
+                }
+            }
+        }
+    }
+    let mut bound_segments = 0usize;
+    let mut promoted_records = 0usize;
+    for row in records.iter_mut() {
+        let r = &row["source_record_reference"];
+        let Some(ord) = r["record"].as_u64() else {
+            continue;
+        };
+        if row["all_record_segments_seen"] != true
+            || native_lines
+                .range((ord, 0)..=(ord, u64::MAX))
+                .next()
+                .is_none()
+        {
+            continue;
+        }
+        let Some(original_curves) = curves.get(&ord) else {
+            continue;
+        };
+        let mut evidence = Vec::new();
+        for (c, pin) in original_curves {
+            let Some(seg) = c["segment"].as_u64() else {
                 continue;
             };
-            for (line, label, bubble) in witnesses.get(&(ord, seg)).into_iter().flatten() {
+            let Some(witnesses) = native_lines.get(&(ord, seg)) else {
+                continue;
+            };
+            if c["curve"]["kind"] != "line" {
+                continue;
+            }
+            let (Some(a), Some(b)) = (
+                super::xyz(&c["curve"]["start"]),
+                super::xyz(&c["curve"]["end"]),
+            ) else {
+                continue;
+            };
+            let mut segment_bound = false;
+            for (line, label, bubble) in witnesses {
                 if line["source_line"] != r["physical_source_line"]
                     || line["handle"] != r["handle"]
+                    || line["source_kind"] != r["entity_kind"]
                     || line["occurrence_path"] != r["occurrence_path"]
                 {
                     continue;
                 }
-                let row = &label["native_row"];
-                let Some(text) = row["display_text"].as_str() else {
+                let Ok(ends) = serde_json::from_value::<[[f64; 3]; 2]>(line["endpoints_m"].clone())
+                else {
                     continue;
                 };
-                let name = text.trim();
-                let Some(p) = point(&row["nominal_world_anchor_metres"]) else {
-                    continue;
-                };
-                let (Some(a), Some(b)) = (
-                    point(&line["endpoints_m"][0]),
-                    point(&line["endpoints_m"][1]),
-                ) else {
-                    continue;
-                };
-                let axis = usize::from((a[0] - b[0]).abs() >= (a[1] - b[1]).abs());
-                let gap = (p[axis] - (a[axis] + b[axis]) * 0.5).abs();
-                let witness = json!({"source":{"raw_text":name,"source":row["source"],"occurrence_path":row["occurrence_path"],
-                    "anchor_xy_m":p,"native_label_receipt_sha256":label["native_label_receipt_sha256"],
-                    "axis_source_reference":r,"native_axis_chain_bubble_witness":bubble},"line_distance_m":gap});
-                let index = if let Some(i) = located.iter().position(|x| x["label"] == name) {
-                    i
-                } else {
-                    located.push(json!({"label":name,"occurrences":[]}));
-                    located.len() - 1
-                };
-                let list = located[index]["occurrences"]
-                    .as_array_mut()
-                    .expect("actual axis occurrences");
-                if list.iter().any(|v| {
-                    v["source"]["source"] == row["source"]
-                        && v["source"]["occurrence_path"] == row["occurrence_path"]
-                        && v["source"]["axis_source_reference"] == *r
-                }) {
+                let close =
+                    |p: [f64; 3], q: [f64; 3]| p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-6);
+                if !(close(a, ends[0]) && close(b, ends[1])
+                    || close(a, ends[1]) && close(b, ends[0]))
+                {
                     continue;
                 }
-                list.push(witness);
-                count += 1;
+                let lr = &label["native_row"];
+                let Some(text) = lr["display_text"]
+                    .as_str()
+                    .and_then(|x| short_axis_name(x.trim()))
+                else {
+                    continue;
+                };
+                let Some(p) = point(&lr["nominal_world_anchor_metres"]) else {
+                    continue;
+                };
+                let mut reference = r.clone();
+                reference["segment"] = json!(seg);
+                reference["native_curve_receipt_sha256"] = json!(pin);
+                evidence.push(json!({"segment":seg,"source":{"raw_text":text,"source":lr["source"],"occurrence_path":lr["occurrence_path"],"anchor_xy_m":p,"native_label_receipt_sha256":label["native_label_receipt_sha256"],"axis_source_reference":reference,"native_axis_chain_bubble_witness":bubble}}));
+                segment_bound = true;
             }
+            bound_segments += usize::from(segment_bound);
         }
-        if count > 0 {
-            scope["located_axis_labels"] = json!(located);
-            scope["native_axis_chain_added_label_witness_count"] = json!(count);
+        if !evidence.is_empty() {
+            if row["actual_native_segments_retained_inline"] != true {
+                row["actual_native_segments"] = json!(original_curves.iter().map(|(c,p)| json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>());
+                row["actual_native_segments_retained_inline"] = json!(true);
+                promoted_records += 1;
+            }
+            row["native_axis_chain_labels"] = json!(evidence);
         }
     }
+    let mut result = find_scopes(records, label_evidence, hints);
+    result["native_axis_chain_family_count"] = json!(families);
+    result["native_axis_chain_directions"] = json!(native_directions);
+    result["native_axis_chain_labelled_segment_count"] = json!(native_lines.len());
+    result["native_axis_chain_bound_segment_count"] = json!(bound_segments);
+    result["native_axis_chain_promoted_record_count"] = json!(promoted_records);
     result
+}
+
+#[cfg(test)]
+mod pregrid_actual_tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+
+    #[test]
+    #[ignore = "independently authored generic mixed-layer axis DXF and actual pinned native CLI"]
+    fn actual_native_axis_witnesses_seed_scopes_and_owner_mapping() {
+        let drawing = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_PREGRID_DXF").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_NATIVE_CLI").unwrap());
+        let native_sha = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_PREGRID_OUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        let sha = crate::local_cad_source::digest_local_drawing_source(
+            &drawing,
+            crate::local_cad_source::MAX_LOCAL_DXF_PAGED_SOURCE_BYTES,
+        )
+        .unwrap();
+        let prepared = crate::dxf_prepared_pages::prepare_local_dxf_source_pages(
+            &drawing,
+            &sha,
+            &native,
+            &native_sha,
+            Some("mm"),
+            &out.join("pages"),
+        )
+        .unwrap();
+        let request = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":"architectural","drawing":drawing,"source_sha256":sha,"native":native,"native_sha256":native_sha,"out":out.join("inventory"),"unit_assumption":"mm","prepared_pages":prepared["prepared"],"time_budget_seconds":120,"build_topology":false,"retain_all_actual_segments":false,"include_native_labels":true,"sheet_anchor_hints":{"x_axis_labels":["1","2"],"y_axis_labels":["A","B"]}});
+        let inv = crate::dxf_semantic_inventory::run_inventory_request(
+            &serde_json::to_vec(&request).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            inv["native_building_evidence"]["state"],
+            "verified_native_source_candidates"
+        );
+        let scopes = &inv["sheet_grid_scopes"];
+        assert!(
+            scopes["native_axis_chain_promoted_record_count"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0
+        );
+        assert!(
+            scopes["native_axis_chain_cardinal_segments"]
+                .as_u64()
+                .unwrap_or(0)
+                >= 4
+        );
+        assert!(scopes["sheet_grid_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["nominal_mapping"]["linear_matrix"].is_array()
+                && s["native_axis_chain_added_label_witness_count"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    >= 4));
+        assert_eq!(
+            crate::local_cad_source::digest_local_drawing_source(
+                &drawing,
+                crate::local_cad_source::MAX_LOCAL_DXF_PAGED_SOURCE_BYTES
+            )
+            .unwrap(),
+            sha
+        );
+        eprintln!(
+            "actual native axis bindings {}, scopes {}",
+            scopes["native_axis_chain_bound_segment_count"],
+            scopes["sheet_grid_candidates"].as_array().unwrap().len()
+        );
+    }
 }
