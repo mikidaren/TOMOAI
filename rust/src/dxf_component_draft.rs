@@ -1638,8 +1638,9 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
                         .iter()
                         .any(|c| matches!(c.as_str(), "door" | "window" | "curtain_wall"))
                 {
-                    let openings = crate::dxf_semantic_inventory::source_opening_candidates(
+                    let openings = crate::dxf_sheet_registration::scoped_source_openings_cached(
                         &inventory,
+                        &sel.sheet_grid_candidate_id,
                         bounds,
                         req.nominal_quantization_max_residual_mm * 0.001,
                     );
@@ -1781,7 +1782,7 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
                                 "source jamb wall supplement requires explicit wall-only selection",
                             ));
                         }
-                        let mut wall_openings = openings.clone();
+                        let mut wall_openings = openings.as_ref().clone();
                         // Preserve the legacy default. Explicit cross-view bindings
                         // admit those same selected openings into the wall-only route.
                         if req.source_resolution_mode.permits_autonomous_draft() {
@@ -1815,7 +1816,8 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
                         );
                         candidates["connected_line_candidates"] = json!([]);
                     }
-                    candidates["opening_source_evidence"] = openings;
+                    candidates["opening_source_evidence"] =
+                        std::sync::Arc::unwrap_or_clone(openings);
                 }
                 let mut beam_rects = candidates["parallel_band_candidates"]
                     .as_array()
