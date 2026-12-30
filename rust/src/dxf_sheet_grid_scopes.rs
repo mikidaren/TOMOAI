@@ -1218,6 +1218,14 @@ pub(super) fn find_scopes_with_native(
                 .extend(scopes.iter().cloned());
         }
     }
+    if let Some(report) = native_report {
+        let relative = relative_native_scopes(report, records, curves, label_evidence);
+        result["native_relative_chain_scope_count"] = json!(relative.len());
+        result["sheet_grid_candidates"]
+            .as_array_mut()
+            .expect("scope list")
+            .extend(relative);
+    }
     result["native_rotated_scope_count"] = json!(rotated);
     result["native_axis_chain_family_count"] = json!(families);
     result["native_axis_chain_directions"] = json!(native_directions);
@@ -1227,11 +1235,338 @@ pub(super) fn find_scopes_with_native(
     result
 }
 
+/// Retain an actual two-direction terminal frame even when short drawn stubs
+/// do not intersect. No labels, line extensions or owner origin are invented.
+fn relative_native_scopes(
+    report: &Value,
+    records: &mut [Value],
+    curves: &BTreeMap<u64, Vec<(Value, String)>>,
+    labels: &Value,
+) -> Vec<Value> {
+    let grid = &report["axis_grid"];
+    if [
+        "unlabeled_opposed_bubble_stations",
+        "unlabeled_terminal_witnesses",
+    ]
+    .iter()
+    .all(|k| grid[*k].as_array().map_or(true, Vec::is_empty))
+    {
+        return vec![];
+    }
+    let lines = report["lines"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut requested = BTreeMap::<usize, Vec<Value>>::new();
+    let mut families = Vec::<(Value, Vec<Vec<usize>>, bool)>::new();
+    for f in grid["families"].as_array().into_iter().flatten() {
+        let stations = f["axes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| {
+                a["witnesses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| w["line"].as_u64().map(|i| i as usize))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        for i in stations.iter().flatten() {
+            requested.entry(*i).or_default();
+        }
+        families.push((f.clone(), stations, false));
+    }
+    for f in grid["unlabeled_opposed_bubble_stations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let stations = f["stations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| {
+                a["terminals"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| {
+                        let i = w["line"].as_u64()? as usize;
+                        requested.entry(i).or_default().push(w.clone());
+                        Some(i)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        families.push((f.clone(), stations, true));
+    }
+    for w in grid["unlabeled_terminal_witnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(i) = w["line"].as_u64() {
+            requested.entry(i as usize).or_default().push(w.clone());
+        }
+    }
+    if !families.iter().any(|f| f.2) && requested.values().all(Vec::is_empty) {
+        return vec![];
+    }
+    let mut by_record = BTreeMap::<u64, Vec<(usize, &Value)>>::new();
+    for i in requested.keys() {
+        if let Some(line) = lines.get(*i) {
+            if let Some(ord) = line["ordinal"].as_u64() {
+                by_record.entry(ord).or_default().push((*i, line));
+            }
+        }
+    }
+    let mut bound = BTreeMap::<usize, Value>::new();
+    for row in records {
+        let r = &row["source_record_reference"];
+        let Some(ord) = r["record"].as_u64() else {
+            continue;
+        };
+        let (Some(rows), Some(cvs)) = (by_record.get(&ord), curves.get(&ord)) else {
+            continue;
+        };
+        if row["all_record_segments_seen"] != true {
+            continue;
+        }
+        let mut witnesses = Vec::new();
+        let mut promoted = false;
+        for (i, line) in rows {
+            if line["source_line"] != r["physical_source_line"]
+                || line["handle"] != r["handle"]
+                || line["source_kind"] != r["entity_kind"]
+                || line["occurrence_path"] != r["occurrence_path"]
+            {
+                continue;
+            }
+            let Some((c, pin)) = cvs
+                .iter()
+                .find(|(c, _)| c["segment"] == line["segment"] && c["curve"]["kind"] == "line")
+            else {
+                continue;
+            };
+            let (Some(a), Some(b), Ok(ends)) = (
+                super::xyz(&c["curve"]["start"]),
+                super::xyz(&c["curve"]["end"]),
+                serde_json::from_value::<[[f64; 3]; 2]>(line["endpoints_m"].clone()),
+            ) else {
+                continue;
+            };
+            let close =
+                |p: [f64; 3], q: [f64; 3]| p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-6);
+            if !(close(a, ends[0]) && close(b, ends[1]) || close(a, ends[1]) && close(b, ends[0])) {
+                continue;
+            }
+            let mut reference = r.clone();
+            reference["segment"] = c["segment"].clone();
+            reference["native_curve_receipt_sha256"] = json!(pin);
+            if let Some(raw) = requested.get(i) {
+                if !raw.is_empty() {
+                    witnesses
+                        .push(json!({"axis_source_reference":reference,"native_terminals":raw}));
+                }
+            }
+            bound.insert(*i, reference);
+            promoted = true;
+        }
+        if promoted && row["actual_native_segments_retained_inline"] != true {
+            row["actual_native_segments"]=json!(cvs.iter().map(|(c,p)|json!({"segment":c["segment"],"native_curve_receipt_sha256":p,"curve":c["curve"],"domain":c["domain"]})).collect::<Vec<_>>());
+            row["actual_native_segments_retained_inline"] = json!(true);
+        }
+        if !witnesses.is_empty() {
+            row["native_unlabeled_terminal_witnesses"] = json!(witnesses);
+        }
+    }
+    let unit = |f: &Value| -> Option<[f64; 2]> {
+        let [x, y, z] = serde_json::from_value::<[f64; 3]>(f["axis_direction"].clone()).ok()?;
+        let n = x.hypot(y);
+        (n > 0. && n.is_finite() && z.abs() < 1e-8).then_some([x / n, y / n])
+    };
+    let mut scopes = Vec::new();
+    for (i, (a, as_, au)) in families.iter().enumerate() {
+        for (b, bs, bu) in families.iter().skip(i + 1) {
+            if !(*au || *bu) {
+                continue;
+            }
+            let (Some(x), Some(y), Some(az), Some(bz)) = (
+                unit(a),
+                unit(b),
+                a["elevation_m"].as_f64(),
+                b["elevation_m"].as_f64(),
+            ) else {
+                continue;
+            };
+            if (az - bz).abs() > 1e-6 || (x[0] * y[0] + x[1] * y[1]).abs() > 1e-8 {
+                continue;
+            }
+            let frame = [x, [-x[1], x[0]]];
+            let geometry = |stations: &[Vec<usize>],
+                            unlabeled: bool,
+                            axis: usize|
+             -> Option<(Vec<f64>, [f64; 2], Vec<Value>, Vec<Value>)> {
+                let mut offsets = Vec::new();
+                let mut extent = [f64::INFINITY, f64::NEG_INFINITY];
+                let mut refs = Vec::new();
+                let mut station_refs = Vec::new();
+                for station in stations {
+                    let ids = station
+                        .iter()
+                        .filter(|id| bound.contains_key(*id))
+                        .collect::<Vec<_>>();
+                    if ids.is_empty() || (unlabeled && (ids.len() != 2 || ids[0] == ids[1])) {
+                        continue;
+                    }
+                    let mut values = Vec::new();
+                    let mut members = Vec::new();
+                    for id in ids {
+                        let ends = serde_json::from_value::<[[f64; 3]; 2]>(
+                            lines.get(*id)?["endpoints_m"].clone(),
+                        )
+                        .ok()?;
+                        let p = project(frame, [ends[0][0], ends[0][1]]);
+                        let q = project(frame, [ends[1][0], ends[1][1]]);
+                        extent[0] = extent[0].min(p[axis]).min(q[axis]);
+                        extent[1] = extent[1].max(p[axis]).max(q[axis]);
+                        values.push((p[1 - axis] + q[1 - axis]) * 0.5);
+                        refs.push(bound.get(id)?.clone());
+                        members.push(bound.get(id)?.clone());
+                    }
+                    let offset = values.iter().sum::<f64>() / values.len() as f64;
+                    offsets.push(offset);
+                    station_refs
+                        .push(json!({"chart_offset_m":offset,"actual_axis_references":members}));
+                }
+                offsets.sort_by(f64::total_cmp);
+                offsets.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+                (offsets.len() >= 2).then_some((offsets, extent, refs, station_refs))
+            };
+            let (Some((ys, xe, mut refs, y_stations)), Some((xs, ye, other, x_stations))) =
+                (geometry(as_, *au, 0), geometry(bs, *bu, 1))
+            else {
+                continue;
+            };
+            // Each family must cover at least two opposing stations in its
+            // finite terminal extent; projected crossings remain inferred.
+            if xs
+                .iter()
+                .filter(|x| **x >= xe[0] - 1e-6 && **x <= xe[1] + 1e-6)
+                .count()
+                < 2
+                || ys
+                    .iter()
+                    .filter(|y| **y >= ye[0] - 1e-6 && **y <= ye[1] + 1e-6)
+                    .count()
+                    < 2
+            {
+                continue;
+            }
+            refs.extend(other);
+            refs.sort_by_key(|r| r.to_string());
+            refs.dedup();
+            let bounds = [xs[0], ys[0], *xs.last().unwrap(), *ys.last().unwrap()];
+            let corners = [
+                [bounds[0], bounds[1]],
+                [bounds[0], bounds[3]],
+                [bounds[2], bounds[1]],
+                [bounds[2], bounds[3]],
+            ]
+            .map(|p| project(transpose(frame), p));
+            let source_bounds = [
+                corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                corners.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+                corners
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(f64::NEG_INFINITY, f64::max),
+                corners
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f64::NEG_INFINITY, f64::max),
+            ];
+            let diagonal = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
+            let titles=labels["labels"].as_array().into_iter().flatten().filter_map(|l|{
+                let r=&l["native_row"];let p=point(&r["nominal_world_anchor_metres"])?;let text=r["display_text"].as_str()?;
+                let gap=bbox_distance(project(frame,p),bounds);
+                (title(text,r["effective_layer"].as_str().unwrap_or(""))&&gap<=diagonal*0.35).then(||json!({"raw_text":text,"anchor_xy_m":p,"source":r["source"],"occurrence_path":r["occurrence_path"],"native_label_receipt_sha256":l["native_label_receipt_sha256"],"distance_to_grid_bounds_m":gap}))
+            }).collect::<Vec<_>>();
+            let id = crate::agent_loop::hash(&serde_json::to_vec(&refs).expect("source refs"));
+            scopes.push(json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":source_bounds,"actual_axis_references":refs,"native_axis_segment_count":refs.len(),"title_candidates":titles,"located_axis_labels":[],"nominal_mapping":null,"source_grid_basis":"native_paired_terminal_relative_frame_candidate","source_axis_frame":{"source_to_chart_linear":frame,"chart_bounds_xy_m":bounds,"source_bounds_are_bounding_box":true,"unit_scale":1,"physical_registration_verified":false},"relative_axis_chain_evidence":{"chart_station_offsets_m":[xs,ys],"chart_stations":[x_stations,y_stations],"native_family_witnesses":[a,b],"axis_intersections_inferred":true,"drawn_intersection_verified":false,"measurement_verified":false},"sheet_identity_verified":false}));
+        }
+    }
+    scopes.sort_by_key(|s| {
+        s["sheet_grid_candidate_id"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    });
+    scopes.dedup_by(|a, b| a["sheet_grid_candidate_id"] == b["sheet_grid_candidate_id"]);
+    scopes
+}
 #[cfg(test)]
 mod pregrid_actual_tests {
     use super::*;
     use std::{fs, path::PathBuf};
 
+    #[test]
+    fn native_opposed_unlabeled_stubs_seed_relative_scope_without_drawn_crossings() {
+        let mut rows = Vec::new();
+        let mut curves = BTreeMap::new();
+        let mut lines = Vec::new();
+        let mut groups = [Vec::new(), Vec::new()];
+        for (axis, stations) in [[0., 4., 11.], [0., 5., 13.]].iter().enumerate() {
+            for (j, station) in stations.iter().enumerate() {
+                let mut terminals = Vec::new();
+                let end = if axis == 0 { 13. } else { 11. };
+                for (lo, hi) in [(-2., -1.), (end + 1., end + 2.)] {
+                    let (a, b) = if axis == 0 {
+                        ([lo, *station, 0.], [hi, *station, 0.])
+                    } else {
+                        ([*station, lo, 0.], [*station, hi, 0.])
+                    };
+                    // rotate both families together; stubs never meet.
+                    let rotate = |p: [f64; 3]| {
+                        [
+                            0.8 * p[0] - 0.6 * p[1] + 20.,
+                            0.6 * p[0] + 0.8 * p[1] + 40.,
+                            p[2],
+                        ]
+                    };
+                    let (a, b) = (rotate(a), rotate(b));
+                    let i = lines.len();
+                    let reference = json!({"record":i,"physical_source_line":i,"handle":format!("H{i}"),"entity_kind":"LINE","occurrence_path":[],"layer":"GENERAL","native_record_receipt_sha256":"r"});
+                    rows.push(json!({"source_record_reference":reference,"all_record_segments_seen":true}));
+                    curves.insert(i as u64,vec![(json!({"segment":0,"curve":{"kind":"line","start":{"x":a[0],"y":a[1],"z":a[2]},"end":{"x":b[0],"y":b[1],"z":b[2]}}}),"c".to_owned())]);
+                    lines.push(json!({"ordinal":i,"segment":0,"source_line":i,"handle":format!("H{i}"),"source_kind":"LINE","occurrence_path":[],"endpoints_m":[a,b]}));
+                    terminals.push(json!({"line":i,"circle":i,"endpoint":0}));
+                }
+                groups[axis].push(json!({"relative_station_m":station,"station_pair_residual_m":0.,"terminals":terminals,"fixture_ordinal":j}));
+            }
+        }
+        let report = json!({"lines":lines,"axis_grid":{"unlabeled_opposed_bubble_stations":[{"axis_direction":[0.8,0.6,0.],"station_direction":[-0.6,0.8,0.],"elevation_m":0.,"stations":groups[0]},{"axis_direction":[-0.6,0.8,0.],"station_direction":[0.8,0.6,0.],"elevation_m":0.,"stations":groups[1]}]}});
+        let scopes = relative_native_scopes(&report, &mut rows, &curves, &json!({}));
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(
+            scopes[0]["actual_axis_references"]
+                .as_array()
+                .unwrap()
+                .len(),
+            12
+        );
+        assert_eq!(
+            scopes[0]["relative_axis_chain_evidence"]["drawn_intersection_verified"],
+            false
+        );
+        assert!(scopes[0]["nominal_mapping"].is_null());
+        assert_eq!(scopes[0]["located_axis_labels"], json!([]));
+        let mut partial = report;
+        partial["axis_grid"]["unlabeled_opposed_bubble_stations"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(relative_native_scopes(&partial, &mut rows, &curves, &json!({})).is_empty());
+    }
     #[test]
     #[ignore = "independently authored generic mixed-layer axis DXF and actual pinned native CLI"]
     fn actual_native_axis_witnesses_seed_scopes_and_owner_mapping() {

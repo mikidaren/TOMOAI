@@ -633,6 +633,31 @@ fn scope_offsets(scope: &Value, records: &BTreeMap<u64, &Value>) -> Result<[Vec<
             reference: r.clone(),
         });
     }
+    if let Some(stations) = scope["relative_axis_chain_evidence"]["chart_stations"].as_array() {
+        let mut grouped = [Vec::new(), Vec::new()];
+        for axis in 0..2 {
+            for station in stations
+                .get(axis)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(refs) = station["actual_axis_references"].as_array() else {
+                    continue;
+                };
+                let members = refs
+                    .iter()
+                    .filter_map(|r| offsets[axis].iter().find(|o| o.reference == *r))
+                    .collect::<Vec<_>>();
+                if members.len() != refs.len() || members.is_empty() {
+                    continue;
+                }
+                let value = members.iter().map(|o| o.value).sum::<f64>() / members.len() as f64;
+                grouped[axis].push(Offset{value,reference:json!({"actual_axis_references":refs,"inferred_station_offset_m":value})});
+            }
+        }
+        offsets = grouped;
+    }
     for rows in &mut offsets {
         rows.sort_by(|a, b| a.value.total_cmp(&b.value));
         rows.dedup_by(|a, b| (a.value - b.value).abs() < 1e-7)
@@ -715,13 +740,22 @@ fn matches_at(reference: &[Offset], target: &[Offset], sign: f64, t: f64, tol: f
     }
 }
 fn best_axis(reference: &[Offset], target: &[Offset], sign: f64, tol: f64) -> Vec<OffsetMatch> {
+    best_axis_min(reference, target, sign, tol, 3)
+}
+fn best_axis_min(
+    reference: &[Offset],
+    target: &[Offset],
+    sign: f64,
+    tol: f64,
+    minimum: usize,
+) -> Vec<OffsetMatch> {
     let mut candidates = Vec::new();
     let mut best = 0usize;
     for r in reference {
         for t in target {
             let m = matches_at(reference, target, sign, r.value - sign * t.value, tol);
             let n = m.matched.len();
-            if n < best || n < 3 {
+            if n < best || n < minimum {
                 continue;
             }
             if n > best {
@@ -1268,6 +1302,82 @@ fn compare(
     json!({"nominal_mapping":selected,"best_distinct_axis_match_count":best,"best_alignment_count":possible.len(),
         "ambiguous_or_reflected":chosen.is_none(),"named_alignment_count":named.len(),"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]})
 }
+/// Relative comparison is a recognition hypothesis, never an owner/world
+/// mapping. Retain tied and reflected alternatives for independent ranking.
+fn compare_relative_chains(
+    reference: &[Vec<Offset>; 2],
+    target: &[Vec<Offset>; 2],
+    tol: f64,
+) -> Value {
+    let mut best = 0usize;
+    let mut candidates = Vec::new();
+    for swap in 0..2 {
+        for sx in [-1., 1.] {
+            for sy in [-1., 1.] {
+                let xs = best_axis_min(&reference[0], &target[swap], sx, tol, 2);
+                let ys = best_axis_min(&reference[1], &target[1 - swap], sy, tol, 2);
+                for x in &xs {
+                    for y in &ys {
+                        let score = x.matched.len() + y.matched.len();
+                        if score < best {
+                            continue;
+                        }
+                        if score > best {
+                            best = score;
+                            candidates.clear();
+                        }
+                        let mut m = [[0.; 2]; 2];
+                        m[0][swap] = sx;
+                        m[1][1 - swap] = sy;
+                        let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+                        let refs=[x,y].iter().enumerate().map(|(a,row)|row.matched.iter().map(|(r,t,e)|json!({"reference_axis":reference[a][*r].reference,"target_axis":target[if a==0{swap}else{1-swap}][*t].reference,"normal_residual_m":e})).collect::<Vec<_>>()).collect::<Vec<_>>();
+                        candidates.push(json!({"chart_to_reference_chart_linear":m,"translation_m":[x.translation,y.translation],"reflected":det<0.,"matched_distinct_axes":[x.matched.len(),y.matched.len()],"actual_axis_matches":refs,"max_normal_residual_m":x.max_error.max(y.max_error),"axis_intersections_inferred":true,"measurement_verified":false,"physical_registration_verified":false}));
+                    }
+                }
+            }
+        }
+    }
+    let nominal = if candidates.len() == 1 && candidates[0]["reflected"] == false {
+        candidates[0].clone()
+    } else {
+        Value::Null
+    };
+    json!({"nominal_relative_mapping":nominal,"relative_alignment_candidates":candidates,"best_distinct_axis_match_count":best,"absolute_origin_verified":false,"nominal_mapping":null})
+}
+fn relative_registration(
+    req: &Request,
+    reference_pin: &InventoryPin,
+    reference_inventory: &Value,
+    reference_scope: &Value,
+) -> Result<Value> {
+    let reference = scope_offsets(reference_scope, &records(reference_inventory)?)?;
+    let mut results = Vec::new();
+    for source in &req.sources {
+        let inventory = if source.source_id == reference_pin.source_id {
+            reference_inventory
+        } else {
+            &load_inventory(source, &req.native, &req.native_sha256)?
+        };
+        let rows = records(inventory)?;
+        for scope in inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let offsets = scope_offsets(scope, &rows)?;
+            let c =
+                compare_relative_chains(&reference, &offsets, req.axis_match_tolerance_mm * 0.001);
+            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"title_candidates":scope["title_candidates"],"grid_bounds_xy_m":scope["grid_bounds_xy_m"],"source_axis_frame":scope["source_axis_frame"],"comparison":c,"role_verified":false,"level_verified":false}));
+        }
+    }
+    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":null,"reference_source_axis_frame":reference_scope["source_axis_frame"],"source_sheet_comparisons":results,"unique_nominal_mapping_count":0,"scope":"relative hypotheses only; no owner origin or model admission","measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
+    fs::write(
+        req.out.join("sheet-registration.json"),
+        serde_json::to_vec(&result).map_err(|_| bad("registration encoding"))?,
+    )
+    .map_err(|_| bad("registration receipt publication"))?;
+    Ok(result)
+}
 pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 1024 * 1024)
@@ -1302,6 +1412,16 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
                 )
         })
         .collect::<Vec<_>>();
+    if eligible.is_empty() {
+        if let Some(id) = req.reference_scope_id.as_ref() {
+            if let Some(scope) = reference_scopes
+                .iter()
+                .find(|s| s["sheet_grid_candidate_id"] == *id)
+            {
+                return relative_registration(&req, reference_pin, &reference_inventory, scope);
+            }
+        }
+    }
     if eligible.len() != 1 {
         return Err(bad(
             "exactly one actual owner-bound reference sheet required",
@@ -1347,7 +1467,17 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
         {
             let raw = scope_offsets(scope, &rows)?;
             let target_named = named_axes(scope, &label_locators, &rows, tol);
-            let mut c = compare(&world, &raw, tol, &reference_named, &target_named);
+            let mut c = if scope["relative_axis_chain_evidence"].is_object() {
+                {
+                    let mut relative = compare_relative_chains(&world, &raw, tol);
+                    relative["reference_coordinate_basis"] =
+                        json!("actual_owner_nominal_world_frame");
+                    relative["target_source_axis_frame"] = scope["source_axis_frame"].clone();
+                    relative
+                }
+            } else {
+                compare(&world, &raw, tol, &reference_named, &target_named)
+            };
             if !scope["source_axis_frame"].is_null() {
                 let frame = scope_frame(scope)?;
                 let mapping = &mut c["nominal_mapping"];
@@ -1379,6 +1509,33 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod local_grid_tests {
     use super::*;
+    #[test]
+    fn relative_unlabeled_subchain_keeps_reflections_and_unique_asymmetry() {
+        let offsets = |v: &[f64]| {
+            v.iter()
+                .enumerate()
+                .map(|(i, x)| Offset {
+                    value: *x,
+                    reference: json!({"i":i}),
+                })
+                .collect::<Vec<_>>()
+        };
+        let a = [offsets(&[0., 3., 8., 17.]), offsets(&[0., 5., 12., 22.])];
+        let b = [offsets(&[103., 108., 117.]), offsets(&[205., 212., 222.])];
+        let unique = compare_relative_chains(&a, &b, 1e-6);
+        assert_eq!(unique["best_distinct_axis_match_count"], 6);
+        assert!(unique["nominal_relative_mapping"].is_object());
+        assert!(unique["nominal_mapping"].is_null());
+        let square = [offsets(&[0., 5., 10.]), offsets(&[0., 5., 10.])];
+        let ambiguous = compare_relative_chains(&square, &square, 1e-6);
+        assert!(ambiguous["nominal_relative_mapping"].is_null());
+        assert!(ambiguous["relative_alignment_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["reflected"] == true));
+    }
+
     #[test]
     fn native_local_grid_uses_other_shared_crossing_and_unique_spans() {
         let offsets = |xs: &[f64], ys: &[f64]| {
