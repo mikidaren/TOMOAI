@@ -1037,7 +1037,7 @@ fn auto_role_local_horizontal(
                 } else {
                     r"(?:\u{677f}\u{9762}|slab\s+(?:top|surface))"
                 };
-                let numeric=Regex::new(&format!(r"(?i){role_pattern}\s*(?:\u{57fa}\u{51c6})?\s*(?:\u{6807}\u{9ad8}|datum|elevation)?\s*(?:\u{5747}\u{4e3a}|\u{4e3a}|is|[:：])?\s*(?:H\s*[=＝]\s*)?([+-]?\d+(?:\.\d+)?)\s*(mm|m|\u{6beb}\u{7c73}|\u{7c73})?")).unwrap();
+                let numeric=Regex::new(&format!(r"(?i){role_pattern}\s*(?:\u{{57fa}}\u{{51c6}})?\s*(?:\u{{6807}}\u{{9ad8}}|datum|elevation)?\s*(?:\u{{5747}}\u{{4e3a}}|\u{{4e3a}}|is|[:：])?\s*(?:H\s*[=＝]\s*)?([+-]?\d+(?:\.\d+)?)\s*(mm|m|\u{{6beb}}\u{{7c73}}|\u{{7c73}})?")).unwrap();
                 let explicit = local_role_notes(inv, scopes, scope, &numeric);
                 let units = tab["actual_tables"]
                     .as_array()
