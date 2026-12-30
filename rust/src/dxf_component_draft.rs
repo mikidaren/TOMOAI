@@ -1016,6 +1016,7 @@ fn prepare_source_wall_base_transitions(
     picked: &mut [Pick],
     structural_supports: &[(SolidBox, Value)],
     prior_wall_tops: &[(SolidBox, Value)],
+    prior_openings: &[SolidBox],
     mode: crate::source_resolution_policy::SourceResolutionMode,
 ) {
     use crate::source_resolution_policy::{SourceAssumption, SourceAssumptionBasis};
@@ -1027,6 +1028,7 @@ fn prepare_source_wall_base_transitions(
                 .map(|b| vec![b])
                 .unwrap_or_else(|| p.gross_parts.clone())
         })
+        .chain(prior_openings.iter().copied())
         .collect::<Vec<_>>();
     for p in picked {
         let Some((base, finished)) = source_wall_base_pair(p) else {
@@ -1121,6 +1123,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut picked = Vec::<Pick>::new();
     let mut prior_wall_trim_cells = Vec::<(SolidBox, Value)>::new();
     let mut prior_wall_top_cells = Vec::<(SolidBox, Value)>::new();
+    let mut prior_wall_opening_footprints = Vec::<SolidBox>::new();
     let mut source_joint_plate_owners = Vec::<JointPlateCells>::new();
     let joint_requested = req
         .scoped_registration
@@ -1321,7 +1324,21 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         && c["native_binding_verified"] == true
                 })
                 .collect::<Vec<_>>();
-            if !prior_walls.is_empty() && d["source_collection"] == "collection/collection.json" {
+            let has_fill = d["accepted_component_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|c| {
+                    c["native_binding_verified"] == true
+                        && c["source_id"] == "architectural"
+                        && matches!(
+                            c["class"].as_str(),
+                            Some("door" | "window" | "curtain_wall")
+                        )
+                });
+            if (!prior_walls.is_empty() || has_fill)
+                && d["source_collection"] == "collection/collection.json"
+            {
                 let collection = pin
                     .path
                     .parent()
@@ -1340,6 +1357,41 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         .as_ref()
                         .is_some_and(|v| v["registration_sha256"] == selected.registration_sha256)
                     {
+                        // Wall-only jamb supplements have no filling Pick of
+                        // their own. The same actual source registration's
+                        // current-floor native filling receipt is already
+                        // supplied as support. Keep its original rough
+                        // aperture (or exact filling footprint) in the
+                        // opening mask so both host sides retain FFL cells.
+                        for c in d["accepted_component_candidates"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|c| {
+                                c["native_binding_verified"] == true
+                                    && c["source_id"] == "architectural"
+                                    && matches!(
+                                        c["class"].as_str(),
+                                        Some("door" | "window" | "curtain_wall")
+                                    )
+                            })
+                        {
+                            if let Ok(b) = serde_json::from_value::<SolidBox>(
+                                c["rough_opening_world_bounds_mm"].clone(),
+                            ) {
+                                prior_wall_opening_footprints.push(b);
+                            } else {
+                                prior_wall_opening_footprints.extend(
+                                    c["actual_material_boxes_mm"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|b| {
+                                            serde_json::from_value::<SolidBox>(b.clone()).ok()
+                                        }),
+                                );
+                            }
+                        }
                         for c in prior_walls {
                             let Some(previous_key) = c["architectural_datum_evidence"]
                                 ["source_level_key"]
@@ -2135,6 +2187,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             &mut picked,
             &prior_wall_trim_cells,
             &prior_wall_top_cells,
+            &prior_wall_opening_footprints,
             req.source_resolution_mode,
         );
     }
@@ -2977,6 +3030,7 @@ mod wall_base_continuity_tests {
             &mut strict,
             &[],
             &prior,
+            &[],
             SourceResolutionMode::StrictReview,
         );
         assert_eq!(strict[0].gross_parts, original[0].gross_parts);
@@ -2984,8 +3038,28 @@ mod wall_base_continuity_tests {
             &mut picks,
             &[],
             &prior,
+            &[],
             SourceResolutionMode::AutonomousComplete,
         );
+        // A wall-only source supplement is passed the existing verified
+        // filling receipt instead of having its own opening Pick. Both
+        // sides must keep exactly the same FFL-based original jamb cell.
+        let mut supplement = vec![wall(0, 1000), wall(1400, 1800)];
+        let opening = original[2].rough_opening.unwrap();
+        prepare_source_wall_base_transitions(
+            &mut supplement,
+            &[],
+            &prior,
+            &[opening],
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert!(supplement[0]
+            .gross_parts
+            .contains(&original[0].gross_parts[0]));
+        assert!(supplement[1]
+            .gross_parts
+            .contains(&[[1400, 0, 5580], [1800, 200, 8100]]));
+        assert!(supplement.iter().all(|p| p.minimum[2] == 5500));
         // Opening-adjacent jamb keeps its original full-height side cell.
         assert!(picks[0].gross_parts.contains(&original[0].gross_parts[0]));
         assert_eq!(picks[0].minimum[2], 5500);
