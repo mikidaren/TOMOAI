@@ -1,17 +1,21 @@
 //! Per-sheet cross-file nominal axis registration from immutable native-derived
 //! inventories. Missing axis labels stay missing; no whole-sheet mirroring guess.
 use crate::{
-    dxf_prepared_pages::{PreparedDxfPagePin, PreparedDxfPages},
+    dxf_prepared_pages::{FileStamp, PreparedDxfPagePin, PreparedDxfPages},
     types::{ErrorCode, Fault, Result},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryPin {
     pub source_id: String,
@@ -41,22 +45,152 @@ struct Request {
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
-pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) -> Result<Value> {
+const INVENTORY_FILE_CAP: u64 = 512 * 1024 * 1024;
+// Parsed JSON is much larger than the source bytes. Estimate retained heap
+// conservatively, rather than treating the 214 MiB file as a 214 MiB cache.
+// An oversized inventory still works, just without retention.
+const CASE_INVENTORY_HEAP_BUDGET: usize = 1536 * 1024 * 1024;
+fn estimated_json_heap(v: &Value) -> usize {
+    match v {
+        Value::String(s) => s.capacity(),
+        Value::Array(a) => a
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Value>())
+            .saturating_add(
+                a.iter()
+                    .map(estimated_json_heap)
+                    .fold(0usize, usize::saturating_add),
+            ),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| {
+                // Conservatively charge two complete key/value slots and tree
+                // overhead per occupied entry, plus separately allocated strings.
+                (2 * std::mem::size_of::<(String, Value)>() + 2 * std::mem::size_of::<usize>())
+                    .saturating_add(k.capacity())
+                    .saturating_add(estimated_json_heap(v))
+            })
+            .fold(0usize, usize::saturating_add),
+        _ => 0,
+    }
+}
+#[derive(Clone, Eq, PartialEq)]
+struct InventoryCacheKey {
+    pin: InventoryPin,
+    native: PathBuf,
+    native_sha: String,
+}
+impl InventoryCacheKey {
+    fn stamps(&self, index: &Path) -> Option<[FileStamp; 4]> {
+        Some([
+            FileStamp::read(&self.pin.inventory)?,
+            FileStamp::read(&self.pin.drawing)?,
+            FileStamp::read(&self.native)?,
+            FileStamp::read(index)?,
+        ])
+    }
+}
+struct CachedInventory {
+    key: InventoryCacheKey,
+    index: PathBuf,
+    stamps: [FileStamp; 4],
+    value: Arc<Value>,
+    estimated_heap: usize,
+}
+thread_local! {
+    static CASE_INVENTORIES: RefCell<Option<Vec<CachedInventory>>> = const { RefCell::new(None) };
+}
+pub(crate) struct CaseInventoryScope(Option<Vec<CachedInventory>>);
+impl Drop for CaseInventoryScope {
+    fn drop(&mut self) {
+        CASE_INVENTORIES.with(|cache| {
+            cache.replace(self.0.take());
+        });
+    }
+}
+pub(crate) fn begin_case_inventory_scope() -> CaseInventoryScope {
+    CaseInventoryScope(CASE_INVENTORIES.with(|cache| cache.replace(Some(Vec::new()))))
+}
+fn cached_inventory(key: &InventoryCacheKey) -> Option<Arc<Value>> {
+    CASE_INVENTORIES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let entries = cache.as_mut()?;
+        let i = entries.iter().position(|e| &e.key == key)?;
+        let e = entries.remove(i);
+        if key.stamps(&e.index).as_ref() != Some(&e.stamps) {
+            return None;
+        }
+        let value = Arc::clone(&e.value);
+        entries.push(e);
+        Some(value)
+    })
+}
+fn retain_inventory(entry: CachedInventory) {
+    if entry.estimated_heap > CASE_INVENTORY_HEAP_BUDGET {
+        return;
+    }
+    CASE_INVENTORIES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let Some(entries) = cache.as_mut() else {
+            return;
+        };
+        entries.retain(|e| e.key != entry.key);
+        while entries.len() >= 2
+            || entries.iter().map(|e| e.estimated_heap).sum::<usize>() + entry.estimated_heap
+                > CASE_INVENTORY_HEAP_BUDGET
+        {
+            entries.remove(0);
+        }
+        entries.push(entry);
+    });
+}
+pub(crate) fn load_inventory(
+    p: &InventoryPin,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Arc<Value>> {
     let (native, native_sha) = match (&p.source_native, &p.source_native_sha256) {
         (Some(path), Some(pin)) => (path.as_path(), pin.as_str()),
         (None, None) => (native, native_sha),
         _ => return Err(bad("source native carrier path and pin must be paired")),
     };
-    let actual = crate::reference_runner::digest_file(&p.inventory, 512 * 1024 * 1024)?;
+    let key = InventoryCacheKey {
+        pin: p.clone(),
+        native: native.to_owned(),
+        native_sha: native_sha.to_owned(),
+    };
+    if let Some(v) = cached_inventory(&key) {
+        return Ok(v);
+    }
+    // One bounded file read; the hash is over the bytes actually parsed.
+    let file = fs::File::open(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
+    let m = file
+        .metadata()
+        .map_err(|_| bad("source semantic inventory metadata"))?;
+    if !m.is_file() || m.len() == 0 || m.len() > INVENTORY_FILE_CAP {
+        return Err(bad("source semantic inventory size/type"));
+    }
+    let initial_inventory_stamp = FileStamp::read(&p.inventory);
+    let mut raw = Vec::with_capacity(m.len() as usize);
+    file.take(INVENTORY_FILE_CAP + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| bad("source semantic inventory read"))?;
+    if raw.len() as u64 != m.len() {
+        return Err(bad("source semantic inventory size changed"));
+    }
+    let actual: String = Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if actual != p.inventory_sha256 {
         return Err(Fault::new(
             ErrorCode::Stale,
             "source semantic inventory pin differs",
         ));
     }
-    let raw = fs::read(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
     let v: Value =
         serde_json::from_slice(&raw).map_err(|_| bad("source semantic inventory JSON"))?;
+    drop(raw);
     if v["schema"] != "tomoai.dxf-semantic-inventory/1"
         || v["source_id"] != p.source_id
         || v["source_sha256"] != p.source_sha256
@@ -67,6 +201,8 @@ pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) 
     }
     let prepared: PreparedDxfPagePin = serde_json::from_value(v["prepared_pages"].clone())
         .map_err(|_| bad("complete prepared native source evidence required"))?;
+    let index_path = prepared.root.join("index.json");
+    let stamps = key.stamps(&index_path);
     let index = PreparedDxfPages::load(
         prepared,
         &p.drawing,
@@ -81,6 +217,24 @@ pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) 
         return Err(bad(
             "source inventory counts differ from pinned native cache",
         ));
+    }
+    let v = Arc::new(v);
+    if initial_inventory_stamp.is_some()
+        && initial_inventory_stamp.as_ref() == stamps.as_ref().map(|m| &m[0])
+    {
+        if let Some(stamps) = stamps.filter(|m| Some(m) == key.stamps(&index_path).as_ref()) {
+            if CASE_INVENTORIES.with(|cache| cache.borrow().is_some()) {
+                let estimated_heap =
+                    std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&v));
+                retain_inventory(CachedInventory {
+                    key,
+                    index: index_path,
+                    stamps,
+                    value: Arc::clone(&v),
+                    estimated_heap,
+                });
+            }
+        }
     }
     Ok(v)
 }
@@ -783,5 +937,57 @@ mod local_grid_tests {
         assert!(compare(&reference, &target, 1e-6, &r, &t)["nominal_mapping"].is_null());
         t.remove("C");
         assert!(compare(&reference, &target, 1e-6, &r, &t)["nominal_mapping"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod retained_inventory_snapshot_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained inventory/native pins; no source reparse"]
+    fn actual_retained_case_inventory_cache() {
+        let pin: InventoryPin = serde_json::from_slice(
+            &fs::read(std::env::var_os("TOMOAI_ACTUAL_CACHE_INVENTORY_PIN").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_CACHE_NATIVE").unwrap());
+        let native_sha = std::env::var("TOMOAI_ACTUAL_CACHE_NATIVE_SHA").unwrap();
+        let _prepared = crate::dxf_prepared_pages::begin_case_prepared_scope();
+        let first;
+        {
+            let _case = begin_case_inventory_scope();
+            let t = std::time::Instant::now();
+            first = load_inventory(&pin, &native, &native_sha).unwrap();
+            let load_seconds = t.elapsed().as_secs_f64();
+            let estimate = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&first));
+            eprintln!(
+                "actual source bytes={} parsed heap estimate={} first_load_seconds={load_seconds}",
+                fs::metadata(&pin.inventory).unwrap().len(),
+                estimate
+            );
+            assert!(
+                estimate <= CASE_INVENTORY_HEAP_BUDGET,
+                "actual inventory exceeds cache budget"
+            );
+            let t = std::time::Instant::now();
+            let second = load_inventory(&pin, &native, &native_sha).unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+            eprintln!("exact repeat load seconds={}", t.elapsed().as_secs_f64());
+            let mut wrong = InventoryCacheKey {
+                pin: pin.clone(),
+                native: pin.source_native.clone().unwrap_or_else(|| native.clone()),
+                native_sha: pin
+                    .source_native_sha256
+                    .clone()
+                    .unwrap_or_else(|| native_sha.clone()),
+            };
+            wrong.pin.inventory_sha256 = "different-pin".into();
+            assert!(cached_inventory(&wrong).is_none());
+        }
+        assert!(CASE_INVENTORIES.with(|c| c.borrow().is_none()));
+        assert_eq!(
+            crate::reference_runner::digest_file(&pin.inventory, INVENTORY_FILE_CAP).unwrap(),
+            pin.inventory_sha256
+        );
     }
 }

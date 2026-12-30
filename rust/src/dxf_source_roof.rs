@@ -108,7 +108,12 @@ fn actual_scope<'a>(reg: &'a Value, p: &InventoryPin, structure: bool) -> Result
     }
     Ok(rows[0])
 }
-fn pages(p: &InventoryPin, inv: &Value, native: &Path, pin: &str) -> Result<PreparedDxfPages> {
+fn pages(
+    p: &InventoryPin,
+    inv: &Value,
+    native: &Path,
+    pin: &str,
+) -> Result<std::sync::Arc<PreparedDxfPages>> {
     let (native, pin) = match (&p.source_native, &p.source_native_sha256) {
         (Some(path), Some(sha)) => (path.as_path(), sha.as_str()),
         (None, None) => (native, pin),

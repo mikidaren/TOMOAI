@@ -293,6 +293,8 @@ impl Run {
 }
 pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     let _native_evidence_scope = crate::dxf_building_evidence::begin_case_report_scope();
+    let _prepared_scope = crate::dxf_prepared_pages::begin_case_prepared_scope();
+    let _inventory_scope = crate::dxf_sheet_registration::begin_case_inventory_scope();
     let req =
         crate::request::strict_json(bytes).map_err(|_| bad("reconstructed case request JSON"))?;
     if req["schema"] != "tomoai.dxf-reconstruct-case-request/1"
