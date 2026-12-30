@@ -131,6 +131,98 @@ fn clusters(rows: &[Segment], scale: f64) -> Result<Vec<Cluster>> {
     }
     Ok(groups)
 }
+/// Spatial chart hypotheses from all retained semantic/axis strokes, using
+/// actual owner or native station spacings rather than a fixed line count.
+/// Multiple titles in a connected region remain explicit competing locators.
+/// No additional native scan, geometry extension, or product receipt.
+pub(crate) fn adaptive_title_regions(
+    records: &[Value],
+    labels: &Value,
+    scales: &[f64],
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for row in records {
+        let r = &row["source_record_reference"];
+        let semantic = row["semantic_candidates"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty());
+        if !semantic
+            && !grid_layer(r["layer"].as_str().unwrap_or(""))
+            && row["native_axis_chain_labels"].is_null()
+            && row["native_unlabeled_terminal_witnesses"].is_null()
+        {
+            continue;
+        }
+        for curve in row["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if curve["curve"]["kind"] != "line" {
+                continue;
+            }
+            let Some((a, b)) = xy(&curve["curve"]["start"]).zip(xy(&curve["curve"]["end"])) else {
+                continue;
+            };
+            if distance(a, b) > 0. {
+                rows.push(Segment {
+                    start: a,
+                    end: b,
+                    reference: Value::Null,
+                });
+            }
+        }
+    }
+    let titles=labels["labels"].as_array().into_iter().flatten().filter_map(|l|{
+        let r=&l["native_row"];let text=r["display_text"].as_str()?;
+        if !title_hint(text,r["effective_layer"].as_str().unwrap_or("")){return None;}
+        let p=&r["nominal_world_anchor_metres"];let anchor=[p[0].as_f64()?,p[1].as_f64()?];
+        Some((anchor,json!({"raw_text":text,"anchor_xy_m":anchor,"source":r["source"],"occurrence_path":r["occurrence_path"],"native_label_receipt_sha256":l["native_label_receipt_sha256"],"layer":r["effective_layer"]})))
+    }).collect::<Vec<_>>();
+    if rows.is_empty() || titles.is_empty() {
+        return vec![];
+    }
+    let bbox_gap = |p: Point, b: Bounds| {
+        ((b[0] - p[0]).max(0.).max(p[0] - b[2])).hypot((b[1] - p[1]).max(0.).max(p[1] - b[3]))
+    };
+    let mut result = Vec::new();
+    let mut scales = scales
+        .iter()
+        .copied()
+        .filter(|x| x.is_finite() && *x > 0.)
+        .collect::<Vec<_>>();
+    scales.sort_by(f64::total_cmp);
+    scales.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+    for scale in scales {
+        let Ok(groups) = clusters(&rows, scale) else {
+            continue;
+        };
+        let b = groups
+            .iter()
+            .map(|g| bounds(&g.members, &rows))
+            .collect::<Vec<_>>();
+        let mut associated = BTreeMap::<usize, Vec<Value>>::new();
+        for (anchor, title) in &titles {
+            let best = b
+                .iter()
+                .map(|bounds| bbox_gap(*anchor, *bounds))
+                .fold(f64::INFINITY, f64::min);
+            for (i, bb) in b.iter().enumerate() {
+                let gap = bbox_gap(*anchor, *bb);
+                if (gap - best).abs() > 1e-7 {
+                    continue;
+                }
+                let mut title = title.clone();
+                title["distance_to_grid_bounds_m"] = json!(gap);
+                associated.entry(i).or_default().push(title);
+            }
+        }
+        for (i, titles) in associated {
+            result.push(json!({"bounds_xy_m":b[i],"actual_segment_count":groups[i].members.len(),"cell_scale_m":scale,"title_candidates":titles,"title_identity_verified":false,"sheet_extent_verified":false}));
+        }
+    }
+    result
+}
 pub fn build_candidates(inventory: &Value) -> Result<Value> {
     if inventory["schema"] != "tomoai.dxf-semantic-inventory/1"
         || inventory["geometry_written"] != false
