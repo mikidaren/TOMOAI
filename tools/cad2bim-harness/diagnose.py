@@ -193,6 +193,11 @@ def diagnose(ref, candidate):
 
 
 def compare(candidate, reference, previous=None, pitch=25):
+    return compare_with_score(candidate, reference, previous, pitch)[0]
+
+
+def compare_with_score(candidate, reference, previous=None, pitch=25):
+    """Share E1 tessellation and scoring with the full batch rehearsal."""
     ref = []
     cand = []
     score = evaluate(
@@ -223,15 +228,19 @@ def compare(candidate, reference, previous=None, pitch=25):
         ("previous", prev["candidate_issues"] if prev else []),
     ):
         issues.extend({**x, "code": source + "/" + x["code"]} for x in data)
-    return {
-        **diagnose(ref, cand),
-        "status": score["status"],
-        "total": score["total"],
-        "changes": changes,
-        "issues": issues,
-        "previous_total": prev["total"] if prev else None,
-        "pitch_mm": pitch,
-    }
+    return (
+        {
+            **diagnose(ref, cand),
+            "status": score["status"],
+            "total": score["total"],
+            "changes": changes,
+            "issues": issues,
+            "previous_total": prev["total"] if prev else None,
+            "pitch_mm": pitch,
+        },
+        score,
+        prev,
+    )
 
 
 def main(argv=None):
