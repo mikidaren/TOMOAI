@@ -154,6 +154,51 @@ pub(crate) fn native_stdout(
 ) -> Result<Vec<u8>> {
     native_stdout_with_timeout(cli, scratch, fixed_args, cap, NATIVE_TIMEOUT)
 }
+// Source diagnostics may cross the user-facing receipt boundary. Only expose
+// fixed messages already defined by the native DXF source API; never relay a
+// free-form tool error, path, drawing text or command line.
+fn native_source_command(fixed_args: &[&OsStr]) -> bool {
+    fixed_args.first().and_then(|s| s.to_str()) == Some("kernel")
+        && matches!(
+            fixed_args.get(1).and_then(|s| s.to_str()),
+            Some(
+                "dxf-inspect-exact"
+                    | "dxf-prepare-source-pages"
+                    | "dxf-label-locators"
+                    | "dxf-building-evidence"
+            )
+        )
+}
+fn native_inspection_refusal(fixed_args: &[&OsStr], output: &[u8]) -> Fault {
+    if native_source_command(fixed_args) {
+        if let Ok(v) = crate::request::strict_json_bounded(output, 4096) {
+            if v["ok"] == false {
+                match v["error"].as_str() {
+                    Some("DXF encoding is not certified") => {
+                        return err(ErrorCode::Unsupported, "DXF encoding is not certified");
+                    }
+                    Some("DXF profile exceeds record or byte budget") => {
+                        return err(
+                            ErrorCode::LimitExceeded,
+                            "DXF profile exceeds record or byte budget",
+                        );
+                    }
+                    Some("missing or unitless DXF $INSUNITS; provide explicit physical units") => {
+                        return bad(
+                            "missing or unitless DXF $INSUNITS; provide explicit physical units",
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    err(
+        ErrorCode::Unsupported,
+        "native exact DXF inspection refused",
+    )
+}
+
 /// Same bounded native transport, with a caller-selected local preparation
 /// deadline. Large one-pass pages use a separate wall-clock allowance.
 pub(crate) fn native_stdout_with_timeout(
@@ -164,13 +209,18 @@ pub(crate) fn native_stdout_with_timeout(
     timeout: Duration,
 ) -> Result<Vec<u8>> {
     let deadline = Instant::now() + timeout;
+    let capture_source_error = native_source_command(fixed_args);
     let mut child = Command::new(cli)
         .args(fixed_args)
         .current_dir(scratch)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if capture_source_error {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(|_| {
             err(
@@ -178,6 +228,34 @@ pub(crate) fn native_stdout_with_timeout(
                 "pinned native CAD inspection could not start",
             )
         })?;
+    // Native source refusals are emitted on stderr by the real CLI. Retain
+    // only a bounded prefix, then drain the remaining stream so the pipe
+    // cannot block the child. Never relay free-form stderr.
+    let source_error_rx = if let Some(mut stderr) = child.stderr.take() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if thread::Builder::new()
+            .name("cad-inspect-stderr".into())
+            .spawn(move || {
+                let mut out = Vec::new();
+                let res = (&mut stderr)
+                    .take(4097)
+                    .read_to_end(&mut out)
+                    .and_then(|_| std::io::copy(&mut stderr, &mut std::io::sink()));
+                let _ = tx.send(res.map(|_| out));
+            })
+            .is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err(
+                ErrorCode::Unknown,
+                "native CAD inspection reader could not start",
+            ));
+        }
+        Some(rx)
+    } else {
+        None
+    };
     let stdout = child.stdout.take().expect("stdout explicitly piped");
     let (tx, rx) = mpsc::sync_channel(1);
     if thread::Builder::new()
@@ -227,9 +305,18 @@ pub(crate) fn native_stdout_with_timeout(
                 ));
             }
             Ok(Some(_)) => {
-                return Err(err(
-                    ErrorCode::Unsupported,
-                    "native exact DXF inspection refused",
+                let error_output = source_error_rx.as_ref().and_then(|rx| {
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok()
+                        .and_then(std::result::Result::ok)
+                });
+                return Err(native_inspection_refusal(
+                    fixed_args,
+                    if out.is_empty() {
+                        error_output.as_deref().unwrap_or(&out)
+                    } else {
+                        &out
+                    },
                 ));
             }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
@@ -246,6 +333,55 @@ pub(crate) fn native_stdout_with_timeout(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod native_source_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn native_source_refusal_keeps_known_safe_diagnostic() {
+        let args = [OsStr::new("kernel"), OsStr::new("dxf-prepare-source-pages")];
+        let fault = native_inspection_refusal(
+            &args,
+            br#"{"ok":false,"error":"DXF encoding is not certified"}"#,
+        );
+        assert_eq!(
+            fault,
+            Fault::new(ErrorCode::Unsupported, "DXF encoding is not certified")
+        );
+        let fault = native_inspection_refusal(
+            &args,
+            br#"{"ok":false,"error":"DXF profile exceeds record or byte budget"}"#,
+        );
+        assert_eq!(fault.code, ErrorCode::LimitExceeded);
+    }
+
+    #[test]
+    fn native_source_refusal_does_not_forward_untrusted_details() {
+        let args = [OsStr::new("kernel"), OsStr::new("dxf-prepare-source-pages")];
+        let generic = Fault::new(
+            ErrorCode::Unsupported,
+            "native exact DXF inspection refused",
+        );
+        for output in [
+            br#"{"ok":false,"error":"DXF encoding is not certified in /private/file.dxf"}"#
+                .as_slice(),
+            br#"{"ok":true,"error":"DXF encoding is not certified"}"#.as_slice(),
+            br#"{"ok":false,"error":"DXF encoding is not certified","error":"private"}"#.as_slice(),
+            b"private context".as_slice(),
+        ] {
+            assert_eq!(native_inspection_refusal(&args, output), generic);
+        }
+        let other = [OsStr::new("kernel"), OsStr::new("apply")];
+        assert_eq!(
+            native_inspection_refusal(
+                &other,
+                br#"{"ok":false,"error":"DXF encoding is not certified"}"#,
+            ),
+            generic
+        );
     }
 }
 

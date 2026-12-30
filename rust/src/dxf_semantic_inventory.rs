@@ -584,7 +584,8 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         )
     };
     let sheet_grid_scopes = sheet_scopes::find_scopes_with_native(
-        &out,
+        &mut out,
+        &curves,
         &label_evidence,
         req.sheet_anchor_hints.as_ref(),
         native_report.as_deref(),

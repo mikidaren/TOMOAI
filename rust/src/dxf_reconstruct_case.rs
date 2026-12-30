@@ -439,6 +439,13 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     else {
         return run.finish(None, None);
     };
+    // Keep small source-stage diagnostics in the public result even when a
+    // batch harness retires its temporary per-source evidence directory.
+    // No geometry, source labels, or raw native report are copied here.
+    if let Some(row) = run.rows.iter_mut().rev().find(|r| r["stage"] == "sources") {
+        let reference = &src["reference_selection"];
+        row["source_diagnostics"] = json!({"registration_state":src["registration_state"],"registration_fault":src["registration_fault"],"reference_selection":{"basis":reference["basis"],"eligible_nominal_candidate_count":reference["eligible_nominal_candidate_count"],"title_matching_candidate_count":reference["title_matching_candidate_count"],"owner_origin_candidate_count":reference["owner_origin_candidate_count"]},"sources":src["source_results"].as_array().into_iter().flatten().map(|r|json!({"source_id":r["source_id"],"state":r["state"],"fault":r["fault"],"source_record_count":r["source_record_count"],"native_curve_count":r["native_curve_count"],"sheet_grid_scope_count":r["sheet_grid_scopes"],"grid_evidence_summary":r["grid_evidence_summary"]})).collect::<Vec<_>>()});
+    }
     if src["state"] != "full_case_sources_ready" {
         return run.finish(None, None);
     }
