@@ -99,8 +99,6 @@ struct ScopeGeometryKey {
     scope_id: String,
     bounds: [u64; 4],
     tolerance: u64,
-    transform: Value,
-    allowed_classes: Vec<String>,
 }
 type ScopeGeometry = (ScopeGeometryKey, Arc<Value>, usize);
 struct CachedInventory {
@@ -163,15 +161,13 @@ pub(crate) fn scoped_component_candidates_cached(
     scope_id: &str,
     bounds: [f64; 4],
     tolerance: f64,
-    transform: &Value,
-    allowed_classes: &[String],
+    _transform: &Value,
+    _allowed_classes: &[String],
 ) -> Result<Value> {
     let key = ScopeGeometryKey {
         scope_id: scope_id.to_owned(),
         bounds: bounds.map(f64::to_bits),
         tolerance: tolerance.to_bits(),
-        transform: transform.clone(),
-        allowed_classes: allowed_classes.to_vec(),
     };
     let cached = CASE_INVENTORIES.with(|cache| {
         let cache = cache.borrow();
@@ -1075,11 +1071,41 @@ mod retained_inventory_snapshot_tests {
                     "actual initial scope extraction seconds={}",
                     t.elapsed().as_secs_f64()
                 );
+                // The normal envelope and jamb supplement use the same raw
+                // drawing scope but different class filters. A subsequent
+                // mapping also must not influence extraction in source XY.
+                let key = ScopeGeometryKey {
+                    scope_id: scope_id.clone(),
+                    bounds: bounds.map(f64::to_bits),
+                    tolerance: 0.0005f64.to_bits(),
+                };
+                let cached = || {
+                    CASE_INVENTORIES.with(|cache| {
+                        let cache = cache.borrow();
+                        let entry = cache
+                            .as_ref()?
+                            .iter()
+                            .find(|e| Arc::ptr_eq(&first, &e.value))?;
+                        assert_eq!(entry.scoped_geometry.len(), 1);
+                        entry
+                            .scoped_geometry
+                            .iter()
+                            .find(|(k, _, _)| *k == key)
+                            .map(|(_, v, _)| Arc::clone(v))
+                    })
+                };
+                let first_raw = cached().expect("actual scope fits the retained raw DTO budget");
                 let t = std::time::Instant::now();
                 let mut repeat = scoped_component_candidates_cached(
-                    &first, &scope_id, bounds, 0.0005, transform, &classes,
+                    &first,
+                    &scope_id,
+                    bounds,
+                    0.0005,
+                    &json!({"translation_m": [1.0, -2.0]}),
+                    &["wall".to_owned()],
                 )
                 .unwrap();
+                assert!(Arc::ptr_eq(&first_raw, &cached().unwrap()));
                 eprintln!(
                     "actual repeat scope extraction seconds={}",
                     t.elapsed().as_secs_f64()
