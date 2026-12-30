@@ -584,9 +584,36 @@ fn stage_storey_claim(
                     .as_str()
                     .is_some_and(|id| retired.contains(id))
         });
-    let get_claim = |c| {
+    let get_claim = |c: &Value| {
         actual_component_storey_claim(c, collection, inherited)
             .or_else(|| family_storey_claim(c, collection, family_scopes))
+            .or_else(|| {
+                // A source-plan filling may omit the already established
+                // structural upper witness. Its actual selected source scope
+                // remains the owner of containment, not the opening's Z.
+                if !matches!(c["class"].as_str(), Some("door" | "window"))
+                    || c["nominal_level_basis"] != "owner_finished_floor"
+                    || !c["vertical_datum_evidence"].is_null()
+                    || c["source_scope_id"].as_str()?.is_empty()
+                {
+                    return None;
+                }
+                let mut witnesses = actual_draft["accepted_component_candidates"]
+                    .as_array()?
+                    .iter()
+                    .filter(|w| {
+                        w["class"] == "wall"
+                            && w["level_group"] == c["level_group"]
+                            && w["source_id"] == c["source_id"]
+                            && w["source_scope_id"] == c["source_scope_id"]
+                            && w["logical_level_instance"] == c["logical_level_instance"]
+                            && w["nominal_level_basis"] == c["nominal_level_basis"]
+                            && w["nominal_level_elevation_mm"] == c["nominal_level_elevation_mm"]
+                    })
+                    .filter_map(|w| component_storey_claim(w, collection));
+                let first = witnesses.next()?;
+                witnesses.all(|w| w == first).then_some(first)
+            })
     };
     let first = get_claim(components.next()?)?;
     components
