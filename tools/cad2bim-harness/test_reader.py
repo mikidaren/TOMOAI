@@ -124,6 +124,99 @@ class ReaderTest(unittest.TestCase):
         self.assertFalse(meshes["Door"])
         self.assertEqual(errors[0]["code"], "open_body")
 
+    def test_reference_mode_downgrades_semantic_faults(self):
+        model = build_model("orphan")
+        member = model.by_type("IfcMember")[0]
+        model.create_entity("IfcPlate", GlobalId=ifcopenshell.guid.new(), Representation=member.Representation)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            model.write(str(path))
+            _, strict_issues = read_model(path)
+            stats = {}
+            meshes, tolerant_issues = read_model(path, mode="reference", stats=stats)
+        self.assertEqual([i["severity"] for i in strict_issues], ["error", "error"])
+        self.assertTrue(meshes["Beam"])
+        self.assertTrue(all(i["severity"] == "warning" for i in tolerant_issues))
+        self.assertEqual(
+            [i["code"] for i in tolerant_issues if i["code"] == "orphan_part"],
+            ["orphan_part", "orphan_part"],
+        )
+        self.assertEqual(stats["skipped_entities"], 2)
+        self.assertEqual(stats["skipped_by_code"], {"orphan_part": 2})
+        self.assertEqual(
+            stats["skipped_by_type"], {"IfcMember": 1, "IfcPlate": 1}
+        )
+        self.assertEqual(
+            stats["imported_entities"] + stats["skipped_entities"],
+            stats["classified_entities"],
+        )
+        self.assertLess(stats["valid_coverage_ratio"], 1.0)
+        self.assertTrue(
+            any(i["code"] == "reference_coverage" for i in tolerant_issues)
+        )
+
+        landing = build_model("landing")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            landing.write(str(path))
+            meshes, issues = read_model(path, mode="reference")
+        self.assertEqual(len(meshes["Stair"]), 2)
+        self.assertEqual(issues[0]["code"], "missing_landing")
+        self.assertEqual(issues[0]["severity"], "warning")
+
+    def test_reference_mode_skips_missing_body_and_only_2d_with_coverage(self):
+        model = build_model("axis")
+        model.create_entity("IfcWall", GlobalId=ifcopenshell.guid.new(), Name="NoRepWall")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            model.write(str(path))
+            _, strict_issues = read_model(path)
+            stats = {}
+            meshes, tolerant_issues = read_model(path, mode="reference", stats=stats)
+        strict_codes = [i["code"] for i in strict_issues if i["severity"] == "error"]
+        self.assertIn("only_2d", strict_codes)
+        self.assertIn("missing_body", strict_codes)
+        self.assertFalse(meshes["Door"])
+        self.assertTrue(meshes["Wall"])
+        self.assertTrue(all(i["severity"] == "warning" for i in tolerant_issues))
+        self.assertEqual(
+            stats["skipped_by_code"], {"missing_body": 1, "only_2d": 1}
+        )
+        self.assertEqual(
+            stats["skipped_by_type"], {"IfcDoor": 1, "IfcWall": 1}
+        )
+        self.assertEqual(stats["by_class"]["Door"]["skipped"], 1)
+        self.assertEqual(stats["by_class"]["Wall"]["skipped"], 1)
+        self.assertGreater(stats["by_class"]["Wall"]["imported"], 0)
+        self.assertEqual(
+            stats["imported_entities"] + stats["skipped_entities"],
+            stats["classified_entities"],
+        )
+        self.assertTrue(
+            any(i["code"] == "reference_coverage" for i in tolerant_issues)
+        )
+
+    def test_reference_mode_skips_bad_mesh_and_reports_type_count(self):
+        model = build_model("open")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            model.write(str(path))
+            strict_meshes, strict_issues = read_model(path)
+            stats = {}
+            tolerant_meshes, tolerant_issues = read_model(
+                path, mode="reference", stats=stats
+            )
+        self.assertFalse(strict_meshes["Door"])
+        self.assertEqual(strict_issues[0]["severity"], "error")
+        self.assertFalse(tolerant_meshes["Door"])
+        self.assertTrue(all(i["severity"] == "warning" for i in tolerant_issues))
+        skipped = [i for i in tolerant_issues if i["code"] == "skipped_reference_entities"]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("IfcDoor", skipped[0]["message"])
+        self.assertIn("1", skipped[0]["message"])
+        self.assertEqual(stats["skipped_by_code"], {"open_body": 1})
+        self.assertEqual(stats["skipped_by_type"], {"IfcDoor": 1})
+
     def test_parse_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.ifc"

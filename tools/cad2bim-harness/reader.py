@@ -98,7 +98,8 @@ def _closed(vertices, faces):
     return bool(np.all(np.isfinite(volumes) & (np.abs(volumes) > 1e-6)))
 
 
-def _classify(model, products, issue):
+def _classify(model, products, issue, mode="prediction", orphan_skipped=None):
+    reference = mode == "reference"
     parents = defaultdict(set)
     for rel in model.by_type("IfcRelAggregates"):
         if rel.RelatingObject:
@@ -113,13 +114,23 @@ def _classify(model, products, issue):
         node = i
         while parents.get(node):
             if len(parents[node]) != 1:
-                issue("ambiguous_parent", i, "Multiple aggregation parents")
+                issue(
+                    "ambiguous_parent",
+                    i,
+                    "Multiple aggregation parents",
+                    "warning" if reference else "error",
+                )
                 break
             node = next(iter(parents[node]))
             if node not in products:
                 break
             if node in seen:
-                issue("aggregate_cycle", i, "Cycle in IfcRelAggregates")
+                issue(
+                    "aggregate_cycle",
+                    i,
+                    "Cycle in IfcRelAggregates",
+                    "warning" if reference else "error",
+                )
                 break
             seen.add(node)
             chain.append(node)
@@ -130,19 +141,32 @@ def _classify(model, products, issue):
             and key == "Stair"
             and not any(products[j].is_a("IfcStair") for j in chain)
         ):
-            issue("landing_owner", i, "LANDING needs an IfcStair aggregate parent")
+            issue(
+                "landing_owner",
+                i,
+                "LANDING needs an IfcStair aggregate parent",
+                "warning" if reference else "error",
+            )
         if p.is_a("IfcMember") or p.is_a("IfcPlate"):
             if not inherited:
                 issue(
                     "orphan_part",
                     i,
                     f"{p.is_a()} needs a classified IfcRelAggregates parent",
+                    "warning" if reference else "error",
                 )
+                if reference and orphan_skipped is not None:
+                    orphan_skipped[p.is_a()] += 1
                 continue
             key = inherited
         elif inherited == "Stair" and p.is_a("IfcSlab"):
             if key != "Stair":
-                issue("missing_landing", i, "Stair slab needs PredefinedType=LANDING")
+                issue(
+                    "missing_landing",
+                    i,
+                    "Stair slab needs PredefinedType=LANDING",
+                    "warning" if reference else "error",
+                )
             key = "Stair"
         elif not key and inherited == "Stair" and not p.is_a("IfcFeatureElement"):
             key = "Stair"
@@ -156,7 +180,8 @@ def _classify(model, products, issue):
     return classes, containers
 
 
-def _read(model, meshes, issue, observe=None):
+def _read(model, meshes, issue, observe=None, mode="prediction", stats=None):
+    reference = mode == "reference"
     schema = model.header.file_schema.schema_identifiers
     if len(schema) != 1 or schema[0].upper() not in ("IFC2X3", "IFC4"):
         issue("schema", 0, f"Unsupported FILE_SCHEMA: {schema}")
@@ -170,12 +195,20 @@ def _read(model, meshes, issue, observe=None):
         return
 
     products = {p.id(): p for p in model.by_type("IfcElement")}
-    classes, containers = _classify(model, products, issue)
+    orphan_skipped = defaultdict(int)
+    classes, containers = _classify(model, products, issue, mode, orphan_skipped)
     settings = geom.settings()
     settings.set("use-world-coords", True)
     settings.set("weld-vertices", True)
     settings.set("convert-back-units", False)
     settings.set("disable-opening-subtractions", False)
+    skipped_types = defaultdict(int, orphan_skipped)
+    skipped_reasons = defaultdict(int)
+    orphan_total = sum(orphan_skipped.values())
+    if orphan_total:
+        skipped_reasons["orphan_part"] += orphan_total
+    class_imported = defaultdict(int)
+    class_skipped = defaultdict(int)
     for i, key in classes.items():
         p = products[i]
         reps = p.Representation.Representations or () if p.Representation else ()
@@ -185,20 +218,29 @@ def _read(model, meshes, issue, observe=None):
         if not bodies:
             if i in containers and not reps:
                 continue
-            issue(
+            code = (
                 "only_2d"
                 if reps
                 and all(
                     (r.RepresentationIdentifier or "").lower() in ("axis", "footprint")
                     for r in reps
                 )
-                else "missing_body",
+                else "missing_body"
+            )
+            issue(
+                code,
                 i,
                 f"{p.is_a()} has no 3D Body",
+                "warning" if reference else "error",
             )
+            if reference:
+                skipped_types[p.is_a()] += 1
+                skipped_reasons[code] += 1
+                class_skipped[key] += 1
             continue
         # Select Body explicitly. A product may also carry a plan or bounding box.
         parts = []
+        failed_entity = False
         for body in bodies:
             try:
                 shape = geom.create_shape(settings, p, body)
@@ -209,23 +251,95 @@ def _read(model, meshes, issue, observe=None):
                 faces = np.asarray(shape.geometry.faces, dtype=np.int64).reshape(-1, 3)
                 if not _closed(vertices, faces):
                     issue(
-                        "open_body", i, f"{p.is_a()} must have closed nonzero 3D shells"
+                        "open_body",
+                        i,
+                        f"{p.is_a()} must have closed nonzero 3D shells",
+                        "warning" if reference else "error",
                     )
+                    if reference:
+                        skipped_types[p.is_a()] += 1
+                        skipped_reasons["open_body"] += 1
+                        class_skipped[key] += 1
+                        failed_entity = True
                     break
                 parts.append((vertices, faces))
             except (RuntimeError, ValueError, AttributeError, TypeError) as exc:
-                issue("geometry", i, f"Cannot tessellate Body #{body.id()}: {exc}")
+                issue(
+                    "geometry",
+                    i,
+                    f"Cannot tessellate Body #{body.id()}: {exc}",
+                    "warning" if reference else "error",
+                )
+                if reference:
+                    skipped_types[p.is_a()] += 1
+                    skipped_reasons["geometry"] += 1
+                    class_skipped[key] += 1
+                    failed_entity = True
                 break
-        else:
+        if failed_entity:
+            continue
+        if parts:
             meshes[key].extend(parts)
+            class_imported[key] += 1
             if observe is not None:
                 observe(p, key, parts)
+    total_imported = sum(class_imported.values())
+    total_skipped = sum(skipped_types.values())
+    total_classified = total_imported + total_skipped
+    coverage_ratio = (
+        round(total_imported / total_classified, 6) if total_classified else 0.0
+    )
+    if stats is not None:
+        by_class = {}
+        for key in CLASSES:
+            imported = class_imported[key]
+            skipped = class_skipped[key]
+            classified = imported + skipped
+            by_class[key] = {
+                "classified": classified,
+                "imported": imported,
+                "skipped": skipped,
+                "coverage_ratio": (
+                    round(imported / classified, 6) if classified else 1.0
+                ),
+            }
+        stats.update(
+            {
+                "classified_entities": total_classified,
+                "imported_entities": total_imported,
+                "skipped_entities": total_skipped,
+                "valid_coverage_ratio": coverage_ratio,
+                "skipped_by_code": dict(sorted(skipped_reasons.items())),
+                "skipped_by_type": dict(sorted(skipped_types.items())),
+                "by_class": by_class,
+            }
+        )
+    if reference:
+        for entity_type, count in sorted(skipped_types.items()):
+            issue(
+                "skipped_reference_entities",
+                0,
+                f"Skipped {count} reference {entity_type} entity/entities during geometry import",
+                "warning",
+            )
+        if total_skipped:
+            breakdown = ", ".join(
+                f"{code}={count}" for code, count in sorted(skipped_reasons.items())
+            )
+            issue(
+                "reference_coverage",
+                0,
+                f"Imported {total_imported}/{total_classified} reference entities ({coverage_ratio * 100:.2f}% coverage; skipped: {breakdown})",
+                "warning",
+            )
     if not any(meshes.values()):
         issue("empty_model", 0, "No usable classified bodies")
 
 
-def read_model(path, observe=None):
-    """Return class meshes and element diagnostics. File-level issues use id 0."""
+def read_model(path, observe=None, *, mode="prediction", stats=None):
+    """Return class meshes and diagnostics; references tolerate isolated bad entities."""
+    if mode not in ("prediction", "reference"):
+        raise ValueError("mode must be 'prediction' or 'reference'")
     meshes = {key: [] for key in CLASSES}
     issues = []
 
@@ -236,7 +350,7 @@ def read_model(path, observe=None):
 
     try:
         model = ifcopenshell.open(path, format=".ifc")
-        _read(model, meshes, issue, observe)
+        _read(model, meshes, issue, observe, mode, stats)
     except ifcopenshell.SchemaError as exc:
         issue("schema", 0, str(exc))
     except (

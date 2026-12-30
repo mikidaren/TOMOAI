@@ -69,6 +69,72 @@ class BenchmarkTests(unittest.TestCase):
             self.assertIn(issue, [x["code"] for x in rows[variant]["candidate_issues"]])
             self.assertEqual(rows[variant]["total"], 0)
 
+    def test_reference_tolerance_does_not_invalidate_score(self):
+        candidate = self.inputs / "candidate.ifc"
+        write_model(candidate)
+        for variant, expected_code in (
+            ("open", "open_body"),
+            ("axis", "only_2d"),
+        ):
+            reference = self.inputs / f"reference-{variant}.ifc"
+            write_model(reference, variant)
+            code, _, report = self.run_cli(
+                "--candidate", candidate, "--reference", reference
+            )
+            row = report["cases"][candidate.stem]
+            self.assertEqual(code, 0)
+            self.assertEqual(row["status"], "scored")
+            self.assertIsNotNone(row["total"])
+            self.assertTrue(
+                any(
+                    i["code"] == "skipped_reference_entities"
+                    for i in row["reference_issues"]
+                )
+            )
+            self.assertTrue(
+                any(
+                    i["code"] == "reference_coverage"
+                    for i in row["reference_issues"]
+                )
+            )
+            self.assertTrue(
+                all(i["severity"] == "warning" for i in row["reference_issues"])
+            )
+            cov = row["reference_coverage"]
+            self.assertEqual(cov["skipped_by_code"], {expected_code: 1})
+            self.assertGreater(cov["imported_entities"], 0)
+            self.assertLess(cov["valid_coverage_ratio"], 1.0)
+
+        import ifcopenshell
+
+        empty_ref = self.inputs / "reference-empty.ifc"
+        model = ifcopenshell.file(schema="IFC4")
+        mm = model.create_entity(
+            "IfcSIUnit", UnitType="LENGTHUNIT", Prefix="MILLI", Name="METRE"
+        )
+        units = model.create_entity("IfcUnitAssignment", Units=[mm])
+        model.create_entity(
+            "IfcProject",
+            GlobalId=ifcopenshell.guid.new(),
+            Name="Empty",
+            UnitsInContext=units,
+        )
+        model.create_entity("IfcWall", GlobalId=ifcopenshell.guid.new(), Name="NoRep")
+        model.write(str(empty_ref))
+        code, _, report = self.run_cli(
+            "--candidate", candidate, "--reference", empty_ref
+        )
+        row = report["cases"][candidate.stem]
+        self.assertEqual(code, 1)
+        self.assertEqual(row["status"], "invalid_reference")
+        self.assertIsNone(row["total"])
+        self.assertTrue(
+            any(
+                i["code"] == "empty_model" and i["severity"] == "error"
+                for i in row["reference_issues"]
+            )
+        )
+
     def test_validation_and_invalid_reference(self):
         a = self.root / "中文.ifc"
         write_model(a)
