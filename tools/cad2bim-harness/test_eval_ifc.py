@@ -69,6 +69,19 @@ class BenchmarkTests(unittest.TestCase):
             self.assertIn(issue, [x["code"] for x in rows[variant]["candidate_issues"]])
             self.assertEqual(rows[variant]["total"], 0)
 
+    def test_reference_tolerance_does_not_invalidate_score(self):
+        reference = self.inputs / "reference.ifc"
+        candidate = self.inputs / "candidate.ifc"
+        write_model(reference, "open")
+        write_model(candidate)
+        code, _, report = self.run_cli("--candidate", candidate, "--reference", reference)
+        row = report["cases"][candidate.stem]
+        self.assertEqual(code, 0)
+        self.assertEqual(row["status"], "scored")
+        self.assertIsNotNone(row["total"])
+        self.assertTrue(any(i["code"] == "skipped_reference_entities" for i in row["reference_issues"]))
+        self.assertTrue(all(i["severity"] == "warning" for i in row["reference_issues"]))
+
     def test_validation_and_invalid_reference(self):
         a = self.root / "中文.ifc"
         write_model(a)
