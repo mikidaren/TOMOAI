@@ -98,7 +98,8 @@ def _closed(vertices, faces):
     return bool(np.all(np.isfinite(volumes) & (np.abs(volumes) > 1e-6)))
 
 
-def _classify(model, products, issue):
+def _classify(model, products, issue, mode="prediction"):
+    reference = mode == "reference"
     parents = defaultdict(set)
     for rel in model.by_type("IfcRelAggregates"):
         if rel.RelatingObject:
@@ -130,19 +131,20 @@ def _classify(model, products, issue):
             and key == "Stair"
             and not any(products[j].is_a("IfcStair") for j in chain)
         ):
-            issue("landing_owner", i, "LANDING needs an IfcStair aggregate parent")
+            issue("landing_owner", i, "LANDING needs an IfcStair aggregate parent", "warning" if reference else "error")
         if p.is_a("IfcMember") or p.is_a("IfcPlate"):
             if not inherited:
                 issue(
                     "orphan_part",
                     i,
                     f"{p.is_a()} needs a classified IfcRelAggregates parent",
+                    "warning" if reference else "error",
                 )
                 continue
             key = inherited
         elif inherited == "Stair" and p.is_a("IfcSlab"):
             if key != "Stair":
-                issue("missing_landing", i, "Stair slab needs PredefinedType=LANDING")
+                issue("missing_landing", i, "Stair slab needs PredefinedType=LANDING", "warning" if reference else "error")
             key = "Stair"
         elif not key and inherited == "Stair" and not p.is_a("IfcFeatureElement"):
             key = "Stair"
@@ -156,7 +158,7 @@ def _classify(model, products, issue):
     return classes, containers
 
 
-def _read(model, meshes, issue, observe=None):
+def _read(model, meshes, issue, observe=None, mode="prediction"):
     schema = model.header.file_schema.schema_identifiers
     if len(schema) != 1 or schema[0].upper() not in ("IFC2X3", "IFC4"):
         issue("schema", 0, f"Unsupported FILE_SCHEMA: {schema}")
@@ -170,12 +172,13 @@ def _read(model, meshes, issue, observe=None):
         return
 
     products = {p.id(): p for p in model.by_type("IfcElement")}
-    classes, containers = _classify(model, products, issue)
+    classes, containers = _classify(model, products, issue, mode)
     settings = geom.settings()
     settings.set("use-world-coords", True)
     settings.set("weld-vertices", True)
     settings.set("convert-back-units", False)
     settings.set("disable-opening-subtractions", False)
+    skipped_types = defaultdict(int)
     for i, key in classes.items():
         p = products[i]
         reps = p.Representation.Representations or () if p.Representation else ()
@@ -208,24 +211,32 @@ def _read(model, meshes, issue, observe=None):
                 )
                 faces = np.asarray(shape.geometry.faces, dtype=np.int64).reshape(-1, 3)
                 if not _closed(vertices, faces):
-                    issue(
-                        "open_body", i, f"{p.is_a()} must have closed nonzero 3D shells"
-                    )
+                    issue("open_body", i, f"{p.is_a()} must have closed nonzero 3D shells", "warning" if mode == "reference" else "error")
+                    if mode == "reference":
+                        skipped_types[p.is_a()] += 1
+                        continue
                     break
                 parts.append((vertices, faces))
             except (RuntimeError, ValueError, AttributeError, TypeError) as exc:
-                issue("geometry", i, f"Cannot tessellate Body #{body.id()}: {exc}")
+                issue("geometry", i, f"Cannot tessellate Body #{body.id()}: {exc}", "warning" if mode == "reference" else "error")
+                if mode == "reference":
+                    skipped_types[p.is_a()] += 1
+                    continue
                 break
-        else:
+        if parts:
             meshes[key].extend(parts)
             if observe is not None:
                 observe(p, key, parts)
+    for entity_type, count in sorted(skipped_types.items()):
+        issue("skipped_reference_entities", 0, f"Skipped {count} reference {entity_type} entity/entities during geometry import", "warning")
     if not any(meshes.values()):
         issue("empty_model", 0, "No usable classified bodies")
 
 
-def read_model(path, observe=None):
-    """Return class meshes and element diagnostics. File-level issues use id 0."""
+def read_model(path, observe=None, *, mode="prediction"):
+    """Return class meshes and diagnostics; references tolerate isolated bad entities."""
+    if mode not in ("prediction", "reference"):
+        raise ValueError("mode must be 'prediction' or 'reference'")
     meshes = {key: [] for key in CLASSES}
     issues = []
 
@@ -236,7 +247,7 @@ def read_model(path, observe=None):
 
     try:
         model = ifcopenshell.open(path, format=".ifc")
-        _read(model, meshes, issue, observe)
+        _read(model, meshes, issue, observe, mode)
     except ifcopenshell.SchemaError as exc:
         issue("schema", 0, str(exc))
     except (
