@@ -970,6 +970,214 @@ fn sill(code: &str, w: i64, h: i64, notes: &[&Row<'_>]) -> Option<(i64, Value)> 
         json!({"basis":"actual_source_note_width_height_sill_code_with_nominal_decimetre_suffix_assumption","nominal_sill_mm":value,"actual_source_note":notes.first()?.evidence,"measurement_verified":false}),
     ))
 }
+fn actual_mark_occurrence_ids(records: &[Value], label: &Value) -> Option<Vec<u64>> {
+    let path = label["native_row"]["occurrence_path"].as_array()?;
+    let mut ids = Vec::new();
+    for item in path {
+        let r = records.iter().find(|r| {
+            r["source_record_reference"]["entity_kind"] == "INSERT"
+                && r["source_record_reference"]["handle"] == item["handle"]
+                && r["source_record_reference"]["occurrence_path"] == json!(ids)
+        })?;
+        ids.push(r["source_record_reference"]["record"].as_u64()?);
+    }
+    Some(ids)
+}
+fn actual_attribute_mark_without_admitted_geometry(records: &[Value], label: &Value) -> bool {
+    let native = &label["native_row"];
+    if native["kind"] != "ATTRIB"
+        || native["attribute_binding"].is_null()
+        || native["attribute_tag"].is_null()
+    {
+        return false;
+    }
+    let Some(ids) = actual_mark_occurrence_ids(records, label).filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    // The actual mark is independently authored. A missing native INSERT
+    // descendant is not proof that the original symbol physically is empty.
+    // Use the direct exact jamb route only when no descendant geometry was
+    // admitted, not when a real native symbol can already be interpreted.
+    !records.iter().any(|r| {
+        r["source_record_reference"]["occurrence_path"]
+            .as_array()
+            .is_some_and(|p| {
+                p.len() >= ids.len() && ids.iter().zip(p).all(|(a, b)| b.as_u64() == Some(*a))
+            })
+            && (r["native_disposition"] == "accepted"
+                || r["actual_native_segments"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty()))
+    })
+}
+/// Native frame evidence can recover mixed-layer source symbols. It is
+/// not a wall thickness or a schedule. Bind the exact original authored
+/// label and source row/page identities; only admit a unique real jamb
+/// rectangle with the independently read rough width.
+fn native_window_segments(
+    inventory: &Value,
+    report: &Value,
+    index: usize,
+    records: &BTreeMap<u64, &Value>,
+    scope: [f64; 4],
+) -> Option<Segment> {
+    let line = report["lines"].as_array()?.get(index)?;
+    let page = report["line_pages"].as_array()?.get(index)?;
+    let row = records.get(&line["ordinal"].as_u64()?)?;
+    let rf = &row["source_record_reference"];
+    if row["native_disposition"] != "accepted"
+        || rf["handle"] != line["handle"]
+        || rf["physical_source_line"] != line["source_line"]
+        || rf["occurrence_path"] != line["occurrence_path"]
+        || rf["entity_kind"] != line["source_kind"]
+    {
+        return None;
+    }
+    let idx = page["curve_page"].as_u64()? as usize;
+    let pp = inventory["source_pages"].as_array()?.get(idx)?;
+    let source_pin = &pp["native_receipt_sha256"];
+    if !row["actual_native_segment_receipt_sha256s"]
+        .as_array()?
+        .contains(source_pin)
+    {
+        return None;
+    }
+    let points = serde_json::from_value::<[[f64; 3]; 2]>(line["endpoints_m"].clone()).ok()?;
+    let a = [points[0][0], points[0][1]];
+    let b = [points[1][0], points[1][1]];
+    if !inside(a, scope) || !inside(b, scope) {
+        return None;
+    }
+    let mut reference = rf.clone();
+    reference["segment"] = line["segment"].clone();
+    reference["native_curve_receipt_sha256"] = source_pin.clone();
+    Some(Segment { a, b, reference })
+}
+fn native_window_matches<'a>(
+    inventory: &Value,
+    report: &Value,
+    labels: &'a [Row<'a>],
+    by_code: &BTreeMap<String, &Value>,
+    scope: [f64; 4],
+    tol: f64,
+) -> Vec<(&'a Row<'a>, [[f64; 2]; 2], Vec<Value>, Vec<Segment>, Value)> {
+    let records = inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some((r["source_record_reference"]["record"].as_u64()?, r)))
+        .collect::<BTreeMap<_, _>>();
+    // Index scoped scheduled marks once; the full native identity comparison
+    // below still distinguishes repeated codes/occurrences.
+    let mut marks_by_text = BTreeMap::<&str, Vec<(&Row<'_>, &Value)>>::new();
+    for l in labels.iter().filter(|l| inside(l.xy, scope)) {
+        let Some(r) = by_code.get(l.text) else {
+            continue;
+        };
+        if matches!(r["class"].as_str(), Some("window" | "curtain_wall")) {
+            if let Some(text) = l.evidence["native_row"]["display_text"].as_str() {
+                marks_by_text.entry(text).or_default().push((l, *r));
+            }
+        }
+    }
+    let mut matches = Vec::new();
+    for c in report["windows"].as_array().into_iter().flatten() {
+        let Some((label, row)) = (|| {
+            let mut marks: Vec<(&Row<'_>, &Value)> = Vec::new();
+            for pair in c["labels"].as_array()? {
+                let i = pair[0].as_u64()? as usize;
+                let native = report["labels"].as_array()?.get(i)?;
+                let Some(text) = native["display_text"].as_str() else {
+                    continue;
+                };
+                for &(l, r) in marks_by_text.get(text).into_iter().flatten() {
+                    let actual = &l.evidence["native_row"];
+                    if actual["source"] == native["source"]
+                        && actual["occurrence_path"] == native["occurrence_path"]
+                        && actual["display_text"] == native["display_text"]
+                        && !marks.iter().any(|(old, _)| std::ptr::eq(*old, l))
+                    {
+                        marks.push((l, r));
+                    }
+                }
+            }
+            let [(l, r)] = marks.as_slice() else {
+                return None;
+            };
+            Some((*l, *r))
+        })() else {
+            continue;
+        };
+        let Some(width) = row["width_mm"].as_i64().map(|v| v as f64 * 0.001) else {
+            continue;
+        };
+        if c["width_m"]
+            .as_f64()
+            .is_none_or(|w| (w - width).abs() > 2. * tol)
+        {
+            continue;
+        }
+        let get = |v: &Value| {
+            native_window_segments(inventory, report, v.as_u64()? as usize, &records, scope)
+        };
+        let Some(symbol) = c["parallel_lines"]
+            .as_array()
+            .and_then(|v| v.iter().map(get).collect::<Option<Vec<_>>>())
+        else {
+            continue;
+        };
+        if symbol.len() < 2 {
+            continue;
+        }
+        let Some(ends) = c["wall_end_lines"].as_array().filter(|v| v.len() == 2) else {
+            continue;
+        };
+        let Some(left) = ends[0]
+            .as_array()
+            .and_then(|v| v.iter().map(get).collect::<Option<Vec<_>>>())
+        else {
+            continue;
+        };
+        let Some(right) = ends[1]
+            .as_array()
+            .and_then(|v| v.iter().map(get).collect::<Option<Vec<_>>>())
+        else {
+            continue;
+        };
+        if left.is_empty() || right.is_empty() {
+            continue;
+        }
+        let all = left.iter().chain(&right).cloned().collect::<Vec<_>>();
+        let Some((rect, jambs)) = rect_from_jambs(&symbol, &all, width, tol) else {
+            continue;
+        };
+        if jambs.len() != 2
+            || !((left.iter().any(|s| s.reference == jambs[0])
+                && right.iter().any(|s| s.reference == jambs[1]))
+                || (left.iter().any(|s| s.reference == jambs[1])
+                    && right.iter().any(|s| s.reference == jambs[0])))
+        {
+            continue;
+        }
+        let witness = json!({"basis":"actual_native_parallel_window_with_independent_schedule_and_jambs",
+            "report_sha256":inventory["native_building_evidence"]["report_sha256"],"actual_native_candidate":c,
+            "measurement_verified":false,"construction_approved":false});
+        matches.push((label, rect, jambs, symbol, witness));
+    }
+    // The same label or the same physical aperture must not be assigned twice.
+    let mut unique = Vec::new();
+    for (i, x) in matches.iter().enumerate() {
+        if matches.iter().enumerate().any(|(j, y)| {
+            i != j
+                && (std::ptr::eq(x.0, y.0)
+                    || (0..2).all(|k| (0..2).all(|a| (x.1[k][a] - y.1[k][a]).abs() <= tol)))
+        }) {
+            continue;
+        }
+        unique.push(x.clone());
+    }
+    unique
+}
 pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -> Value {
     let schedule = schedule(inventory);
     let labels = label_rows(inventory);
@@ -1015,9 +1223,10 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         .filter(|l| {
             inside(l.xy, scope)
                 && by_code.contains_key(l.text)
-                && l.evidence["native_row"]["occurrence_path"]
+                && (l.evidence["native_row"]["occurrence_path"]
                     .as_array()
                     .is_some_and(Vec::is_empty)
+                    || actual_attribute_mark_without_admitted_geometry(records, &l.evidence))
         })
         .filter_map(|l| {
             let row = by_code[l.text];
@@ -1039,6 +1248,13 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             Some((l, rect, refs))
         })
         .collect::<Vec<_>>();
+    let native_result = crate::dxf_building_evidence::load_from_inventory(inventory);
+    let native_windows = native_result
+        .as_ref()
+        .ok()
+        .and_then(|r| r.as_ref())
+        .map(|report| native_window_matches(inventory, report, &labels, &by_code, scope, tol))
+        .unwrap_or_default();
     let mut accepted = Vec::new();
     let mut unresolved = Vec::new();
     let mut seen = BTreeSet::new();
@@ -1051,22 +1267,11 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         let w = row["width_mm"].as_i64().unwrap();
         let h = row["height_mm"].as_i64().unwrap();
         let path = label.evidence["native_row"]["occurrence_path"].as_array();
-        let mut ids = Vec::<u64>::new();
-        if let Some(path) = path {
-            for item in path {
-                let Some(r) = records.iter().find(|r| {
-                    r["source_record_reference"]["entity_kind"] == "INSERT"
-                        && r["source_record_reference"]["handle"] == item["handle"]
-                        && r["source_record_reference"]["occurrence_path"] == json!(ids)
-                }) else {
-                    ids.clear();
-                    break;
-                };
-                ids.push(r["source_record_reference"]["record"].as_u64().unwrap());
-            }
-        }
+        let ids = actual_mark_occurrence_ids(records, &label.evidence).unwrap_or_default();
+        let attribute_direct =
+            actual_attribute_mark_without_admitted_geometry(records, &label.evidence);
         let pending = |why: &str| json!({"opening_code":label.text,"class":class,"reason":why,"actual_instance_label":label.evidence,"source_schedule":row});
-        let direct = if ids.is_empty() && path.is_some_and(Vec::is_empty) {
+        let direct = if (ids.is_empty() && path.is_some_and(Vec::is_empty)) || attribute_direct {
             direct_labels
                 .iter()
                 .find(|(l, _, _)| std::ptr::eq(*l, label))
@@ -1082,7 +1287,18 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
         } else {
             None
         };
-        let symbol = if let Some((rect, _)) = direct.as_ref() {
+        let native_window = if direct.is_none() && (ids.is_empty() || attribute_direct) {
+            native_windows
+                .iter()
+                .find(|(l, _, _, _, _)| std::ptr::eq(*l, label))
+        } else {
+            None
+        };
+        let direct =
+            direct.or_else(|| native_window.map(|(_, rect, jambs, _, _)| (*rect, jambs.clone())));
+        let symbol = if let Some((_, _, _, native_symbol, _)) = native_window {
+            native_symbol.clone()
+        } else if let Some((rect, _)) = direct.as_ref() {
             direct_symbols(class, *rect)
         } else {
             if ids.is_empty() {
@@ -1131,7 +1347,7 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             unresolved.push(pending("symbol_span_or_actual_wall_jambs_unresolved"));
             continue;
         };
-        let (filling, fill_evidence) = (!symbol.is_empty()).then(|| actual_fill_rect(
+        let (filling, mut fill_evidence) = (!symbol.is_empty()).then(|| actual_fill_rect(
             &symbol,
             rect,
             w as f64 * 0.001,
@@ -1142,6 +1358,12 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             rect,
             json!({"basis":"nominal_simplified_full_opening_filling_thickness","adjustable":true}),
         ));
+        if let Some((_, _, _, _, witness)) = native_window {
+            fill_evidence["actual_native_parallel_window_evidence"] = witness.clone();
+        }
+        if attribute_direct && direct.is_some() {
+            fill_evidence["actual_source_marker_fallback"] = json!({"basis":"actual_attribute_mark_and_independent_unique_finite_source_jambs","native_symbol_geometry_admitted":false,"original_symbol_geometry_unresolved":true,"actual_marker_occurrence_path":label.evidence["native_row"]["occurrence_path"],"actual_marker_source":label.evidence["native_row"]["source"],"measurement_verified":false});
+        }
         let mut refs = symbol
             .iter()
             .map(|s| s.reference.clone())
@@ -1172,6 +1394,9 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             p["actual_wall_jamb_references"] = json!(jambs);
             p["source_segment_references"] = json!(refs);
             p["direct_source_mark_unique_jamb_pair"] = json!(direct.is_some());
+            if attribute_direct && direct.is_some() {
+                p["actual_attribute_marker_without_admitted_symbol_geometry"] = json!(true);
+            }
             unresolved.push(p);
             continue;
         };
@@ -1182,9 +1407,69 @@ pub(super) fn opening_candidates(inventory: &Value, scope: [f64; 4], tol: f64) -
             class
         ]);
         let id = crate::agent_loop::hash(serde_json::to_vec(&identity).unwrap().as_slice());
-        accepted.push(json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"direct_source_mark_unique_jamb_pair":direct.is_some(),"nominal_exact_cardinal_rectangle_xy_m":filling,"rough_opening_footprint_xy_m":rect,"actual_filling_footprint_evidence":fill_evidence,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false}));
+        let mut admitted = json!({"component_candidate_id":id,"semantic_candidates":[class],"geometry_basis":"schedule_and_native_opening_symbol","actual_opening_footprint_basis":basis,"direct_source_mark_unique_jamb_pair":direct.is_some(),"nominal_exact_cardinal_rectangle_xy_m":filling,"rough_opening_footprint_xy_m":rect,"actual_filling_footprint_evidence":fill_evidence,"source_segment_references":refs,"actual_wall_jamb_references":jambs,"opening_schedule":row,"actual_instance_label":label.evidence,"opening_vertical_evidence":vertical,"opening_sill_offset_mm":base_mm,"opening_height_mm":h,"source_host_relationship_verified":false,"semantic_verified":false,"measurement_verified":false});
+        if attribute_direct && direct.is_some() {
+            admitted["actual_attribute_marker_without_admitted_symbol_geometry"] = json!(true);
+        }
+        accepted.push(admitted);
     }
-    json!({"schema":"tomoai.dxf-source-opening-candidates/1","source_schedule":schedule,"accepted_candidates":accepted,"unresolved_candidates":unresolved,"geometry_written":false})
+    // A fallback marker must not claim a gap already described by another
+    // actual mark/symbol (including an unresolved source sill candidate).
+    let fallback = |r: &Value| {
+        r["actual_attribute_marker_without_admitted_symbol_geometry"] == true
+            || r["actual_filling_footprint_evidence"]["actual_native_parallel_window_evidence"]
+                .is_object()
+    };
+    let fallback_reason = |r: &Value| {
+        if r["actual_attribute_marker_without_admitted_symbol_geometry"] == true {
+            "actual_attribute_mark_competes_for_same_source_opening"
+        } else {
+            "actual_native_window_mark_competes_for_same_source_opening"
+        }
+    };
+    let ambiguous = |row: &Value| {
+        if !fallback(row) {
+            return false;
+        }
+        let Some(a) =
+            serde_json::from_value::<[[f64; 2]; 2]>(row["rough_opening_footprint_xy_m"].clone())
+                .ok()
+        else {
+            return false;
+        };
+        accepted.iter().chain(unresolved.iter()).any(|other| {
+            other["actual_instance_label"] != row["actual_instance_label"]
+                && serde_json::from_value::<[[f64; 2]; 2]>(
+                    other["rough_opening_footprint_xy_m"].clone(),
+                )
+                .ok()
+                .is_some_and(|b| (0..2).all(|i| (0..2).all(|j| (a[i][j] - b[i][j]).abs() <= tol)))
+        })
+    };
+    let conflicts = accepted
+        .iter()
+        .chain(unresolved.iter())
+        .filter(|r| ambiguous(r))
+        .map(|r| r["actual_instance_label"].clone())
+        .collect::<Vec<_>>();
+    let mut withheld = vec![];
+    accepted.retain(|r|{
+        if fallback(r)&&conflicts.contains(&r["actual_instance_label"]){
+            withheld.push(json!({"opening_code":r["opening_schedule"]["opening_code"],"class":r["semantic_candidates"][0],"reason":fallback_reason(r),"actual_instance_label":r["actual_instance_label"],"source_schedule":r["opening_schedule"]}));
+            false
+        }else{true}
+    });
+    for r in &mut unresolved {
+        if fallback(r) && conflicts.contains(&r["actual_instance_label"]) {
+            r["reason"] = json!(fallback_reason(r));
+        }
+    }
+    unresolved.extend(withheld);
+    let mut result = json!({"schema":"tomoai.dxf-source-opening-candidates/1","source_schedule":schedule,"accepted_candidates":accepted,"unresolved_candidates":unresolved,"geometry_written":false});
+    if let Err(f) = native_result {
+        result["native_building_evidence_fault"] = json!(f);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -1501,5 +1786,85 @@ mod direct_mark_tests {
             adjacent_wall_face_candidates(&inv, [-1., -1., 2., 2.], &unbound, 0.0005).len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod retained_attribute_marker_tests {
+    use super::*;
+    #[test]
+    #[ignore = "retained actual source semantic inventory and mapped plan scopes; no raw reparse"]
+    fn actual_retained_attribute_marker_direct_jambs() {
+        let root =
+            std::path::PathBuf::from(std::env::var("TOMOAI_ACTUAL_ATTRIBUTE_MARK_CASE").unwrap());
+        let source: Value =
+            serde_json::from_slice(&std::fs::read(root.join("sources/result.json")).unwrap())
+                .unwrap();
+        let arch = source["inventory_pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["source_id"] == "architectural")
+            .unwrap();
+        let inventory = std::path::PathBuf::from(arch["inventory"].as_str().unwrap());
+        assert_eq!(
+            crate::reference_runner::digest_file(&inventory, u64::MAX).unwrap(),
+            arch["inventory_sha256"].as_str().unwrap()
+        );
+        let inv: Value = serde_json::from_slice(&std::fs::read(inventory).unwrap()).unwrap();
+        let reg_path = root
+            .join("sources")
+            .join(source["registration_leaf"].as_str().unwrap());
+        assert_eq!(
+            crate::reference_runner::digest_file(&reg_path, u64::MAX).unwrap(),
+            source["registration_sha256"].as_str().unwrap()
+        );
+        let reg: Value = serde_json::from_slice(&std::fs::read(reg_path).unwrap()).unwrap();
+        let plan: Value = serde_json::from_slice(
+            &std::fs::read(root.join("envelope-plan/envelope-plan.json")).unwrap(),
+        )
+        .unwrap();
+        let mut count = 0;
+        for r in plan["actual_source_level_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["state"] == "source_envelope_selection_ready")
+        {
+            let scope = reg["source_sheet_comparisons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| {
+                    s["sheet_grid_candidate_id"] == r["actual_scope"]["sheet_grid_candidate_id"]
+                })
+                .unwrap();
+            let bounds =
+                serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).unwrap();
+            let got = opening_candidates(&inv, bounds, 0.0005);
+            for x in got["accepted_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(got["unresolved_candidates"].as_array().unwrap())
+                .filter(|x| {
+                    x["actual_attribute_marker_without_admitted_symbol_geometry"] == true
+                        && x["reason"] != "actual_attribute_mark_competes_for_same_source_opening"
+                })
+            {
+                assert_eq!(
+                    x["actual_wall_jamb_references"].as_array().unwrap().len(),
+                    2
+                );
+                assert_eq!(x["actual_instance_label"]["native_row"]["kind"], "ATTRIB");
+                assert!(
+                    x["actual_filling_footprint_evidence"]["actual_source_marker_fallback"]
+                        .is_object()
+                );
+                count += 1;
+            }
+        }
+        eprintln!("actual attributed source markers with unique independent jambs: {count}");
+        assert!(count > 0);
     }
 }

@@ -24,6 +24,8 @@ struct Mark {
     row: Value,
     thickness: Option<i64>,
     reinforcement: bool,
+    inferred_role_marker: bool,
+    local_exception: bool,
 }
 fn in_rect(p: [f64; 2], r: Rect) -> bool {
     (0..2).all(|k| p[k] >= r[0][k] as f64 && p[k] <= r[1][k] as f64)
@@ -127,6 +129,8 @@ fn mapped_labels(
     scope: &Value,
     mapping: &Value,
     explicit_h_scope: bool,
+    autonomous_field: bool,
+    nominal_top_mm: i64,
 ) -> Vec<Mark> {
     let Some(bounds) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()).ok()
     else {
@@ -152,6 +156,8 @@ fn mapped_labels(
             });
     let thick =
         Regex::new(r"(?i)(?:\bh\s*=|板厚\s*[:：=]?|slab\s*thickness\s*[:=]?)\s*(\d{1,4})").unwrap();
+    let local_top =
+        Regex::new(r"(?i)^\s*H\s*[=\u{ff1d}]\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*(mm|m)?\s*$").unwrap();
     let steel =
         Regex::new(r"(?:%%[0-9]{2,3}|[ΦφØ]|[TtRr][0-9]+).*@\s*[0-9]+|(?:附加|REBAR).*@\s*[0-9]+")
             .unwrap();
@@ -184,6 +190,52 @@ fn mapped_labels(
                         && !l.contains("\u{6881}")
                 })
                 && (steel.is_match(txt) || txt.trim().parse::<u32>().is_ok());
+            let layer = a["effective_layer"].as_str().unwrap_or("");
+            let lower = layer.to_ascii_lowercase();
+            // A numeric mark on an explicitly slab-reinforcement annotation
+            // layer represents rebar extent, NOT slab thickness or a generic
+            // numerical dimension. Its located anchor corroborates slab field.
+            let inferred_role_marker = autonomous_field
+                && is_slab_sheet
+                && txt.trim().parse::<u32>().is_ok_and(|n| n > 0)
+                && ((layer.contains("\u{677f}")
+                    && layer.contains("\u{7b4b}")
+                    && layer.contains("\u{6807}\u{6ce8}"))
+                    || (lower.contains("slab")
+                        && (lower.contains("rebar") || lower.contains("reinforcement"))
+                        && (lower.contains("text") || lower.contains("annot"))));
+            let different_actual_top = local_top
+                .captures(txt)
+                .and_then(|c| {
+                    let scale = if c
+                        .get(2)
+                        .is_some_and(|v| v.as_str().eq_ignore_ascii_case("mm"))
+                    {
+                        1.
+                    } else {
+                        1000.
+                    };
+                    Some(c[1].parse::<f64>().ok()? * scale)
+                })
+                .is_some_and(|z| z.is_finite() && (z - nominal_top_mm as f64).abs() > 0.5);
+            let local_exception = autonomous_field
+                && is_slab_sheet
+                && (different_actual_top
+                    || [
+                        "\u{697c}\u{68af}\u{95f4}",
+                        "\u{4e95}",
+                        "\u{6d1e}",
+                        "\u{65e0}\u{677f}",
+                        "\u{7a7a}\u{8c03}\u{677f}",
+                        "\u{62d6}\u{5e03}\u{6c60}",
+                        "stairwell",
+                        "shaft",
+                        "void",
+                        "opening",
+                        "no slab",
+                    ]
+                    .iter()
+                    .any(|k| txt.to_ascii_lowercase().contains(*k)));
             let thickness = if explicit_h_scope && thick.is_match(txt)
                 || a["effective_layer"]
                     .as_str()
@@ -195,7 +247,7 @@ fn mapped_labels(
             } else {
                 None
             };
-            if !reinforcement && thickness.is_none() {
+            if !reinforcement && !inferred_role_marker && !local_exception && thickness.is_none() {
                 return None;
             }
             Some(Mark {
@@ -206,6 +258,8 @@ fn mapped_labels(
                 row: l.clone(),
                 thickness,
                 reinforcement,
+                inferred_role_marker,
+                local_exception,
             })
         })
         .collect()
@@ -473,6 +527,119 @@ fn default_thickness(inventory: &Value, scope: &Value) -> Option<(i64, Value, bo
     }
     Some((value, evidence, matches.iter().any(|x| x.2)))
 }
+/// Existing strict defaults stay unchanged. Autonomous drafts may also
+/// consume the explicit source drafting syntax "unspecified slab thickness
+/// is h=N mm", bound to the same actual slab scope.
+fn structural_layout_title(scope: &Value) -> bool {
+    scope["title_candidates"][0]["raw_text"]
+        .as_str()
+        .is_some_and(|t| {
+            let lower = t.to_ascii_lowercase();
+            let p = t.strip_suffix("\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{5e03}\u{7f6e}\u{56fe}");
+            p.is_some_and(|p| !p.contains("\u{5899}") && !p.contains("\u{67f1}"))
+                || (lower.ends_with("structural layout plan")
+                    && !lower.contains("column")
+                    && !lower.contains("wall"))
+        })
+}
+pub(crate) fn source_default(
+    inventory: &Value,
+    scope: &Value,
+    autonomous: bool,
+) -> Option<(i64, Value, bool)> {
+    let existing = default_thickness(inventory, scope);
+    if !autonomous || !(slab_title(scope) || structural_layout_title(scope)) {
+        return existing;
+    }
+    // A partial grid fragment may be closer to an external notes column
+    // than its full plan. Associate by genuine slab-role title anchor,
+    // de-duplicating the same authored title attached to several fragments.
+    let genuine_title = |v: &Value| {
+        (slab_title(v) || structural_layout_title(v))
+            && v["title_candidates"][0]["raw_text"]
+                .as_str()
+                .is_some_and(|t| {
+                    t.chars().count() <= 80
+                        && !t.contains(['\u{3002}', '\u{ff0c}', '\u{ff1b}', ';'])
+                })
+    };
+    if !genuine_title(scope) {
+        return existing;
+    }
+    let title = &scope["title_candidates"][0];
+    let same_title = |t: &Value| {
+        t["source"] == title["source"]
+            && t["occurrence_path"] == title["occurrence_path"]
+            && t["raw_text"] == title["raw_text"]
+    };
+    let Ok(anchor) = serde_json::from_value::<[f64; 2]>(title["anchor_xy_m"].clone()) else {
+        return existing;
+    };
+    let Ok(bounds) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()) else {
+        return existing;
+    };
+    let extent = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
+    let pattern=Regex::new(r"(?i)(?:\u{672a}(?:\u{7279}\u{6b8a})?\u{6ce8}\u{660e}\s*\u{677f}\u{539a}\s*(?:\u{5747})?\u{4e3a}\s*(?:h\s*=\s*)?|unless otherwise noted[, ]+slab thickness\s*(?:is\s*)?(?:h\s*=\s*)?)(\d{2,4})\s*mm").unwrap();
+    let global_top=Regex::new(r"(?i)^\s*(?:\d+[.\u{3001}]\s*)?(?:\u{9664}(?:\u{7279}\u{6b8a})?(?:\u{6ce8}\u{660e}|\u{6807}\u{6ce8})\u{5916}[\u{ff0c},\u{ff1a}:\s]*\u{677f}\u{9762}\u{6807}\u{9ad8}\u{5747}\u{4e3a}(?:\u{7ed3}\u{6784})?\u{57fa}\u{51c6}(?:\u{697c}\u{9762})?\u{6807}\u{9ad8}|unless (?:otherwise )?noted[, :]+slab (?:top|surface) (?:datum|elevation)(?: is)?\s*)\s*H(?:\s*[=\u{ff1d}]\s*[+-]?[0-9]+(?:\.[0-9]+)?\s*(?:mm|m)?)?\s*[\u{3002}.]?\s*$").unwrap();
+    let named_top=Regex::new(r"(?i)^\s*(?:\d+[.\u{3001}]\s*)?\u{9664}(?:\u{7279}\u{6b8a})?(?:\u{6ce8}\u{660e}|\u{6807}\u{6ce8})\u{5916}[\u{ff0c},\s]*\u{677f}\u{9762}\u{6807}\u{9ad8}\u{5747}\u{4e3a}(?:\u{7ed3}\u{6784})?\u{57fa}\u{51c6}(?:\u{697c}\u{9762})?\u{6807}\u{9ad8}Hs[\u{ff0c},\s]+Hs\u{8be6}(?:\u{89c1})?\u{5c42}\u{9ad8}\u{8868}").unwrap();
+    let mut matches = Vec::new();
+    let mut global_top_notes = Vec::new();
+    for row in inventory["native_label_evidence"]["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let a = &row["native_row"];
+        let Some(text) = a["display_text"].as_str() else {
+            continue;
+        };
+        let value = pattern
+            .captures(text)
+            .and_then(|c| c.get(1)?.as_str().parse::<i64>().ok())
+            .filter(|v| *v > 0);
+        if value.is_none() && !global_top.is_match(text) && !named_top.is_match(text) {
+            continue;
+        }
+        let Ok(p) = serde_json::from_value::<[f64; 3]>(a["nominal_world_anchor_metres"].clone())
+        else {
+            continue;
+        };
+        let d = (p[0] - anchor[0]).hypot(p[1] - anchor[1]);
+        if d > extent
+            || inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| genuine_title(s))
+                .map(|s| &s["title_candidates"][0])
+                .filter(|t| !same_title(t))
+                .any(|t| {
+                    serde_json::from_value::<[f64; 2]>(t["anchor_xy_m"].clone())
+                        .ok()
+                        .is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) <= d + 1e-7)
+                })
+        {
+            continue;
+        }
+        if let Some(value) = value {
+            matches.push((value, row.clone()));
+        } else {
+            global_top_notes.push(row.clone());
+        }
+    }
+    if matches.is_empty() || (!slab_title(scope) && global_top_notes.is_empty()) {
+        return existing;
+    }
+    let value = matches[0].0;
+    if matches.iter().any(|x| x.0 != value) || existing.as_ref().is_some_and(|x| x.0 != value) {
+        return None;
+    }
+    Some((
+        value,
+        json!({"basis":"actual_locally_bound_source_default_slab_h_note","actual_source_notes":matches.into_iter().map(|x|x.1).collect::<Vec<_>>(),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"actual_plan_title":title,"actual_source_global_default_top_notes":global_top_notes,"measurement_verified":false}),
+        true,
+    ))
+}
 /// Actual closed node/column-plan outlines can close a 2D boundary only at existing
 /// finite beam strips. They are not admitted as native material or bearing proof.
 fn closed_source_node_boundaries(
@@ -606,6 +773,7 @@ pub(super) fn derive(
     components: &[Value],
     target: i64,
     actual_source_footprints: &[(Rect, Value)],
+    mode: crate::source_resolution_policy::SourceResolutionMode,
 ) -> (Vec<Panel>, Vec<Value>) {
     let mut support = Vec::<Support>::new();
     for c in components {
@@ -658,22 +826,30 @@ pub(super) fn derive(
     let source_nodes = closed_source_node_boundaries(inventory, scope, mapping, &support);
     support.extend(source_nodes);
     let rects = support.iter().map(|s| s.rect).collect::<Vec<_>>();
+    let autonomous = mode.permits_autonomous_draft();
     let slab_ref = reference_scopes
         .iter()
-        .filter(|(s, _)| slab_title(s) || default_thickness(inventory, s).is_some())
+        .filter(|(s, _)| slab_title(s) || source_default(inventory, s, autonomous).is_some())
         .collect::<Vec<_>>();
-    let default = default_thickness(inventory, scope).or_else(|| {
+    let default = source_default(inventory, scope, autonomous).or_else(|| {
         let [(s, _)] = slab_ref.as_slice() else {
             return None;
         };
-        default_thickness(inventory, s)
+        source_default(inventory, s, autonomous)
     });
     let drop = Regex::new(
         r"(?i)(?:\u{9634}\u{5f71}.*\u{677f}\u{6807}\u{9ad8}\u{964d}|shaded.*slab.*lower)",
     )
     .unwrap();
     let mut exclusions = Vec::new();
-    for (s, m) in reference_scopes.iter().filter(|(s, _)| slab_title(s)) {
+    for (s, m) in reference_scopes
+        .iter()
+        .map(|(s, m)| (s, m))
+        .chain(autonomous.then_some((scope, mapping)))
+        .filter(|(s, _)| {
+            slab_title(s) || (autonomous && source_default(inventory, s, true).is_some())
+        })
+    {
         let drop_note = fragmented_slab_note(inventory, s, &drop);
         exclusions.extend(
             exclusion_regions(inventory, s, m, drop_note.is_some())
@@ -688,18 +864,22 @@ pub(super) fn derive(
         inventory,
         scope,
         mapping,
-        default_thickness(inventory, scope)
+        source_default(inventory, scope, autonomous)
             .as_ref()
             .is_some_and(|d| d.2),
+        autonomous && default.is_some(),
+        target,
     );
     for (s, m) in reference_scopes {
         marks.extend(mapped_labels(
             inventory,
             s,
             m,
-            default_thickness(inventory, s)
+            source_default(inventory, s, autonomous)
                 .as_ref()
                 .is_some_and(|x| x.2),
+            autonomous && default.is_some(),
+            target,
         ));
     }
 
@@ -768,6 +948,14 @@ pub(super) fn derive(
             .iter()
             .filter(|m| cells.iter().any(|r| in_rect(m.xy, *r)))
             .collect::<Vec<_>>();
+        if autonomous && nearby.iter().any(|m| m.local_exception) {
+            pending.push(json!({"reason":"actual_located_source_slab_exception_requires_local_profile","nominal_source_panel_cells_mm":cells,"actual_local_source_exception_labels":nearby.iter().filter(|m|m.local_exception).map(|m|&m.row).collect::<Vec<_>>(),"measurement_verified":false}));
+            continue;
+        }
+        let role_marker_only = !nearby
+            .iter()
+            .any(|m| m.reinforcement || m.thickness.is_some())
+            && nearby.iter().any(|m| m.inferred_role_marker);
         let label_thick = nearby
             .iter()
             .filter_map(|m| m.thickness)
@@ -776,11 +964,32 @@ pub(super) fn derive(
             .iter()
             .map(|r| i128::from(r[1][0] - r[0][0]) * i128::from(r[1][1] - r[0][1]))
             .sum::<i128>();
-        if !nearby
+        let has_local_field = nearby
             .iter()
-            .any(|m| m.reinforcement || m.thickness.is_some())
-            || label_thick.len() > 1
-        {
+            .any(|m| m.reinforcement || m.thickness.is_some() || m.inferred_role_marker);
+        // A true enclosed domain on an ordinary explicitly titled slab plan
+        // can use the actual drawing-wide baseline without a local rebar tag.
+        // Known exclusions and conflicting local marks have already won.
+        // Unresolved multi-level roof regions still require local field evidence.
+        let global_default_only = !has_local_field
+            && autonomous
+            && !rim.is_empty()
+            && default.as_ref().is_some_and(|(_, e, _)| {
+                e["basis"] == "actual_locally_bound_source_default_slab_h_note"
+                    && e["actual_source_global_default_top_notes"]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty())
+                    && e["actual_plan_title"]["raw_text"]
+                        .as_str()
+                        .is_some_and(|t| {
+                            let lower = t.to_ascii_lowercase();
+                            !t.contains("\u{5c4b}\u{9762}")
+                                && !t.contains("\u{5c4b}\u{9876}")
+                                && !lower.contains("roof")
+                                && !lower.contains("attic")
+                        })
+            });
+        if (!has_local_field && !global_default_only) || label_thick.len() > 1 {
             pending.push(json!({"reason":if label_thick.len()>1{"conflicting_local_source_slab_thickness"}else{"enclosed_support_region_without_slab_field_evidence"},"nominal_source_panel_cells_mm":cells,"area_mm2":area.to_string(),"actual_support_component_ids":native_ids,"actual_source_2d_boundary_candidate_ids":footprint_ids,"source_slab_labels":nearby.iter().map(|m|&m.row).collect::<Vec<_>>() }));
             continue;
         }
@@ -798,10 +1007,32 @@ pub(super) fn derive(
                 .as_ref()
                 .map(|(value, evidence, _)| (*value, evidence.clone()))
         };
-        let Some((thick, ev)) = chosen else {
+        let Some((thick, mut ev)) = chosen else {
             pending.push(json!({"reason":"actual_slab_field_thickness_unresolved","nominal_source_panel_cells_mm":cells,"actual_support_component_ids":native_ids,"actual_source_2d_boundary_candidate_ids":footprint_ids}));
             continue;
         };
+        if global_default_only {
+            let refs = vec![
+                ev.clone(),
+                json!({"actual_source_2d_boundary_candidate_ids":footprint_ids,"actual_support_component_ids":native_ids}),
+            ];
+            ev["source_assumption"]=json!(crate::source_resolution_policy::SourceAssumption::new(mode,
+                crate::source_resolution_policy::SourceAssumptionBasis::SourceSupportedInference,refs,
+                "An actual enclosed structural source domain lies within the registered ordinary slab plan. Its drawing explicitly states slab top and thickness defaults except noted. Apply those defaults for an editable initial design; local voids, offsets or undocumented openings are not measured or structurally certified.".into()));
+            ev["actual_global_slab_defaults_without_local_mark_inferred"] = json!(true);
+        }
+        if role_marker_only {
+            let refs = nearby
+                .iter()
+                .filter(|m| m.inferred_role_marker)
+                .map(|m| m.row.clone())
+                .chain([ev.clone()])
+                .collect();
+            ev["source_assumption"]=json!(crate::source_resolution_policy::SourceAssumption::new(mode,
+                crate::source_resolution_policy::SourceAssumptionBasis::SourceSupportedInference,refs,
+                "A true enclosed structural source domain contains a located slab-rebar annotation; its bare number is reinforcement extent, not thickness. Use only the actual same-plan default slab thickness; other local openings or height exceptions remain unverified.".into()));
+            ev["actual_numeric_slab_role_field_inferred"] = json!(true);
+        }
         let mut keys = BTreeSet::new();
         let refs = rim
             .iter()
@@ -825,6 +1056,279 @@ pub(super) fn derive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn autonomous_true_slab_role_extent_uses_default_not_numeric_thickness() {
+        use crate::source_resolution_policy::SourceResolutionMode;
+        let scope = json!({"sheet_grid_candidate_id":"a","grid_bounds_xy_m":[0.,0.,4.,4.],"title_candidates":[{"source":{"handle":"title"},"raw_text":"second floor slab reinforcement plan","occurrence_path":[],"anchor_xy_m":[2.,-0.2]}]});
+        let label = |text: &str, layer: &str, x: f64, y: f64| json!({"native_row":{"display_text":text,"effective_layer":layer,"nominal_world_anchor_metres":[x,y,0.]}});
+        let mut inv = json!({"source_sha256":"generic","sheet_grid_scopes":{"sheet_grid_candidates":[scope.clone()]},"native_label_evidence":{"labels":[
+            label("unless otherwise noted, slab thickness is h=125mm","NOTES",4.2,2.),
+            label("680","SLAB-REBAR-ANNOT",1.,1.),
+            label("900","DIM",3.,1.)]}});
+        let map = json!({"linear_matrix":[[1.,0.],[0.,1.]],"translation_m":[0.,0.]});
+        let ring = [
+            [[0, 0], [100, 2000]],
+            [[1900, 0], [2000, 2000]],
+            [[100, 0], [1900, 100]],
+            [[100, 1900], [1900, 2000]],
+            [[2000, 0], [2100, 2000]],
+            [[3900, 0], [4000, 2000]],
+            [[2100, 0], [3900, 100]],
+            [[2100, 1900], [3900, 2000]],
+        ];
+        let supports=ring.iter().enumerate().map(|(n,r)|(*r,json!({"component_candidate_id":format!("source-{n}"),"source_segment_references":[{"record":n}]}))).collect::<Vec<_>>();
+        let (strict, _) = derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            SourceResolutionMode::StrictReview,
+        );
+        assert!(strict.is_empty());
+        let (auto, _) = derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert_eq!(auto.len(), 1);
+        assert_eq!(auto[0].thickness, 125);
+        assert_eq!(
+            auto[0].evidence["source_assumption"]["measurement_verified"],
+            false
+        );
+        inv["native_label_evidence"]["labels"]
+            .as_array_mut()
+            .unwrap()
+            .push(label("stairwell", "NOTES", 1.2, 1.));
+        let (blocked, pending) = derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert!(blocked.is_empty());
+        assert!(pending
+            .iter()
+            .any(|r| r["reason"] == "actual_located_source_slab_exception_requires_local_profile"));
+        inv["native_label_evidence"]["labels"]
+            .as_array_mut()
+            .unwrap()
+            .push(label(
+                "Unless otherwise noted, slab top elevation H=0m",
+                "NOTES",
+                4.2,
+                1.7,
+            ));
+        let (global, pending) = derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert_eq!(global.len(), 1);
+        assert_eq!(
+            global[0].evidence["actual_global_slab_defaults_without_local_mark_inferred"],
+            true
+        );
+        assert_eq!(global[0].thickness, 125);
+        assert!(pending
+            .iter()
+            .any(|r| r["reason"] == "actual_located_source_slab_exception_requires_local_profile"));
+        inv["native_label_evidence"]["labels"]
+            .as_array_mut()
+            .unwrap()
+            .push(label("H=0.30m", "NOTES", 3., 1.2));
+        assert!(derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            SourceResolutionMode::AutonomousComplete
+        )
+        .0
+        .is_empty());
+    }
+    #[test]
+    #[ignore = "actual retained global structural plan slab defaults; no geometry write"]
+    fn actual_retained_structural_layout_slab_defaults() {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_SLAB_FIELD_CASE").unwrap());
+        let inv_path = root.join("sources/structural-inventory/semantic-inventory.json");
+        let pin = crate::reference_runner::digest_file(&inv_path, u64::MAX).unwrap();
+        let inventory: Value = serde_json::from_slice(&std::fs::read(&inv_path).unwrap()).unwrap();
+        let collection: Value = serde_json::from_slice(
+            &std::fs::read(root.join("slab-native/collection/collection.json")).unwrap(),
+        )
+        .unwrap();
+        let mut count = 0;
+        for s in collection["selected_actual_scopes"].as_array().unwrap() {
+            let scope = &s["actual_scope_candidate"];
+            if !structural_layout_title(scope) {
+                continue;
+            }
+            let (h, e, _) = source_default(&inventory, scope, true)
+                .expect("actual authored primary plan defaults");
+            assert!(
+                h > 0
+                    && e["actual_source_notes"]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty())
+            );
+            assert!(e["actual_source_global_default_top_notes"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty()));
+            count += 1;
+            eprintln!(
+                "actual {} default thickness {}",
+                s["scope"]["logical_level_instance"], h
+            );
+        }
+        assert!(count > 0);
+        assert_eq!(
+            crate::reference_runner::digest_file(&inv_path, u64::MAX).unwrap(),
+            pin
+        );
+    }
+    #[test]
+    #[ignore = "actual retained source and native support receipts; no native writes or source parse"]
+    fn actual_retained_slab_role_field_candidates() {
+        use crate::source_resolution_policy::SourceResolutionMode;
+        let root =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_SLAB_FIELD_CASE").unwrap());
+        let read = |path: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let inv_path = root.join("sources/structural-inventory/semantic-inventory.json");
+        let pin = crate::reference_runner::digest_file(&inv_path, u64::MAX).unwrap();
+        let inventory = read(&inv_path);
+        let beam = read(&root.join("beam-native/component-draft.json"));
+        let column = read(&root.join("vertical-native/component-draft.json"));
+        let components = beam["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(column["accepted_component_candidates"].as_array().unwrap())
+            .cloned()
+            .collect::<Vec<_>>();
+        let collection = read(&root.join("slab-native/collection/collection.json"));
+        let beam_request = read(&root.join("horizontal-plan/beam-request.json"));
+        let reg = read(&root.join("sources/registration/sheet-registration.json"));
+        let mut admitted = 0;
+        for (ix, row) in collection["selected_actual_scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let scope = &row["actual_scope_candidate"];
+            let mapping = &row["nominal_mapping"];
+            let selected = &row["scope"];
+            let top = (selected["owner_nominal_level_m"].as_f64().unwrap() * 1000.).round() as i64;
+            let source = json!({"registration_state":"nominal_automatic_candidate","nominal_transform_to_reference_m":mapping});
+            let cand = read(&root.join(format!("beam-native/scope-{:03}-candidate.json", ix + 1)));
+            let footprints = cand["parallel_band_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| {
+                    v["semantic_candidates"] == json!(["beam"])
+                        && v["geometry_basis"] == "observed_width_parallel_source_edges"
+                        && v["source_span_pair_unambiguous"] == true
+                })
+                .filter_map(|v| {
+                    super::super::map_rectangle(&v["nominal_overlap_bounds_xy_m"], &source, 0.5)
+                        .map(|(r, _)| (r, v.clone()))
+                })
+                .collect::<Vec<_>>();
+            let selection = beam_request["scoped_registration"]["selections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["logical_level_instance"] == selected["logical_level_instance"])
+                .unwrap();
+            let refs = selection["dimension_evidence_scope_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|id| {
+                    let s = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                        .as_array()?
+                        .iter()
+                        .find(|q| q["sheet_grid_candidate_id"] == *id)?;
+                    let r = reg["source_sheet_comparisons"]
+                        .as_array()?
+                        .iter()
+                        .find(|q| {
+                            q["source_id"] == "structural"
+                                && q["sheet_grid_candidate_id"] == *id
+                                && q["comparison"]["nominal_mapping"].is_object()
+                        })?;
+                    Some((s.clone(), r["comparison"]["nominal_mapping"].clone()))
+                })
+                .collect::<Vec<_>>();
+            let (strict, _) = derive(
+                &inventory,
+                scope,
+                mapping,
+                &refs,
+                &components,
+                top,
+                &footprints,
+                SourceResolutionMode::StrictReview,
+            );
+            let (auto, pending) = derive(
+                &inventory,
+                scope,
+                mapping,
+                &refs,
+                &components,
+                top,
+                &footprints,
+                SourceResolutionMode::AutonomousComplete,
+            );
+            let inferred = auto
+                .iter()
+                .filter(|p| p.evidence["actual_numeric_slab_role_field_inferred"] == true)
+                .count();
+            let global = auto
+                .iter()
+                .filter(|p| {
+                    p.evidence["actual_global_slab_defaults_without_local_mark_inferred"] == true
+                })
+                .count();
+            eprintln!("actual source scope {}: {} width bands; strict={} auto={} inferred={} global_default={} unresolved={}",scope["sheet_grid_candidate_id"],footprints.len(),strict.len(),auto.len(),inferred,global,pending.len());
+            assert!(
+                auto.len() >= strict.len()
+                    || pending.iter().any(|p| p["reason"]
+                        == "actual_located_source_slab_exception_requires_local_profile")
+            );
+            admitted += inferred;
+        }
+        assert!(admitted > 0);
+        assert_eq!(
+            crate::reference_runner::digest_file(&inv_path, u64::MAX).unwrap(),
+            pin
+        );
+    }
     #[test]
     fn local_h_definition_does_not_fill_zero_or_remote_scope() {
         let scope = json!({"sheet_grid_candidate_id":"a","grid_bounds_xy_m":[0.,0.,4.,4.],"title_candidates":[]});
@@ -850,7 +1354,16 @@ mod tests {
             [[2100, 1900], [3900, 2000]],
         ];
         let supports=ring.iter().enumerate().map(|(n,r)|(*r,json!({"component_candidate_id":format!("source-{n}"),"source_segment_references":[{"record":n}]}))).collect::<Vec<_>>();
-        let (panels, pending) = derive(&inv, &scope, &map, &[], &[], 0, &supports);
+        let (panels, pending) = derive(
+            &inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &supports,
+            crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+        );
         assert_eq!(panels.len(), 1);
         assert_eq!(panels[0].thickness, 160);
         assert!(panels[0].candidate["actual_support_component_ids"]

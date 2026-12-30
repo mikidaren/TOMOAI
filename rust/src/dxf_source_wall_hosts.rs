@@ -99,6 +99,45 @@ struct Request {
     native_sha256: String,
     out: PathBuf,
 }
+// The prior graph may come from compact history; isolated new host geometry
+// keeps the legacy producer and its existing verification/lineage path.
+pub(crate) fn read_prior_graph(
+    native: &Path,
+    native_pin: &str,
+    path: &Path,
+    pin: &str,
+    revision: Option<u64>,
+    out: &Path,
+) -> Result<(Value, bool)> {
+    let cp = read_checkpoint(path, pin)?;
+    if cp["schema"] == "tomo.session-history/7" {
+        fs::create_dir(out).map_err(|_| bad("fresh wall host output"))?;
+        let dir = fs::canonicalize(out).map_err(|_| bad("wall context output directory"))?;
+        let ctx = crate::reference_runner::native_checkpoint_context::read_current_context(
+            native,
+            native_pin,
+            path,
+            pin,
+            revision.ok_or_else(|| bad("wall prior revision"))?,
+            "tomo.session-history/7",
+            &dir.join("prior-checkpoint-context.json"),
+        )?;
+        if !ctx["document_graph"].is_object() || ctx["redo_depth"] != 0 {
+            return Err(bad("wall graph"));
+        }
+        Ok((ctx["document_graph"].clone(), true))
+    } else {
+        let graph = cp["edits"]
+            .as_array()
+            .and_then(|a| {
+                a.iter()
+                    .rev()
+                    .find_map(|e| e.get("document").filter(|d| d.is_object()))
+            })
+            .ok_or_else(|| bad("wall graph"))?;
+        Ok((graph.clone(), false))
+    }
+}
 pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_slice(raw).map_err(|_| bad("wall host request"))?;
     if req.schema != "tomoai.dxf-source-wall-hosts-request/1"
@@ -112,18 +151,15 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
     {
         return Err(bad("wall prior graph"));
     }
-    let cp = read_checkpoint(
+    let (prior_graph, context_dir_created) = read_prior_graph(
+        &req.native,
+        &req.native_sha256,
         Path::new(strv(&prior["native_checkpoint_path"])?),
         strv(&prior["native_checkpoint_sha256"])?,
+        prior["native_revision"].as_u64(),
+        &req.out,
     )?;
-    let graph = cp["edits"]
-        .as_array()
-        .and_then(|a| {
-            a.iter()
-                .rev()
-                .find_map(|e| e.get("document").filter(|d| d.is_object()))
-        })
-        .ok_or_else(|| bad("wall graph"))?;
+    let graph = &prior_graph;
     let retired: BTreeSet<_> = arr(&prior["retired_components"])
         .filter_map(|r| r["component_id"].as_str())
         .collect();
@@ -445,7 +481,9 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
         }
         lineage.push(row);
     }
-    fs::create_dir(&req.out).map_err(|_| bad("fresh wall host output"))?;
+    if !context_dir_created {
+        fs::create_dir(&req.out).map_err(|_| bad("fresh wall host output"))?;
+    }
     let namespace = crate::agent_loop::hash(&serde_json::to_vec(&lineage).unwrap());
     let source_collection_path = req.out.join("source-wall-lineage.json");
     save(
@@ -454,6 +492,13 @@ pub fn run_wall_request(raw: &[u8]) -> Result<Value> {
     )?;
     let collection_pin = digest_file(&source_collection_path, 128 * 1024 * 1024)?;
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection_sha256":collection_pin,"source_collection":"source-wall-lineage.json","prior_progressive_receipt_sha256":req.prior_receipt_sha256,"prior_native_checkpoint_sha256":prior["native_checkpoint_sha256"],"wall_replacement_lineage":lineage,"source_inventories":[],"level_elevations_mm":groups.values().map(|(g,z)|json!({"level_group":g,"elevation_mm":z,"basis":"retained_nominal_source_group"})).collect::<Vec<_>>(),"accepted_component_candidates":rows,"unresolved_component_candidates":[],"planned_unique_definitions":families.len()+prototypes.len(),"planned_logical_instances":rows.len(),"planned_native_material_parts":rows.iter().map(|r|r["native_part_count"].as_u64().unwrap_or(0)).sum::<u64>(),"native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
+    if context_dir_created {
+        result["prior_native_checkpoint_schema"] = json!("tomo.session-history/7");
+        result["prior_native_checkpoint_context_sha256"] = json!(digest_file(
+            &req.out.join("prior-checkpoint-context.json"),
+            crate::reference_runner::MAX_NATIVE_CHECKPOINT_BYTES as u64
+        )?);
+    }
     save(
         &req.out.join("source-wall-lineage.json"),
         &json!({"prior_receipt":req.prior_receipt,"prior_receipt_sha256":req.prior_receipt_sha256,"lineage":lineage,"new_material_cells":additions}),

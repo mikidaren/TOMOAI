@@ -24,6 +24,22 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+/// Test the real grid grouping/registration from a retained native semantic
+/// inventory without reopening or parsing the original drawing.
+#[cfg(test)]
+pub(crate) fn retained_grid_scopes_for_test(inventory: &Value, hints: &Value) -> Result<Value> {
+    let hints: sheet_scopes::SheetAnchorHints =
+        serde_json::from_value(hints.clone()).map_err(|_| bad("retained owner grid hints"))?;
+    let rows = inventory["semantic_records"]
+        .as_array()
+        .ok_or_else(|| bad("retained semantic records"))?;
+    Ok(sheet_scopes::find_scopes(
+        rows,
+        &inventory["native_label_evidence"],
+        Some(&hints),
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -541,14 +557,45 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             "DXF source changed during inventory",
         ));
     }
-    let sheet_grid_scopes =
-        sheet_scopes::find_scopes(&out, &label_evidence, req.sheet_anchor_hints.as_ref());
+    let (native_building_evidence, native_report) = if let Some(p) = prepared
+        .as_ref()
+        .filter(|_| complete && label_evidence["all_label_pages_read"] == true)
+    {
+        match crate::dxf_building_evidence::collect(
+            &req.drawing,
+            &req.source_sha256,
+            &req.native,
+            &req.native_sha256,
+            req.unit_assumption.as_deref(),
+            p,
+            &req.out,
+            Duration::from_secs(req.time_budget_seconds),
+        ) {
+            Ok((pin, report)) => (pin, Some(report)),
+            Err(f) => (
+                json!({"state":"native_source_candidates_unavailable","fault":f,"measurement_verified":false}),
+                None,
+            ),
+        }
+    } else {
+        (
+            json!({"state":"requires_complete_prepared_source_pages"}),
+            None,
+        )
+    };
+    let sheet_grid_scopes = sheet_scopes::find_scopes_with_native(
+        &out,
+        &label_evidence,
+        req.sheet_anchor_hints.as_ref(),
+        native_report.as_deref(),
+    );
+    drop(native_report);
     let component_candidates = if req.build_topology {
         topology::group(&out, req.scope_region_xy_m, 0.)
     } else {
         json!({"state":"source_inventory_only","connected_line_candidates":[],"parallel_band_candidates":[]})
     };
-    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"wide_centerline_candidate_records":wide_candidates,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
+    let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"wide_centerline_candidate_records":wide_candidates,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"native_building_evidence":native_building_evidence,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
     save(&req.out.join("semantic-inventory.json"), &result)?;
     if req.summary_only {
         let mut summary = result;

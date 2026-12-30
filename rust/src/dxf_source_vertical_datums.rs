@@ -26,6 +26,12 @@ struct Request {
     case_inputs: PathBuf,
     case_inputs_sha256: String,
     out: PathBuf,
+    #[serde(default)]
+    source_resolution_mode: crate::source_resolution_policy::SourceResolutionMode,
+    #[serde(default)]
+    registration: Option<PathBuf>,
+    #[serde(default)]
+    registration_sha256: Option<String>,
 }
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
@@ -308,6 +314,631 @@ fn reconcile(inv: &Value, table: &Value, owner: &Value) -> Value {
         "foundation_top_distinct_source_rows":foundation_rows,"actual_owner_structural_datum_anchors":owner_anchors,"nominal_owner_structural_offset_mm":offset,"paired_architectural_structural_datums":paired,
         "automatic_global_z_shift":false,"measurement_verified":false,"source_only":true,"native_geometry_written":false,"provider_calls":0})
 }
+// In unattended nominal design only, a repeated actual ordered elevation
+// sequence can be paired with explicitly authored registered structural plan
+// elevations without misusing a multi-storey column's span as a storey.
+fn infer_ordered_plan_datums(
+    datum: &Value,
+    table: &Value,
+    owner: &Value,
+    registration: &Value,
+) -> Vec<Value> {
+    use crate::source_resolution_policy::{
+        SourceAssumption, SourceAssumptionBasis, SourceResolutionMode,
+    };
+    let owner_rows = owner["owner_hints"]["finished_level_elevations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["label"].as_str().and_then(named_key).as_deref() == Some("floor_1"))
+        .collect::<Vec<_>>();
+    let [anchor] = owner_rows.as_slice() else {
+        return vec![];
+    };
+    let Some(first) = anchor["elevation_m"].as_f64().and_then(mm) else {
+        return vec![];
+    };
+    let mut cohorts = BTreeMap::<Vec<i64>, Vec<&Value>>::new();
+    for col in datum["actual_coherent_architectural_marker_columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let marks = col["marks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["architectural_elevation_mm"].as_i64())
+            .filter(|z| *z >= first)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if marks.len() >= 3 && marks.first() == Some(&first) {
+            cohorts.entry(marks).or_default().push(col);
+        }
+    }
+    let mut structural = BTreeMap::<i64, Vec<&Value>>::new();
+    for role in [
+        "explicit_beam_plan_elevation_candidates",
+        "explicit_slab_plan_elevation_candidates",
+    ] {
+        for row in table[role].as_array().into_iter().flatten() {
+            if !registration["source_sheet_comparisons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|scope| {
+                    scope["source_id"] == table["source_id"]
+                        && scope["source_sha256"] == table["source_sha256"]
+                        && scope["inventory_sha256"] == table["inventory_sha256"]
+                        && scope["sheet_grid_candidate_id"] == row["source_scope_id"]
+                        && scope["comparison"]["nominal_mapping"].is_object()
+                })
+            {
+                continue;
+            }
+            let Some(z) = row["elevation_m"].as_f64().and_then(mm) else {
+                continue;
+            };
+            if !table["consensus_level_rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| {
+                    r["level_key"] == row["level_key"]
+                        && r["table_role"] == "structural_elevation"
+                        && r["state"] == "consistent_source_table_elevation"
+                        && r["nominal_elevation_m"].as_f64().and_then(mm) == Some(z)
+                })
+            {
+                continue;
+            }
+            structural.entry(z).or_default().push(row);
+        }
+    }
+    let levels = structural.keys().copied().collect::<Vec<_>>();
+    let mut proposals = vec![];
+    for (seq, columns) in &cohorts {
+        if columns.len() < 2 {
+            continue;
+        }
+        for start in 0..levels.len() {
+            let Some(delta) = first.checked_sub(levels[start]) else {
+                continue;
+            };
+            let count = seq
+                .iter()
+                .zip(&levels[start..])
+                .take_while(|(a, b)| b.checked_add(delta) == Some(**a))
+                .count();
+            if count >= 3 {
+                proposals.push((count, seq, columns, start, delta));
+            }
+        }
+    }
+    proposals.sort_by_key(|p| std::cmp::Reverse(p.0));
+    let Some((count, seq, cols, start, delta)) = proposals.first().copied() else {
+        return vec![];
+    };
+    if proposals
+        .iter()
+        .skip(1)
+        .any(|p| p.0 == count && (p.4 != delta || p.1[..count] != seq[..count]))
+    {
+        return vec![];
+    }
+    let mut pairs = vec![];
+    for i in 0..count {
+        let ffl = seq[i];
+        let st = levels[start + i];
+        let key = format!("floor_{}", i + 1);
+        // Never override named/source pairs (including actual conflicts).
+        if datum["paired_architectural_structural_datums"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p["level_key"] == key)
+        {
+            return vec![];
+        }
+        let rows = &structural[&st];
+        let level = rows[0]["level_key"].clone();
+        let marker_rows = cols
+            .iter()
+            .flat_map(|c| c["marks"].as_array().into_iter().flatten())
+            .filter(|m| m["architectural_elevation_mm"].as_i64() == Some(ffl))
+            .map(|m| m["actual_source_label"].clone())
+            .collect::<Vec<_>>();
+        let assumption=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::SourceSupportedInference,
+            vec![json!(anchor),json!(marker_rows),json!(rows)],format!("Nominal ordered plan datum pair, architecture minus structural plan mark {delta} mm; plan-top role not measured."));
+        pairs.push(json!({"level_key":key,"state":"nominal_source_datum_pair","architectural_elevation_mm":ffl,"structural_datum_mm":st,
+            "architectural_minus_structure_mm":delta,"basis":"repeated_ordered_owner_anchored_plan_datum_inference",
+            "actual_architectural_marker_rows":marker_rows,"actual_structural_datum_evidence":rows,
+            "actual_structural_level_key":level,"measurement_verified":false,"source_assumption":assumption}));
+    }
+    pairs
+}
+/// Explicit owner FFL is direct architectural evidence. Alternatively a
+/// unique located elevation marker inside its own registered ordinary plan
+/// is a nominal plan-level inference, never a survey or an inferred XY map.
+/// Real local roof domains are closed by authored wall/boundary lines.
+/// They are not slab material proofs: use only to bound the nominal upper
+/// envelope of the last ordinary floor. No nearest-height substitution.
+fn actual_roof_local_domains(inv: &Value, reg: &Value, ffl: i64) -> Vec<Value> {
+    let scopes = reg["source_sheet_comparisons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| {
+            s["source_id"] == "architectural"
+                && s["source_sha256"] == inv["source_sha256"]
+                && s["comparison"]["nominal_mapping"].is_object()
+                && crate::dxf_case_envelope::primary_main_plan_title(s, "roof").is_some()
+        })
+        .collect::<Vec<_>>();
+    let Some(scope) = crate::dxf_case_envelope::autonomous_envelope_scope(&scopes, reg, "roof")
+    else {
+        return vec![];
+    };
+    let mapping = &scope["comparison"]["nominal_mapping"];
+    let Ok(matrix) = serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone())
+    else {
+        return vec![];
+    };
+    let Ok(shift) = serde_json::from_value::<[f64; 2]>(mapping["translation_m"].clone()) else {
+        return vec![];
+    };
+    let Ok(bounds) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()) else {
+        return vec![];
+    };
+    let map = |p: [f64; 2]| -> Option<[i64; 2]> {
+        if !(bounds[0] <= p[0] && p[0] <= bounds[2] && bounds[1] <= p[1] && p[1] <= bounds[3]) {
+            return None;
+        }
+        let nominal = |v: f64| {
+            let q = v * 1000.;
+            (q.is_finite() && q.abs() < i64::MAX as f64 / 4.).then_some(q.round() as i64)
+        };
+        Some([
+            nominal(matrix[0][0] * p[0] + matrix[0][1] * p[1] + shift[0])?,
+            nominal(matrix[1][0] * p[0] + matrix[1][1] * p[1] + shift[1])?,
+        ])
+    };
+    let mut marks = Vec::new();
+    let mut notes = Vec::new();
+    let number = Regex::new(r"^[+-]?\d+\.\d{2,3}$").unwrap();
+    for e in inv["native_label_evidence"]["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let row = &e["native_row"];
+        let Some(text) = row["display_text"].as_str() else {
+            continue;
+        };
+        let Ok(p) = serde_json::from_value::<[f64; 3]>(row["nominal_world_anchor_metres"].clone())
+        else {
+            continue;
+        };
+        let Some(xy) = map([p[0], p[1]]) else {
+            continue;
+        };
+        let t = text.trim();
+        let lower = t.to_ascii_lowercase();
+        if number.is_match(t) {
+            if let Some(z) = t.parse::<f64>().ok().and_then(mm).filter(|z| *z > ffl) {
+                marks.push((xy, z, e));
+            }
+        } else if t.contains("\u{4e0a}\u{4eba}\u{5c4b}\u{9762}")
+            || lower.contains("accessible roof")
+            || lower.contains("non-accessible roof")
+        {
+            notes.push((xy, e));
+        }
+    }
+    let dist = |a: [i64; 2], b: [i64; 2]| -> i128 {
+        (a[0] - b[0]) as i128 * (a[0] - b[0]) as i128
+            + (a[1] - b[1]) as i128 * (a[1] - b[1]) as i128
+    };
+    let mut located = Vec::new();
+    for (p, note) in notes {
+        let layer = &note["native_row"]["effective_layer"];
+        let mut candidates = marks
+            .iter()
+            .filter(|(_, _, e)| e["native_row"]["effective_layer"] == *layer)
+            .map(|m| (dist(p, m.0), m))
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|x| x.0);
+        let Some((d, m)) = candidates.first() else {
+            continue;
+        };
+        if candidates.get(1).is_some_and(|x| x.0 == *d) {
+            continue;
+        }
+        located.push((m.0, m.1, m.2, p, note));
+    }
+    if located.len() < 2 || located.iter().map(|m| m.1).collect::<BTreeSet<_>>().len() < 2 {
+        return vec![];
+    }
+    type EdgeMap = BTreeMap<i64, Vec<([i64; 2], Value)>>;
+    let mut v = EdgeMap::new();
+    let mut h = EdgeMap::new();
+    for r in inv["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["semantic_candidates"] == json!(["wall"]))
+    {
+        for seg in r["actual_native_segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["curve"]["kind"] == "line")
+        {
+            let p = |k: &str| -> Option<[i64; 2]> {
+                map([
+                    seg["curve"][k]["x"].as_f64()?,
+                    seg["curve"][k]["y"].as_f64()?,
+                ])
+            };
+            let (Some(a), Some(b)) = (p("start"), p("end")) else {
+                continue;
+            };
+            let refs = json!({"source_record_reference":r["source_record_reference"],"native_curve_receipt_sha256":seg["native_curve_receipt_sha256"],"segment":seg["segment"]});
+            if a[0] == b[0] && a[1] != b[1] {
+                v.entry(a[0])
+                    .or_default()
+                    .push(([a[1].min(b[1]), a[1].max(b[1])], refs));
+            } else if a[1] == b[1] && a[0] != b[0] {
+                h.entry(a[1])
+                    .or_default()
+                    .push(([a[0].min(b[0]), a[0].max(b[0])], refs));
+            }
+        }
+    }
+    let coverage = |rows: &Vec<([i64; 2], Value)>, lo: i64, hi: i64| -> Option<Vec<Value>> {
+        let mut rows = rows
+            .iter()
+            .filter(|(s, _)| s[0] < hi && lo < s[1])
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|x| x.0[0]);
+        let mut end = lo;
+        let mut refs = vec![];
+        for (span, r) in rows {
+            if span[0] > end {
+                return None;
+            }
+            if span[1] > end {
+                end = span[1];
+                refs.push(r.clone());
+            }
+            if end >= hi {
+                return Some(refs);
+            }
+        }
+        None
+    };
+    let inside = |r: [[i64; 2]; 2], p: [i64; 2]| {
+        p[0] > r[0][0] && p[0] < r[1][0] && p[1] > r[0][1] && p[1] < r[1][1]
+    };
+    let mut out = Vec::<([[i64; 2]; 2], Value)>::new();
+    for (i, (p, z, label, np, note)) in located.iter().enumerate() {
+        let xs = v
+            .iter()
+            .filter(|(_, edges)| edges.iter().any(|(s, _)| s[0] <= p[1] && p[1] <= s[1]))
+            .map(|(x, _)| *x)
+            .collect::<Vec<_>>();
+        let ys = h
+            .iter()
+            .filter(|(_, edges)| edges.iter().any(|(s, _)| s[0] <= p[0] && p[0] <= s[1]))
+            .map(|(y, _)| *y)
+            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
+        for &x0 in xs.iter().filter(|x| **x < p[0]) {
+            for &x1 in xs.iter().filter(|x| **x > p[0]) {
+                for &y0 in ys.iter().filter(|y| **y < p[1]) {
+                    for &y1 in ys.iter().filter(|y| **y > p[1]) {
+                        let boxxy = [[x0, y0], [x1, y1]];
+                        if !inside(boxxy, *np)
+                            || located
+                                .iter()
+                                .enumerate()
+                                .any(|(j, m)| j != i && inside(boxxy, m.0))
+                        {
+                            continue;
+                        }
+                        let (Some(a), Some(b), Some(c), Some(d)) = (
+                            coverage(&v[&x0], y0, y1),
+                            coverage(&v[&x1], y0, y1),
+                            coverage(&h[&y0], x0, x1),
+                            coverage(&h[&y1], x0, x1),
+                        ) else {
+                            continue;
+                        };
+                        candidates.push((
+                            (x1 - x0) as i128 * (y1 - y0) as i128,
+                            boxxy,
+                            [a, b, c, d],
+                        ));
+                    }
+                }
+            }
+        }
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        let Some((area, rect, refs)) = candidates.first() else {
+            continue;
+        };
+        if candidates
+            .get(1)
+            .is_some_and(|x| x.0 == *area && x.1 != *rect)
+        {
+            continue;
+        }
+        out.push((*rect,json!({"nominal_region_xy_mm":rect,"actual_boundary_edge_refs":refs,"actual_roof_scope_id":scope["sheet_grid_candidate_id"],"actual_roof_title":crate::dxf_case_envelope::primary_main_plan_title(scope,"roof"),"actual_roof_elevation_label":label,"actual_roof_access_note":note,"architectural_upper_elevation_mm":z,"source_level_domain_inferred":true,"nominal_quantization_max_residual_mm":0.5,"measurement_verified":false,"structural_top_verified":false})));
+    }
+    // If two independently closed maximum domains overlap, preserve the
+    // ambiguity rather than inventing an interior partition.
+    if out.len() != located.len()
+        || out.iter().enumerate().any(|(i, (a, _))| {
+            out[i + 1..]
+                .iter()
+                .any(|(b, _)| (0..2).all(|k| a[0][k] < b[1][k] && b[0][k] < a[1][k]))
+        })
+    {
+        return vec![];
+    }
+    out.into_iter().map(|(_, v)| v).collect()
+}
+fn direct_finished_plan_datums(
+    inv: &Value,
+    datum: &Value,
+    table: &Value,
+    owner: &Value,
+    reg: &Value,
+) -> Vec<Value> {
+    use crate::source_resolution_policy::{
+        SourceAssumption, SourceAssumptionBasis, SourceResolutionMode,
+    };
+    let mut keys = BTreeSet::new();
+    let title_keys=Regex::new(r"([一二三四五六七八九十百0-9]+层|首层|(?i:ground floor|first floor|second floor|third floor|fourth floor|fifth floor|[0-9]+(?:st|nd|rd|th) floor))").unwrap();
+    let maps = reg["source_sheet_comparisons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| {
+            s["source_id"] == "architectural"
+                && s["source_sha256"] == inv["source_sha256"]
+                && s["comparison"]["nominal_mapping"].is_object()
+        })
+        .collect::<Vec<_>>();
+    for s in &maps {
+        for t in s["title_candidates"].as_array().into_iter().flatten() {
+            for m in title_keys.find_iter(t["raw_text"].as_str().unwrap_or("")) {
+                let text = m.as_str().trim_end_matches(" floor");
+                if let Some(k) = named_key(text) {
+                    if k.starts_with("floor_") {
+                        keys.insert(k);
+                    }
+                }
+            }
+        }
+    }
+    let mut owner_levels = BTreeMap::<String, Vec<(i64, Value)>>::new();
+    for r in owner["owner_hints"]["finished_level_elevations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some((k, z)) = r["label"]
+            .as_str()
+            .and_then(named_key)
+            .zip(r["elevation_m"].as_f64().and_then(mm))
+        {
+            if k.starts_with("floor_") {
+                keys.insert(k.clone());
+                owner_levels.entry(k).or_default().push((z, r.clone()));
+            }
+        }
+    }
+    let mut levels = BTreeMap::<u32, (i64, Value, bool, &Value)>::new();
+    for key in keys {
+        let Some(n) = key
+            .strip_prefix("floor_")
+            .and_then(|k| k.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let scopes = maps
+            .iter()
+            .filter(|s| crate::dxf_case_envelope::primary_main_plan_title(s, &key).is_some())
+            .copied()
+            .collect::<Vec<_>>();
+        let Some(scope) = crate::dxf_case_envelope::autonomous_envelope_scope(&scopes, reg, &key)
+        else {
+            continue;
+        };
+        if let Some(rows) = owner_levels.get(&key) {
+            let z = rows.iter().map(|r| r.0).collect::<BTreeSet<_>>();
+            if z.len() == 1 {
+                levels.insert(n, (*z.first().unwrap(), json!(rows), true, scope));
+            }
+            continue;
+        }
+        let Ok(b) = serde_json::from_value::<[f64; 4]>(scope["grid_bounds_xy_m"].clone()) else {
+            continue;
+        };
+        let mut markers = BTreeMap::<i64, Vec<Value>>::new();
+        for e in inv["native_label_evidence"]["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let r = &e["native_row"];
+            if !r["effective_layer"]
+                .as_str()
+                .is_some_and(|l| l.to_ascii_uppercase().contains("ELEV") || l.contains("标高"))
+            {
+                continue;
+            }
+            let Some(text) = r["display_text"].as_str() else {
+                continue;
+            };
+            let text = text.trim();
+            let Some(z) = text
+                .trim_start_matches('±')
+                .parse::<f64>()
+                .ok()
+                .and_then(mm)
+            else {
+                continue;
+            };
+            if text.starts_with('±') && z != 0 {
+                continue;
+            }
+            let Ok(a) =
+                serde_json::from_value::<[f64; 3]>(r["nominal_world_anchor_metres"].clone())
+            else {
+                continue;
+            };
+            if a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] {
+                markers.entry(z).or_default().push(e.clone());
+            }
+        }
+        if markers.len() == 1 {
+            let (z, rows) = markers.into_iter().next().unwrap();
+            levels.insert(n, (z, json!(rows), false, scope));
+        }
+    }
+    let named_structural = |key: &str| -> Option<(i64, Value)> {
+        let rows = table["consensus_level_rows"]
+            .as_array()?
+            .iter()
+            .filter(|r| {
+                r["level_key"] == key
+                    && r["state"] == "consistent_source_table_elevation"
+                    && r["table_role"] == "structural_elevation"
+            })
+            .collect::<Vec<_>>();
+        let [r] = rows.as_slice() else { return None };
+        let role_scope = reg["source_sheet_comparisons"]
+            .as_array()?
+            .iter()
+            .filter(|s| {
+                s["source_id"] == table["source_id"]
+                    && s["source_sha256"] == table["source_sha256"]
+                    && s["comparison"]["nominal_mapping"].is_object()
+            })
+            .find(|s| {
+                s["title_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|t| {
+                        let title = t["raw_text"].as_str().unwrap_or("");
+                        let lower = title.to_ascii_lowercase();
+                        crate::dxf_case_input::actual_plan_title_matches(title, key)
+                            && !title.contains("墙柱")
+                            && !title.contains("基础")
+                            && !lower.contains("column")
+                            && !lower.contains("foundation")
+                            && (title.contains("结构")
+                                || title.contains("梁")
+                                || title.contains("板")
+                                || lower.contains("structural")
+                                || lower.contains("beam")
+                                || lower.contains("slab"))
+                    })
+            })?;
+        Some((
+            r["nominal_elevation_m"].as_f64().and_then(mm)?,
+            json!({"actual_source_level":r,"actual_registered_role_scope":role_scope}),
+        ))
+    };
+    // Explicit floor/beam/slab plan elevation text remains valid as Z evidence
+    // even when the chart's independent XY alignment is not settled.
+    let numeric_structural = |z: i64| -> Option<(String, Value)> {
+        let mut rows = vec![];
+        for role in [
+            "explicit_shared_structural_plan_elevation_candidates",
+            "explicit_beam_plan_elevation_candidates",
+            "explicit_slab_plan_elevation_candidates",
+        ] {
+            rows.extend(table[role].as_array().into_iter().flatten().filter(|r| {
+                r["elevation_m"].as_f64().and_then(mm) == Some(z)
+                    && table["consensus_level_rows"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|l| {
+                            l["level_key"] == r["level_key"]
+                                && l["table_role"] == "structural_elevation"
+                                && l["state"] == "consistent_source_table_elevation"
+                        })
+            }));
+        }
+        let row = *rows.first()?;
+        Some((row["level_key"].as_str()?.to_owned(), json!(rows)))
+    };
+    let mut out = vec![];
+    for (n, (ffl, ffl_refs, owner_direct, scope)) in &levels {
+        let key = format!("floor_{n}");
+        if datum["paired_architectural_structural_datums"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| {
+                p["level_key"] == key && p["state"] != "architectural_finished_level_unresolved"
+            })
+        {
+            continue;
+        }
+        let lower = named_structural(&key)
+            .map(|(z, e)| (key.clone(), z, e))
+            .or_else(|| numeric_structural(*ffl).map(|(k, e)| (k, *ffl, e)));
+        let next = format!("floor_{}", n + 1);
+        let upper = named_structural(&next)
+            .map(|(z, e)| (next.clone(), z, e))
+            .or_else(|| {
+                levels
+                    .get(&(n + 1))
+                    .and_then(|(z, _, _, _)| numeric_structural(*z).map(|(k, e)| (k, *z, e)))
+            })
+            .or_else(|| {
+                // Do not skip an existing ordinary source floor or invent a roof.
+                if levels.keys().any(|i| i > n) {
+                    return None;
+                }
+                ["attic", "roof"]
+                    .into_iter()
+                    .filter_map(|k| named_structural(k).map(|(z, e)| (k.to_owned(), z, e)))
+                    .filter(|(_, z, _)| z > ffl)
+                    .min_by_key(|(_, z, _)| *z)
+            });
+        if !levels.keys().any(|i| i > n) {
+            let domains = actual_roof_local_domains(inv, reg, *ffl);
+            if !domains.is_empty() {
+                let assumption=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::SourceSupportedInference,vec![ffl_refs.clone(),json!(scope),json!(domains)],"Actual registered last ordinary floor and separate closed roof domains with local authored elevation/roof-role markers; use distinct nominal architectural upper endpoints, not a uniform structural height.".into());
+                out.push(json!({"level_key":key,"state":if lower.is_some(){"nominal_source_datum_pair"}else{"nominal_source_owner_finished_datum"},"architectural_elevation_mm":ffl,"actual_architectural_scope_id":scope["sheet_grid_candidate_id"],"actual_architectural_marker_rows":ffl_refs,"basis":"actual_registered_floor_and_local_roof_domain_elevations","actual_structural_level_key":lower.as_ref().map(|(k,_,_)|k),"structural_datum_mm":lower.as_ref().map(|(_,z,_)|z),"actual_structural_datum_evidence":lower.as_ref().map(|(_,_,e)|e),"actual_source_roof_local_domains":domains,"source_assumption":assumption,"measurement_verified":false}));
+                continue;
+            }
+        }
+        let Some((upper_key, top, upper_refs)) = upper else {
+            continue;
+        };
+        if top <= *ffl {
+            continue;
+        }
+        let assumption=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::SourceSupportedInference,
+            vec![ffl_refs.clone(),json!(scope),upper_refs.clone()],"Nominal envelope interval from explicit finished datum and actual next structural plan role; not surveyed or construction-certified.".into());
+        out.push(json!({"level_key":key,"state":if lower.is_some(){"nominal_source_datum_pair"}else{"nominal_source_owner_finished_datum"},"architectural_elevation_mm":ffl,
+            "actual_architectural_scope_id":scope["sheet_grid_candidate_id"],"actual_architectural_marker_rows":ffl_refs,
+            "basis":if *owner_direct{"explicit_owner_finished_floor_with_actual_next_structural_datum"}else{"unique_registered_plan_local_finished_marker_with_actual_next_structural_datum"},
+            "actual_structural_level_key":lower.as_ref().map(|(k,_,_)|k),"structural_datum_mm":lower.as_ref().map(|(_,z,_)|z),
+            "actual_structural_datum_evidence":lower.as_ref().map(|(_,_,e)|e),"upper_structural_level_key":upper_key,"upper_structural_datum_mm":top,"actual_upper_structural_datum_evidence":upper_refs,
+            "source_assumption":assumption,"measurement_verified":false}));
+    }
+    out
+}
 pub fn run_vertical_datum_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 1024 * 1024)
@@ -335,6 +966,39 @@ pub fn run_vertical_datum_request(raw: &[u8]) -> Result<Value> {
         return Err(bad("structural source table identity differs"));
     }
     let mut result = reconcile(&a, &t, &owner);
+    if req.source_resolution_mode.permits_autonomous_draft() {
+        if let (Some(path), Some(pin)) = (&req.registration, &req.registration_sha256) {
+            let registration = read(path, pin)?;
+            if registration["schema"] != "tomoai.dxf-sheet-registration/1"
+                || registration["reference_source_sha256"] != a["source_sha256"]
+                || registration["reference_inventory_sha256"] != req.architectural.inventory_sha256
+            {
+                return Err(bad("ordered plan datum registration identity differs"));
+            }
+            let inferred = infer_ordered_plan_datums(&result, &t, &owner, &registration);
+            result["source_assumptions"] = json!(inferred
+                .iter()
+                .map(|r| r["source_assumption"].clone())
+                .collect::<Vec<_>>());
+            result["paired_architectural_structural_datums"]
+                .as_array_mut()
+                .unwrap()
+                .extend(inferred);
+            let direct = direct_finished_plan_datums(&a, &result, &t, &owner, &registration);
+            for row in direct {
+                result["source_assumptions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(row["source_assumption"].clone());
+                let rows = result["paired_architectural_structural_datums"]
+                    .as_array_mut()
+                    .unwrap();
+                rows.retain(|r| r["level_key"] != row["level_key"]);
+                rows.push(row);
+            }
+        }
+    }
+
     result["architectural_inventory_sha256"] = json!(req.architectural.inventory_sha256);
     result["structural_inventory_sha256"] = json!(req.structural.inventory_sha256);
     result["architectural_source_sha256"] = a["source_sha256"].clone();
@@ -379,5 +1043,124 @@ mod tests {
             reconcile(&a, &table, &Value::Null)["nominal_owner_structural_offset_mm"],
             Value::Null
         );
+    }
+}
+
+#[cfg(test)]
+mod ordered_plan_datum_tests {
+    use super::*;
+    #[test]
+    #[ignore = "retained actual source-only plan evidence"]
+    fn actual_retained_ordered_plan_datums() {
+        let get = |key: &str| {
+            let path =
+                PathBuf::from(std::env::var(format!("TOMOAI_ACTUAL_ORDERED_{key}")).unwrap());
+            let pin = std::env::var(format!("TOMOAI_ACTUAL_ORDERED_{key}_SHA")).unwrap();
+            read(&path, &pin).unwrap()
+        };
+        let datum = get("DATUM");
+        let table = get("TABLE");
+        let owner = get("OWNER");
+        let registration = get("REGISTRATION");
+        let got = infer_ordered_plan_datums(&datum, &table, &owner, &registration);
+        assert!(got.len() >= 3);
+        assert!(got.iter().all(|r| r["source_assumption"]["assumed"] == true
+            && r["measurement_verified"] == false
+            && r["actual_structural_level_key"].is_string()));
+        assert!(got
+            .windows(2)
+            .all(|r| r[0]["architectural_minus_structure_mm"]
+                == r[1]["architectural_minus_structure_mm"]));
+    }
+    #[test]
+    fn ordered_plan_datums_need_independent_repeated_source_columns_and_anchor() {
+        let marks = |x| json!({"source_anchor_x_m":x,"marks":[{"architectural_elevation_mm":0,"actual_source_label":{"x":x}},{"architectural_elevation_mm":3000,"actual_source_label":{"x":x}},{"architectural_elevation_mm":6500,"actual_source_label":{"x":x}}]});
+        let datum = json!({"actual_coherent_architectural_marker_columns":[marks(1),marks(2)],"paired_architectural_structural_datums":[]});
+        let levels = [-0.1, 2.9, 6.4];
+        let rows=levels.iter().enumerate().map(|(i,z)|json!({"source_scope_id":format!("s{i}"),"level_key":format!("z{i}"),"elevation_m":z})).collect::<Vec<_>>();
+        let table = json!({"source_id":"structural","source_sha256":"source","inventory_sha256":"inventory","explicit_beam_plan_elevation_candidates":rows,
+            "consensus_level_rows":levels.iter().enumerate().map(|(i,z)|json!({"level_key":format!("z{i}"),"table_role":"structural_elevation","state":"consistent_source_table_elevation","nominal_elevation_m":z})).collect::<Vec<_>>()});
+        let reg = json!({"source_sheet_comparisons":levels.iter().enumerate().map(|(i,_)|json!({"source_id":"structural","source_sha256":"source","inventory_sha256":"inventory","sheet_grid_candidate_id":format!("s{i}"),"comparison":{"nominal_mapping":{}}})).collect::<Vec<_>>()});
+        let owner = json!({"owner_hints":{"finished_level_elevations":[{"label":"first floor","elevation_m":0.}]}});
+        assert_eq!(
+            infer_ordered_plan_datums(&datum, &table, &owner, &reg).len(),
+            3
+        );
+        assert!(infer_ordered_plan_datums(&datum, &table, &Value::Null, &reg).is_empty());
+        let mut incomplete = datum;
+        incomplete["actual_coherent_architectural_marker_columns"] = json!([marks(1)]);
+        assert!(infer_ordered_plan_datums(&incomplete, &table, &owner, &reg).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod direct_finished_plan_tests {
+    use super::*;
+    #[test]
+    #[ignore = "retained actual source-only plan evidence"]
+    fn actual_retained_direct_finished_plan_datums() {
+        let get = |key: &str| {
+            let path = PathBuf::from(std::env::var(format!("TOMOAI_ACTUAL_DIRECT_{key}")).unwrap());
+            let pin = std::env::var(format!("TOMOAI_ACTUAL_DIRECT_{key}_SHA")).unwrap();
+            read(&path, &pin).unwrap()
+        };
+        let datum = get("DATUM");
+        let table = get("TABLE");
+        let owner = get("OWNER");
+        let registration = get("REGISTRATION");
+        let inv = if std::env::var("TOMOAI_ACTUAL_DIRECT_INVENTORY").is_ok() {
+            get("INVENTORY")
+        } else {
+            json!({"source_sha256":registration["reference_source_sha256"]})
+        };
+        let expected = std::env::var("TOMOAI_ACTUAL_DIRECT_MIN_LEVELS")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let got = direct_finished_plan_datums(&inv, &datum, &table, &owner, &registration);
+        assert!(
+            got.len() >= expected,
+            "direct source datum pairs: {}",
+            got.len()
+        );
+        if let Ok(expected) = std::env::var("TOMOAI_ACTUAL_DIRECT_REGIONAL_COUNT") {
+            let expected: usize = expected.parse().unwrap();
+            let regional = got
+                .iter()
+                .find(|r| r["actual_source_roof_local_domains"].is_array())
+                .expect("actual distinct roof domains");
+            let regions = regional["actual_source_roof_local_domains"]
+                .as_array()
+                .unwrap();
+            assert_eq!(regions.len(), expected);
+            assert!(
+                regions
+                    .iter()
+                    .map(|r| r["architectural_upper_elevation_mm"].as_i64().unwrap())
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    > 1
+            );
+            assert!(regions.iter().all(|r| r["actual_boundary_edge_refs"]
+                .as_array()
+                .is_some_and(|v| v.len() == 4)
+                && r["structural_top_verified"] == false));
+            eprintln!("actual local roof domains {}",regions.iter().map(|r|json!({"region":r["nominal_region_xy_mm"],"top":r["architectural_upper_elevation_mm"]})).collect::<Vec<_>>().len());
+        }
+        for r in &got {
+            if r["actual_source_roof_local_domains"].is_array() {
+                assert!(r["actual_architectural_scope_id"].is_string());
+                continue;
+            }
+            assert!(
+                r["upper_structural_level_key"].is_string()
+                    && r["actual_architectural_scope_id"].is_string()
+            );
+            assert!(
+                r["upper_structural_datum_mm"].as_i64().unwrap()
+                    > r["architectural_elevation_mm"].as_i64().unwrap()
+            );
+            assert_eq!(r["measurement_verified"], false);
+        }
     }
 }

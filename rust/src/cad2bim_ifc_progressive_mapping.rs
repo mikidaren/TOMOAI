@@ -4,7 +4,7 @@
 use crate::{
     cad2bim_ifc_mapping::{
         actual_explicit_plate_witness, actual_foundation_raft_witness, fault, hash_file,
-        prepare_cad2bim_ifc_factorized_mapping, read_json, required, Cad2bimIfcMapping,
+        prepare_cad2bim_ifc_factorized_mapping, read_json, required, uuid, Cad2bimIfcMapping,
     },
     cad2bim_ifc_opening_exchange::{export_bound, OpeningIfcExport},
     types::{ErrorCode, Result},
@@ -45,12 +45,19 @@ pub struct ProgressiveAppendProof {
     pub path: PathBuf,
     #[serde(alias = "receipt_sha256")]
     pub sha256: String,
+    #[serde(default)]
     pub source_checkpoint_sha256: String,
+    #[serde(default)]
+    pub source_checkpoint_sha256s: Vec<String>,
     pub target_before_sha256: String,
     pub successor_checkpoint_sha256: String,
     pub actual_prior_graph_and_history_preserved: bool,
     #[serde(default)]
     pub successor_checkpoint_path: Option<PathBuf>,
+    #[serde(default)]
+    pub native_history_transition_context_path: Option<PathBuf>,
+    #[serde(default)]
+    pub native_history_transition_context_sha256: Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 pub struct RetiredLogicalComponent {
@@ -72,6 +79,10 @@ pub struct ProgressiveCorrectionProof {
     pub actual_prior_nonselected_geometry_verified: bool,
     pub actual_removed_root_ids: Vec<String>,
     pub native_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_history_transition_context_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_history_transition_context_sha256: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 pub struct ProgressiveComponentReceipt {
@@ -79,6 +90,8 @@ pub struct ProgressiveComponentReceipt {
     pub native_checkpoint_sha256: String,
     pub native_revision: u64,
     pub native_graph_verified: bool,
+    #[serde(default)]
+    pub native_checkpoint_schema: Option<String>,
     pub source_stages_unchanged: bool,
     pub actual_native_occurrence_count: usize,
     pub logical_component_count: usize,
@@ -564,6 +577,124 @@ fn shared_level_datum(claims: &[&StoreyClaim]) -> Option<(i64, Option<DatumPair>
     }
 }
 
+// A typed stair assembly is a representation partition, not an extra
+// material product. Old receipts without the optional native member roles
+// retain their original single logical IfcStair exchange.
+fn compose_typed_stair_assemblies(
+    typed: &[(String, Value)],
+    spatial: &[Value],
+    occurrences: &mut [Value],
+    bindings: &mut [Value],
+    logical: &mut Vec<Value>,
+) -> Result<Vec<Value>> {
+    let mut assemblies = Vec::new();
+    for (component_id, roles) in typed {
+        let parts = bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b["component_id"] == component_id.as_str())
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        // Explicitly retired source components are no longer represented.
+        if parts.is_empty() {
+            continue;
+        }
+        let first = &bindings[parts[0]];
+        let parent = required(first, "ifc_uuid")?.to_owned();
+        let storey = required(first, "cumulative_storey_id")?.to_owned();
+        let idx = logical
+            .iter()
+            .position(|g| g["uuid"] == parent)
+            .ok_or_else(|| err("typed stair logical product missing"))?;
+        let parent_bodies = strings(&logical[idx]["body_ids"])?;
+        let roles = rows(roles)?;
+        if parts.len() != roles.len() || parent_bodies.len() != parts.len() {
+            return Err(err(
+                "typed stair roles must cover every actual native material part",
+            ));
+        }
+        let mut member_uuids = Vec::new();
+        let mut leaves = BTreeMap::<String, Vec<String>>::new();
+        let mut used_roles = BTreeSet::new();
+        for i in parts {
+            let part = &mut bindings[i];
+            if part["ifc_class"] != "stair"
+                || part["ifc_uuid"] != parent
+                || part["cumulative_storey_id"] != storey
+            {
+                return Err(err(
+                    "typed stair parts do not share the admitted parent and storey",
+                ));
+            }
+            let native = &part["native_occurrence"];
+            let path = strings(&native["instance_path"])?;
+            let mut matched = roles.iter().enumerate().filter(|(_, role)| {
+                role["body_id"] == native["source_body_id"]
+                    && role["object_uuid"] == native["object_id"]
+                    && role["definition_uuid"] == native["definition_id"]
+                    && path.len() == 1
+                    && role["instance_uuid"].as_str() == path.first().map(String::as_str)
+            });
+            let (role_index, role) = matched
+                .next()
+                .ok_or_else(|| err("typed stair role does not bind actual native identity"))?;
+            if matched.next().is_some() || !used_roles.insert(role_index) {
+                return Err(err(
+                    "typed stair role is not one-to-one with actual native identity",
+                ));
+            }
+            let role_key = required(role, "role")?;
+            let (class, predefined) = match role_key {
+                "flight_1" | "flight_2" => ("stair_flight", "STRAIGHT"),
+                "landing" => ("slab", "LANDING"),
+                _ => return Err(err("unknown typed stair member role")),
+            };
+            if !matches!(role["material_role"].as_str(), Some("structure" | "finish")) {
+                return Err(err("typed stair member has no authored material role"));
+            }
+            let leaf = uuid("tomoai.cad2bim-stair-leaf/1", role_key, &parent);
+            let body_id = required(part, "ifc_body_id")?.to_owned();
+            if !parent_bodies.contains(&body_id) {
+                return Err(err(
+                    "typed stair role refers outside parent material representation",
+                ));
+            }
+            let occurrence = occurrences
+                .iter_mut()
+                .find(|o| o["body_id"] == body_id)
+                .ok_or_else(|| err("typed stair occurrence missing"))?;
+            member_uuids.push(required(occurrence, "uuid")?.to_owned());
+            occurrence["class"] = json!(class);
+            occurrence["predefined_type"] = json!(predefined);
+            part["ifc_parent_uuid"] = json!(parent);
+            part["ifc_parent_class"] = json!("stair");
+            part["ifc_uuid"] = json!(leaf);
+            part["ifc_class"] = json!(class);
+            part["ifc_predefined_type"] = json!(predefined);
+            part["actual_stair_member_role"] = role.clone();
+            leaves.entry(leaf).or_default().push(body_id);
+        }
+        if leaves.len() != 3 || used_roles.len() != roles.len() {
+            return Err(err("typed stair requires two flights and one landing"));
+        }
+        let frame = spatial
+            .iter()
+            .find(|s| s["id"] == storey)
+            .ok_or_else(|| err("typed stair physical storey missing"))?["world_frame"]
+            .clone();
+        assemblies.push(json!({"uuid":parent,"name":format!("stair-{component_id}"),"class":"stair",
+            "storey_id":storey,"world_frame":frame,"containment_uuid":uuid("tomoai.cad2bim-stair-assembly/1","containment",&parent),
+            "aggregation_uuid":uuid("tomoai.cad2bim-stair-assembly/1","aggregation",&parent),"member_uuids":member_uuids}));
+        logical.remove(idx);
+        logical.extend(
+            leaves
+                .into_iter()
+                .map(|(uuid, body_ids)| json!({"uuid":uuid,"body_ids":body_ids})),
+        );
+    }
+    Ok(assemblies)
+}
+
 fn coalesce_physical_storeys(
     spatial: &mut Vec<Value>,
     occurrences: &mut [Value],
@@ -694,6 +825,41 @@ fn verify_stage_occurrences(
     Ok(())
 }
 
+fn verify_native_transition_context(
+    dir: &Path,
+    p: Option<&Path>,
+    sha: Option<&str>,
+    prior_pin: &str,
+    next_pin: &str,
+    prior_revision: u64,
+    added_edits: u64,
+) -> Result<()> {
+    let (p, sha) = match (p, sha) {
+        (None, None) => return Ok(()),
+        (Some(p), Some(s)) => (p, s),
+        _ => return Err(err("native transition context pin pair differs")),
+    };
+    let c = read_json(&pin(dir, p, sha)?)?;
+    let t = &c["history_transition"];
+    if c["schema"] != "tomo.native-checkpoint-context/1"
+        || c["ok"] != true
+        || c["checkpoint_sha256"] != next_pin
+        || c["checkpoint_schema"] != "tomo.session-history/7"
+        || c["revision"].as_u64() != prior_revision.checked_add(added_edits)
+        || t["schema"] != "tomo.native-forward-history-prefix/1"
+        || t["prior_checkpoint_sha256"] != prior_pin
+        || t["prior_revision"] != prior_revision
+        || t["successor_revision"] != c["revision"]
+        || t["added_edits"] != added_edits
+        || t["ordered_prior_history_prefix_preserved"] != true
+        || t["prior_entity_ids_reserved"] != true
+        || t["prior_topology_ids_reserved"] != true
+        || t["prior_document_ids_reserved"] != true
+    {
+        return Err(err("actual native compact transition context differs"));
+    }
+    Ok(())
+}
 fn apply_correction_proof(
     dir: &Path,
     c: &ProgressiveCorrectionProof,
@@ -734,6 +900,15 @@ fn apply_correction_proof(
             "actual native single removal correction proof differs from retired logical roots",
         ));
     }
+    verify_native_transition_context(
+        dir,
+        c.native_history_transition_context_path.as_deref(),
+        c.native_history_transition_context_sha256.as_deref(),
+        prior_pin,
+        &c.after_checkpoint_sha256,
+        *prior_revision,
+        1,
+    )?;
     corrected_roots.extend(declared_roots);
     *prior_pin = c.after_checkpoint_sha256.clone();
     *prior_revision = c.native_revision;
@@ -749,7 +924,12 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         || !r.native_graph_verified
         || !r.source_stages_unchanged
         || r.stages.is_empty()
-        || r.append_receipts.len() + 1 != r.stages.len()
+        || r.append_receipts
+            .iter()
+            .map(|a| a.source_checkpoint_sha256s.len().max(1))
+            .sum::<usize>()
+            + 1
+            != r.stages.len()
         || hash_file(checkpoint)? != r.native_checkpoint_sha256
     {
         return Err(err(
@@ -774,6 +954,7 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     let mut profiles = Vec::new();
     let mut native_occurrences = Vec::new();
     let mut logical = Vec::new();
+    let mut typed_stairs = Vec::new();
     let mut bindings = Vec::new();
     let mut stages = Vec::new();
     let mut append_chain = Vec::new();
@@ -793,6 +974,8 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         ));
     }
     let mut measurement = true;
+    let mut append_index = 0usize;
+    let mut series_offset = 0usize;
     for (i, stage) in r.stages.iter().enumerate() {
         if stage.stage_id.is_empty() || !stage_ids.insert(&stage.stage_id) {
             return Err(err("duplicate or empty actual stage identity"));
@@ -815,54 +998,136 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             prior_pin = stage.checkpoint_sha256.clone();
             prior_revision = revision;
         } else {
-            while let Some(c) = r.correction_proofs.get(applied_corrections) {
-                if c.before_checkpoint_sha256 != prior_pin {
-                    break;
+            if series_offset == 0 {
+                while let Some(c) = r.correction_proofs.get(applied_corrections) {
+                    if c.before_checkpoint_sha256 != prior_pin {
+                        break;
+                    }
+                    apply_correction_proof(
+                        dir,
+                        c,
+                        &retired_roots,
+                        &mut corrected_roots,
+                        &mut prior_pin,
+                        &mut prior_revision,
+                    )?;
+                    applied_corrections += 1;
                 }
-                apply_correction_proof(
-                    dir,
-                    c,
-                    &retired_roots,
-                    &mut corrected_roots,
-                    &mut prior_pin,
-                    &mut prior_revision,
-                )?;
-                applied_corrections += 1;
             }
-            let a = &r.append_receipts[i - 1];
-            let proof_path = pin(dir, &a.path, &a.sha256)?;
-            let proof = read_json(&proof_path)?;
-            if !a.actual_prior_graph_and_history_preserved
-                || proof["schema"] != "tomo.cli.document-append-receipt/1"
-                || proof["ok"] != true
-                || a.source_checkpoint_sha256 != stage.checkpoint_sha256
-                || a.target_before_sha256 != prior_pin
-                || proof["source_sha256"] != a.source_checkpoint_sha256
-                || proof["target_sha256"] != a.target_before_sha256
-                || proof["checkpoint_sha256"] != a.successor_checkpoint_sha256
-                || proof["source_revision"].as_u64() != Some(revision)
-                || proof["base_revision"].as_u64() != Some(prior_revision)
-                || proof["revision"].as_u64() != prior_revision.checked_add(1)
-                || proof["redo_depth"].as_u64() != Some(0)
-            {
-                return Err(err(
+            let a = r
+                .append_receipts
+                .get(append_index)
+                .ok_or_else(|| err("native append proof missing"))?;
+            if !a.source_checkpoint_sha256s.is_empty() {
+                let proof_path = pin(dir, &a.path, &a.sha256)?;
+                let proof = read_json(&proof_path)?;
+                let count = a.source_checkpoint_sha256s.len();
+                let row = proof["batches"]
+                    .as_array()
+                    .filter(|r| r.len() == count)
+                    .and_then(|r| r.get(series_offset))
+                    .ok_or_else(|| err("native series edit missing"))?;
+                if !a.source_checkpoint_sha256.is_empty()
+                    || !a.actual_prior_graph_and_history_preserved
+                    || proof["schema"] != "tomo.cli.document-append-batch-receipt/1"
+                    || proof["ok"] != true
+                    || a.target_before_sha256 != prior_pin
+                    || proof["target_sha256"] != prior_pin
+                    || proof["checkpoint_sha256"] != a.successor_checkpoint_sha256
+                    || proof["base_revision"] != prior_revision
+                    || proof["revision"] != prior_revision + count as u64
+                    || proof["redo_depth"] != 0
+                    || a.source_checkpoint_sha256s.get(series_offset)
+                        != Some(&stage.checkpoint_sha256)
+                    || row["source_sha256"] != stage.checkpoint_sha256
+                    || row["source_revision"] != revision
+                    || row["base_revision"] != prior_revision + series_offset as u64
+                    || row["revision"] != prior_revision + series_offset as u64 + 1
+                    || row["redo_depth"] != 0
+                {
+                    return Err(err("native append series ordered stage identity differs"));
+                }
+                if series_offset + 1 == count {
+                    let successor = path(
+                        dir,
+                        a.successor_checkpoint_path
+                            .as_deref()
+                            .ok_or_else(|| err("native series successor checkpoint path"))?,
+                    )?;
+                    if hash_file(&successor)? != a.successor_checkpoint_sha256 {
+                        return Err(err("native series successor pin differs"));
+                    }
+                    if a.native_history_transition_context_path.is_none()
+                        || a.native_history_transition_context_sha256.is_none()
+                    {
+                        return Err(err("native series history transition missing"));
+                    }
+                    verify_native_transition_context(
+                        dir,
+                        a.native_history_transition_context_path.as_deref(),
+                        a.native_history_transition_context_sha256.as_deref(),
+                        &prior_pin,
+                        &a.successor_checkpoint_sha256,
+                        prior_revision,
+                        count as u64,
+                    )?;
+                    append_chain.push(json!({"append_receipt_sha256":a.sha256,"source_checkpoint_sha256s":a.source_checkpoint_sha256s,"target_before_sha256":prior_pin,"successor_checkpoint_sha256":a.successor_checkpoint_sha256,"native_revision":proof["revision"],"native_history_transition_context_sha256":a.native_history_transition_context_sha256}));
+                    prior_pin = a.successor_checkpoint_sha256.clone();
+                    prior_revision = proof["revision"].as_u64().unwrap();
+                    append_index += 1;
+                    series_offset = 0;
+                } else {
+                    series_offset += 1;
+                }
+            } else {
+                let proof_path = pin(dir, &a.path, &a.sha256)?;
+                let proof = read_json(&proof_path)?;
+                if !a.actual_prior_graph_and_history_preserved
+                    || proof["schema"] != "tomo.cli.document-append-receipt/1"
+                    || proof["ok"] != true
+                    || a.source_checkpoint_sha256 != stage.checkpoint_sha256
+                    || a.target_before_sha256 != prior_pin
+                    || proof["source_sha256"] != a.source_checkpoint_sha256
+                    || proof["target_sha256"] != a.target_before_sha256
+                    || proof["checkpoint_sha256"] != a.successor_checkpoint_sha256
+                    || proof["source_revision"].as_u64() != Some(revision)
+                    || proof["base_revision"].as_u64() != Some(prior_revision)
+                    || proof["revision"].as_u64() != prior_revision.checked_add(1)
+                    || proof["redo_depth"].as_u64() != Some(0)
+                {
+                    return Err(err(
                     "native append receipt does not prove ordered identity-preserving successor",
                 ));
+                }
+                let successor = if let Some(p) = &a.successor_checkpoint_path {
+                    path(dir, p)?
+                } else {
+                    path(
+                        proof_path.parent().unwrap_or(dir),
+                        Path::new(required(&proof, "checkpoint_out")?),
+                    )?
+                };
+                if hash_file(&successor)? != a.successor_checkpoint_sha256 {
+                    return Err(err("actual append successor bytes differ"));
+                }
+                verify_native_transition_context(
+                    dir,
+                    a.native_history_transition_context_path.as_deref(),
+                    a.native_history_transition_context_sha256.as_deref(),
+                    &prior_pin,
+                    &a.successor_checkpoint_sha256,
+                    prior_revision,
+                    1,
+                )?;
+                prior_pin = a.successor_checkpoint_sha256.clone();
+                prior_revision = proof["revision"].as_u64().unwrap();
+                let mut chain_row = json!({"stage_id":stage.stage_id,"append_receipt_sha256":a.sha256,"source_checkpoint_sha256":a.source_checkpoint_sha256,"target_before_sha256":a.target_before_sha256,"successor_checkpoint_sha256":a.successor_checkpoint_sha256,"native_revision":prior_revision});
+                if let Some(ref sha) = a.native_history_transition_context_sha256 {
+                    chain_row["native_history_transition_context_sha256"] = json!(sha);
+                }
+                append_chain.push(chain_row);
+                append_index += 1;
             }
-            let successor = if let Some(p) = &a.successor_checkpoint_path {
-                path(dir, p)?
-            } else {
-                path(
-                    proof_path.parent().unwrap_or(dir),
-                    Path::new(required(&proof, "checkpoint_out")?),
-                )?
-            };
-            if hash_file(&successor)? != a.successor_checkpoint_sha256 {
-                return Err(err("actual append successor bytes differ"));
-            }
-            prior_pin = a.successor_checkpoint_sha256.clone();
-            prior_revision = proof["revision"].as_u64().unwrap();
-            append_chain.push(json!({"stage_id":stage.stage_id,"append_receipt_sha256":a.sha256,"source_checkpoint_sha256":a.source_checkpoint_sha256,"target_before_sha256":a.target_before_sha256,"successor_checkpoint_sha256":a.successor_checkpoint_sha256,"native_revision":prior_revision}));
         }
         for retired in r
             .retired_components
@@ -921,6 +1186,13 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             retired_roots.extend(actual_roots);
         }
         let actual_draft = read_json(&draft)?;
+        for c in rows(&actual_draft["accepted_component_candidates"])? {
+            if c["class"] == "stair" && c["native_binding_verified"] == true {
+                if let Some(roles) = c["native_family_relation"].get("actual_stair_member_roles") {
+                    typed_stairs.push((required(c, "component_id")?.to_owned(), roles.clone()));
+                }
+            }
+        }
         let collection = read_json(
             &draft
                 .parent()
@@ -1169,6 +1441,9 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
             "verified cumulative native occurrence/logical component inventory differs",
         ));
     }
+    if append_index != r.append_receipts.len() || series_offset != 0 {
+        return Err(err("native append chain incomplete"));
+    }
     if prior_pin != r.native_checkpoint_sha256 || prior_revision != r.native_revision {
         return Err(err(
             "ordered append proof does not terminate at actual current checkpoint",
@@ -1230,7 +1505,17 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
         &mut bindings,
         &storey_claims,
     );
-    let manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":r.native_revision,"mapping":{"project":project,"spatial":spatial,"materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"fills":[],"source_occurrences":native_occurrences,"logical_products":logical});
+    let assemblies = compose_typed_stair_assemblies(
+        &typed_stairs,
+        &spatial,
+        &mut occurrences,
+        &mut bindings,
+        &mut logical,
+    )?;
+    let mut manifest = json!({"schema":"tomo.ifc-exact-model-mapping/1","expected_revision":r.native_revision,"mapping":{"project":project,"spatial":spatial,"materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"fills":[],"source_occurrences":native_occurrences,"logical_products":logical});
+    if !assemblies.is_empty() {
+        manifest["mapping"]["assemblies"] = json!(assemblies);
+    }
     let mut unlinked_fillings = BTreeMap::new();
     for b in &bindings {
         if matches!(b["ifc_class"].as_str(), Some("door" | "window")) {
@@ -1244,7 +1529,15 @@ pub fn prepare_cad2bim_ifc_progressive_mapping(
     } else {
         "unlinked_until_native_opening_export_verified"
     };
-    let binding = json!({"schema":"tomoai.cad2bim-ifc-source-binding/1","progressive_receipt_sha256":hash_file(receipt)?,"native_checkpoint_sha256":r.native_checkpoint_sha256,"native_revision":r.native_revision,"stages":stages,"append_receipts":append_chain,"retired_components":r.retired_components,"correction_proofs":r.correction_proofs,"components":bindings,"logical_products":logical,"accepted_opening_bindings":opening_rows,"opening_relationship_state":opening_state,"unlinked_filling_components":unlinked_fillings,"physical_registration_verified":physical_registration,"measurement_verified":measurement,"identity_basis":"stable_original_stage_logical_component_id","native_graph_verified":true,"ifc_export_performed":false});
+    let mut binding = json!({"schema":"tomoai.cad2bim-ifc-source-binding/1","progressive_receipt_sha256":hash_file(receipt)?,"native_checkpoint_sha256":r.native_checkpoint_sha256,"native_revision":r.native_revision,"stages":stages,"append_receipts":append_chain,"retired_components":r.retired_components,"correction_proofs":r.correction_proofs,"components":bindings,"logical_products":logical,"accepted_opening_bindings":opening_rows,"opening_relationship_state":opening_state,"unlinked_filling_components":unlinked_fillings,"physical_registration_verified":physical_registration,"measurement_verified":measurement,"identity_basis":"stable_original_stage_logical_component_id","native_graph_verified":true,"ifc_export_performed":false});
+    if !assemblies.is_empty() {
+        binding["ifc_assemblies"] = json!(assemblies);
+        binding["source_logical_component_count"] = json!(r.logical_component_count);
+        binding["ifc_represented_leaf_count"] = json!(logical.len());
+    }
+    if let Some(codec) = r.native_checkpoint_schema {
+        binding["native_checkpoint_schema"] = json!(codec);
+    }
     Ok(Cad2bimIfcMapping {
         manifest,
         source_binding: binding,

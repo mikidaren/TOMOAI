@@ -1,4 +1,5 @@
 use tomoai_core::agent_compatible_cli;
+mod cad2bim_cli;
 mod dxf_case_agent_cli;
 mod knowledge_catalog_cli;
 mod knowledge_import_cli;
@@ -158,6 +159,12 @@ fn main() {
         })();
         std::process::exit(match result {
             Ok(v) => emit(&v, 0),
+            Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
+        });
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("cad2bim") {
+        std::process::exit(match cad2bim_cli::run(&args[1..]) {
+            Ok((result, code)) => emit(&result, code),
             Err(e) => emit(&json!({"ok":false,"code":e.code,"message":e.message}), 2),
         });
     }

@@ -17,6 +17,7 @@ pub mod planner;
 pub mod request;
 pub mod semantics;
 pub mod site_evidence;
+pub mod source_resolution_policy;
 pub mod types;
 
 pub mod architectural_reference_batch;
@@ -199,6 +200,7 @@ mod cad_untitled_ink;
 mod crop_role_evidence;
 pub mod desktop_reference_progress;
 pub mod dwg_reference_set;
+pub(crate) mod dxf_building_evidence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dxf_case_envelope;
 #[cfg(not(target_arch = "wasm32"))]

@@ -216,21 +216,26 @@ pub(crate) fn export_bound(
         let batch_path = out.join("cutter.batch.json");
         write(&batch_path, &batch)?;
         let next = out.join("exchange.checkpoint.json");
-        let receipt = native(
-            &cli,
-            &out,
-            &[
-                "kernel".as_ref(),
-                "apply".as_ref(),
-                "--checkpoint-in".as_ref(),
-                cp.as_os_str(),
-                "--commands".as_ref(),
-                batch_path.as_os_str(),
-                "--checkpoint-out".as_ref(),
-                next.as_os_str(),
-            ],
-            "native-cutter",
-        )?;
+        let mut args = vec![
+            "kernel".as_ref(),
+            "apply".as_ref(),
+            "--checkpoint-in".as_ref(),
+            cp.as_os_str(),
+            "--commands".as_ref(),
+            batch_path.as_os_str(),
+            "--checkpoint-out".as_ref(),
+            next.as_os_str(),
+        ];
+        // A compact source can be much larger than the legacy byte budget if
+        // expanded. The isolated exchange copy stays compact explicitly.
+        if base.source_binding["native_checkpoint_schema"] == "tomo.session-history/7" {
+            crate::reference_runner::native_checkpoint_context::require_compact_apply_carrier(
+                &cli, pin,
+            )?;
+            args.push(std::ffi::OsStr::new("--checkpoint-schema"));
+            args.push(std::ffi::OsStr::new("compact"));
+        }
+        let receipt = native(&cli, &out, &args, "native-cutter")?;
         let revision = base.manifest["expected_revision"].as_u64().unwrap() + links.len() as u64;
         if receipt["revision"].as_u64() != Some(revision)
             || receipt["body_count"].as_u64() != Some(links.len() as u64)

@@ -1229,23 +1229,23 @@ fn structural_plan_elevation_tables(inventory: &Value, slab: bool) -> (Vec<Value
     (tables, candidates)
 }
 
-/// Repeated structural plans carry multiple explicitly authored elevations,
+/// Structural plans may carry one or multiple explicitly authored elevations,
 /// not a continuous interval. Pair the title and a local role-specific note
 /// with a declared unit before admitting any individual nominal datum.
-fn shared_structural_plan_datums(inventory: &Value) -> (Vec<Value>, Vec<Value>) {
-    let title = regex::Regex::new(r"(?i)^\s*(?:\u{6807}\u{9ad8}|elevations?)\s*([+-]?\d+(?:\.\d+)?(?:\s*[,、，]\s*[+-]?\d+(?:\.\d+)?)+)\s*(?:\u{5904})?\s*(\u{6881}\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}|\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}|beam\s+(?:structural\s+)?plan|structural\s+(?:floor\s+)?plan)\s*$").unwrap();
-    let note = regex::Regex::new(r"(?i)(\u{697c}\u{9762}\u{6807}\u{9ad8}|\u{7ed3}\u{6784}\u{677f}\u{9762}\u{6807}\u{9ad8}|\u{6881}\u{9876}(?:\u{57fa}\u{51c6})?\u{6807}\u{9ad8}|structural\s+floor\s+elevations?|beam\s+top\s+elevations?)\s*(?:\u{4e3a}|[:：=])?\s*([+-]?\d+(?:\.\d+)?(?:\s*[,、，]\s*[+-]?\d+(?:\.\d+)?)+)\s*(mm|m|\u{7c73}|\u{6beb}\u{7c73})").unwrap();
+fn structural_plan_role_note_datums(inventory: &Value, single: bool) -> (Vec<Value>, Vec<Value>) {
+    let title = regex::Regex::new(r"(?i)^\s*(?:\u{6807}\u{9ad8}|elevations?)\s*([+-]?\d+(?:\.\d+)?(?:\s*[,、，]\s*[+-]?\d+(?:\.\d+)?)*)\s*(?:\u{5904})?\s*(\u{6881}\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}|\u{7ed3}\u{6784}\u{5e73}\u{9762}\u{56fe}|beam\s+(?:structural\s+)?plan|structural\s+(?:floor\s+)?plan)\s*$").unwrap();
+    let note = regex::Regex::new(r"(?i)(\u{697c}\u{9762}\u{6807}\u{9ad8}|\u{7ed3}\u{6784}\u{677f}\u{9762}\u{6807}\u{9ad8}|\u{6881}\u{9876}(?:\u{57fa}\u{51c6})?\u{6807}\u{9ad8}|structural\s+floor\s+elevations?|beam\s+top\s+elevations?)\s*(?:\u{4e3a}|[:：=])?\s*([+-]?\d+(?:\.\d+)?(?:\s*[,、，]\s*[+-]?\d+(?:\.\d+)?)*)\s*(mm|m|\u{7c73}|\u{6beb}\u{7c73})").unwrap();
     let values = |text: &str| -> Option<Vec<f64>> {
         let mut rows = text
             .split([',', '、', '，'])
             .map(|t| number(t.trim()))
             .collect::<Option<Vec<_>>>()?;
-        if rows.len() < 2 || rows.iter().any(|v| !v.is_finite()) {
+        if rows.is_empty() || (single && rows.len() != 1) || rows.iter().any(|v| !v.is_finite()) {
             return None;
         }
         rows.sort_by(f64::total_cmp);
         rows.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-        (rows.len() >= 2).then_some(rows)
+        ((rows.len() == 1) == single).then_some(rows)
     };
     let beam_role = |s: &str| s.contains('梁') || s.to_ascii_lowercase().contains("beam");
     let labels = inventory["native_label_evidence"]["labels"]
@@ -1339,7 +1339,7 @@ fn shared_structural_plan_datums(inventory: &Value) -> (Vec<Value>, Vec<Value>) 
             notes.push((l, d, multiplier));
         }
         if notes.is_empty() || notes.iter().any(|(_, _, u)| *u != notes[0].2) {
-            candidates.push(json!({"source_scope_id":id,"state":"shared_structural_plan_elevation_unit_or_local_note_unresolved","actual_title_reference":source(actual),"authored_elevation_values":v,"measurement_verified":false}));
+            candidates.push(json!({"source_scope_id":id,"state":if single { "single_structural_plan_elevation_unit_or_local_note_unresolved" } else { "shared_structural_plan_elevation_unit_or_local_note_unresolved" },"actual_title_reference":source(actual),"authored_elevation_values":v,"measurement_verified":false}));
             continue;
         }
         let unit = notes[0].2;
@@ -1354,11 +1354,27 @@ fn shared_structural_plan_datums(inventory: &Value) -> (Vec<Value>, Vec<Value>) 
             } else {
                 "nominal_structural_floor_plan_elevation"
             };
-            let key = format!(
-                "source_shared_{}_plan_elevation_{}_{ordinal}",
-                if *beam { "beam" } else { "floor" },
-                id
-            );
+            let key = if single {
+                format!(
+                    "source_{}_plan_elevation_{id}",
+                    if *beam { "beam" } else { "slab" }
+                )
+            } else {
+                format!(
+                    "source_shared_{}_plan_elevation_{}_{ordinal}",
+                    if *beam { "beam" } else { "floor" },
+                    id
+                )
+            };
+            if single {
+                let evidence = json!({"source_scope_id":id,"state":if *beam {"nominal_structural_beam_plan_elevation_candidate"} else {"nominal_structural_slab_plan_elevation_candidate"},
+                    "datum_role":role,"actual_title_reference":source(actual),"actual_local_elevation_unit_notes":note_refs,"explicit_unit_to_metres":unit,"elevation_m":z,"level_key":key,
+                    "nominal_source_basis":"actual_single_plan_title_and_independent_role_note","beam_top_verified":false,"slab_top_verified":false,
+                    "nominal_plan_top_interpretation_requires_confirmation":true,"physical_registration_verified":false,"measurement_verified":false});
+                tables.push(json!({"table_role":"structural_elevation","table_layout":"actual_single_structural_plan_title_and_role_note","rows":[{"level_key":key,"elevation_m":z,"datum_role":role,"source_evidence":evidence,"measurement_verified":false}],"interval_rows":[],"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
+                candidates.push(evidence);
+                continue;
+            }
             let evidence = json!({"source_scope_id":id,"state":"nominal_shared_structural_plan_elevation_candidate","datum_role":role,"actual_title_reference":source(actual),"actual_local_elevation_unit_notes":note_refs,"authored_elevation_values":v,"explicit_unit_to_metres":unit,"elevation_m":z,"level_key":key,"shared_plan_geometry_reuse_is_candidate":true,"physical_registration_verified":false,"measurement_verified":false});
             tables.push(json!({"table_role":"structural_elevation","table_layout":"actual_shared_structural_plan_title_and_role_note","rows":[{"level_key":key,"elevation_m":z,"datum_role":role,"source_evidence":evidence,"measurement_verified":false}],"interval_rows":[],"physical_measurement_verified":false,"finished_floor_mapping_verified":false}));
             candidates.push(evidence);
@@ -1440,12 +1456,26 @@ pub fn source_level_tables(inventory: &Value) -> Value {
     if tables.is_empty() {
         tables.extend(title_tables);
     }
-    let (beam_tables, beam_plan_elevations) = structural_plan_elevation_tables(inventory, false);
-    let (slab_tables, slab_plan_elevations) = structural_plan_elevation_tables(inventory, true);
+    let (beam_tables, mut beam_plan_elevations) =
+        structural_plan_elevation_tables(inventory, false);
+    let (slab_tables, mut slab_plan_elevations) = structural_plan_elevation_tables(inventory, true);
     tables.extend(slab_tables);
     tables.extend(beam_tables);
+    let (single_tables, single_plan_elevations) = structural_plan_role_note_datums(inventory, true);
+    tables.extend(single_tables);
+    for candidate in single_plan_elevations {
+        match candidate["state"].as_str() {
+            Some("nominal_structural_beam_plan_elevation_candidate") => {
+                beam_plan_elevations.push(candidate)
+            }
+            Some("nominal_structural_slab_plan_elevation_candidate") => {
+                slab_plan_elevations.push(candidate)
+            }
+            _ => {}
+        }
+    }
     let (shared_tables, shared_structural_plan_elevations) =
-        shared_structural_plan_datums(inventory);
+        structural_plan_role_note_datums(inventory, false);
     tables.extend(shared_tables);
     let mut consensus = BTreeMap::<(String, String), Vec<Value>>::new();
     for table in &tables {
@@ -1627,6 +1657,66 @@ mod multi_role_aligned_table_tests {
 mod shared_datum_tests {
     use super::*;
     #[test]
+    fn explicit_single_elevation_requires_exact_local_role_note_not_neighbour() {
+        let locator = |id: &str, text: &str, x: f64| json!({"native_label_receipt_sha256":id,"native_row":{"source":{"handle":id},"occurrence_path":[],"display_text":text,"nominal_world_anchor_metres":[x,2.,0.]}});
+        let title = locator("T", "Elevation 6.3 beam structural plan", 1.);
+        let other = locator("O", "Elevation 4.5 beam structural plan", 21.);
+        let scope = |id: &str, label: &Value, x: f64| json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":[x,0.,x+4.,4.],"title_candidates":[{"raw_text":label["native_row"]["display_text"],"native_label_receipt_sha256":label["native_label_receipt_sha256"],"source":label["native_row"]["source"],"occurrence_path":[]}]});
+        let exact = locator("N", "beam top elevation: 6.3 m", 3.);
+        let wrong_role = locator("S", "structural floor elevation: 4.5 m", 22.);
+        let inventory = json!({"source_sha256":"source","sheet_grid_scopes":{"sheet_grid_candidates":[scope("a",&title,0.),scope("b",&other,20.)]},"native_label_evidence":{"labels":[title,other,exact,wrong_role]}});
+        let (tables, candidates) = structural_plan_role_note_datums(&inventory, true);
+        assert_eq!(tables.len(), 1);
+        assert!(candidates.iter().any(|c| c["source_scope_id"] == "a"
+            && c["state"] == "nominal_structural_beam_plan_elevation_candidate"
+            && c["elevation_m"] == 6.3));
+        assert!(candidates.iter().any(|c| c["source_scope_id"] == "b"
+            && c["state"] == "single_structural_plan_elevation_unit_or_local_note_unresolved"));
+        assert!(structural_plan_role_note_datums(&inventory, false)
+            .0
+            .is_empty());
+    }
+    #[test]
+    #[ignore = "actual retained native structural inventory; read-only source datum extraction"]
+    fn actual_retained_single_plan_role_datums() {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("TOMOAI_ACTUAL_SINGLE_PLAN_DATUM_INVENTORY").unwrap(),
+        );
+        let pin = crate::reference_runner::digest_file(&path, u64::MAX).unwrap();
+        let inventory: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let result = source_level_tables(&inventory);
+        let candidates = result["explicit_beam_plan_elevation_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(
+                result["explicit_slab_plan_elevation_candidates"]
+                    .as_array()
+                    .unwrap(),
+            )
+            .filter(|c| {
+                c["nominal_source_basis"] == "actual_single_plan_title_and_independent_role_note"
+            })
+            .collect::<Vec<_>>();
+        assert!(!candidates.is_empty());
+        for c in candidates {
+            assert_eq!(c["measurement_verified"], false);
+            assert!(c["actual_local_elevation_unit_notes"]
+                .as_array()
+                .is_some_and(|n| !n.is_empty()));
+            assert!(result["consensus_level_rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["level_key"] == c["level_key"]
+                    && r["nominal_elevation_m"] == c["elevation_m"]));
+        }
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
+            pin
+        );
+    }
+    #[test]
     fn explicit_shared_elevations_require_matching_local_role_and_unit() {
         let locator = |id: &str, text: &str, x: f64| json!({"native_label_receipt_sha256":id,"native_row":{"source":{"handle":id},"occurrence_path":[],"display_text":text,"nominal_world_anchor_metres":[x,2.,0.]}});
         let title = locator("T", "Elevations -0.2, 3.4, 7.1 beam structural plan", 1.);
@@ -1635,7 +1725,7 @@ mod shared_datum_tests {
         let wrong_role = locator("W", "structural floor elevations: -0.2, 3.4, 7.1 m", 2.);
         let distant = locator("D", "beam top elevations: -0.2, 3.4, 7.1 mm", 50.);
         let mut inventory = json!({"source_sha256":"source","sheet_grid_scopes":{"sheet_grid_candidates":[scope]},"native_label_evidence":{"labels":[title,note,wrong_role,distant]}});
-        let (tables, candidates) = shared_structural_plan_datums(&inventory);
+        let (tables, candidates) = structural_plan_role_note_datums(&inventory, false);
         assert_eq!(tables.len(), 3);
         assert_eq!(
             candidates
@@ -1662,7 +1752,7 @@ mod shared_datum_tests {
             .as_array_mut()
             .unwrap()
             .remove(1);
-        let (tables, candidates) = shared_structural_plan_datums(&inventory);
+        let (tables, candidates) = structural_plan_role_note_datums(&inventory, false);
         assert!(tables.is_empty());
         assert_eq!(
             candidates[0]["state"],

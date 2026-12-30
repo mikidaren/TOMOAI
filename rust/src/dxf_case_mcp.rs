@@ -1,6 +1,7 @@
 use crate::{
     local_cad_source::{digest_local_drawing_source, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES},
     reference_runner::digest_file,
+    source_resolution_policy::SourceResolutionMode,
     types::{ErrorCode, Fault, Result},
 };
 use serde_json::{json, Value};
@@ -77,6 +78,15 @@ impl DxfCaseSession {
     /// the owner's instruction. Reopening the same owner binding verifies the
     /// copies and can continue the existing case, not regenerate earlier stages.
     pub fn open(binding: DxfCaseBinding) -> Result<Self> {
+        Self::open_with_source_resolution_mode(binding, SourceResolutionMode::StrictReview)
+    }
+
+    /// Host-owned source completion policy. The model cannot change it;
+    /// omission is byte-compatible with old strict request identities.
+    pub fn open_with_source_resolution_mode(
+        binding: DxfCaseBinding,
+        mode: SourceResolutionMode,
+    ) -> Result<Self> {
         if !binding.allow_isolated_draft
             || !binding.out.is_absolute()
             || !binding.native.is_absolute()
@@ -146,6 +156,9 @@ impl DxfCaseSession {
             "source_time_budget_seconds":binding.source_time_budget_seconds,
             "allow_isolated_draft":true
         });
+        if mode.permits_autonomous_draft() {
+            request["source_resolution_mode"] = json!(mode);
+        }
         if let Some(sill) = binding.adjustable_window_sill_concept_mm {
             request["adjustable_window_sill_concept_mm"] = json!(sill);
         }
@@ -214,6 +227,8 @@ impl DxfCaseSession {
         let mut status = self.latest.clone().unwrap_or_else(
             || json!({"state":"source_case_ready","project_write_authorized":false}),
         );
+        status["source_resolution_mode"] =
+            json!(SourceResolutionMode::from_request(&self.request).unwrap_or_default());
         status["latest_visual"] = json!(self.latest_visual);
         status
     }
@@ -361,7 +376,8 @@ impl DxfCaseSession {
             .filter(|v| v["stage"].is_string())
             .map(|v| json!({"stage":v["stage"],"state":v["state"],"receipt_state":v["receipt_state"]}))
             .collect::<Vec<_>>();
-        json!({"state":"running","phase":"deterministic_source_case","completed_stage_receipts":stages,"project_write_authorized":false})
+        json!({"state":"running","phase":"deterministic_source_case","completed_stage_receipts":stages,
+            "source_resolution_mode":SourceResolutionMode::from_request(&self.request).unwrap_or_default(),"project_write_authorized":false})
     }
 
     pub fn query(&mut self, args: &Value) -> Result<Value> {
@@ -522,6 +538,8 @@ fn project_host_status(out: &Path, summary: Value) -> Result<Value> {
     let mut status = json!({"state":summary["state"],"phase":"terminal",
         "geometry_kind":"dxf_reconstructed_case","provider_mode":"local_deterministic",
         "actual_remote_model_calls":0,"provider_boundary_attempts":0,"reported_tokens":0,
+        "source_resolution_mode":summary["source_resolution_mode"],
+        "source_assumptions":summary["source_assumptions"],
         "design_confirmation_notices":summary["design_confirmation_notices"],
         "project_write_authorized":false,"append_eligible":false,"native_preview_state":"not_started",
         "case_summary":summary,"compact_source_evidence":evidence,"registration_catalog":registration});
@@ -594,6 +612,9 @@ pub(crate) fn model_status(status: &Value) -> Value {
         "logical_component_count":summary["native_head"]["logical_component_count"],
         "native_occurrence_count":summary["native_head"]["native_occurrence_count"],
         "native_component_review":status["native_component_review"],
+        "source_resolution_mode":status["source_resolution_mode"].as_str().unwrap_or("strict_review"),
+        "source_resolution_receipt_mode":summary["source_resolution_mode"],
+        "source_assumption_review":compact_assumptions(&status["source_assumptions"]),
         "design_confirmation_notices":notices,"compact_source_evidence":status["compact_source_evidence"],
         "registration_review":status["registration_catalog"]["review"],"native_preview_state":status["native_preview_state"],
         "measurement_verified":false,"physical_registration_verified":false,
@@ -611,6 +632,66 @@ fn pinned_case_json(root: &Path, path: &Path, expected: &Value) -> Option<Value>
         return None;
     }
     read(&actual).ok()
+}
+
+// Only compact, explicit assumption receipts from the actual case; raw source
+// references and the host's physical file paths stay local.
+fn compact_assumptions(value: &Value) -> Value {
+    let rows = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut groups = BTreeMap::<
+        (
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+            Option<bool>,
+        ),
+        (usize, usize, BTreeSet<String>),
+    >::new();
+    for row in rows {
+        let basis = notice_token(&row["basis"]).unwrap_or("unclassified");
+        let confidence = notice_token(&row["confidence"]).unwrap_or("unclassified");
+        let disposition = notice_token(&row["disposition"]).unwrap_or("unclassified");
+        let stage = notice_token(&row["source_stage"]).map(str::to_owned);
+        // Local engine's authored explanation, not source text; suppress
+        // potential path-bearing strings from an unexpected receipt.
+        let summary = row["assumption_summary"]
+            .as_str()
+            .filter(|s| {
+                s.len() <= 512
+                    && !s.contains('/')
+                    && !s.contains('\\')
+                    && !s.chars().any(char::is_control)
+            })
+            .map(str::to_owned);
+        let entry = groups
+            .entry((
+                basis.to_owned(),
+                confidence.to_owned(),
+                disposition.to_owned(),
+                stage,
+                summary,
+                row["assumed"].as_bool(),
+                row["review_notice"].as_bool(),
+            ))
+            .or_default();
+        entry.0 += 1;
+        for source_ref in row["source_refs"].as_array().into_iter().flatten() {
+            entry.1 += 1;
+            if entry.2.len() < 4 {
+                entry.2.insert(crate::agent_loop::hash(
+                    &serde_json::to_vec(source_ref).unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    json!({"state":if value.is_array(){"actual_case_assumption_receipts"}else{"assumption_receipts_not_reported"},"actual_assumption_receipt_rows":if value.is_array(){Some(rows.len())}else{None},"groups":groups.into_iter().map(|((basis,confidence,disposition,stage,summary,assumed,review_notice),(count,refs,opaque))|json!({
+        "basis":basis,"confidence":confidence,"disposition":disposition,"source_stage":stage,"assumption_summary":summary,"assumed":assumed,"review_notice":review_notice,
+        "actual_assumption_rows":count,"source_ref_count":refs,"source_evidence_id_examples":opaque,
+        "measurement_verified":false,"project_write_authorized":false
+    })).collect::<Vec<_>>()})
 }
 
 // Native head rows reference immutable per-stage draft receipts, including

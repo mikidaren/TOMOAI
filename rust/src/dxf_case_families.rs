@@ -82,6 +82,31 @@ pub(crate) fn review(
     level_table: &Path,
     level_table_sha: &str,
 ) -> Result<Value> {
+    review_with_datum_mode(
+        out,
+        native,
+        native_sha,
+        inventories,
+        registration,
+        registration_sha,
+        level_table,
+        level_table_sha,
+        None,
+        crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+    )
+}
+pub(crate) fn review_with_datum_mode(
+    out: &Path,
+    native: &Path,
+    native_sha: &str,
+    inventories: &Value,
+    registration: &Path,
+    registration_sha: &str,
+    level_table: &Path,
+    level_table_sha: &str,
+    datum: Option<&Path>,
+    mode: crate::source_resolution_policy::SourceResolutionMode,
+) -> Result<Value> {
     fs::create_dir(out).map_err(|_| bad("fresh family review directory"))?;
     let mut reviews = vec![];
     for (index, source) in inventories
@@ -97,7 +122,13 @@ pub(crate) fn review(
         save(&p, &evidence)?;
         reviews.push(json!({"path":p,"sha256":pin(&p)?}));
     }
-    let req = json!({"schema":"tomoai.dxf-source-family-registration-request/1","source_reviews":reviews,"registration":{"path":registration,"sha256":registration_sha},"level_table":{"path":level_table,"sha256":level_table_sha},"out":out.join("catalog-host")});
+    let mut req = json!({"schema":"tomoai.dxf-source-family-registration-request/1","source_reviews":reviews,"registration":{"path":registration,"sha256":registration_sha},"level_table":{"path":level_table,"sha256":level_table_sha},"out":out.join("catalog-host")});
+    if mode.permits_autonomous_draft() {
+        if let Some(datum) = datum.filter(|p| p.is_file()) {
+            req["source_resolution_mode"] = json!(mode);
+            req["source_datums"] = json!({"path":datum,"sha256":pin(datum)?});
+        }
+    }
     let mut host = bind(&req)?;
     let mut pages = vec![];
     let mut scopes = vec![];
@@ -500,5 +531,70 @@ mod observed_family_tests {
         assert_eq!(result["append_eligible"], false);
         assert_eq!(result["accepted_logical_component_count"], expected);
         assert_eq!(pin(&req_path).unwrap(), sha);
+    }
+}
+
+#[cfg(test)]
+mod actual_full_stair_case_tests {
+    use super::*;
+    #[test]
+    #[ignore = "retained actual source inventories, source recipe only"]
+    fn actual_retained_full_stair_finished_datum_recipe() {
+        let root =
+            std::path::PathBuf::from(std::env::var("TOMOAI_ACTUAL_FULL_STAIR_CASE").unwrap());
+        let out =
+            std::path::PathBuf::from(std::env::var("TOMOAI_ACTUAL_FULL_STAIR_RECIPE_OUT").unwrap());
+        let native = std::path::PathBuf::from(std::env::var("TOMOAI_NATIVE_CLI").unwrap());
+        let native_sha = std::env::var("TOMOAI_NATIVE_SHA256").unwrap();
+        let source_path = root.join("sources/result.json");
+        let source: Value = serde_json::from_slice(&fs::read(&source_path).unwrap()).unwrap();
+        let registration = root
+            .join("sources")
+            .join(source["registration_leaf"].as_str().unwrap());
+        let table = root.join("structural-levels/level-tables.json");
+        let datum = root.join("datums/source-vertical-datums.json");
+        fs::create_dir(&out).unwrap();
+        let catalog = review_with_datum_mode(
+            &out.join("review"),
+            &native,
+            &native_sha,
+            &source["inventory_pins"],
+            &registration,
+            &pin(&registration).unwrap(),
+            &table,
+            &pin(&table).unwrap(),
+            Some(&datum),
+            crate::source_resolution_policy::SourceResolutionMode::AutonomousComplete,
+        )
+        .unwrap();
+        let decision =
+            observed_isolated_decision(&catalog, &pin(&out.join("review/catalog.json")).unwrap())
+                .expect("actual full stair source selection");
+        assert!(decision["tool_arguments"]["selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["controls"]["use_full_return_source_extent"] == true));
+        let mut request = catalog["host_request"].clone();
+        request["out"] = json!(out.join("recipe"));
+        request["recipe_base"] = decision["tool_arguments"]["recipe_base"].clone();
+        request["selections"] = decision["tool_arguments"]["selections"].clone();
+        let result = crate::dxf_source_family_register::run_registered_source_family_request(
+            &raw(&request).unwrap(),
+        )
+        .unwrap();
+        let recipe: Value =
+            serde_json::from_slice(&fs::read(out.join("recipe/source-stage-recipe.json")).unwrap())
+                .unwrap();
+        assert!(recipe["switchback_stair_families"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["flights"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["terminal_riser_at_landing"] == true)));
+        assert_eq!(result["geometry_written"], false);
     }
 }

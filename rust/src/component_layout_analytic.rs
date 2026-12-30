@@ -1559,12 +1559,19 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         }
         _ => return Err(bad("invalid declared photo source or digest")),
     };
+    // Logical prototype and placement capacity is bounded by actual analytic
+    // definition and occurrence limits. Flat document assembly may compact
+    // these logical edits into one physical native command.
     if !(1..=32).contains(&r.materials.len())
-        || !(1..=128).contains(&r.prototypes.len())
-        || !(1..=128).contains(&r.instances.len())
+        || !(1..=MAX_ANALYTIC_BODIES).contains(&r.prototypes.len())
+        || !(1..=MAX_ANALYTIC_OCCURRENCES).contains(&r.instances.len())
         || r.world_protected_voids.len() > 32
     {
-        return Err(capped("analytic prototype, instance or material budget"));
+        return Err(capped(format!(
+            "analytic layout budget: {} prototypes, {} placements (individual limit {}), {} materials (limit 32), {} world voids (limit 32)",
+            r.prototypes.len(), r.instances.len(), MAX_ANALYTIC_OCCURRENCES,
+            r.materials.len(), r.world_protected_voids.len()
+        )));
     }
     r.materials.sort_by(|a, b| a.key.cmp(&b.key));
     r.prototypes.sort_by(|a, b| a.key.cmp(&b.key));
@@ -1782,11 +1789,6 @@ pub fn prepare_analytic_component_layout(input: &[u8]) -> Result<Value> {
         .into_iter()
         .map(|(key, members)| json!({"key":key,"members":members}))
         .collect::<Vec<_>>();
-    let document_count =
-        2 + material_rows.len() + seeds.len() + r.instances.len() + group_rows.len();
-    if document_count > MAX_NATIVE_COMMANDS_PER_BATCH {
-        return Err(capped(format!("native document command budget: requested {document_count}, limit {MAX_NATIVE_COMMANDS_PER_BATCH}")));
-    }
     let prototype_rows = seeds
         .iter()
         .map(|(k, s)| {
@@ -1896,7 +1898,7 @@ pub fn analytic_layout_schema() -> Value {
     let evidence = json!({"oneOf":[obj(json!({"kind":{"const":"explicit_concept"}})),obj(json!({"kind":{"const":"declared_photo"},"source_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,96}$"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}))]});
     prototype["properties"]["protected_voids"]["description"]=json!("Prototype-local clear shapes, copied per instance and inside local envelope. Not world coordinates. Use top-level world_protected_voids for a shaft spanning Blocks.");
     let mut request = obj(
-        json!({"schema":{"const":"tomoai.component-layout/2"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":k,"evidence":evidence,"materials":arr(material,1,32),"prototypes":arr(prototype,1,16),"instances":arr(instance,1,128)}),
+        json!({"schema":{"const":"tomoai.component-layout/2"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":k,"evidence":evidence,"materials":arr(material,1,32),"prototypes":arr(prototype,1,MAX_ANALYTIC_BODIES),"instances":arr(instance,1,MAX_ANALYTIC_OCCURRENCES)}),
     );
     request["properties"]["world_protected_voids"] = arr(shape, 0, 32);
     request["properties"]["stair_plate_families"] = crate::stair_plate_family::schema();
@@ -1910,4 +1912,36 @@ pub fn analytic_layout_schema() -> Value {
     request["allOf"] = json!([{"if":{"not":{"anyOf":[{"required":["stair_plate_families"]},{"required":["switchback_stair_families"]},{"required":["wall_opening_families"]},{"required":["hosted_door_families"]},{"required":["curtain_wall_families"]},{"required":["railing_families"]}]}},"then":{"properties":{"prototypes":{"minItems":1},"instances":{"minItems":1}}}}]);
     request["properties"]["world_protected_voids"]["description"]=json!("Optional explicit WORLD-coordinate clear shapes spanning one or multiple Blocks. Not repeated; no geometry authored. Checked against all placed solids, never silently clipped.");
     request
+}
+
+#[cfg(test)]
+mod retained_analytic_layout_budget_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual pinned source-bound wall layout; no native or source writes"]
+    fn actual_retained_large_wall_repartition_analytic_plan() {
+        let path = std::path::PathBuf::from(std::env::var("TOMOAI_ACTUAL_WALL_LAYOUT").unwrap());
+        let sha = std::env::var("TOMOAI_ACTUAL_WALL_LAYOUT_SHA").unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, MAX_INPUT as u64).unwrap(),
+            sha
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let req: Value = serde_json::from_slice(&bytes).unwrap();
+        let plan = prepare_analytic_component_layout(&bytes).unwrap();
+        let manifest = &plan["document_manifest_template"];
+        let number = manifest["prototypes"].as_array().unwrap().len();
+        let bodies = plan["native_bodies"].as_array().unwrap().len();
+        let placements = plan["world_components"].as_array().unwrap().len();
+        let families = plan["straight_wall_opening_families"]["families"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            families.len(),
+            req["wall_opening_families"].as_array().unwrap().len()
+        );
+        assert!(number > 128 && bodies > 128);
+        assert!(placements <= MAX_ANALYTIC_OCCURRENCES && bodies <= MAX_ANALYTIC_BODIES);
+        eprintln!("retained source wall layout: {number} prototypes, {bodies} native bodies, {placements} placed bodies, {} wall families",families.len());
+    }
 }

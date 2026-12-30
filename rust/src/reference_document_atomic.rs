@@ -143,10 +143,20 @@ pub(super) fn choose(plan: &Value, source_raw: &[u8], force: bool) -> Result<Val
     }
     let source: Value =
         serde_json::from_slice(source_raw).map_err(|_| bad("atomic source JSON"))?;
+    let limit = crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS;
+    let logical_count = arr(&plan["batch"]["commands"])?.len();
     if let Some(c) = derive(plan, &source, source_raw)? {
-        if force || c.lower_bound > NATIVE_CAP {
+        if force || logical_count > limit || c.lower_bound > NATIVE_CAP {
+            if c.physical_count > limit {
+                return Err(bad("physical document edit batch limit"));
+            }
             return Ok(c.batch);
         }
+    }
+    if logical_count > limit {
+        return Err(bad(
+            "logical document plan requires compact physical assembly",
+        ));
     }
     Ok(plan["batch"].clone())
 }

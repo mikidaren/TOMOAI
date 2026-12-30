@@ -51,6 +51,8 @@ struct Run {
     root: PathBuf,
     rows: Vec<Value>,
     design_confirmation_notices: Vec<Value>,
+    source_resolution_mode: crate::source_resolution_policy::SourceResolutionMode,
+    source_assumptions: Vec<Value>,
     registration_selection: Option<Value>,
     reused: usize,
     stop_after: Option<String>,
@@ -63,6 +65,16 @@ impl Run {
     // on continuation. Preserve its source fields; this is a notice, not an
     // owner approval or a native correction.
     fn collect_design_notices(&mut self, stage: &str, receipt: &Value) {
+        for assumption in receipt["source_assumptions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| v.is_object())
+        {
+            let mut assumption = assumption.clone();
+            assumption["source_stage"] = json!(stage);
+            self.source_assumptions.push(assumption);
+        }
         if receipt["schema"] != "tomoai.dxf-component-draft/1" {
             return;
         }
@@ -201,8 +213,11 @@ impl Run {
         let native_sha = self.native_sha.clone();
         let mut req = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,
           "stages":[{"component_draft_path":draft.1,"component_draft_sha256":pin(&draft.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}]});
-        if let Some((_, p)) = prior {
-            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?})
+        if let Some((v, p)) = prior {
+            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?});
+            if v["native_checkpoint_schema"] == "tomo.session-history/7" {
+                req["checkpoint_schema"] = json!("compact");
+            }
         }
         if let Some(next) = self.step(id, "progressive-component-draft.json", |out| {
             req["out"] = json!(out);
@@ -217,6 +232,41 @@ impl Run {
         }
         Ok(false)
     }
+    fn append_series(
+        &mut self,
+        id: &str,
+        drafts: &[(Value, PathBuf)],
+        prior: &mut Option<(Value, PathBuf)>,
+    ) -> Result<bool> {
+        if drafts.is_empty() {
+            return Ok(false);
+        }
+        let stages=drafts.iter().map(|d|{
+            let cp=d.1.parent().ok_or_else(||bad("series draft owner"))?.join("native/document/master.checkpoint.json");
+            let cp_pin=s(&d.0["native_checkpoint_sha256"])?;
+            if d.0["native_geometry_written"]!=true || pin(&cp)?!=cp_pin{return Err(bad("series source checkpoint changed"));}
+            Ok(json!({"component_draft_path":d.1,"component_draft_sha256":pin(&d.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}))
+        }).collect::<Result<Vec<_>>>()?;
+        let native = self.native.clone();
+        let native_sha = self.native_sha.clone();
+        let mut req = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,
+            "checkpoint_schema":"compact","persist_append_series":true,"stages":stages});
+        if let Some((_, p)) = prior {
+            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?});
+        }
+        if let Some(next) = self.step(id, "progressive-component-draft.json", |out| {
+            req["out"] = json!(out);
+            crate::dxf_progressive_append::run_append_request(&raw(&req)?)
+        })? {
+            let path = path(&next.0["native_checkpoint_path"])?;
+            if pin(&path)? != s(&next.0["native_checkpoint_sha256"])? {
+                return Err(bad("accumulated series checkpoint changed"));
+            }
+            *prior = Some(next);
+            return Ok(true);
+        }
+        Ok(false)
+    }
     fn finish(
         self,
         head: Option<(Value, PathBuf)>,
@@ -224,7 +274,7 @@ impl Run {
     ) -> Result<Value> {
         let ifc_export_performed = ifc.is_some();
         let mut v = json!({"schema":"tomoai.dxf-reconstructed-case/1","state":if self.registration_selection.as_ref().is_some_and(|v|v["state"]=="awaiting_owner_selection"){"case_registration_selection_required"}else if self.paused{"case_paused_at_completed_stage"}else if ifc.is_some(){"source_bound_partial_ifc_ready"}else if head.is_some(){"source_bound_native_candidate_ready"}else{"source_evidence_only"},
-          "stages":self.rows,"reused_stage_count":self.reused,"design_confirmation_notices":self.design_confirmation_notices,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
+          "stages":self.rows,"reused_stage_count":self.reused,"design_confirmation_notices":self.design_confirmation_notices,"source_resolution_mode":self.source_resolution_mode,"source_assumptions":self.source_assumptions,"native_head":head.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"checkpoint_path":v["native_checkpoint_path"],"checkpoint_sha256":v["native_checkpoint_sha256"],"logical_component_count":v["logical_component_count"],"native_occurrence_count":v["actual_native_occurrence_count"]})),
           "ifc":ifc.map(|(v,p)|json!({"receipt_path":p,"receipt_sha256":pin(&p).ok(),"receipt":v})),
           "ifc_export_performed":ifc_export_performed,"provider_calls":0,"physical_registration_verified":false,"measurement_verified":false,"independent_evaluation_performed":false,"official_score":null,"complete_reconstruction_claim":false});
         if let Some(selection) = self.registration_selection {
@@ -242,6 +292,7 @@ impl Run {
     }
 }
 pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
+    let _native_evidence_scope = crate::dxf_building_evidence::begin_case_report_scope();
     let req =
         crate::request::strict_json(bytes).map_err(|_| bad("reconstructed case request JSON"))?;
     if req["schema"] != "tomoai.dxf-reconstruct-case-request/1"
@@ -249,6 +300,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     {
         return Err(bad("explicit isolated reconstructed case required"));
     }
+    let mode = crate::source_resolution_policy::SourceResolutionMode::from_request(&req)?;
     let root = path(&req["out"])?;
     let selection = req.get("registration_selection");
     if selection.is_some_and(|v| {
@@ -314,6 +366,14 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         .map(|p| Ok(json!({"path":p,"sha256":pin(p)?})))
         .collect::<Result<Vec<_>>>()?;
     let mut identity_request = req.clone();
+    // Omitted mode and explicit strict_review are the same historical policy.
+    // A different autonomous case identity must not rewrite an older run.
+    if !mode.permits_autonomous_draft() {
+        identity_request
+            .as_object_mut()
+            .ok_or_else(|| bad("case request object"))?
+            .remove("source_resolution_mode");
+    }
     identity_request
         .as_object_mut()
         .ok_or_else(|| bad("case request object"))?
@@ -351,6 +411,8 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         root,
         rows: vec![],
         design_confirmation_notices: vec![],
+        source_resolution_mode: mode,
+        source_assumptions: vec![],
         registration_selection: None,
         reused: 0,
         stop_after: req["stop_after_stage"].as_str().map(str::to_owned),
@@ -360,6 +422,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     };
     let mut sources =
         json!({"case_root":case,"native":native,"native_sha256":sha,"axis_match_tolerance_mm":tol});
+    if mode.permits_autonomous_draft() {
+        sources["source_resolution_mode"] = json!(mode);
+    }
     for k in ["prepared_sources", "source_time_budget_seconds"] {
         if !req[k].is_null() {
             sources[k] = req[k].clone()
@@ -402,7 +467,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         }
         (src.clone(), src_path.clone())
     } else {
-        let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol}))?))? else{return run.finish(None,None)};
+        let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol,"source_resolution_mode":mode}))?))? else{return run.finish(None,None)};
         if reg["state"] == "nominal_candidates_ready" {
             if supplied_selection.is_some() || supplied_successor.is_some() {
                 return Err(bad(
@@ -461,7 +526,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                 })?;
             }
             let Some((offer,_))=run.step(offer_stage,"result.json",|out|{
-                let evidence=crate::dxf_case_pipeline::inspect_case_registration_selection(&src_path,&pin(&src_path)?,&native,&sha)?;
+                let evidence=crate::dxf_case_pipeline::inspect_case_registration_selection_with_mode(&src_path,&pin(&src_path)?,&native,&sha,mode)?;
                 let offer=json!({"schema":"tomoai.dxf-case-registration-selection-offer/1","state":"actual_retained_scope_candidates","previous_registration_sha256":pin(&reg_result)?,"active_case_source_sha256":pin(&src_path)?,"host_source_successor":binding,"reference_selection":evidence,"geometry_written":false,"provider_calls":0});
                 fs::create_dir(out).map_err(|_|bad("registration selection offer output"))?;
                 record(&out.join("result.json"),&offer)?;
@@ -501,7 +566,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             };
             let id = s(&decision["reference_scope_id"])?;
             let Some((next,next_path))=run.step("registration-selection","result.json",|out|{
-                let mut request=json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol});
+                let mut request=json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol,"source_resolution_mode":mode});
                 if decision["basis"]=="explicit_owner_selection"{request["reference_scope_id"]=json!(id);}
                 crate::dxf_case_pipeline::resume_case_registration(&raw(&request)?)
             })? else {return run.finish(None,None)};
@@ -552,7 +617,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         let planned=p.parent().unwrap().join("draft-request.json");
         if planned.is_file(){if let Some(d)=run.draft("vertical-native",read(&planned)?)?{if run.append("vertical-append",&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
     }
-    if let Some((_,p))=run.step("horizontal-plan","horizontal-plan.json",|out|crate::dxf_case_horizontal::run_horizontal_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-horizontal-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"level_table":table,"level_table_sha256":table_sha,"inventories":inventories,"out":out,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"]}))?))?{
+    if let Some((_,p))=run.step("horizontal-plan","horizontal-plan.json",|out|crate::dxf_case_horizontal::run_horizontal_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-horizontal-plan-request/1","source_resolution_mode":mode,"native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"level_table":table,"level_table_sha256":table_sha,"inventories":inventories,"out":out,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"]}))?))?{
         let beam_plan=p.parent().unwrap().join("beam-request.json");
         let slab_plan=p.parent().unwrap().join("slab-request.json");
         let joint_retained=run.root.join("horizontal-joint-native.json").exists();
@@ -578,14 +643,31 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             if plan.is_file(){let mut draft_req=read(&plan)?; if kind=="slab" {draft_req["scoped_registration"]["support_component_receipts"]=json!(supports);} if let Some(d)=run.draft(&format!("{kind}-native"),draft_req)?{if run.append(&format!("{kind}-append"),&d,&mut head)?{supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}))}}}
         }
         }
+        // Additional authored nonrectangular plates in ordinary autonomous
+        // horizontal stages. Never insert new geometry into a historical
+        // accepted datum/envelope chain; resume only an existing stage.
+        if !actual_joint && mode.permits_autonomous_draft() && slab_plan.is_file()
+            && (!run.root.join("datums.json").exists() || run.root.join("explicit-slab-native.json").exists()) {
+            let mut slab=read(&slab_plan)?;
+            slab["source_resolution_mode"]=json!(mode);
+            if let Some(request)=crate::dxf_source_explicit_plates::ordinary_explicit_plate_request(&slab,&supports)?{
+                if let Some(d)=run.step("explicit-slab-native","component-draft.json",|out|
+                    crate::dxf_source_explicit_plates::run_ordinary_explicit_plate_stage(request,out))?{
+                    if d.0["append_eligible"]==true && run.append("explicit-slab-append",&d,&mut head)?{
+                        supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
+                    }
+                }
+            }
+        }
     }
-    if let Some((_,p))=run.step("datums","source-vertical-datums.json",|out|crate::dxf_source_vertical_datums::run_vertical_datum_request(&raw(&json!({"schema":"tomoai.dxf-source-vertical-datums-request/1","native":native,"native_sha256":sha,"architectural":arch,"structural":st,"structural_level_table":table,"structural_level_table_sha256":table_sha,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"],"out":out}))?))?{
+    if let Some((_,p))=run.step("datums","source-vertical-datums.json",|out|crate::dxf_source_vertical_datums::run_vertical_datum_request(&raw(&json!({"schema":"tomoai.dxf-source-vertical-datums-request/1","native":native,"native_sha256":sha,"architectural":arch,"structural":st,"structural_level_table":table,"structural_level_table_sha256":table_sha,"case_inputs":input,"case_inputs_sha256":src["case_input_sha256"],"registration":registration,"registration_sha256":reg_sha,"source_resolution_mode":mode,"out":out}))?))?{
         // A previously accepted envelope is immutable; do not insert a new
         // foundation into that historical append chain on ordinary resume.
         if !run.root.join("envelope-plan.json").exists() || run.root.join("foundation-native.json").exists() {
             use crate::dxf_source_explicit_plates::{foundation_stage_request,run_foundation_stage,PlateRole};
             let datums_sha=pin(&p)?;
-            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::FoundationRaft)?{
+            if let Some(mut request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::FoundationRaft)?{
+                request["source_resolution_mode"]=json!(mode);
                 if let Some(d)=run.step("foundation-native","component-draft.json",|out|run_foundation_stage(request,out,&supports))?{
                     if d.0["append_eligible"]==true && run.append("foundation-append",&d,&mut head)? {
                         supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
@@ -594,19 +676,53 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
             }
             // Without its independent plan outline, the first floor ground
             // slab is a separate editable concept, not building material.
-            if let Some(request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::GroundSlabSharedBoundaryConcept)?{
-                let _=run.step("ground-slab-concept","component-draft.json",|out|run_foundation_stage(request,out,&[]))?;
+            if let Some(mut request)=foundation_stage_request(st,&registration,reg_sha,&table,table_sha,&p,&datums_sha,&native,&sha,PlateRole::GroundSlabSharedBoundaryConcept)?{
+                request["source_resolution_mode"]=json!(mode);
+                if mode.permits_autonomous_draft() {
+                    if let Some(d)=run.step("ground-slab-native","component-draft.json",|out|run_foundation_stage(request,out,&supports))?{
+                        if d.0["append_eligible"]==true && run.append("ground-slab-append",&d,&mut head)? {
+                            supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
+                        }
+                    }
+                } else {
+                    let _=run.step("ground-slab-concept","component-draft.json",|out|run_foundation_stage(request,out,&[]))?;
+                }
             }
         }
-        if let Some((env,ep))=run.step("envelope-plan","envelope-plan.json",|out|crate::dxf_case_envelope::run_envelope_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-envelope-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"source_datums":p,"source_datums_sha256":pin(&p)?,"structural_level_table":table,"structural_level_table_sha256":table_sha,"inventories":inventories,"out":out,"support_component_receipts":supports,"adjustable_window_sill_concept_mm":req["adjustable_window_sill_concept_mm"]}))?))?{
+        if let Some((env,ep))=run.step("envelope-plan","envelope-plan.json",|out|crate::dxf_case_envelope::run_envelope_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-envelope-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"source_datums":p,"source_datums_sha256":pin(&p)?,"structural_level_table":table,"structural_level_table_sha256":table_sha,"inventories":inventories,"out":out,"support_component_receipts":supports,"adjustable_window_sill_concept_mm":req["adjustable_window_sill_concept_mm"],"source_resolution_mode":mode}))?))?{
+            let grouped=req["persist_append_series"]==true && mode.permits_autonomous_draft() && crate::reference_runner::native_checkpoint_context::supports_native_append_batch(&native, &sha)?;
+            let mut pending=Vec::<(Value,PathBuf)>::new(); let mut group=0usize;
             for row in env["actual_source_level_selections"].as_array().into_iter().flatten(){
                 if let Some(leaf)=row["request_leaf"].as_str(){
                     let planned=ep.parent().unwrap().join(leaf);
                     let id=leaf.strip_suffix("-request.json").ok_or_else(||bad("envelope stage identity"))?;
-                    if let Some(d)=run.draft(&format!("envelope-{id}"),read(&planned)?)?{run.append(&format!("append-envelope-{id}"),&d,&mut head)?;}
+                    // Never insert a new supplement into an already accepted
+                    // historical envelope chain; resume an existing supplement only.
+                    let supplement_allowed = !run.root.join(format!("append-envelope-{id}.json")).exists()
+                        || run.root.join(format!("envelope-jamb-walls-{id}.json")).exists();
+                    if let Some(d)=run.draft(&format!("envelope-{id}"),read(&planned)?)?{
+                        let accepted=if grouped {if d.0["native_geometry_written"]==true {pending.push(d.clone());true}else{false}}else{run.append(&format!("append-envelope-{id}"),&d,&mut head)?};
+                        if accepted && mode.permits_autonomous_draft() && supplement_allowed
+                            && d.0["accepted_component_candidates"].as_array().into_iter().flatten().any(|c|
+                                matches!(c["class"].as_str(),Some("door"|"window")) && c["actual_opening_footprint_basis"]=="actual_source_wall_jamb_pair")
+                        {
+                            let mut request=read(&planned)?;
+                            let mut prior_supports=supports.clone();
+                            prior_supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
+                            request["scoped_registration"]["support_component_receipts"]=json!(prior_supports);
+                            request["scoped_registration"]["trim_new_walls_against_verified_rectangular_supports"]=json!(true);
+                            request["scoped_registration"]["selections"][0]["allowed_classes"]=json!(["wall"]);
+                            request["scoped_registration"]["selections"][0]["derive_source_opening_adjacent_wall_faces"]=json!(true);
+                            if let Some(supplement)=run.draft(&format!("envelope-jamb-walls-{id}"),request)?{
+                                if grouped {if supplement.0["native_geometry_written"]==true {pending.push(supplement);}} else {let _=run.append(&format!("append-envelope-jamb-walls-{id}"),&supplement,&mut head)?;}
+                            }
+                        }
+                    }
                     if let Some(leaf)=row["separate_adjustable_window_proposal_request_leaf"].as_str(){let _=run.draft(&format!("concept-{id}"),read(&ep.parent().unwrap().join(leaf))?)?;}
+                    if grouped && pending.len()>=4 {group+=1;run.append_series(&format!("append-envelope-series-{group:03}"),&pending,&mut head)?;pending.clear();}
                 }
             }
+            if grouped && !pending.is_empty(){group+=1;run.append_series(&format!("append-envelope-series-{group:03}"),&pending,&mut head)?;}
         }
     }
     // Source-observed families are prepared after the structural/envelope and
@@ -614,8 +730,9 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     // independent stage order and existing resume semantics.
     let mut automatic_family = None;
     if req["review_source_families"] != false {
+        let family_datums = run.root.join("datums/source-vertical-datums.json");
         if let Some((catalog, p)) = run.step("family-review", "catalog.json", |out| {
-            crate::dxf_case_families::review(
+            crate::dxf_case_families::review_with_datum_mode(
                 out,
                 &native,
                 &sha,
@@ -624,6 +741,8 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                 reg_sha,
                 &table,
                 table_sha,
+                Some(&family_datums),
+                mode,
             )
         })? {
             if catalog["actual_mapped_candidate_count"]
@@ -829,6 +948,7 @@ fn assemble_observed_families(
     catalog: &Value,
     decision: &Value,
 ) -> Result<()> {
+    let mode = run.source_resolution_mode;
     let native = run.native.clone();
     let sha = run.native_sha.clone();
     if let Some((_, prior)) = head.clone() {
@@ -869,7 +989,7 @@ fn assemble_observed_families(
                     if let Some((admitted,_))=run.step(&append_id,"result.json",|out|{
                         fs::create_dir(out).map_err(|_|bad("fresh source family design stage"))?;
                         let next=out.join("append");
-                        let result=crate::dxf_source_family_execute::append_resolved_source_family_stage(&prior,&prior_sha,&resolved,&crate::dxf_source_family_execute::SourceFamilyStageHost{native:&native,native_sha256:&sha,out:&next,isolated_draft_approved:true})?;
+                        let result=crate::dxf_source_family_execute::append_resolved_source_family_stage_with_mode(&prior,&prior_sha,&resolved,&crate::dxf_source_family_execute::SourceFamilyStageHost{native:&native,native_sha256:&sha,out:&next,isolated_draft_approved:true},mode)?;
                         let receipt=next.join("progressive-component-draft.json");
                         let audit=out.join("actual-family-material-contact-proof.json");
                         let v=json!({"state":"source_family_design_draft_appended","prior_receipt_sha256":prior_sha,"progressive_receipt_path":receipt,"progressive_receipt_sha256":pin(&receipt)?,"actual_material_contact_proof_path":audit,"actual_material_contact_proof_sha256":pin(&audit)?,"native_checkpoint_path":result["native_checkpoint_path"],"native_checkpoint_sha256":result["native_checkpoint_sha256"],"logical_component_count":result["logical_component_count"],"native_occurrence_count":result["actual_native_occurrence_count"],"apply_performed":false,"provider_calls":0,"native_geometry_written":true});
@@ -880,7 +1000,11 @@ fn assemble_observed_families(
                         let cp=path(&admitted["native_checkpoint_path"])?;
                         if admitted["prior_receipt_sha256"]!=prior_sha || pin(&rp)?!=s(&admitted["progressive_receipt_sha256"])? || pin(&ap)?!=s(&admitted["actual_material_contact_proof_sha256"])? || pin(&cp)?!=s(&admitted["native_checkpoint_sha256"])? {return Err(bad("source family design admission proof changed"));}
                         let audit=read(&ap)?;
-                        if audit["prior_receipt_sha256"]!=prior_sha || audit["actual_positive_material_overlap_count"]!=0 || audit["family_checkpoint_sha256"]!=proposal["checkpoint_sha256"] {return Err(bad("source family design clearance proof changed"));}
+                                                let clearance_ok=audit["actual_positive_material_overlap_count"]==0 ||
+                            (mode.permits_autonomous_draft()&&audit["unresolved_positive_material_overlap_count"]==0
+                            && audit["source_resolution_mode"]==json!(mode)
+                            && audit["approved_structural_junctions"].as_array().is_some_and(|v|Some(v.len() as u64)==audit["actual_positive_material_overlap_count"].as_u64()));
+                        if audit["prior_receipt_sha256"]!=prior_sha || !clearance_ok || audit["family_checkpoint_sha256"]!=proposal["checkpoint_sha256"] {return Err(bad("source family design clearance proof changed"));}
                         run.collect_design_notices(&append_id,&json!({"schema":"tomoai.dxf-component-draft/1","design_confirmation_notices":audit["design_confirmation_notices"]}));
                         *head=Some((read(&rp)?,rp));
                     }
@@ -1089,6 +1213,9 @@ mod source_family_case_tests {
             root: root.clone(),
             rows: Vec::new(),
             design_confirmation_notices: Vec::new(),
+            source_resolution_mode:
+                crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+            source_assumptions: Vec::new(),
             registration_selection: None,
             reused: 0,
             stop_after: None,

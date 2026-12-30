@@ -82,6 +82,34 @@ fn references(scope: &Value, w: &Value, class: &str) -> Result<Vec<Value>> {
             let f = find(&source["stair_flight_candidates"], "candidate_id", fid)?;
             append(&f["source_lines"]);
         }
+        // Full stair boundaries are a separate actual source witness, not
+        // the partially visible plan treads. Replay the very same registered
+        // geometry used by the recipe and preserve its authored side/room/
+        // shared landing line references. The old visible-subset path remains
+        // unchanged for ordinary stair selections.
+        if w["actual_registered_plan_corners"]["actual_full_source_extent"] == true {
+            let full = &c["actual_full_return_stair_evidence"];
+            if !full.is_object()
+                || *full != w["actual_full_return_stair_evidence"]
+                || *full != w["actual_structural_interval"]["actual_full_return_stair_evidence"]
+                || w["nominal_selected_source_platform_bounds_mm"]
+                    != full["actual_landing_bounds_mm"]
+                || w["actual_source_flight_plan_bounds_mm"]["run_spans_mm"]
+                    != full["actual_full_flight_run_spans_mm"]
+                || w["actual_source_flight_plan_bounds_mm"]["cross_spans_mm"] != c["cross_spans_mm"]
+                || crate::dxf_source_family_register::full_stair_placement(scope, c).as_ref()
+                    != Some(&w["actual_registered_plan_corners"])
+            {
+                return Err(bad("actual full registered stair placement differs"));
+            }
+            append(&full["actual_full_flight_side_refs"]);
+            append(&full["actual_room_boundary_refs"]);
+            if !full["actual_shared_landing_boundary_ref"].is_object() {
+                return Err(bad("actual full stair shared landing source absent"));
+            }
+            refs.push(full["actual_shared_landing_boundary_ref"].clone());
+            return Ok(refs);
+        }
         let placement = arr(&scope["registered_candidate_placements"])?
             .iter()
             .find(|p| p["return_candidate_id"] == *id && **p == w["actual_registered_plan_corners"])
@@ -237,10 +265,14 @@ pub(crate) fn resolve_railing_terminals(
     {
         return Err(bad("prior native family support graph"));
     }
-    let cp = read_checkpoint(
-        Path::new(text(&prior, "native_checkpoint_path")?),
-        text(&prior, "native_checkpoint_sha256")?,
-    )?;
+    let cp = if prior["native_checkpoint_schema"] == "tomo.session-history/7" {
+        crate::reference_runner::native_checkpoint_context::pinned_progressive_context(&prior)?
+    } else {
+        read_checkpoint(
+            Path::new(text(&prior, "native_checkpoint_path")?),
+            text(&prior, "native_checkpoint_sha256")?,
+        )?
+    };
     let retired: BTreeSet<_> = arr(&prior["retired_components"])?
         .iter()
         .filter_map(|r| r["component_id"].as_str())
@@ -489,6 +521,43 @@ fn verify_recipe_source(
             ));
         }
         let placement = &w["actual_registered_plan_corners"];
+        if placement["actual_full_source_extent"] == true {
+            let full = &w["actual_full_return_stair_evidence"];
+            let treads = full["actual_full_tread_count_per_flight"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| bad("actual full stair tread count"))?;
+            let pitch = full["actual_tread_depth_mm"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| bad("actual full stair tread depth"))?;
+            let risers = treads
+                .checked_add(1)
+                .ok_or_else(|| bad("actual full stair riser count"))?;
+            if flights.len() != 2
+                || !flights.iter().all(|fl| {
+                    fl["terminal_riser_at_landing"] == true
+                        && fl["riser_count"].as_i64() == Some(risers)
+                        && fl["tread_depth_mm"].as_i64() == Some(pitch)
+                })
+            {
+                return Err(bad("recipe full stair R/T differs from actual source"));
+            }
+            let section = crate::dxf_stair_railing_source::full_return_source_rise_proof(
+                full,
+                treads,
+                z,
+                z.checked_add(total)
+                    .ok_or_else(|| bad("actual full stair rise"))?,
+                interval["actual_lower_finished_datum"]["actual_datum_pair"]["level_key"].as_str(),
+            )
+            .ok_or_else(|| {
+                bad("actual full stair source section/finished datum binding differs")
+            })?;
+            if section != interval["actual_section_evidence"] {
+                return Err(bad("actual full stair section evidence differs"));
+            }
+        }
         let expected = arr(&placement["registered_nominal_flight_plan_corners_mm"])?
             .iter()
             .map(bounds)
@@ -777,11 +846,24 @@ pub fn run_source_family_stage_receipt(raw: &[u8]) -> Result<Value> {
         .collect::<Vec<_>>();
     fs::create_dir(&req.out).map_err(|_| bad("fresh source family receipt directory"))?;
     save(&req.out.join("source-collection.json"), &audit_raw)?;
-    let result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-collection.json","source_collection_sha256":req.source_audit.sha256,
+    let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-collection.json","source_collection_sha256":req.source_audit.sha256,
       "native_checkpoint_sha256":req.native_checkpoint.sha256,"native_geometry_written":true,"native_result":native,
       "level_elevations_mm":levels,"accepted_component_candidates":accepted,"unresolved_component_candidates":binding["unresolved_candidates"],
       "planned_logical_instances":instances.len(),"planned_native_material_parts":seen.len(),"planned_unique_definitions":doc["native_definition_count"],
       "measurement_verified":false,"physical_registration_verified":false,"provider_calls":0});
+    let source_assumptions = result["accepted_component_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            c["vertical_datum_evidence"]["source_witness"]["actual_structural_interval"]
+                .get("source_assumption")
+                .cloned()
+        })
+        .collect::<Vec<_>>();
+    if !source_assumptions.is_empty() {
+        result["source_assumptions"] = json!(source_assumptions);
+    }
     save(
         &req.out.join("component-draft.json"),
         &serde_json::to_vec(&result).map_err(|_| bad("source family component draft JSON"))?,

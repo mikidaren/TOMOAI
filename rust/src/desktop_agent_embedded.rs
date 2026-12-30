@@ -239,6 +239,34 @@ impl EmbeddedDesktopAgentRun {
         visual: crate::agent_provider::compatible::DxfCaseVisualGrant,
         go_model: Option<GoCatalogModel>,
     ) -> Result<Self> {
+        Self::start_dxf_case_with_vision_and_resolution(
+            c,
+            g,
+            source,
+            binding,
+            prompt,
+            allow_derived_case_status,
+            allow_local_fallback,
+            visual,
+            go_model,
+            crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+        )
+    }
+
+    /// Explicit owner-selected source resolution policy, independent of Quick
+    /// and Professional agent modes; never authorizes live project writes.
+    pub fn start_dxf_case_with_vision_and_resolution(
+        c: &DesktopEmbeddedConfig,
+        g: &DesktopAgentGrant,
+        source: DesktopSourceContext,
+        binding: crate::dxf_case_mcp::DxfCaseBinding,
+        prompt: &str,
+        allow_derived_case_status: bool,
+        allow_local_fallback: bool,
+        visual: crate::agent_provider::compatible::DxfCaseVisualGrant,
+        go_model: Option<GoCatalogModel>,
+        source_resolution_mode: crate::source_resolution_policy::SourceResolutionMode,
+    ) -> Result<Self> {
         let images_requested = visual.source_images || visual.native_preview_images;
         if visual.native_preview_images && !g.preview {
             return Err(bad("native preview image grant requires local preview"));
@@ -277,7 +305,10 @@ impl EmbeddedDesktopAgentRun {
             config = config.with_max_output_tokens(n)?;
         }
         let root = binding.out.clone();
-        let session = crate::dxf_case_mcp::DxfCaseSession::open(binding)?;
+        let session = crate::dxf_case_mcp::DxfCaseSession::open_with_source_resolution_mode(
+            binding,
+            source_resolution_mode,
+        )?;
         let token = CancelToken::default();
         let cancel = token.clone();
         let curl = c.curl.clone();
@@ -290,7 +321,9 @@ impl EmbeddedDesktopAgentRun {
             Arc::clone(&deadline_reached),
         );
         let phase = Arc::new(AtomicU8::new(1));
-        let shared = Arc::new(Mutex::new(json!({"state":"source_case_ready"})));
+        let shared = Arc::new(Mutex::new(
+            json!({"state":"source_case_ready","source_resolution_mode":source_resolution_mode}),
+        ));
         let progress = Arc::clone(&shared);
         let owner_root = root.clone();
         let prompt = prompt.to_owned();
