@@ -8,8 +8,10 @@ use std::{fs, path::Path};
 
 /// Matches the native source-specific DWG inspection/projection admission limit.
 pub const MAX_LOCAL_DWG_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
-/// Native paginated read-only DXF inspection, not reviewed editable import.
-pub const MAX_LOCAL_DXF_PAGED_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+/// Paginated read-only DXF source identity has no fixed file-byte admission cap.
+/// Actual native source processing and bounded responses remain separate from
+/// the smaller reviewed editable-import route.
+pub const MAX_LOCAL_DXF_PAGED_SOURCE_BYTES: u64 = u64::MAX;
 /// Existing unpaged/reviewed edit route remains on its carrier's smaller cap.
 pub const MAX_LOCAL_DXF_EDIT_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -160,6 +162,46 @@ pub fn inspect_local_dxf_source_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paged_dxf_source_admits_large_valid_drawing_without_relaxing_edit_budget() {
+        use std::io::{BufWriter, Write};
+        let path = std::env::temp_dir().join(format!(
+            "tomoai-paged-source-budget-{}-{}.dxf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut out = BufWriter::new(fs::File::create(&path).unwrap());
+        out.write_all(b"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n")
+            .unwrap();
+        // Valid DXF comment groups exceed both former fixed source caps without
+        // manufacturing hundreds of thousands of geometry records.
+        let comment = format!("999\n{}\n", "x".repeat(240));
+        for _ in 0..(97 * 1024 * 1024 / comment.len() + 1) {
+            out.write_all(comment.as_bytes()).unwrap();
+        }
+        out.write_all(b"0\nSECTION\n2\nENTITIES\n").unwrap();
+        for i in 0..128 {
+            write!(
+                out,
+                "0\nLINE\n8\n0\n10\n0\n20\n{i}\n30\n0\n11\n1000\n21\n{i}\n31\n0\n"
+            )
+            .unwrap();
+        }
+        out.write_all(b"0\nENDSEC\n0\nEOF\n").unwrap();
+        out.flush().unwrap();
+        drop(out);
+        let size = fs::metadata(&path).unwrap().len();
+        let admitted = digest_local_drawing_source(&path, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES);
+        let strict = digest_local_drawing_source(&path, MAX_LOCAL_DXF_EDIT_SOURCE_BYTES);
+        fs::remove_file(path).unwrap();
+        assert!(size > 96 * 1024 * 1024);
+        assert_eq!(admitted.unwrap().len(), 64);
+        assert_eq!(strict.unwrap_err().code, ErrorCode::LimitExceeded);
+    }
+
     #[test]
     #[ignore = "actual >8 MiB generic DXF and pinned native paged carrier"]
     fn actual_large_dxf_two_native_source_pages() {
