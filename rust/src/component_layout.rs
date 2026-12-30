@@ -19,9 +19,10 @@ pub(crate) use wall_junctions::normalize as normalize_wall_endpoint_junctions;
 pub(crate) fn expand_prototype_variants(v: &mut Value) -> Result<()> {
     variants::expand(v)
 }
-pub const MAX_INPUT: usize = 512 * 1024;
+// Layout size follows the available request; native physical transaction limits
+// are enforced by the document carrier, not by a total logical-record budget.
+pub const MAX_INPUT: usize = usize::MAX;
 const LIMIT: i64 = 1_000_000_000;
-const CAP: usize = 1024;
 type V3 = [i64; 3];
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -507,6 +508,62 @@ impl Solid {
         })
     }
 }
+/// Broad phase for exact orthogonal box predicates. Select the axis with
+/// fewest overlapping open intervals; enumerate only pairs that could have
+/// positive volume. The caller's original integer/metric predicate decides.
+pub(crate) fn visit_rect_candidates<T: Copy + PartialOrd>(
+    bounds: &[([T; 3], [T; 3])],
+    mut visit: impl FnMut(usize, usize),
+) {
+    if bounds.len() < 2 {
+        return;
+    }
+    // Ordinary source/native rectangles are finite. Preserve the caller's
+    // predicate even if an unusual non-orderable value reaches this helper.
+    if bounds.iter().any(|(lo, hi)| {
+        (0..3).any(|k| lo[k].partial_cmp(&lo[k]).is_none() || hi[k].partial_cmp(&hi[k]).is_none())
+    }) {
+        for i in 0..bounds.len() {
+            for j in i + 1..bounds.len() {
+                visit(i, j);
+            }
+        }
+        return;
+    }
+    let mut best = (u128::MAX, 0, Vec::new());
+    for axis in 0..3 {
+        let mut order = (0..bounds.len()).collect::<Vec<_>>();
+        order.sort_by(|&a, &b| {
+            bounds[a].0[axis]
+                .partial_cmp(&bounds[b].0[axis])
+                .unwrap()
+                .then(a.cmp(&b))
+        });
+        let mut ends = bounds.iter().map(|(_, hi)| hi[axis]).collect::<Vec<_>>();
+        ends.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut ended = 0usize;
+        let mut pairs = 0u128;
+        for (i, &row) in order.iter().enumerate() {
+            while ended < ends.len() && ends[ended] <= bounds[row].0[axis] {
+                ended += 1;
+            }
+            pairs += i.saturating_sub(ended) as u128;
+        }
+        if pairs < best.0 {
+            best = (pairs, axis, order);
+        }
+    }
+    let (_, axis, order) = best;
+    let mut active = Vec::<usize>::new();
+    for row in order {
+        let lo = bounds[row].0[axis];
+        active.retain(|&prior| bounds[prior].1[axis] > lo);
+        for &prior in &active {
+            visit(prior.min(row), prior.max(row));
+        }
+        active.push(row);
+    }
+}
 fn named_rows(a: &Value, k: &str) -> bool {
     a[k].as_array()
         .is_some_and(|r| r.iter().all(Value::is_object))
@@ -556,7 +613,7 @@ pub(crate) fn repeat_repair_hint(
     Some(format!("axis {} whole local repeat [{}..{}] mm (base [{}..{}], count {count}, signed pitch {pitch}); keeping base/pitch max count {} (one copy means omit repeat); keeping base/count max |pitch| {} mm; {shift}. Local = world - instance.origin_mm; no dimensions changed.",AXES[k],array_low,array_high,low[k],high[k],max_count.min(32),max_pitch))
 }
 
-fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3>> {
+fn repeat_origins(part: &Part, context: &str) -> Result<Vec<V3>> {
     let mut rr = part.repeats.clone();
     rr.sort_by_key(|r| r.axis);
     if rr.len() > 2
@@ -567,12 +624,6 @@ fn repeat_origins(part: &Part, remaining: usize, context: &str) -> Result<Vec<V3
     {
         return Err(bad(format!(
             "{context}: only bounded independent signed nonzero orthogonal repeats"
-        )));
-    }
-    let n = rr.iter().map(|r| usize::from(r.count)).product::<usize>();
-    if n > remaining {
-        return Err(bad(format!(
-            "{context}: prototype component budget exceeded"
         )));
     }
     let mut out = vec![part.rect.origin_mm];
@@ -883,10 +934,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     };
     let nested = derive_module_repeat(&r, photo_declared)?;
     expand_instance_patterns(&mut r)?;
-    if !(1..=CAP).contains(&r.prototypes.len())
-        || !(1..=CAP).contains(&r.instances.len())
-        || !(1..=32).contains(&r.materials.len())
-    {
+    if r.prototypes.is_empty() || r.instances.is_empty() || r.materials.is_empty() {
         return Err(bad("prototype, instance or material count out of bounds"));
     }
     r.materials.sort_by(|a, b| a.key.cmp(&b.key));
@@ -911,11 +959,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
     let mut body_ids = BTreeSet::new();
     let mut body_roles = BTreeMap::<String, Role>::new();
     for p in &mut r.prototypes {
-        if !key(&p.key)
-            || seeds.contains_key(&p.key)
-            || p.parts.is_empty()
-            || p.protected_voids.len() > 32
-        {
+        if !key(&p.key) || seeds.contains_key(&p.key) || p.parts.is_empty() {
             return Err(bad(format!("invalid prototype geometry for '{}'", p.key)));
         }
         let proto_context = format!("prototype '{}'", p.key);
@@ -957,7 +1001,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 || part.photo_region_note.trim().is_empty()
                 || part.photo_region_note.len() > 256
                 || part.photo_region_note.chars().any(char::is_control)
-                || claims.len() >= 256
                 || (!photo_declared && part.basis != Basis::ExplicitConceptAssumption)
             {
                 return Err(bad(
@@ -970,10 +1013,7 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 .checked_in(p.local_min_mm, local_hi, &part_context)?;
             let c = format!("p{}-{}-{}", p.key.len(), p.key, part.key);
             claims.push(json!({"id":c,"basis":part.basis,"reference":source_ref,"statement":part.photo_region_note}));
-            for (idx, origin_mm) in repeat_origins(part, CAP - families.len(), &part_context)?
-                .into_iter()
-                .enumerate()
-            {
+            for (idx, origin_mm) in repeat_origins(part, &part_context)?.into_iter().enumerate() {
                 let rect = Rect {
                     origin_mm,
                     size_mm: part.rect.size_mm,
@@ -1037,9 +1077,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         let a = seeds
             .get(&i.prototype)
             .ok_or_else(|| bad(format!("{instance_context}: unknown prototype")))?;
-        if solids.len() + a.parts.len() > CAP || voids.len() + a.voids.len() > CAP {
-            return Err(bad("expanded world component or void budget exceeded"));
-        }
         // A world point is local + instance origin. In the native staged
         // definition the same point is local - local_min + stage.
         let t = std::array::from_fn(|k| i.origin_mm[k] + a.local_min[k] - a.stage[k]);
@@ -1059,12 +1096,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         for (id, part, repeat_index, rect) in &a.parts {
             let rect = rect.moved(i.origin_mm);
             let solid = Solid::new(format!("{instance_context} part '{part}' ({id})"), rect)?;
-            if let Some(other) = solids.iter().find(|b| solid.intersects(b)) {
-                return Err(bad(format!(
-                    "positive volume overlap: {} with {}",
-                    solid.name, other.name
-                )));
-            }
             if r.support_graph.is_some() {
                 let k = SupportLeaf {
                     instance: i.key.clone(),
@@ -1086,13 +1117,37 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             solids.push(solid);
         }
     }
-    if let Some((a, b)) = solids
+    let bounds = solids
         .iter()
-        .find_map(|a| voids.iter().find(|b| a.intersects(b)).map(|b| (a, b)))
-    {
+        .chain(&voids)
+        .map(|solid| (solid.rect.origin_mm, solid.hi))
+        .collect::<Vec<_>>();
+    let mut overlap = None;
+    let mut intrusion = None;
+    visit_rect_candidates(&bounds, |i, j| {
+        if j < solids.len() && solids[i].intersects(&solids[j]) {
+            // The old incremental scan reported the first later row, then
+            // its first earlier conflicting row. Retain that ordering.
+            let pair = (j, i);
+            overlap = Some(overlap.map_or(pair, |old: (usize, usize)| old.min(pair)));
+        } else if i < solids.len() && j >= solids.len() {
+            let k = j - solids.len();
+            if solids[i].intersects(&voids[k]) {
+                let pair = (i, k);
+                intrusion = Some(intrusion.map_or(pair, |old: (usize, usize)| old.min(pair)));
+            }
+        }
+    });
+    if let Some((j, i)) = overlap {
+        return Err(bad(format!(
+            "positive volume overlap: {} with {}",
+            solids[j].name, solids[i].name
+        )));
+    }
+    if let Some((i, j)) = intrusion {
         return Err(bad(format!(
             "protected void intrusion: {} into {}",
-            a.name, b.name
+            solids[i].name, voids[j].name
         )));
     }
     let scope_receipt = if let Some(scope) = &r.spatial_scope {
@@ -1122,9 +1177,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 ));
             }
         }
-        if voids.len() > 128 || scope.exclusive_private_voids.len() > 128 {
-            return Err(bad("spatial private void pair budget"));
-        }
         let mut private = BTreeSet::new();
         for v in &scope.exclusive_private_voids {
             let k = (v.instance.clone(), v.void_index);
@@ -1132,20 +1184,45 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 return Err(bad("unknown or duplicate declared private void"));
             }
         }
-        let mut checked = 0usize;
-        for i in 0..voids.len() {
-            for j in i + 1..voids.len() {
-                if void_keys[i].0 != void_keys[j].0
-                    && (private.contains(&void_keys[i]) || private.contains(&void_keys[j]))
-                {
-                    checked += 1;
-                    if voids[i].intersects(&voids[j]) {
-                        return Err(bad(
-                            "declared private void overlaps a different instance's protected space",
-                        ));
-                    }
-                }
+        let mut private_counts = BTreeMap::<&str, (usize, usize)>::new();
+        let is_private = void_keys
+            .iter()
+            .map(|key| private.contains(key))
+            .collect::<Vec<_>>();
+        for ((instance, _), &declared) in void_keys.iter().zip(&is_private) {
+            let (n, p) = private_counts.entry(instance.as_str()).or_default();
+            *n += 1;
+            *p += if declared { 1 } else { 0 };
+        }
+        // Count all eligible cross-instance pairs exactly, including pairs
+        // the broad phase can prove disjoint. Preserve the existing receipt.
+        let (mut prior, mut prior_private, mut checked) = (0usize, 0usize, 0usize);
+        for (n, p) in private_counts.into_values() {
+            checked = p
+                .checked_mul(prior)
+                .and_then(|x| {
+                    (n - p)
+                        .checked_mul(prior_private)
+                        .and_then(|y| x.checked_add(y))
+                })
+                .and_then(|x| checked.checked_add(x))
+                .ok_or_else(|| bad("private void pair count overflow"))?;
+            prior += n;
+            prior_private += p;
+        }
+        let mut conflict = false;
+        visit_rect_candidates(&bounds[solids.len()..], |i, j| {
+            if void_keys[i].0 != void_keys[j].0
+                && (is_private[i] || is_private[j])
+                && voids[i].intersects(&voids[j])
+            {
+                conflict = true;
             }
+        });
+        if conflict {
+            return Err(bad(
+                "declared private void overlaps a different instance's protected space",
+            ));
         }
         let mut spans = BTreeMap::new();
         for g in &scope.group_z_spans {
@@ -1212,14 +1289,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         .into_iter()
         .map(|(k, members)| json!({"key":k,"members":members}))
         .collect::<Vec<_>>();
-    let document_commands =
-        2 + material_rows.len() + prototype_rows.len() + r.instances.len() + group_rows.len();
-    let document_limit = crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS;
-    if document_commands > document_limit {
-        return Err(bad(format!(
-            "native document command budget: requested {document_commands}, limit {document_limit}"
-        )));
-    }
     let declared_support = r
         .support_graph
         .as_ref()
@@ -1362,7 +1431,7 @@ fn expand_instance_patterns(r: &mut Request) -> Result<()> {
     let Some(patterns) = r.instance_patterns.as_ref() else {
         return Ok(());
     };
-    if !(1..=32).contains(&patterns.len()) || r.instances.len() > CAP {
+    if patterns.is_empty() {
         return Err(bad("instance pattern count budget"));
     }
     let mut total = r.instances.len();
@@ -1379,8 +1448,7 @@ fn expand_instance_patterns(r: &mut Request) -> Result<()> {
         check_translation(p.origin_mm, "instance pattern origin")?;
         total = total
             .checked_add(usize::from(p.count))
-            .filter(|n| *n <= CAP)
-            .ok_or_else(|| bad("expanded instance count exceeds placed component capacity"))?;
+            .ok_or_else(|| bad("expanded instance count overflow"))?;
     }
     let mut seen = BTreeSet::<String>::new();
     for i in &r.instances {
@@ -1426,7 +1494,7 @@ fn physical_level_receipt(
     void_keys: &[(String, usize)],
     roles: &BTreeMap<String, Role>,
 ) -> Result<Value> {
-    if !(2..=33).contains(&z.len())
+    if z.len() < 2
         || z[0] != lo[2]
         || z[z.len() - 1] != hi[2]
         || z.windows(2).any(|w| w[0] >= w[1])
@@ -1541,7 +1609,7 @@ pub fn layout_schema() -> Value {
         json!({"key":key,"role":{"enum":["pilotis","floor","core","wall","facade_frame","balcony_rail","glazing","color_panel","roof","other"]},"rect":rect,"repeats":arr(repeat,0,2),"material":key,"basis":{"enum":["reference_image_estimate","explicit_concept_assumption"]},"photo_region_note":{"type":"string","minLength":1,"maxLength":256}}),
     );
     let mut proto = obj(
-        json!({"key":key,"extent_mm":size,"parts":arr(part,1,256),"protected_voids":arr(rect.clone(),0,32)}),
+        json!({"key":key,"extent_mm":size,"parts":{"type":"array","items":part,"minItems":1},"protected_voids":{"type":"array","items":rect.clone()}}),
     );
     proto["properties"]["local_min_mm"] = json!({
         "type":"array","items":int(-LIMIT,LIMIT),"minItems":3,"maxItems":3,
@@ -1558,16 +1626,10 @@ pub fn layout_schema() -> Value {
     let concept = obj(json!({"kind":{"const":"explicit_concept"}}));
     let leaf = obj(json!({"instance":key.clone(),"part":key.clone(),"repeat_index":int(0,1023)}));
     let mut r = obj(
-        json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":arr(material,1,32),"prototypes":arr(proto,1,CAP),"instances":arr(placed,1,CAP)}),
+        json!({"schema":{"const":"tomoai.component-layout/1"},"destination":{"const":"new_isolated_checkpoint"},"units":{"const":"mm"},"building_key":key,"evidence":{"oneOf":[source,concept]},"materials":{"type":"array","items":material,"minItems":1},"prototypes":{"type":"array","items":proto,"minItems":1},"instances":{"type":"array","items":placed,"minItems":0}}),
     );
     r["properties"]["instances"]["minItems"] = json!(0);
-    r["properties"]["instance_patterns"] = arr(
-        obj(
-            json!({"key_prefix":key.clone(),"prototype":key.clone(),"group_key":key.clone(),"group_mode":{"enum":["fixed","indexed"]},"origin_mm":arr(int(-LIMIT,LIMIT),3,3),"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)}),
-        ),
-        1,
-        32,
-    );
+    r["properties"]["instance_patterns"] = json!({"type":"array","minItems":1,"items":obj(json!({"key_prefix":key.clone(),"prototype":key.clone(),"group_key":key.clone(),"group_mode":{"enum":["fixed","indexed"]},"origin_mm":arr(int(-LIMIT,LIMIT),3,3),"axis":int(0,2),"count":int(2,32),"pitch_mm":int(1,LIMIT)}))});
     r["properties"]["hosted_window_families"] = crate::window_family::schema();
     r["properties"]["hosted_door_families"] = crate::door_family::schema();
     r["properties"]["curtain_wall_families"] = crate::curtain_wall_family::schema();
@@ -1595,7 +1657,7 @@ pub fn layout_schema() -> Value {
     r["properties"]["prototype_variants"] = arr(variant, 1, 15);
     r["properties"]["room_enclosure_families"] = crate::room_enclosure_family::schema();
     r["properties"]["prototype_variants"]["description"]=json!("Explicit concept only. Clone an original full placed prototype (not another variant); new independent Block key and explicit extent. Each named part override changes only supplied origin_mm, size_mm, repeats, material or note; all other fields inherited literally. Optional local_min_mm/protected_voids replace the base values. No scaling, guessed dimensions or live linkage. Total full+variant prototypes <=16; normal expanded geometry/ID budgets apply.");
-    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; <=32 patterns, <=1024 expanded instances subject to actual native document command capacity; <=1024 placed parts and voids each.");
+    r["properties"]["instance_patterns"]["description"]=json!("Flat occurrences: zero-based decimal ordinal appends to key_prefix and indexed group_key. For multistorey repeated bays, use separate axis=2 station patterns with unique key_prefix, common indexed floor group_key, and identical level count/pitch. Ordinary base/core/roof instances may coexist; logical occurrences are not capped by a native transaction command count. Native assembly observes actual physical carrier limits.");
     r["properties"]["module_repeat"] = obj(
         json!({"key":key.clone(),"root_key_prefix":key.clone(),"slot_patterns":arr(key.clone(),2,32)}),
     );
@@ -1617,9 +1679,9 @@ pub fn layout_schema() -> Value {
     // Preserve the pre-existing top-level schema marker for v1 readers;
     // oneOf enforces each version's constants, required fields and extras.
     r["properties"]["spatial_scope"] = obj(
-        json!({"basis":{"const":"explicit_concept_assumption"},"coverage":{"enum":["partial","whole_nominal_envelope"]},"envelope_mm":rect,"exclusive_private_voids":arr(obj(json!({"instance":key.clone(),"void_index":int(0,31)})),0,128),"group_z_spans":arr(obj(json!({"key":key,"z_mm":arr(int(-LIMIT,LIMIT),2,2)})),0,128)}),
+        json!({"basis":{"const":"explicit_concept_assumption"},"coverage":{"enum":["partial","whole_nominal_envelope"]},"envelope_mm":rect,"exclusive_private_voids":{"type":"array","items":obj(json!({"instance":key.clone(),"void_index":{"type":"integer","minimum":0}}))},"group_z_spans":{"type":"array","items":obj(json!({"key":key,"z_mm":arr(int(-LIMIT,LIMIT),2,2)}))}}),
     );
-    r["properties"]["spatial_scope"]["properties"]["physical_levels"] = json!({"type":"array","minItems":2,"maxItems":33,"items":int(-LIMIT,LIMIT),"description":"Optional strictly increasing nominal Z boundaries covering envelope height; derives physical level associations without changing native groups."});
+    r["properties"]["spatial_scope"]["properties"]["physical_levels"] = json!({"type":"array","minItems":2,"items":int(-LIMIT,LIMIT),"description":"Optional strictly increasing nominal Z boundaries covering envelope height; derives physical level associations without changing native groups."});
     r["properties"]["spatial_scope"]["description"] = json!("Concept-only: partial for incomplete scope; whole_nominal_envelope requires matching material extrema, not completeness. Private voids use instance and zero-based prototype void index; spans cover all groups or remain empty.");
     r["properties"]["support_graph"] = json!({"type":"object","additionalProperties":false,
         "properties":{"schema":{},"anchors":{},"relations":{},"lateral_contacts":{}},
@@ -1705,6 +1767,139 @@ mod parse_diagnostics_tests {
             msg.contains("$.prototypes[0].parts[0].rect: expected object"),
             "{msg}"
         );
+    }
+    #[test]
+    fn broad_phase_preserves_exact_positive_intersection_and_touching() {
+        let boxes = (0..64)
+            .map(|i| {
+                let a = [(i % 8) * 10 - 30, (i / 8) * 10 - 30, 0];
+                (a, [a[0] + if i % 7 == 0 { 11 } else { 10 }, a[1] + 10, 20])
+            })
+            .collect::<Vec<_>>();
+        let exact = |i: usize, j: usize| {
+            (0..3).all(|k| boxes[i].0[k].max(boxes[j].0[k]) < boxes[i].1[k].min(boxes[j].1[k]))
+        };
+        let brute = (0..boxes.len())
+            .flat_map(|i| (i + 1..boxes.len()).map(move |j| (i, j)))
+            .filter(|&(i, j)| exact(i, j))
+            .collect::<BTreeSet<_>>();
+        let mut swept = BTreeSet::new();
+        visit_rect_candidates(&boxes, |i, j| {
+            if exact(i, j) {
+                swept.insert((i, j));
+            }
+        });
+        assert_eq!(swept, brute);
+        assert!(!swept.is_empty());
+        let metric = [
+            ([0., 0., 0.], [1., 1., 1.]),
+            ([1., 0., 0.], [2., 1., 1.]),
+            ([1. - 1e-9, 0., 0.], [2., 1., 1.]),
+            ([1. - 1e-6, 0., 0.], [2., 1., 1.]),
+        ];
+        let mut exact_metric = BTreeSet::new();
+        visit_rect_candidates(&metric, |i, j| {
+            if (0..3).all(|k| {
+                f64::min(metric[i].1[k], metric[j].1[k]) - f64::max(metric[i].0[k], metric[j].0[k])
+                    > 1e-8
+            }) {
+                exact_metric.insert((i, j));
+            }
+        });
+        assert!(!exact_metric.contains(&(0, 1)));
+        assert!(!exact_metric.contains(&(0, 2)));
+        assert!(exact_metric.contains(&(0, 3)));
+    }
+    fn large_orthogonal_layout(count: usize) -> Value {
+        let mut v = request();
+        v["building_key"] = json!("large-source-layout");
+        v["instances"] = json!((0..count)
+            .map(|i| json!({"key":format!("column-{i}"),"prototype":"p","group":format!("floor-{}",i/1000),
+                "origin_mm":[(i%100)*2000,(i/100)*1000,0]}))
+            .collect::<Vec<_>>());
+        v
+    }
+    #[test]
+    fn orthogonal_logical_layout_is_not_a_native_command_budget() {
+        let request = large_orthogonal_layout(1100);
+        let plan = prepare_component_layout(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert_eq!(plan["world_components"].as_array().unwrap().len(), 1100);
+        assert_eq!(plan["assembly_plan"]["component_count"], 1);
+        assert_eq!(
+            plan["document_manifest_template"]["prototypes"][0]["instances"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1100
+        );
+    }
+    #[test]
+    #[ignore = "actual native large logical source layout, host-provided executable and isolated output"]
+    fn actual_large_source_layout_uses_native_compact_carrier() {
+        use std::path::PathBuf;
+        // Two genuinely different reusable wall sections, each below the
+        // native per-command aggregate, together exceeding one aggregate.
+        let count = 17_000usize;
+        let mut request = large_orthogonal_layout(count);
+        let mut second = request["prototypes"][0].clone();
+        second["key"] = json!("p2");
+        second["parts"][0]["rect"]["size_mm"][0] = json!(900);
+        request["prototypes"].as_array_mut().unwrap().push(second);
+        for (i, instance) in request["instances"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            if i % 2 == 0 {
+                instance["prototype"] = json!("p2");
+            }
+        }
+        let mut protected = request["prototypes"][0].clone();
+        protected["key"] = json!("protected-wall");
+        // A source-declared clear local region, deliberately distinct from
+        // the wall material; the actual native occurrence check must preserve it.
+        protected["protected_voids"] = json!([{"origin_mm":[0,200,0],"size_mm":[1000,300,1000]}]);
+        request["prototypes"]
+            .as_array_mut()
+            .unwrap()
+            .push(protected);
+        request["instances"][0]["prototype"] = json!("protected-wall");
+        let raw = serde_json::to_vec(&request).unwrap();
+        assert!(raw.len() > 512 * 1024);
+        let plan = prepare_component_layout(&raw).unwrap();
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ANALYTIC_NATIVE").unwrap());
+        let pin = std::env::var("TOMOAI_ANALYTIC_NATIVE_SHA256").unwrap();
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ORTHO_CAPACITY_OUT").unwrap());
+        let result = crate::reference_runner::run_agent_draft(
+            &plan,
+            &json!({"source_evidence":{"state":"explicit_concept"}}),
+            &native,
+            &pin,
+            &out,
+        )
+        .unwrap();
+        assert_eq!(result["state"], "isolated_native_document_verified");
+        assert_eq!(result["actual_occurrence_bounds_checked"], count);
+        assert_eq!(result["native_document"]["native_instance_count"], count);
+        assert_eq!(result["native_document"]["native_group_count"], 17);
+        assert_eq!(result["protected_voids_checked"], 1);
+        assert_eq!(
+            result["native_document"]["atomic_assembly"]["atomic_assembly_history_steps"],
+            2
+        );
+        let proof = &result["native_document"]["atomic_assembly"];
+        assert_eq!(
+            proof["atomic_assembly_undo_reinstates_attached_source_roots"],
+            false
+        );
+        assert_eq!(
+            proof["assembly_undo_scope"],
+            "one_undo_per_physical_assembly_edit"
+        );
+        assert_eq!(proof["native_batch_publication_atomic"], true);
+        assert_eq!(result["native_document"]["native_graph_verified"], true);
+        assert_eq!(result["project_write_authorized"], false);
     }
     #[test]
     #[ignore = "actual generic same-request orthogonal MCP to native document; no external model"]

@@ -72,7 +72,7 @@ fn read_bounded(p: &Path, cap: usize) -> Result<Vec<u8>> {
         return Err(bad("artifact must be regular file"));
     }
     let mut b = Vec::new();
-    f.take((cap + 1) as u64)
+    f.take(cap.saturating_add(1) as u64)
         .read_to_end(&mut b)
         .map_err(|_| bad("cannot read artifact"))?;
     if b.len() > cap {
@@ -313,9 +313,6 @@ fn verify_voids(path: &Path, plan: &Value) -> Result<Value> {
     let zones = plan["protected_voids"]
         .as_array()
         .ok_or_else(|| bad("missing protected voids"))?;
-    if zones.len() > 2048 || bodies.len() > 2048 {
-        return Err(bad("void check budget exceeded"));
-    }
     let mut clear = 0usize;
     let mut conflicts = Vec::new();
     for z in zones {
@@ -1546,11 +1543,6 @@ pub(crate) fn run_agent_draft(
                     return Err(bad("actual placed definition differs from planned bounds"));
                 }
             }
-            if placed.iter().any(|(l, h): &([f64; 3], [f64; 3])| {
-                (0..3).all(|k| b[k].min(h[k]) - a[k].max(l[k]) > 1e-8)
-            }) {
-                return Err(bad("actual placed component overlap"));
-            }
             if (candidate.get("fixed_window_families").is_some()
                 || candidate.get("single_leaf_door_families").is_some()
                 || candidate.get("rectangular_curtain_wall_families").is_some()
@@ -1562,6 +1554,17 @@ pub(crate) fn run_agent_draft(
                 return Err(bad("duplicate actual hosted family occurrence"));
             }
             placed.push((a, b));
+        }
+        let mut overlap = false;
+        crate::component_layout::visit_rect_candidates(&placed, |i, j| {
+            let (a, b) = placed[i];
+            let (l, h) = placed[j];
+            if (0..3).all(|k| b[k].min(h[k]) - a[k].max(l[k]) > 1e-8) {
+                overlap = true;
+            }
+        });
+        if overlap {
+            return Err(bad("actual placed component overlap"));
         }
         if let Some(n) = binding["source_evidence"].get("reported_envelope") {
             let want = triple(&n["nominal_span_mm"])?.map(|x| x / 1000.);
@@ -1587,14 +1590,28 @@ pub(crate) fn run_agent_draft(
         let voids = candidate["world_protected_voids"]
             .as_array()
             .ok_or_else(|| bad("protected void witness missing"))?;
-        for zone in voids {
-            let origin = triple(&zone["bounds_mm"]["origin_mm"])?.map(|x| x / 1000.);
-            let size = triple(&zone["bounds_mm"]["size_mm"])?.map(|x| x / 1000.);
-            if size.iter().any(|x| *x <= 0.)
-                || placed.iter().any(|(l, h)| {
-                    (0..3).all(|k| h[k].min(origin[k] + size[k]) - l[k].max(origin[k]) > 1e-8)
-                })
-            {
+        if !voids.is_empty() {
+            let mut bounds = placed.clone();
+            for zone in voids {
+                let origin = triple(&zone["bounds_mm"]["origin_mm"])?.map(|x| x / 1000.);
+                let size = triple(&zone["bounds_mm"]["size_mm"])?.map(|x| x / 1000.);
+                if size.iter().any(|x| *x <= 0.) {
+                    return Err(bad("actual occurrence intrudes protected void"));
+                }
+                let high = std::array::from_fn(|i| origin[i] + size[i]);
+                bounds.push((origin, high));
+            }
+            let mut intrusion = false;
+            crate::component_layout::visit_rect_candidates(&bounds, |i, j| {
+                if i < placed.len() && j >= placed.len() {
+                    let (l, h) = bounds[i];
+                    let (origin, high) = bounds[j];
+                    if (0..3).all(|k| h[k].min(high[k]) - l[k].max(origin[k]) > 1e-8) {
+                        intrusion = true;
+                    }
+                }
+            });
+            if intrusion {
                 return Err(bad("actual occurrence intrudes protected void"));
             }
         }

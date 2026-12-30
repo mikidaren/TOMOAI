@@ -314,6 +314,189 @@ fn reconcile(inv: &Value, table: &Value, owner: &Value) -> Value {
         "foundation_top_distinct_source_rows":foundation_rows,"actual_owner_structural_datum_anchors":owner_anchors,"nominal_owner_structural_offset_mm":offset,"paired_architectural_structural_datums":paired,
         "automatic_global_z_shift":false,"measurement_verified":false,"source_only":true,"native_geometry_written":false,"provider_calls":0})
 }
+// A first-floor finish-to-structure difference is local evidence, not a
+// building-wide translation. Independently repeated, owner-anchored marker
+// columns can corroborate an explicitly named contiguous structural sequence
+// when every subsequent ordinary floor matches at its ordinal position.
+fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Value) -> Vec<Value> {
+    use crate::source_resolution_policy::{
+        SourceAssumption, SourceAssumptionBasis, SourceResolutionMode,
+    };
+    let owner_rows = owner["owner_hints"]["finished_level_elevations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["label"].as_str().and_then(named_key).as_deref() == Some("floor_1"))
+        .collect::<Vec<_>>();
+    let [anchor] = owner_rows.as_slice() else {
+        return vec![];
+    };
+    let Some(first) = anchor["elevation_m"].as_f64().and_then(mm) else {
+        return vec![];
+    };
+    // Ordered source tables preserve each interval endpoint's own identity
+    // (including the shared upper/lower datum in adjacent intervals). Read
+    // the actual raw floor label instead of interpreting the opaque endpoint
+    // key as an ordinary floor name. Keep both independently pinned rows.
+    let mut named_rows = BTreeMap::<String, (i64, Vec<&Value>)>::new();
+    for row in table["consensus_level_rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if row["table_role"] != "structural_elevation" {
+            continue;
+        }
+        if row["actual_source_rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|x| !x["datum_qualifier"].is_null())
+        {
+            continue;
+        }
+        let Some(key) = row["level_key"].as_str() else {
+            continue;
+        };
+        let semantic = if key.starts_with("interval_") {
+            let labels = row["actual_source_rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    r["raw_level_label"].as_str().and_then(|label| {
+                        crate::dxf_level_tables::ordered_level_key(label)
+                            .or_else(|| named_key(label))
+                    })
+                })
+                .collect::<Option<BTreeSet<_>>>();
+            let Some(labels) = labels else {
+                continue;
+            };
+            if labels.len() != 1 {
+                continue;
+            }
+            labels.into_iter().next().unwrap()
+        } else {
+            key.to_owned()
+        };
+        if !(semantic.starts_with("floor_") || semantic == "roof") {
+            continue;
+        }
+        if row["state"] != "consistent_source_table_elevation" {
+            return vec![];
+        }
+        let Some(z) = row["nominal_elevation_m"].as_f64().and_then(mm) else {
+            continue;
+        };
+        let entry = named_rows.entry(semantic).or_insert_with(|| (z, vec![]));
+        if entry.0 != z {
+            return vec![];
+        }
+        entry.1.push(row);
+    }
+    let roof = named_rows.remove("roof");
+    let floors = named_rows
+        .into_iter()
+        .filter_map(|(key, rows)| Some((key.strip_prefix("floor_")?.parse::<u32>().ok()?, rows)))
+        .collect::<BTreeMap<_, _>>();
+    if floors.len() < 3 || floors.keys().copied().ne(1..=floors.len() as u32) {
+        return vec![];
+    }
+    let ordered = floors.values().collect::<Vec<_>>();
+    if ordered.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return vec![];
+    }
+    // Require the owner anchor itself to have independent source corroboration,
+    // not merely a numerical match to an unrelated floating series.
+    let expected = std::iter::once(first)
+        .chain(ordered.iter().skip(1).map(|x| x.0))
+        .collect::<Vec<_>>();
+    if expected.windows(2).any(|w| w[0] >= w[1]) {
+        return vec![];
+    }
+    let cols = datum["actual_coherent_architectural_marker_columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let sequences = cols
+        .iter()
+        .filter_map(|col| {
+            let marks = col["marks"].as_array()?;
+            let zs = marks
+                .iter()
+                .filter_map(|m| m["architectural_elevation_mm"].as_i64())
+                .filter(|z| *z >= first)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            Some((*col, zs))
+        })
+        .collect::<Vec<_>>();
+    // An alternate equally coherent complete anchored sequence contradicts
+    // this ordinal correspondence; do not infer from an exact-value subset.
+    let mut cohorts = BTreeMap::<Vec<i64>, Vec<&Value>>::new();
+    for (col, zs) in &sequences {
+        if zs.first() == Some(&first) && zs.len() >= expected.len() {
+            cohorts
+                .entry(zs[..expected.len()].to_vec())
+                .or_default()
+                .push(*col);
+        }
+    }
+    let Some(confirmed) = cohorts.get(&expected) else {
+        return vec![];
+    };
+    if confirmed.len() < 2
+        || cohorts
+            .iter()
+            .any(|(z, cs)| z != &expected && cs.len() >= 2)
+    {
+        return vec![];
+    }
+    let mut proposed = ordered
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, (z, rows))| {
+            (
+                format!("floor_{}", i + 1),
+                *z,
+                rows.clone(),
+                confirmed.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    if let Some((z, rows)) = roof {
+        let matching = sequences
+            .iter()
+            .filter(|(_, zs)| zs.starts_with(&expected) && zs.get(expected.len()) == Some(&z))
+            .map(|(c, _)| *c)
+            .collect::<Vec<_>>();
+        let competing = sequences
+            .iter()
+            .filter(|(_, zs)| {
+                zs.starts_with(&expected) && zs.get(expected.len()).is_some_and(|v| *v != z)
+            })
+            .count();
+        if matching.len() >= 2 && competing == 0 {
+            proposed.push(("roof".into(), z, rows, matching));
+        }
+    }
+    proposed.into_iter().filter_map(|(key,z,rows,source_cols)| {
+        let lower_key = format!("interval_{key}_lower");
+        let row = rows.iter().find(|r|r["level_key"]==key || r["level_key"]==lower_key).copied().or_else(||rows.first().copied())?;
+        let previous = datum["paired_architectural_structural_datums"].as_array()?.iter().find(|r| r["level_key"] == key)?;
+        if previous["state"] != "architectural_finished_level_unresolved" { return None; }
+        // Never replace independently named but conflicting architectural evidence.
+        if cols.iter().any(|c| c["marks"].as_array().into_iter().flatten().any(|m| m["level_key"] == key && m["architectural_elevation_mm"].as_i64() != Some(z))) { return None; }
+        let marker_rows = source_cols.iter().flat_map(|c| c["marks"].as_array().into_iter().flatten().filter(|m| m["architectural_elevation_mm"].as_i64() == Some(z))).cloned().collect::<Vec<_>>();
+        let assumption = SourceAssumption::new(SourceResolutionMode::AutonomousComplete, SourceAssumptionBasis::SourceSupportedInference,
+            vec![json!(anchor),json!(marker_rows),json!(rows)], "Named structural floor sequence corroborated at the same ordinal by repeated owner-anchored architectural elevations; first-floor offset is local, not a global shift; nominal and not surveyed.".into());
+        Some(json!({"level_key":key,"state":"nominal_source_datum_pair","architectural_elevation_mm":z,"structural_datum_mm":z,"architectural_minus_structure_mm":0,"basis":"named_structural_sequence_and_repeated_owner_anchored_coincident_upper_elevations","actual_structural_level_key":row["level_key"],"actual_architectural_marker_rows":marker_rows,"actual_structural_datum_evidence":rows,"independent_marker_columns":source_cols.len(),"measurement_verified":false,"source_assumption":assumption}))
+    }).collect()
+}
 // In unattended nominal design only, a repeated actual ordered elevation
 // sequence can be paired with explicitly authored registered structural plan
 // elevations without misusing a multi-storey column's span as a storey.
@@ -896,8 +1079,58 @@ fn direct_finished_plan_datums(
             .map(|(z, e)| (key.clone(), z, e))
             .or_else(|| numeric_structural(*ffl).map(|(k, e)| (k, *ffl, e)));
         let next = format!("floor_{}", n + 1);
-        let upper = named_structural(&next)
-            .map(|(z, e)| (next.clone(), z, e))
+        // An actual named interval's upper endpoint is the source top of
+        // this storey even when its lower endpoint is a foundation-top row,
+        // or the next FFL differs from its structural elevation.
+        let intervals = table["consensus_interval_rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["interval_key"] == key && r["state"] == "consistent_source_structural_interval"
+            })
+            .collect::<Vec<_>>();
+        let interval_upper = if let [interval] = intervals.as_slice() {
+            interval["upper_level_key"]
+                .as_str()
+                .zip(interval["upper_elevation_m"].as_f64().and_then(mm))
+                .and_then(|(upper_key, top)| {
+                    let rows = table["consensus_level_rows"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|r| {
+                            r["level_key"] == upper_key
+                                && r["table_role"] == "structural_elevation"
+                                && r["state"] == "consistent_source_table_elevation"
+                        })
+                        .collect::<Vec<_>>();
+                    let [row] = rows.as_slice() else { return None };
+                    (row["nominal_elevation_m"].as_f64().and_then(mm) == Some(top)).then(|| {
+                        (
+                            upper_key.to_owned(),
+                            top,
+                            json!({"actual_source_interval":interval,"actual_source_level":row}),
+                        )
+                    })
+                })
+        } else {
+            None
+        };
+        let has_later_source_floor = levels.keys().any(|i| i > n)
+            || datum["paired_architectural_structural_datums"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| {
+                    r["level_key"]
+                        .as_str()
+                        .and_then(|k| k.strip_prefix("floor_"))
+                        .and_then(|i| i.parse::<u32>().ok())
+                        .is_some_and(|i| i > *n)
+                });
+        let upper = interval_upper
+            .or_else(|| named_structural(&next).map(|(z, e)| (next.clone(), z, e)))
             .or_else(|| {
                 levels
                     .get(&(n + 1))
@@ -905,7 +1138,7 @@ fn direct_finished_plan_datums(
             })
             .or_else(|| {
                 // Do not skip an existing ordinary source floor or invent a roof.
-                if levels.keys().any(|i| i > n) {
+                if has_later_source_floor {
                     return None;
                 }
                 ["attic", "roof"]
@@ -914,7 +1147,7 @@ fn direct_finished_plan_datums(
                     .filter(|(_, z, _)| z > ffl)
                     .min_by_key(|(_, z, _)| *z)
             });
-        if !levels.keys().any(|i| i > n) {
+        if !has_later_source_floor {
             let domains = actual_roof_local_domains(inv, reg, *ffl);
             if !domains.is_empty() {
                 let assumption=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::SourceSupportedInference,vec![ffl_refs.clone(),json!(scope),json!(domains)],"Actual registered last ordinary floor and separate closed roof domains with local authored elevation/roof-role markers; use distinct nominal architectural upper endpoints, not a uniform structural height.".into());
@@ -984,6 +1217,18 @@ pub fn run_vertical_datum_request(raw: &[u8]) -> Result<Value> {
                 .as_array_mut()
                 .unwrap()
                 .extend(inferred);
+            let coincident = infer_named_coincident_upper_datums(&result, &t, &owner);
+            for row in coincident {
+                result["source_assumptions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(row["source_assumption"].clone());
+                let rows = result["paired_architectural_structural_datums"]
+                    .as_array_mut()
+                    .unwrap();
+                rows.retain(|r| r["level_key"] != row["level_key"]);
+                rows.push(row);
+            }
             let direct = direct_finished_plan_datums(&a, &result, &t, &owner, &registration);
             for row in direct {
                 result["source_assumptions"]
@@ -1123,6 +1368,49 @@ mod direct_finished_plan_tests {
             "direct source datum pairs: {}",
             got.len()
         );
+        if let Ok(key) = std::env::var("TOMOAI_ACTUAL_DIRECT_EXPECT_OWNER_INTERVAL_KEY") {
+            let row = got
+                .iter()
+                .find(|r| r["level_key"] == key)
+                .expect("actual direct owner floor");
+            let interval = table["consensus_interval_rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| {
+                    r["interval_key"] == key
+                        && r["state"] == "consistent_source_structural_interval"
+                })
+                .unwrap();
+            let owner_row = owner["owner_hints"]["finished_level_elevations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["label"].as_str().and_then(named_key).as_deref() == Some(key.as_str()))
+                .unwrap();
+            assert_eq!(row["state"], "nominal_source_owner_finished_datum");
+            assert_eq!(
+                row["architectural_elevation_mm"].as_i64(),
+                owner_row["elevation_m"].as_f64().and_then(mm)
+            );
+            assert!(
+                row["structural_datum_mm"].is_null(),
+                "do not equate foundation top with floor structure"
+            );
+            assert_eq!(
+                row["upper_structural_level_key"],
+                interval["upper_level_key"]
+            );
+            assert_eq!(
+                row["upper_structural_datum_mm"].as_i64(),
+                interval["upper_elevation_m"].as_f64().and_then(mm)
+            );
+            assert!(row["actual_architectural_scope_id"].is_string());
+            eprintln!(
+                "actual owner interval {} FFL {} top {} unknown lower retained",
+                key, row["architectural_elevation_mm"], row["upper_structural_datum_mm"]
+            );
+        }
         if let Ok(expected) = std::env::var("TOMOAI_ACTUAL_DIRECT_REGIONAL_COUNT") {
             let expected: usize = expected.parse().unwrap();
             let regional = got
@@ -1162,5 +1450,88 @@ mod direct_finished_plan_tests {
             );
             assert_eq!(r["measurement_verified"], false);
         }
+    }
+}
+
+#[cfg(test)]
+mod coincident_named_upper_datum_tests {
+    use super::*;
+    #[test]
+    fn local_first_floor_offset_is_not_a_building_wide_delta() {
+        let marks = |x, zs: &[i64]| json!({"source_anchor_x_m":x,"marks":zs.iter().map(|z|json!({"architectural_elevation_mm":z,"actual_source_label":{"x":x,"z":z}})).collect::<Vec<_>>()});
+        let levels = [
+            ("floor_1", -0.2),
+            ("floor_2", 2.8),
+            ("floor_3", 6.1),
+            ("roof", 9.4),
+            ("stair_roof", 11.3),
+        ];
+        let table = json!({"consensus_level_rows":levels.iter().map(|(k,z)|json!({"level_key":k,"state":"consistent_source_table_elevation","table_role":"structural_elevation","nominal_elevation_m":z})).collect::<Vec<_>>()});
+        let owner = json!({"owner_hints":{"finished_level_elevations":[{"label":"first floor","elevation_m":0.}]}});
+        let full = [0, 2800, 6100, 9400, 11700];
+        let mut datum = json!({"actual_coherent_architectural_marker_columns":[marks(1,&full),marks(2,&full),marks(3,&[0,2800])], "paired_architectural_structural_datums":levels.iter().map(|(k,_)|json!({"level_key":k,"state":if *k=="floor_1"{"nominal_source_datum_pair"}else{"architectural_finished_level_unresolved"}})).collect::<Vec<_>>()});
+        let got = infer_named_coincident_upper_datums(&datum, &table, &owner);
+        assert_eq!(
+            got.iter()
+                .map(|r| r["level_key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["floor_2", "floor_3", "roof"]
+        );
+        assert!(got.iter().all(
+            |r| r["source_assumption"]["assumed"] == true && r["measurement_verified"] == false
+        ));
+        // Actual ordered tables publish endpoint keys and the original
+        // floor labels; adjacent upper/lower witnesses share a datum.
+        let endpoint = |key: &str, raw: &str, z: f64| json!({"level_key":key,"state":"consistent_source_table_elevation","table_role":"structural_elevation","nominal_elevation_m":z,"actual_source_rows":[{"raw_level_label":raw,"elevation_m":z}]});
+        let endpoint_table = json!({"consensus_level_rows":[endpoint("interval_floor_1_lower","1",-0.2),endpoint("interval_floor_1_upper","2",2.8),endpoint("interval_floor_2_lower","2",2.8),endpoint("interval_floor_2_upper","3",6.1),endpoint("interval_floor_3_lower","3",6.1),endpoint("interval_floor_3_upper","roof",9.4),endpoint("interval_roof_lower","roof",9.4),endpoint("interval_roof_upper","stair roof",11.3)]});
+        let endpoint_pairs = infer_named_coincident_upper_datums(&datum, &endpoint_table, &owner);
+        assert_eq!(endpoint_pairs.len(), 3);
+        assert_eq!(
+            endpoint_pairs[0]["actual_structural_level_key"],
+            "interval_floor_2_lower"
+        );
+        assert_eq!(
+            endpoint_pairs[0]["actual_structural_datum_evidence"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(infer_named_coincident_upper_datums(&datum, &table, &Value::Null).is_empty());
+        datum["actual_coherent_architectural_marker_columns"]
+            .as_array_mut()
+            .unwrap()
+            .extend([marks(4, &[0, 2900, 6200]), marks(5, &[0, 2900, 6200])]);
+        assert!(infer_named_coincident_upper_datums(&datum, &table, &owner).is_empty());
+    }
+    #[test]
+    #[ignore = "retained actual architectural and structural source inventories plus corrected owner input receipt"]
+    fn actual_retained_named_coincident_upper_datums() {
+        let get = |key: &str| {
+            let path =
+                PathBuf::from(std::env::var(format!("TOMOAI_ACTUAL_COINCIDENT_{key}")).unwrap());
+            let pin = std::env::var(format!("TOMOAI_ACTUAL_COINCIDENT_{key}_SHA")).unwrap();
+            read(&path, &pin).unwrap()
+        };
+        let arch = get("ARCH_INVENTORY");
+        let structural = get("STRUCTURAL_INVENTORY");
+        let owner = get("OWNER");
+        let table = crate::dxf_level_tables::source_level_tables(&structural);
+        let datum = reconcile(&arch, &table, &owner);
+        let got = infer_named_coincident_upper_datums(&datum, &table, &owner);
+        let minimum = std::env::var("TOMOAI_ACTUAL_COINCIDENT_MIN")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(
+            got.len() >= minimum,
+            "actual coincident upper pairs {}",
+            got.len()
+        );
+        assert!(got.iter().all(
+            |r| r["measurement_verified"] == false && r["source_assumption"]["assumed"] == true
+        ));
+        assert!(!got.iter().any(|r| r["level_key"] == "stair_roof"));
+        eprintln!("actual coincident upper datum pairs {}", got.len());
     }
 }

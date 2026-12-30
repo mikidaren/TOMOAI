@@ -18,7 +18,7 @@ mod atomic;
 #[path = "reference_document_nested.rs"]
 mod nested;
 
-pub const MAX_INPUT: usize = 512 * 1024;
+pub const MAX_INPUT: usize = usize::MAX;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
@@ -162,16 +162,7 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
         || r.checkpoint_sha256 != sha(cp_bytes)
         || cp["schema"] != "tomo.session-history/1"
         || r.materials.is_empty()
-        || r.materials.len() > 32
         || r.bindings.is_empty()
-        || r.bindings.len() > 2048
-        || r.prototypes.len() > crate::component_layout_analytic::MAX_ANALYTIC_BODIES
-        || r.prototypes
-            .iter()
-            .map(|p| p.instances.len())
-            .sum::<usize>()
-            > crate::component_layout_analytic::MAX_ANALYTIC_OCCURRENCES
-        || r.groups.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
     {
         return Err(bad(
             "checkpoint identity, empty or out of scope document assembly",
@@ -366,10 +357,35 @@ pub(crate) fn verify(plan: &Value, old: &[u8], new: &[u8]) -> Result<Value> {
     if seen != old {
         return Err(bad("native document altered source body archives"));
     }
-    let find = |field: &str, id: &Value| {
-        graph[field]
+    // One index for the actual native graph, rather than a full table scan
+    // for every planned logical occurrence.
+    let mut table_index = BTreeMap::new();
+    for field in [
+        "layers",
+        "materials",
+        "objects",
+        "definitions",
+        "instances",
+        "groups",
+    ] {
+        let mut rows = BTreeMap::new();
+        for row in graph[field]
             .as_array()
-            .and_then(|a| a.iter().find(|v| v["id"] == *id))
+            .ok_or_else(|| bad("native document table"))?
+        {
+            let id = row["id"]
+                .as_str()
+                .ok_or_else(|| bad("native document row ID"))?;
+            if rows.insert(id, row).is_some() {
+                return Err(bad("native document row duplicated"));
+            }
+        }
+        table_index.insert(field, rows);
+    }
+    let find = |field: &str, id: &Value| {
+        table_index
+            .get(field)
+            .and_then(|rows| rows.get(id.as_str()?).copied())
             .ok_or_else(|| bad("planned document row absent"))
     };
     let mut count = 0;
@@ -580,6 +596,60 @@ mod tests {
         );
         assert_eq!(p["actual_native_document_written"], false);
         assert_eq!(p, prepare(r.to_string().as_bytes(), &cp).unwrap());
+    }
+    #[test]
+    fn large_flat_document_partitions_at_actual_native_aggregate_boundary() {
+        let (raw, mut r) = fixture();
+        let mut source: Value = serde_json::from_slice(&raw).unwrap();
+        source["snapshots"].as_array_mut().unwrap().push(json!({
+            "kind":"body","archive":json!({"schema":"tomo.brep/2","id":"body-b"}).to_string()
+        }));
+        source["current"] = json!([0, 1]);
+        let cp = serde_json::to_vec(&source).unwrap();
+        r["checkpoint_sha256"] = json!(sha(&cp));
+        r["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"body":"body-b","material":"panel"}));
+        let count = 9000usize;
+        let instances = |prefix: &str| {
+            (0..count)
+                .map(|i| {
+                    json!({"key":format!("{prefix}-{i}"),
+            "translation_mm":[i*1000,0,0]})
+                })
+                .collect::<Vec<_>>()
+        };
+        r["prototypes"][0]["instances"] = json!(instances("first"));
+        r["prototypes"].as_array_mut().unwrap().push(json!({
+            "key":"second","members":["body-b"],"instances":instances("second")
+        }));
+        r["groups"][0]["members"] = json!((0..count)
+            .flat_map(|i| [format!("first-{i}"), format!("second-{i}")])
+            .collect::<Vec<_>>());
+        let plan = prepare(r.to_string().as_bytes(), &cp).unwrap();
+        let physical = physical_batch(&plan, &cp, true).unwrap();
+        let commands = physical["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 5);
+        let first = &commands[3]["edit"]["edit"];
+        let second = &commands[4]["edit"]["edit"];
+        assert_eq!(
+            first["blocks"][0]["instances"].as_array().unwrap().len(),
+            count
+        );
+        assert_eq!(
+            second["blocks"][0]["instances"].as_array().unwrap().len(),
+            count
+        );
+        assert_ne!(
+            first["blocks"][0]["definition"]["id"],
+            second["blocks"][0]["definition"]["id"]
+        );
+        assert_eq!(first["groups"], json!([]));
+        assert_eq!(
+            second["groups"][0]["members"].as_array().unwrap().len(),
+            2 * count
+        );
     }
     #[test]
     fn stale_checkpoint_dangling_member_and_authority_are_rejected() {
