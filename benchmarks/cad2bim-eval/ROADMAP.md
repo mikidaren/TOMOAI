@@ -57,7 +57,7 @@ Base `244ddf23c23c3befba7789f89aaa4a8432fd4179`. [PR 217](https://github.com/mik
 
 ## E5 evidence
 
-Base `86e76e9166d856cfa8ee5a4bee0eeeba94c61d8a`. Branch eval/e5-contracts. [Read-only contracts](CONTRACTS.md). On Linux, exact-tag union retrieved 21/21 examples from six families. Verified the card, manifest, sidecar and 3DM pins, 275 parameter ranges, 452 members and 544 contacts. The casement window center mullion lacks contact evidence. Its card is excluded from the eight-class lookup. Linux E3 process isolation also launched an actual child with a verified changed network namespace.
+Base `86e76e9166d856cfa8ee5a4bee0eeeba94c61d8a`. [PR 225](https://github.com/mikidaren/TOMOAI/pull/225). Handoff and Ruff passed. Linux unittest discovery passed 72 with 7 platform or native skips. [Read-only contracts](CONTRACTS.md). On Linux, exact-tag union retrieved 21/21 examples from six families. Verified the card, manifest, sidecar and 3DM pins, 275 parameter ranges, 452 members and 544 contacts. The casement window center mullion lacks contact evidence. Its card is excluded from the eight-class lookup. Linux E3 process isolation also launched an actual child with a verified changed network namespace.
 
 The E2 geometric oracle has 32 window/curtain-wall targets, 35 flights, 156 adjacent spans and 60 full chains. Synthetic packet tests cover matching, duplicates, missing results and changed files. No compatible native binary or complete native capture set was available on this Linux host. No extractor score is claimed.
 
