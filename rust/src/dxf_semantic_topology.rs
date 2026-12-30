@@ -290,6 +290,7 @@ fn band_candidates(
     let mut out = Vec::new();
     let is_wall = role == &json!(["wall"]);
     let mut existing = BTreeSet::new();
+    let mut recovered = Vec::new();
     // Preserve every ordinary prior pair, including its existing incidence.
     // A recovered wall may use only formerly unpaired main faces; a closer
     // competing source edge still prevents a farther speculative match.
@@ -385,13 +386,26 @@ fn band_candidates(
                     candidate["nominal_wall_corner_closed_bounds_xy_m"] = json!(closed);
                     candidate["actual_wall_corner_boundary_evidence"] = json!(corners);
                 }
-                if !fallback {
+                if fallback {
+                    recovered.push((pair, candidate));
+                } else {
                     existing.extend(pair);
+                    out.push(candidate);
                 }
-                out.push(candidate);
             }
         }
     }
+    let mut incidence = BTreeMap::<usize, usize>::new();
+    for (pair, _) in &recovered {
+        for edge in pair {
+            *incidence.entry(*edge).or_default() += 1;
+        }
+    }
+    out.extend(recovered.into_iter().filter_map(|(pair, candidate)| {
+        pair.iter()
+            .all(|edge| incidence[edge] == 1)
+            .then_some(candidate)
+    }));
     out
 }
 fn wide_closed_outline(row: &Value, scope: Option<[f64; 4]>) -> Option<Value> {
