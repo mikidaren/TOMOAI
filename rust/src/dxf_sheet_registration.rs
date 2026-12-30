@@ -39,6 +39,8 @@ struct Request {
     out: PathBuf,
     reference_source_id: String,
     reference_scope_id: Option<String>,
+    #[serde(default)]
+    allow_local_nominal_reference: bool,
     sources: Vec<InventoryPin>,
     axis_match_tolerance_mm: f64,
 }
@@ -1344,6 +1346,85 @@ fn compare_relative_chains(
     };
     json!({"nominal_relative_mapping":nominal,"relative_alignment_candidates":candidates,"best_distinct_axis_match_count":best,"absolute_origin_verified":false,"nominal_mapping":null})
 }
+/// Local frame is a coordinate convention from actual drawn stations, not an
+/// inferred owner origin. The owner direction spans constrain axis order if
+/// available; never invent labelled axes or a measured absolute coordinate.
+fn local_reference_mapping(
+    scope: &Value,
+    offsets: &[Vec<Offset>; 2],
+    hints: &Value,
+    tol: f64,
+) -> Option<Value> {
+    if !hints["source_origin_xy_m"].is_null() || offsets.iter().any(|r| r.len() < 2) {
+        return None;
+    }
+    let frame = scope_frame(scope).ok()?;
+    let has_span = |rows: &[Offset], span: f64| {
+        rows.iter().enumerate().any(|(i, a)| {
+            rows[i + 1..]
+                .iter()
+                .any(|b| ((b.value - a.value).abs() - span).abs() <= tol)
+        })
+    };
+    let order = match (
+        hints["x_axis_span_m"].as_f64(),
+        hints["y_axis_span_m"].as_f64(),
+    ) {
+        (Some(x), Some(y)) => {
+            let direct = has_span(&offsets[0], x) && has_span(&offsets[1], y);
+            let swap = has_span(&offsets[1], x) && has_span(&offsets[0], y);
+            match (direct, swap) {
+                (true, false) => [[1., 0.], [0., 1.]],
+                (false, true) => [[0., 1.], [-1., 0.]],
+                _ => return None,
+            }
+        }
+        _ => [[1., 0.], [0., 1.]],
+    };
+    // This origin is a real station pair in the local chart; negative
+    // direction uses the opposite station. No statement about (1,A).
+    let mut anchor = [0.; 2];
+    for i in 0..2 {
+        let j = if order[i][0] != 0. { 0 } else { 1 };
+        anchor[j] = if order[i][j] > 0. {
+            offsets[j].first()?.value
+        } else {
+            offsets[j].last()?.value
+        };
+    }
+    let tr = [
+        -(order[0][0] * anchor[0] + order[0][1] * anchor[1]),
+        -(order[1][0] * anchor[0] + order[1][1] * anchor[1]),
+    ];
+    Some(
+        json!({"state":"autonomous_actual_station_local_nominal_reference","linear_matrix":compose_frame(order,frame),"chart_to_reference_linear":order,"translation_m":tr,"actual_chart_station_anchor_m":anchor,"matches_explicit_origin":false,"absolute_origin_verified":false,"owner_named_axis_direction_verified":false,"source_origin_basis":"nominal_local_station_intersection","measurement_verified":false,"physical_registration_verified":false}),
+    )
+}
+fn admit_relative_mapping(
+    c: &mut Value,
+    frame: [[f64; 2]; 2],
+    reference_order: [[f64; 2]; 2],
+    reference_t: [f64; 2],
+) {
+    let val = &c["nominal_relative_mapping"];
+    let (Ok(m), Ok(t)) = (
+        serde_json::from_value::<[[f64; 2]; 2]>(val["chart_to_reference_chart_linear"].clone()),
+        serde_json::from_value::<[f64; 2]>(val["translation_m"].clone()),
+    ) else {
+        return;
+    };
+    let translation = [
+        reference_order[0][0] * t[0] + reference_order[0][1] * t[1] + reference_t[0],
+        reference_order[1][0] * t[0] + reference_order[1][1] * t[1] + reference_t[1],
+    ];
+    let mut map = val.clone();
+    map["state"] = json!("unique_nominal_relative_station_chain_alignment");
+    map["linear_matrix"] = json!(compose_frame(compose_frame(reference_order, m), frame));
+    map["translation_m"] = json!(translation);
+    map["absolute_origin_verified"] = json!(false);
+    map["measurement_verified"] = json!(false);
+    c["nominal_mapping"] = map;
+}
 fn relative_registration(
     req: &Request,
     reference_pin: &InventoryPin,
@@ -1351,6 +1432,17 @@ fn relative_registration(
     reference_scope: &Value,
 ) -> Result<Value> {
     let reference = scope_offsets(reference_scope, &records(reference_inventory)?)?;
+    let tol = req.axis_match_tolerance_mm * 0.001;
+    let local = if req.allow_local_nominal_reference {
+        local_reference_mapping(
+            reference_scope,
+            &reference,
+            &reference_inventory["sheet_grid_scopes"]["source_anchor_hints"],
+            tol,
+        )
+    } else {
+        None
+    };
     let mut results = Vec::new();
     for source in &req.sources {
         let inventory = if source.source_id == reference_pin.source_id {
@@ -1365,12 +1457,25 @@ fn relative_registration(
             .flatten()
         {
             let offsets = scope_offsets(scope, &rows)?;
-            let c =
-                compare_relative_chains(&reference, &offsets, req.axis_match_tolerance_mm * 0.001);
-            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"title_candidates":scope["title_candidates"],"grid_bounds_xy_m":scope["grid_bounds_xy_m"],"source_axis_frame":scope["source_axis_frame"],"comparison":c,"role_verified":false,"level_verified":false}));
+            let mut c = compare_relative_chains(&reference, &offsets, tol);
+            if let Some(local) = &local {
+                if source.source_id == reference_pin.source_id
+                    && scope["sheet_grid_candidate_id"]
+                        == reference_scope["sheet_grid_candidate_id"]
+                {
+                    c["nominal_mapping"] = local.clone();
+                } else {
+                    let order = serde_json::from_value(local["chart_to_reference_linear"].clone())
+                        .map_err(|_| bad("local chart order"))?;
+                    let t = serde_json::from_value(local["translation_m"].clone())
+                        .map_err(|_| bad("local chart origin"))?;
+                    admit_relative_mapping(&mut c, scope_frame(scope)?, order, t);
+                }
+            }
+            results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"source_native_sha256":inventory["native_sha256"],"source_grid_extent_basis":scope["source_grid_basis"].as_str().unwrap_or("connected_drawn_axes"),"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"title_candidates":scope["title_candidates"],"grid_bounds_xy_m":scope["grid_bounds_xy_m"],"source_axis_frame":scope["source_axis_frame"],"comparison":c,"role_verified":false,"level_verified":false}));
         }
     }
-    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":null,"reference_source_axis_frame":reference_scope["source_axis_frame"],"source_sheet_comparisons":results,"unique_nominal_mapping_count":0,"scope":"relative hypotheses only; no owner origin or model admission","measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
+    let result = json!({"schema":"tomoai.dxf-sheet-registration/1","reference_source_id":reference_pin.source_id,"reference_source_sha256":reference_pin.source_sha256,"reference_inventory_sha256":reference_pin.inventory_sha256,"axis_match_tolerance_mm":req.axis_match_tolerance_mm,"reference_scope_id":reference_scope["sheet_grid_candidate_id"],"reference_nominal_mapping":local,"reference_source_axis_frame":reference_scope["source_axis_frame"],"source_sheet_comparisons":results,"unique_nominal_mapping_count":results.iter().filter(|r|r["comparison"]["nominal_mapping"].is_object()).count(),"scope":if local.is_some(){"nominal source-local coordinate frame and uniquely supported relative sheets; absolute owner origin unverified"}else{"relative hypotheses only; no owner origin or model admission"},"measurement_verified":false,"physical_registration_verified":false,"provider_calls":0,"geometry_written":false});
     fs::write(
         req.out.join("sheet-registration.json"),
         serde_json::to_vec(&result).map_err(|_| bad("registration encoding"))?,
@@ -1473,12 +1578,22 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
                     relative["reference_coordinate_basis"] =
                         json!("actual_owner_nominal_world_frame");
                     relative["target_source_axis_frame"] = scope["source_axis_frame"].clone();
+                    if req.allow_local_nominal_reference {
+                        admit_relative_mapping(
+                            &mut relative,
+                            scope_frame(scope)?,
+                            [[1., 0.], [0., 1.]],
+                            [0., 0.],
+                        );
+                    }
                     relative
                 }
             } else {
                 compare(&world, &raw, tol, &reference_named, &target_named)
             };
-            if !scope["source_axis_frame"].is_null() {
+            if !scope["source_axis_frame"].is_null()
+                && !scope["relative_axis_chain_evidence"].is_object()
+            {
                 let frame = scope_frame(scope)?;
                 let mapping = &mut c["nominal_mapping"];
                 if let Ok(chart_to_reference) =
@@ -1509,6 +1624,52 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod local_grid_tests {
     use super::*;
+    #[test]
+    fn nominal_local_station_frame_honors_unique_span_order_and_preserves_ambiguity() {
+        let offsets = |v: &[f64]| {
+            v.iter()
+                .map(|x| Offset {
+                    value: *x,
+                    reference: json!({"actual":x}),
+                })
+                .collect::<Vec<_>>()
+        };
+        let reference = [offsets(&[10., 14., 21.]), offsets(&[20., 25., 34.])];
+        let hints = json!({"x_axis_span_m":5.,"y_axis_span_m":4.});
+        let m = local_reference_mapping(&json!({}), &reference, &hints, 1e-6).unwrap();
+        assert_eq!(m["linear_matrix"], json!([[0., 1.], [-1., 0.]]));
+        assert_eq!(m["translation_m"], json!([-20., 21.]));
+        assert_eq!(m["absolute_origin_verified"], false);
+        assert!(local_reference_mapping(
+            &json!({}),
+            &reference,
+            &json!({"source_origin_xy_m":[10.,20.]}),
+            1e-6
+        )
+        .is_none());
+        let square = [offsets(&[0., 5., 10.]), offsets(&[0., 5., 10.])];
+        assert!(local_reference_mapping(
+            &json!({}),
+            &square,
+            &json!({"x_axis_span_m":5.,"y_axis_span_m":5.}),
+            1e-6
+        )
+        .is_none());
+        let target = [offsets(&[110., 114., 121.]), offsets(&[220., 225., 234.])];
+        let mut c = compare_relative_chains(&reference, &target, 1e-6);
+        admit_relative_mapping(
+            &mut c,
+            [[1., 0.], [0., 1.]],
+            [[0., 1.], [-1., 0.]],
+            [-20., 21.],
+        );
+        assert_eq!(
+            c["nominal_mapping"]["linear_matrix"],
+            json!([[0., 1.], [-1., 0.]])
+        );
+        assert_eq!(c["nominal_mapping"]["translation_m"], json!([-220., 121.]));
+    }
+
     #[test]
     fn relative_unlabeled_subchain_keeps_reflections_and_unique_asymmetry() {
         let offsets = |v: &[f64]| {
