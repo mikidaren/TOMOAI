@@ -1557,6 +1557,7 @@ fn relative_native_scopes(
     if let Some(mid) = spans.get(spans.len() / 2) {
         scales.push(*mid);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if !scales.is_empty() && !bound.is_empty() {
         let regions =
             crate::dxf_spatial_roi_candidates::adaptive_title_regions(records, labels, &scales);
@@ -1574,6 +1575,7 @@ fn relative_native_scopes(
 /// Finite source-owned spatial hypotheses (including one-sided terminals).
 /// They retain all plausible local two-way station evidence without claiming
 /// an absolute origin, a drawn crossing, or a resolved title association.
+#[cfg(not(target_arch = "wasm32"))]
 fn adaptive_axis_scopes(
     regions: &[Value],
     lines: &[Value],
