@@ -44,7 +44,7 @@ The optional 120-storey family generated 6,240 net solids. A first 250 mm square
 
 ## E3 evidence
 
-Base `5e81a52c07392181aea61b967d32296f72656cf0`. Branch eval/offline-batch. [Rehearsal instructions](OFFLINE.md). Windows token-verified zero-capability AppContainer with the E2 native binary and offline tomoai SHA-256 `15d5b105022f2d2274c9ba72d6774ac417f53086596247471b5a2f40e7d877c8`. All model calls reported zero providers. Linux namespace behavior awaits a Linux host.
+Base `5e81a52c07392181aea61b967d32296f72656cf0`. [PR 216](https://github.com/mikidaren/TOMOAI/pull/216). Local handoff and Ruff passed. 50 Windows tests passed, one Linux-only skip. [Rehearsal instructions](OFFLINE.md). Windows token-verified zero-capability AppContainer with the E2 native binary and offline tomoai SHA-256 `15d5b105022f2d2274c9ba72d6774ac417f53086596247471b5a2f40e7d877c8`. All model calls reported zero providers. Linux namespace behavior awaits a Linux host.
 
 - Original E2 ten ran in 55.51 s summed case time, peak sampled tree RSS 45,174,784 bytes. All ten stopped at unresolved_reference_scope, exit 3, no IFC, no ZIP. The ten independently generated references passed isolated lint, E1 and identical repack checks separately. They were never used as predictions.
 - Two additional open pavilion cases with explicit grid, plan titles and elevation schedules produced verified partial IFC4 files in 16.27 and 16.21 s, peak sampled RSS 69,414,912 bytes. Each had 24 columns only, 49.75 E1 against its answer. ZIP 25,162 bytes passed reread and both products resumed with the same archive SHA. Two real 2 s timeouts stopped at 2.015 and 2.032 s. A simulated first-case timeout allowed the next case and successful resume.
