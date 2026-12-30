@@ -157,8 +157,8 @@ pub(crate) fn native_stdout(
 // Source diagnostics may cross the user-facing receipt boundary. Only expose
 // fixed messages already defined by the native DXF source API; never relay a
 // free-form tool error, path, drawing text or command line.
-fn native_inspection_refusal(fixed_args: &[&OsStr], output: &[u8]) -> Fault {
-    if fixed_args.first().and_then(|s| s.to_str()) == Some("kernel")
+fn native_source_command(fixed_args: &[&OsStr]) -> bool {
+    fixed_args.first().and_then(|s| s.to_str()) == Some("kernel")
         && matches!(
             fixed_args.get(1).and_then(|s| s.to_str()),
             Some(
@@ -168,7 +168,9 @@ fn native_inspection_refusal(fixed_args: &[&OsStr], output: &[u8]) -> Fault {
                     | "dxf-building-evidence"
             )
         )
-    {
+}
+fn native_inspection_refusal(fixed_args: &[&OsStr], output: &[u8]) -> Fault {
+    if native_source_command(fixed_args) {
         if let Ok(v) = crate::request::strict_json_bounded(output, 4096) {
             if v["ok"] == false {
                 match v["error"].as_str() {
@@ -207,13 +209,18 @@ pub(crate) fn native_stdout_with_timeout(
     timeout: Duration,
 ) -> Result<Vec<u8>> {
     let deadline = Instant::now() + timeout;
+    let capture_source_error = native_source_command(fixed_args);
     let mut child = Command::new(cli)
         .args(fixed_args)
         .current_dir(scratch)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if capture_source_error {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(|_| {
             err(
@@ -221,6 +228,34 @@ pub(crate) fn native_stdout_with_timeout(
                 "pinned native CAD inspection could not start",
             )
         })?;
+    // Native source refusals are emitted on stderr by the real CLI. Retain
+    // only a bounded prefix, then drain the remaining stream so the pipe
+    // cannot block the child. Never relay free-form stderr.
+    let source_error_rx = if let Some(mut stderr) = child.stderr.take() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if thread::Builder::new()
+            .name("cad-inspect-stderr".into())
+            .spawn(move || {
+                let mut out = Vec::new();
+                let res = (&mut stderr)
+                    .take(4097)
+                    .read_to_end(&mut out)
+                    .and_then(|_| std::io::copy(&mut stderr, &mut std::io::sink()));
+                let _ = tx.send(res.map(|_| out));
+            })
+            .is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err(
+                ErrorCode::Unknown,
+                "native CAD inspection reader could not start",
+            ));
+        }
+        Some(rx)
+    } else {
+        None
+    };
     let stdout = child.stdout.take().expect("stdout explicitly piped");
     let (tx, rx) = mpsc::sync_channel(1);
     if thread::Builder::new()
@@ -269,7 +304,21 @@ pub(crate) fn native_stdout_with_timeout(
                     "native CAD inspection timeout",
                 ));
             }
-            Ok(Some(_)) => return Err(native_inspection_refusal(fixed_args, &out)),
+            Ok(Some(_)) => {
+                let error_output = source_error_rx.as_ref().and_then(|rx| {
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok()
+                        .and_then(std::result::Result::ok)
+                });
+                return Err(native_inspection_refusal(
+                    fixed_args,
+                    if out.is_empty() {
+                        error_output.as_deref().unwrap_or(&out)
+                    } else {
+                        &out
+                    },
+                ));
+            }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             res => {
                 let _ = child.kill();
