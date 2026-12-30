@@ -325,10 +325,16 @@ pub(super) fn verify(c: &Compact, source: &Value, next: &Value) -> Result<Value>
                 return Err(bad("atomic removal set incomplete or repeated"));
             }
         } else {
-            if assembly_steps != 0 || !arr(&native["records"])?.is_empty() {
+            if assembly_steps != 0 {
                 return Err(bad("unexpected edit after ordered atomic assembly began"));
             }
             expected_prefix(&mut final_graph, command)?;
+            // Preserve the exact old single-assembly prefix contract.
+            if native
+                != &json!({"records":[],"evolution":null,"document":final_graph,"document_mutation":true})
+            {
+                return Err(bad("atomic assembly prefix differs"));
+            }
         }
         if native["document"] != final_graph
             || native["evolution"] != Value::Null
@@ -381,9 +387,14 @@ pub(super) fn verify(c: &Compact, source: &Value, next: &Value) -> Result<Value>
     if keys != reserved || keys.len() != actual_reserved.len() {
         return Err(bad("atomic reserved UUID inventory differs"));
     }
-    Ok(
-        json!({"physical_mode":"atomic_flat_block_assembly","logical_document_edit_count":c.logical_count,"physical_native_command_count":c.physical_count,"prior_geometry_history_entries_preserved":prior.len(),"atomic_assembly_history_steps":assembly_steps,"atomic_assembly_undo_reinstates_attached_source_roots":assembly_steps==1,"consumed_source_bodies":consumed.len(),"sequential_checkpoint_lower_bound_bytes":c.lower_bound}),
-    )
+    let mut proof = json!({"physical_mode":"atomic_flat_block_assembly","logical_document_edit_count":c.logical_count,"physical_native_command_count":c.physical_count,"prior_geometry_history_entries_preserved":prior.len(),"atomic_assembly_history_steps":assembly_steps,"atomic_assembly_undo_reinstates_attached_source_roots":assembly_steps==1,"consumed_source_bodies":consumed.len(),"sequential_checkpoint_lower_bound_bytes":c.lower_bound});
+    if assembly_steps > 1 {
+        // Native kernel apply publishes one private checkpoint transaction,
+        // but each physical command retains its own real Undo entry.
+        proof["native_batch_publication_atomic"] = json!(true);
+        proof["assembly_undo_scope"] = json!("one_undo_per_physical_assembly_edit");
+    }
+    Ok(proof)
 }
 
 #[cfg(test)]

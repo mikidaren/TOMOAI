@@ -1747,6 +1747,16 @@ mod parse_diagnostics_tests {
             result["native_document"]["atomic_assembly"]["atomic_assembly_history_steps"],
             2
         );
+        let proof = &result["native_document"]["atomic_assembly"];
+        assert_eq!(
+            proof["atomic_assembly_undo_reinstates_attached_source_roots"],
+            false
+        );
+        assert_eq!(
+            proof["assembly_undo_scope"],
+            "one_undo_per_physical_assembly_edit"
+        );
+        assert_eq!(proof["native_batch_publication_atomic"], true);
         assert_eq!(result["native_document"]["native_graph_verified"], true);
         assert_eq!(result["project_write_authorized"], false);
     }
