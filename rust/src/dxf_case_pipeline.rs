@@ -47,7 +47,7 @@ fn fault_value(f: Fault) -> Value {
 fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a Value>, Value) {
     choose_reference_scope_mode(scopes, owner, SourceResolutionMode::StrictReview)
 }
-fn choose_reference_scope_mode<'a>(
+pub(crate) fn choose_reference_scope_mode<'a>(
     scopes: &'a [Value],
     owner: &Value,
     mode: SourceResolutionMode,

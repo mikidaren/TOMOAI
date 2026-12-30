@@ -533,7 +533,7 @@ fn load_inventory_impl(
     Ok(v)
 }
 #[derive(Clone, Debug)]
-struct Offset {
+pub(crate) struct Offset {
     value: f64,
     reference: Value,
 }
@@ -1491,6 +1491,72 @@ fn relative_registration(
 /// Compare actual local reference proposals against independent source charts.
 /// Candidate rank is station match cardinality; preserve tied hypotheses and
 /// never infer an owner title or coordinate when ranking is inconclusive.
+fn relative_reference_rank(
+    s: &Value,
+    offsets: &[Vec<Offset>; 2],
+    targets: &[(String, Value, [Vec<Offset>; 2])],
+    hints: &Value,
+    tol: f64,
+    owner_title: bool,
+) -> (u64, bool, Value) {
+    let mut best = 0;
+    let mut matches = Vec::new();
+    for (source, target, rows) in targets {
+        let comparison = compare_relative_chains(&offsets, rows, tol);
+        let score = comparison["best_distinct_axis_match_count"]
+            .as_u64()
+            .unwrap_or(0);
+        if score == 0 || score < best {
+            continue;
+        }
+        if score > best {
+            best = score;
+            matches.clear();
+        }
+        matches.push(
+            json!({"source_id":source,"sheet_grid_candidate_id":target,"comparison":comparison}),
+        );
+    }
+    let local = local_reference_mapping(s, &offsets, hints, tol);
+    let proper = matches
+        .iter()
+        .any(|m| m["comparison"]["nominal_relative_mapping"].is_object());
+    // A broad source neighborhood with multiple author titles is an
+    // admissible relative hypothesis, not an automatically named plan.
+    let ambiguous_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
+        ["title_candidates"]
+        .as_array()
+        .is_some_and(|t| {
+            t.iter()
+                .filter_map(|x| x["anchor_xy_m"].as_array())
+                .map(|a| json!(a).to_string())
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
+        });
+    let near_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
+        .as_object()
+        .map_or(true, |_| {
+            let b = &s["grid_bounds_xy_m"];
+            let diag = (b[2].as_f64().unwrap_or(0.) - b[0].as_f64().unwrap_or(0.))
+                .hypot(b[3].as_f64().unwrap_or(0.) - b[1].as_f64().unwrap_or(0.));
+            s["title_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|t| {
+                    t["distance_to_grid_bounds_m"]
+                        .as_f64()
+                        .is_some_and(|gap| gap <= diag)
+                })
+        });
+    let admissible = owner_title && local.is_some() && proper && !ambiguous_title && near_title;
+    (
+        best,
+        admissible,
+        json!({"sheet_grid_candidate_id":s["sheet_grid_candidate_id"],"best_distinct_axis_match_count":best,"owner_title_candidate":owner_title,"local_source_frame_supported":local.is_some(),"competing_title_anchors":ambiguous_title,"actual_title_near_region":near_title,"unique_proper_relative_alignment":proper,"nominal_candidate_admissible":admissible,"best_independent_source_matches":matches}),
+    )
+}
 fn rank_relative_references(
     req: &Request,
     reference_pin: &InventoryPin,
@@ -1535,60 +1601,13 @@ fn rank_relative_references(
         if offsets.iter().any(|r| r.len() < 2) {
             continue;
         }
-        let mut best = 0;
-        let mut matches = Vec::new();
-        for (source, target, rows) in &targets {
-            let comparison = compare_relative_chains(&offsets, rows, tol);
-            let score = comparison["best_distinct_axis_match_count"]
-                .as_u64()
-                .unwrap_or(0);
-            if score == 0 || score < best {
-                continue;
-            }
-            if score > best {
-                best = score;
-                matches.clear();
-            }
-            matches.push(json!({"source_id":source,"sheet_grid_candidate_id":target,"comparison":comparison}));
-        }
         let owner_title = req.owner_compatible_hypotheses.iter().any(|x| x == id);
-        let local = local_reference_mapping(s, &offsets, hints, tol);
-        let proper = matches
-            .iter()
-            .any(|m| m["comparison"]["nominal_relative_mapping"].is_object());
-        // A broad source neighborhood with multiple author titles is an
-        // admissible relative hypothesis, not an automatically named plan.
-        let ambiguous_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
-            ["title_candidates"]
-            .as_array()
-            .is_some_and(|t| {
-                t.iter()
-                    .filter_map(|x| x["anchor_xy_m"].as_array())
-                    .map(|a| json!(a).to_string())
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    > 1
-            });
-        let near_title = s["relative_axis_chain_evidence"]["adaptive_title_region"]
-            .as_object()
-            .map_or(true, |_| {
-                let b = &s["grid_bounds_xy_m"];
-                let diag = (b[2].as_f64().unwrap_or(0.) - b[0].as_f64().unwrap_or(0.))
-                    .hypot(b[3].as_f64().unwrap_or(0.) - b[1].as_f64().unwrap_or(0.));
-                s["title_candidates"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|t| {
-                        t["distance_to_grid_bounds_m"]
-                            .as_f64()
-                            .is_some_and(|gap| gap <= diag)
-                    })
-            });
-        if owner_title && local.is_some() && proper && !ambiguous_title && near_title {
+        let (best, admissible, rank) =
+            relative_reference_rank(s, &offsets, &targets, hints, tol, owner_title);
+        if admissible {
             eligible.push((best, s));
         }
-        rankings.push(json!({"sheet_grid_candidate_id":id,"best_distinct_axis_match_count":best,"owner_title_candidate":owner_title,"local_source_frame_supported":local.is_some(),"competing_title_anchors":ambiguous_title,"best_independent_source_matches":matches}));
+        rankings.push(rank);
     }
     let max = eligible.iter().map(|(n, _)| *n).max().unwrap_or(0);
     let selected = eligible
@@ -1611,6 +1630,83 @@ fn rank_relative_references(
     )
     .map_err(|_| bad("relative ranking publication"))?;
     Ok(result)
+}
+#[cfg(test)]
+pub(crate) fn retained_scope_station_sets(
+    scopes: &[Value],
+    rows: &[Value],
+) -> Vec<(Value, [Vec<Offset>; 2])> {
+    let records = rows
+        .iter()
+        .filter_map(|r| Some((r["source_record_reference"]["record"].as_u64()?, r)))
+        .collect::<BTreeMap<_, _>>();
+    scopes
+        .iter()
+        .filter_map(|s| {
+            let offsets = scope_offsets(s, &records).expect("actual retained scope source refs");
+            offsets
+                .iter()
+                .all(|v| v.len() >= 2)
+                .then(|| (s.clone(), offsets))
+        })
+        .collect()
+}
+#[cfg(test)]
+pub(crate) fn actual_retained_owner_rank(
+    reference: &[(Value, [Vec<Offset>; 2])],
+    target: &[(Value, [Vec<Offset>; 2])],
+    owner: &Value,
+    tol: f64,
+) -> Value {
+    let scopes = reference.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>();
+    let (_, selection) = crate::dxf_case_pipeline::choose_reference_scope_mode(
+        &scopes,
+        owner,
+        crate::source_resolution_policy::SourceResolutionMode::AutonomousComplete,
+    );
+    let compatible = &selection["owner_compatible_scope_ids"];
+    let targets = target
+        .iter()
+        .map(|(s, v)| {
+            (
+                "structural".into(),
+                s["sheet_grid_candidate_id"].clone(),
+                v.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let ranks = reference
+        .iter()
+        .map(|(s, offsets)| {
+            let owner_title = compatible
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|id| id == &s["sheet_grid_candidate_id"]);
+            relative_reference_rank(
+                s,
+                offsets,
+                &targets,
+                &owner["sheet_anchor_hints"],
+                tol,
+                owner_title,
+            )
+            .2
+        })
+        .collect::<Vec<_>>();
+    let best = ranks
+        .iter()
+        .filter(|r| r["nominal_candidate_admissible"] == true)
+        .filter_map(|r| r["best_distinct_axis_match_count"].as_u64())
+        .max();
+    let wins = ranks
+        .iter()
+        .filter(|r| {
+            r["nominal_candidate_admissible"] == true
+                && r["best_distinct_axis_match_count"].as_u64() == best
+        })
+        .count();
+    json!({"reference_candidate_count":ranks.len(),"independent_target_count":targets.len(),"owner_compatible_candidate_count":compatible.as_array().map(Vec::len).unwrap_or(0),"unique_nominal_owner_supported":wins==1 && owner["sheet_anchor_hints"]["source_origin_xy_m"].is_null() && owner["named_axis_origin_candidates"].as_array().map_or(true,Vec::is_empty),"admissible_tied_best_count":wins,"candidate_rank_summary":ranks.iter().map(|r|json!({"best_distinct_axis_match_count":r["best_distinct_axis_match_count"],"owner_title_candidate":r["owner_title_candidate"],"local_source_frame_supported":r["local_source_frame_supported"],"competing_title_anchors":r["competing_title_anchors"],"actual_title_near_region":r["actual_title_near_region"],"unique_proper_relative_alignment":r["unique_proper_relative_alignment"],"nominal_candidate_admissible":r["nominal_candidate_admissible"]})).collect::<Vec<_>>()})
 }
 pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
