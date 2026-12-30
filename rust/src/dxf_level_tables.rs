@@ -746,19 +746,27 @@ fn ordered_number(t: &str) -> Option<(f64, Option<&str>)> {
     Some((number(a)?, Some(q)))
 }
 fn ordered_level_key(t: &str) -> Option<String> {
-    if t.contains("\u{673a}\u{623f}")
-        && (t.contains("\u{5c4b}\u{9762}") || t.contains("\u{5c4b}\u{9876}"))
-    {
+    let roof = t.contains("\u{5c4b}\u{9762}") || t.contains("\u{5c4b}\u{9876}");
+    if t.contains("\u{673a}\u{623f}") && roof {
         return Some("machine_room_roof".into());
+    }
+    if t.contains("\u{697c}\u{68af}") && roof
+        || t.to_ascii_lowercase().contains("stair") && t.to_ascii_lowercase().contains("roof")
+    {
+        return Some("stair_roof".into());
     }
     level_key(t)
 }
 fn ordered_structural_title(t: &str) -> bool {
     let lower = t.to_lowercase();
+    // The independent aligned height header already proves the height-column
+    // role. A structural floor-elevation title need not repeat "height".
     (t.contains("\u{7ed3}\u{6784}")
         && t.contains("\u{6807}\u{9ad8}")
-        && t.contains("\u{5c42}\u{9ad8}"))
-        || (lower.contains("structural") && lower.contains("elevation") && lower.contains("height"))
+        && (t.contains("\u{5c42}\u{9ad8}") || t.contains("\u{697c}\u{9762}")))
+        || (lower.contains("structural")
+            && lower.contains("elevation")
+            && (lower.contains("height") || lower.contains("floor") || lower.contains("storey")))
 }
 fn ordered_median(mut v: Vec<f64>) -> Option<f64> {
     if v.is_empty() {
@@ -1714,6 +1722,86 @@ mod shared_datum_tests {
         assert_eq!(
             crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
             pin
+        );
+    }
+    #[test]
+    fn ordered_structural_floor_title_and_distinct_stair_roof() {
+        let make = |text: &str, x: f64, y: f64| Label {
+            text: text.into(),
+            point: [x, y],
+            source: json!({"raw_text":text,"anchor":[x,y]}),
+        };
+        let mut rows = vec![
+            make("结构楼面标高", 1.4, -0.6),
+            make("层号", 0., 0.),
+            make("标高(m)", 1.4, 0.),
+            make("层高(m)", 3., 0.),
+            make("Concrete grade", 4.4, 0.),
+        ];
+        for (i, (name, z, span)) in [
+            ("1", "-0.20", Some("3.4")),
+            ("2", "3.20", Some("3.6")),
+            ("大屋面", "6.80", Some("2.5")),
+            ("楼梯屋面", "9.30", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 0.6 * (i + 1) as f64;
+            rows.push(make(name, 0.15, y));
+            rows.push(make(z, 1.86, y));
+            if let Some(h) = span {
+                rows.push(make(h, 3.35, y));
+            }
+            rows.push(make("C30", 4.7, y));
+        }
+        let tables = ordered_group(&rows);
+        assert_eq!(tables.len(), 1);
+        let intervals = tables[0]["interval_rows"].as_array().unwrap();
+        assert_eq!(intervals.len(), 3);
+        assert_eq!(intervals[2]["interval_key"], "roof");
+        assert_eq!(intervals[2]["upper_elevation_m"], 9.30);
+        assert_eq!(
+            intervals[2]["height_column_evidence"]["state"],
+            "agrees_with_adjacent_datums"
+        );
+    }
+    #[test]
+    #[ignore = "actual retained structural inventory only; no native reparse"]
+    fn actual_retained_structural_floor_elevation_tables() {
+        let p =
+            PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_STRUCTURAL_TABLE_INVENTORY").unwrap());
+        let pin = std::env::var("TOMOAI_ACTUAL_STRUCTURAL_TABLE_INVENTORY_SHA").unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&p, u64::MAX).unwrap(),
+            pin
+        );
+        let inventory: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+        let actual = source_level_tables(&inventory);
+        let tables = actual["actual_tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["table_layout"] == "ordered_columns_with_independent_text_anchors")
+            .collect::<Vec<_>>();
+        let minimum = std::env::var("TOMOAI_ACTUAL_STRUCTURAL_TABLE_MIN")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(tables.len() >= minimum);
+        let intervals = actual["consensus_interval_rows"].as_array().unwrap();
+        assert!(intervals.len() >= 2);
+        for row in intervals {
+            assert_eq!(row["state"], "consistent_source_structural_interval");
+        }
+        assert_eq!(
+            crate::reference_runner::digest_file(&p, u64::MAX).unwrap(),
+            pin
+        );
+        eprintln!(
+            "actual aligned structural table count {}, consensus intervals {}",
+            tables.len(),
+            intervals.len()
         );
     }
     #[test]
