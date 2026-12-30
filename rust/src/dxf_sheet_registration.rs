@@ -534,7 +534,61 @@ struct Offset {
 fn xyz(v: &Value) -> Option<[f64; 3]> {
     Some([v["x"].as_f64()?, v["y"].as_f64()?, v["z"].as_f64()?])
 }
+// The frame is an actual orthonormal native-direction basis, never an
+// affine scale/shear or an invented reference origin. Absent means legacy XY.
+fn scope_frame(scope: &Value) -> Result<[[f64; 2]; 2]> {
+    if scope["source_axis_frame"].is_null() {
+        return Ok([[1., 0.], [0., 1.]]);
+    }
+    let m = serde_json::from_value::<[[f64; 2]; 2]>(
+        scope["source_axis_frame"]["source_to_chart_linear"].clone(),
+    )
+    .map_err(|_| bad("actual source chart frame"))?;
+    if !m.iter().flatten().all(|v| v.is_finite())
+        || (m[0][0].hypot(m[0][1]) - 1.).abs() > 1e-8
+        || (m[1][0].hypot(m[1][1]) - 1.).abs() > 1e-8
+        || (m[0][0] * m[1][0] + m[0][1] * m[1][1]).abs() > 1e-8
+        || (m[0][0] * m[1][1] - m[0][1] * m[1][0] - 1.).abs() > 1e-8
+    {
+        return Err(bad("source chart frame is not a rigid orthonormal pair"));
+    }
+    Ok(m)
+}
+fn chart_point(m: [[f64; 2]; 2], p: [f64; 3]) -> [f64; 3] {
+    [
+        m[0][0] * p[0] + m[0][1] * p[1],
+        m[1][0] * p[0] + m[1][1] * p[1],
+        p[2],
+    ]
+}
+fn compose_frame(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j]))
+}
+fn reference_chart_matrix(
+    source_to_reference: [[f64; 2]; 2],
+    source_to_chart: [[f64; 2]; 2],
+) -> Result<[[f64; 2]; 2]> {
+    let t = [
+        [source_to_chart[0][0], source_to_chart[1][0]],
+        [source_to_chart[0][1], source_to_chart[1][1]],
+    ];
+    let m = compose_frame(source_to_reference, t);
+    let rounded = m.map(|row| row.map(|v| v.round()));
+    if m.iter()
+        .flatten()
+        .zip(rounded.iter().flatten())
+        .any(|(a, b)| (a - b).abs() > 1e-8)
+        || !rounded
+            .iter()
+            .all(|r| r.iter().map(|v| v.abs()).sum::<f64>() == 1.)
+        || !(0..2).all(|i| rounded[0][i].abs() + rounded[1][i].abs() == 1.)
+    {
+        return Err(bad("reference mapping does not match actual chart axes"));
+    }
+    Ok(rounded)
+}
 fn scope_offsets(scope: &Value, records: &BTreeMap<u64, &Value>) -> Result<[Vec<Offset>; 2]> {
+    let frame = scope_frame(scope)?;
     let mut offsets = [Vec::<Offset>::new(), Vec::new()];
     for r in scope["actual_axis_references"]
         .as_array()
@@ -566,6 +620,8 @@ fn scope_offsets(scope: &Value, records: &BTreeMap<u64, &Value>) -> Result<[Vec<
         let (Some(a), Some(b)) = (xyz(&c["start"]), xyz(&c["end"])) else {
             return Err(bad("axis line points"));
         };
+        let a = chart_point(frame, a);
+        let b = chart_point(frame, b);
         let k = if (a[0] - b[0]).abs() < (a[1] - b[1]).abs() {
             0
         } else {
@@ -720,6 +776,9 @@ fn named_axes(
     tol: f64,
 ) -> BTreeMap<String, NamedAxis> {
     let mut result = BTreeMap::new();
+    let Ok(frame) = scope_frame(scope) else {
+        return result;
+    };
     for name in scope["located_axis_labels"]
         .as_array()
         .into_iter()
@@ -771,6 +830,8 @@ fn named_axes(
             let (Some(a), Some(b)) = (xyz(&c["start"]), xyz(&c["end"])) else {
                 continue;
             };
+            let a = chart_point(frame, a);
+            let b = chart_point(frame, b);
             let family = usize::from((a[0] - b[0]).abs() >= (a[1] - b[1]).abs());
             let value = (a[family] + b[family]) / 2.;
             refs.push(NamedAxis {
@@ -972,6 +1033,127 @@ fn named_partial_alignment(
         None
     }
 }
+// A partial source chart need not repeat the owner's zero axes. A shared
+// named *drawn* crossing anchors the translation, while at least two distinct
+// actual matched stations in each family determine the relative spans.
+// Only the native chain-bound path may use this fallback; competing non-mirror
+// rigid transforms remain unresolved.
+fn native_shared_crossing_alignment(
+    reference: &[Vec<Offset>; 2],
+    target: &[Vec<Offset>; 2],
+    tol: f64,
+    reference_named: &BTreeMap<String, NamedAxis>,
+    target_named: &BTreeMap<String, NamedAxis>,
+) -> Option<Value> {
+    let native = |a: &NamedAxis| a.source["native_axis_chain_bubble_witness"].is_object();
+    let common = reference_named
+        .iter()
+        .filter_map(|(key, a)| target_named.get(key).map(|b| (key, a, b)))
+        .collect::<Vec<_>>();
+    if !common
+        .iter()
+        .any(|(_, a, b)| a.family == 0 && native(a) && native(b))
+        || !common
+            .iter()
+            .any(|(_, a, b)| a.family == 1 && native(a) && native(b))
+    {
+        return None;
+    }
+    let crosses = |x: &NamedAxis, y: &NamedAxis| {
+        (x.elevation - y.elevation).abs() <= tol
+            && y.value >= x.span[0] - tol
+            && y.value <= x.span[1] + tol
+            && x.value >= y.span[0] - tol
+            && x.value <= y.span[1] + tol
+    };
+    let mut candidates = Vec::new();
+    for swap in 0..2 {
+        for sx in [-1., 1.] {
+            for sy in [-1., 1.] {
+                let mut m = [[0.; 2]; 2];
+                m[0][swap] = sx;
+                m[1][1 - swap] = sy;
+                if m[0][0] * m[1][1] - m[0][1] * m[1][0] <= 0. {
+                    continue;
+                }
+                let mut translation = [None; 2];
+                let mut consistent = true;
+                for (_, a, b) in &common {
+                    let sign: f64 = m[a.family][b.family];
+                    if sign.abs() != 1. {
+                        consistent = false;
+                        break;
+                    }
+                    let t = a.value - sign * b.value;
+                    if translation[a.family].is_some_and(|old: f64| (old - t).abs() > tol) {
+                        consistent = false;
+                        break;
+                    }
+                    translation[a.family] = Some(t);
+                }
+                let [Some(tx), Some(ty)] = translation else {
+                    continue;
+                };
+                if !consistent {
+                    continue;
+                }
+                let t = [tx, ty];
+                let transformed = named_world(target_named, m, t);
+                let mut crossing = None;
+                for (x, a, b) in common
+                    .iter()
+                    .filter(|(_, a, b)| a.family == 0 && native(a) && native(b))
+                {
+                    for (y, c, d) in common
+                        .iter()
+                        .filter(|(_, a, b)| a.family == 1 && native(a) && native(b))
+                    {
+                        if crosses(a, c)
+                            && transformed
+                                .get(*x)
+                                .zip(transformed.get(*y))
+                                .is_some_and(|(a, b)| crosses(a, b))
+                        {
+                            crossing = Some(
+                                json!({"axis_labels":[x,y],"reference_intersection_m":[a.value,c.value],"target_actual_axis_refs":[b.source,d.source],"reference_actual_axis_refs":[a.source,c.source],"actual_drawn_crossing_in_both_sources":true}),
+                            );
+                            break;
+                        }
+                    }
+                    if crossing.is_some() {
+                        break;
+                    }
+                }
+                let Some(crossing) = crossing else {
+                    continue;
+                };
+                let rows = [
+                    matches_at(&reference[0], &target[swap], sx, tx, tol),
+                    matches_at(&reference[1], &target[1 - swap], sy, ty, tol),
+                ];
+                if rows.iter().enumerate().any(|(i, r)| {
+                    r.matched.len() < 2
+                        || r.matched.len() * 2
+                            < reference[i].len().min(target[[swap, 1 - swap][i]].len())
+                }) {
+                    continue;
+                }
+                let axes = [swap, 1 - swap];
+                let refs=(0..2).map(|i|rows[i].matched.iter().map(|(r,t,e)|json!({"reference_axis":reference[i][*r].reference,"target_axis":target[axes[i]][*t].reference,"normal_residual_m":e})).collect::<Vec<_>>()).collect::<Vec<_>>();
+                let spans=(0..2).map(|i| rows[i].matched.windows(2).map(|w| {
+            let (r0,t0,_)=w[0];let (r1,t1,_)=w[1];
+            json!({"reference_actual_span_m":(reference[i][r1].value-reference[i][r0].value).abs(),"target_actual_span_m":(target[axes[i]][t1].value-target[axes[i]][t0].value).abs(),"reference_axis_refs":[reference[i][r0].reference,reference[i][r1].reference],"target_axis_refs":[target[axes[i]][t0].reference,target[axes[i]][t1].reference]})
+        }).collect::<Vec<_>>()).collect::<Vec<_>>();
+                candidates.push(json!({"state":"unique_nominal_native_shared_crossing_axis_chain_alignment","linear_matrix":m,"translation_m":t,"matched_distinct_axes":[rows[0].matched.len(),rows[1].matched.len()],"max_normal_residual_m":rows[0].max_error.max(rows[1].max_error),"actual_axis_matches":refs,"actual_shared_drawn_axis_crossing":crossing,"actual_matched_axis_chain_spans":spans,"orientation_basis":"unique_non_reflected_shared_native_crossing_and_axis_spans","measurement_verified":false,"physical_registration_verified":false,"local_scope_only":true}));
+            }
+        }
+    }
+    if candidates.len() == 1 {
+        candidates.pop()
+    } else {
+        None
+    }
+}
 fn compare(
     reference: &[Vec<Offset>; 2],
     target: &[Vec<Offset>; 2],
@@ -1070,6 +1252,19 @@ fn compare(
                 "ambiguous_or_reflected":false,"named_alignment_count":1,"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]});
         }
     }
+    if chosen.is_none() {
+        if let Some(local) =
+            native_shared_crossing_alignment(reference, target, tol, reference_named, target_named)
+        {
+            let matched = local["matched_distinct_axes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_u64)
+                .sum::<u64>();
+            return json!({"nominal_mapping":local,"best_distinct_axis_match_count":matched,"best_alignment_count":1,"ambiguous_or_reflected":false,"named_alignment_count":1,"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]});
+        }
+    }
     json!({"nominal_mapping":selected,"best_distinct_axis_match_count":best,"best_alignment_count":possible.len(),
         "ambiguous_or_reflected":chosen.is_none(),"named_alignment_count":named.len(),"reference_distinct_axes":[reference[0].len(),reference[1].len()],"target_distinct_axes":[target[0].len(),target[1].len()]})
 }
@@ -1119,9 +1314,10 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     let t: [f64; 2] =
         serde_json::from_value(reference_scope["nominal_mapping"]["translation_m"].clone())
             .map_err(|_| bad("reference mapping offset"))?;
+    let chart_m = reference_chart_matrix(m, scope_frame(reference_scope)?)?;
     let world = world_offsets(
         &scope_offsets(reference_scope, &records(&reference_inventory)?)?,
-        m,
+        chart_m,
         t,
     )?;
     let mut results = Vec::new();
@@ -1133,7 +1329,7 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
             &records(&reference_inventory)?,
             tol,
         ),
-        m,
+        chart_m,
         t,
     );
     for source in &req.sources {
@@ -1151,7 +1347,19 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
         {
             let raw = scope_offsets(scope, &rows)?;
             let target_named = named_axes(scope, &label_locators, &rows, tol);
-            let c = compare(&world, &raw, tol, &reference_named, &target_named);
+            let mut c = compare(&world, &raw, tol, &reference_named, &target_named);
+            if !scope["source_axis_frame"].is_null() {
+                let frame = scope_frame(scope)?;
+                let mapping = &mut c["nominal_mapping"];
+                if let Ok(chart_to_reference) =
+                    serde_json::from_value::<[[f64; 2]; 2]>(mapping["linear_matrix"].clone())
+                {
+                    mapping["chart_to_reference_linear"] = json!(chart_to_reference);
+                    mapping["linear_matrix"] = json!(compose_frame(chart_to_reference, frame));
+                    mapping["source_axis_frame"] = scope["source_axis_frame"].clone();
+                    mapping["source_frame_rotated"] = json!(true);
+                }
+            }
             results.push(json!({"source_id":source.source_id,"source_sha256":source.source_sha256,"inventory_sha256":source.inventory_sha256,"source_native_sha256":inventory["native_sha256"],"sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
                 "grid_bounds_xy_m":scope["grid_bounds_xy_m"],"source_grid_extent_basis":scope["source_grid_basis"].as_str().unwrap_or("connected_drawn_axes"),"title_candidates":scope["title_candidates"],"comparison":c,"role_verified":false,"level_verified":false}));
         }
@@ -1171,6 +1379,80 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod local_grid_tests {
     use super::*;
+    #[test]
+    fn native_local_grid_uses_other_shared_crossing_and_unique_spans() {
+        let offsets = |xs: &[f64], ys: &[f64]| {
+            [
+                xs.iter()
+                    .map(|v| Offset {
+                        value: *v,
+                        reference: json!(v),
+                    })
+                    .collect(),
+                ys.iter()
+                    .map(|v| Offset {
+                        value: *v,
+                        reference: json!(v),
+                    })
+                    .collect(),
+            ]
+        };
+        let r = offsets(&[0., 4., 12.], &[0., 5., 13.]);
+        let t = offsets(&[14., 22.], &[25., 33.]);
+        let names = |x: f64, y: f64| {
+            [
+                (
+                    "K17",
+                    NamedAxis {
+                        family: 0,
+                        value: x,
+                        span: [y, y + 8.],
+                        elevation: 0.,
+                        source: json!({"native_axis_chain_bubble_witness":{"label":0}}),
+                    },
+                ),
+                (
+                    "Q",
+                    NamedAxis {
+                        family: 1,
+                        value: y,
+                        span: [x, x + 8.],
+                        elevation: 0.,
+                        source: json!({"native_axis_chain_bubble_witness":{"label":1}}),
+                    },
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect::<BTreeMap<String, NamedAxis>>()
+        };
+        let rn = names(4., 5.);
+        let mut tn = names(14., 25.);
+        let result = compare(&r, &t, 1e-6, &rn, &tn);
+        assert_eq!(
+            result["nominal_mapping"]["translation_m"],
+            json!([-10., -20.])
+        );
+        assert_eq!(
+            result["nominal_mapping"]["actual_shared_drawn_axis_crossing"]["axis_labels"],
+            json!(["K17", "Q"])
+        );
+        assert_eq!(
+            result["nominal_mapping"]["actual_matched_axis_chain_spans"][0][0]
+                ["target_actual_span_m"],
+            8.
+        );
+        let symmetric = offsets(&[-4., 4., 12.], &[-3., 5., 13.]);
+        assert!(compare(&symmetric, &t, 1e-6, &rn, &tn)["nominal_mapping"].is_null());
+        tn.get_mut("K17").unwrap().span = [26., 33.];
+        assert!(compare(&r, &t, 1e-6, &rn, &tn)["nominal_mapping"].is_null());
+        let frame = [[0.8, 0.6], [-0.6, 0.8]];
+        let local = [[0., 1.], [-1., 0.]];
+        assert_eq!(
+            reference_chart_matrix(compose_frame(local, frame), frame).unwrap(),
+            local
+        );
+    }
     #[test]
     fn two_axis_local_grid_requires_four_named_drawn_crossings() {
         let offsets = |xs: &[f64], ys: &[f64]| {
