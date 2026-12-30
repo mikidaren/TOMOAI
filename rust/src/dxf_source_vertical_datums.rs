@@ -363,7 +363,12 @@ fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Val
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|r| r["raw_level_label"].as_str().and_then(named_key))
+                .map(|r| {
+                    r["raw_level_label"].as_str().and_then(|label| {
+                        crate::dxf_level_tables::ordered_level_key(label)
+                            .or_else(|| named_key(label))
+                    })
+                })
                 .collect::<Option<BTreeSet<_>>>();
             let Some(labels) = labels else {
                 continue;

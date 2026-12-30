@@ -745,7 +745,7 @@ fn ordered_number(t: &str) -> Option<(f64, Option<&str>)> {
     }
     Some((number(a)?, Some(q)))
 }
-fn ordered_level_key(t: &str) -> Option<String> {
+pub(crate) fn ordered_level_key(t: &str) -> Option<String> {
     let roof = t.contains("\u{5c4b}\u{9762}") || t.contains("\u{5c4b}\u{9876}");
     if t.contains("\u{673a}\u{623f}") && roof {
         return Some("machine_room_roof".into());
