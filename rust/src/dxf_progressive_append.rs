@@ -527,9 +527,16 @@ pub(crate) fn run_append_request_published(raw: &[u8]) -> Result<(Value, String)
         .map(|(value, pin)| (value, pin.expect("published append pin")))
 }
 fn run_append_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Option<String>)> {
-    run_append(raw, None)
+    run_append_impl(raw, None, pin_requested)
 }
 fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
+    run_append_impl(raw, approved, false).map(|(value, _)| value)
+}
+fn run_append_impl(
+    raw: &[u8],
+    approved: Option<&Value>,
+    pin_requested: bool,
+) -> Result<(Value, Option<String>)> {
     let req: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 1024 * 1024)
             .map_err(|_| bad("progressive source append JSON"))?,
