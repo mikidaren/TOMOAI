@@ -508,6 +508,62 @@ impl Solid {
         })
     }
 }
+/// Broad phase for exact orthogonal box predicates. Select the axis with
+/// fewest overlapping open intervals; enumerate only pairs that could have
+/// positive volume. The caller's original integer/metric predicate decides.
+pub(crate) fn visit_rect_candidates<T: Copy + PartialOrd>(
+    bounds: &[([T; 3], [T; 3])],
+    mut visit: impl FnMut(usize, usize),
+) {
+    if bounds.len() < 2 {
+        return;
+    }
+    // Ordinary source/native rectangles are finite. Preserve the caller's
+    // predicate even if an unusual non-orderable value reaches this helper.
+    if bounds.iter().any(|(lo, hi)| {
+        (0..3).any(|k| lo[k].partial_cmp(&lo[k]).is_none() || hi[k].partial_cmp(&hi[k]).is_none())
+    }) {
+        for i in 0..bounds.len() {
+            for j in i + 1..bounds.len() {
+                visit(i, j);
+            }
+        }
+        return;
+    }
+    let mut best = (u128::MAX, 0, Vec::new());
+    for axis in 0..3 {
+        let mut order = (0..bounds.len()).collect::<Vec<_>>();
+        order.sort_by(|&a, &b| {
+            bounds[a].0[axis]
+                .partial_cmp(&bounds[b].0[axis])
+                .unwrap()
+                .then(a.cmp(&b))
+        });
+        let mut ends = bounds.iter().map(|(_, hi)| hi[axis]).collect::<Vec<_>>();
+        ends.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut ended = 0usize;
+        let mut pairs = 0u128;
+        for (i, &row) in order.iter().enumerate() {
+            while ended < ends.len() && ends[ended] <= bounds[row].0[axis] {
+                ended += 1;
+            }
+            pairs += i.saturating_sub(ended) as u128;
+        }
+        if pairs < best.0 {
+            best = (pairs, axis, order);
+        }
+    }
+    let (_, axis, order) = best;
+    let mut active = Vec::<usize>::new();
+    for row in order {
+        let lo = bounds[row].0[axis];
+        active.retain(|&prior| bounds[prior].1[axis] > lo);
+        for &prior in &active {
+            visit(prior.min(row), prior.max(row));
+        }
+        active.push(row);
+    }
+}
 fn named_rows(a: &Value, k: &str) -> bool {
     a[k].as_array()
         .is_some_and(|r| r.iter().all(Value::is_object))
@@ -1040,12 +1096,6 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
         for (id, part, repeat_index, rect) in &a.parts {
             let rect = rect.moved(i.origin_mm);
             let solid = Solid::new(format!("{instance_context} part '{part}' ({id})"), rect)?;
-            if let Some(other) = solids.iter().find(|b| solid.intersects(b)) {
-                return Err(bad(format!(
-                    "positive volume overlap: {} with {}",
-                    solid.name, other.name
-                )));
-            }
             if r.support_graph.is_some() {
                 let k = SupportLeaf {
                     instance: i.key.clone(),
@@ -1067,13 +1117,37 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
             solids.push(solid);
         }
     }
-    if let Some((a, b)) = solids
+    let bounds = solids
         .iter()
-        .find_map(|a| voids.iter().find(|b| a.intersects(b)).map(|b| (a, b)))
-    {
+        .chain(&voids)
+        .map(|solid| (solid.rect.origin_mm, solid.hi))
+        .collect::<Vec<_>>();
+    let mut overlap = None;
+    let mut intrusion = None;
+    visit_rect_candidates(&bounds, |i, j| {
+        if j < solids.len() && solids[i].intersects(&solids[j]) {
+            // The old incremental scan reported the first later row, then
+            // its first earlier conflicting row. Retain that ordering.
+            let pair = (j, i);
+            overlap = Some(overlap.map_or(pair, |old: (usize, usize)| old.min(pair)));
+        } else if i < solids.len() && j >= solids.len() {
+            let k = j - solids.len();
+            if solids[i].intersects(&voids[k]) {
+                let pair = (i, k);
+                intrusion = Some(intrusion.map_or(pair, |old: (usize, usize)| old.min(pair)));
+            }
+        }
+    });
+    if let Some((j, i)) = overlap {
+        return Err(bad(format!(
+            "positive volume overlap: {} with {}",
+            solids[j].name, solids[i].name
+        )));
+    }
+    if let Some((i, j)) = intrusion {
         return Err(bad(format!(
             "protected void intrusion: {} into {}",
-            a.name, b.name
+            solids[i].name, voids[j].name
         )));
     }
     let scope_receipt = if let Some(scope) = &r.spatial_scope {
@@ -1110,20 +1184,45 @@ pub fn prepare_component_layout(bytes: &[u8]) -> Result<Value> {
                 return Err(bad("unknown or duplicate declared private void"));
             }
         }
-        let mut checked = 0usize;
-        for i in 0..voids.len() {
-            for j in i + 1..voids.len() {
-                if void_keys[i].0 != void_keys[j].0
-                    && (private.contains(&void_keys[i]) || private.contains(&void_keys[j]))
-                {
-                    checked += 1;
-                    if voids[i].intersects(&voids[j]) {
-                        return Err(bad(
-                            "declared private void overlaps a different instance's protected space",
-                        ));
-                    }
-                }
+        let mut private_counts = BTreeMap::<&str, (usize, usize)>::new();
+        let is_private = void_keys
+            .iter()
+            .map(|key| private.contains(key))
+            .collect::<Vec<_>>();
+        for ((instance, _), &declared) in void_keys.iter().zip(&is_private) {
+            let (n, p) = private_counts.entry(instance.as_str()).or_default();
+            *n += 1;
+            *p += if declared { 1 } else { 0 };
+        }
+        // Count all eligible cross-instance pairs exactly, including pairs
+        // the broad phase can prove disjoint. Preserve the existing receipt.
+        let (mut prior, mut prior_private, mut checked) = (0usize, 0usize, 0usize);
+        for (n, p) in private_counts.into_values() {
+            checked = p
+                .checked_mul(prior)
+                .and_then(|x| {
+                    (n - p)
+                        .checked_mul(prior_private)
+                        .and_then(|y| x.checked_add(y))
+                })
+                .and_then(|x| checked.checked_add(x))
+                .ok_or_else(|| bad("private void pair count overflow"))?;
+            prior += n;
+            prior_private += p;
+        }
+        let mut conflict = false;
+        visit_rect_candidates(&bounds[solids.len()..], |i, j| {
+            if void_keys[i].0 != void_keys[j].0
+                && (is_private[i] || is_private[j])
+                && voids[i].intersects(&voids[j])
+            {
+                conflict = true;
             }
+        });
+        if conflict {
+            return Err(bad(
+                "declared private void overlaps a different instance's protected space",
+            ));
         }
         let mut spans = BTreeMap::new();
         for g in &scope.group_z_spans {
@@ -1668,6 +1767,48 @@ mod parse_diagnostics_tests {
             msg.contains("$.prototypes[0].parts[0].rect: expected object"),
             "{msg}"
         );
+    }
+    #[test]
+    fn broad_phase_preserves_exact_positive_intersection_and_touching() {
+        let boxes = (0..64)
+            .map(|i| {
+                let a = [(i % 8) * 10 - 30, (i / 8) * 10 - 30, 0];
+                (a, [a[0] + if i % 7 == 0 { 11 } else { 10 }, a[1] + 10, 20])
+            })
+            .collect::<Vec<_>>();
+        let exact = |i: usize, j: usize| {
+            (0..3).all(|k| boxes[i].0[k].max(boxes[j].0[k]) < boxes[i].1[k].min(boxes[j].1[k]))
+        };
+        let brute = (0..boxes.len())
+            .flat_map(|i| (i + 1..boxes.len()).map(move |j| (i, j)))
+            .filter(|&(i, j)| exact(i, j))
+            .collect::<BTreeSet<_>>();
+        let mut swept = BTreeSet::new();
+        visit_rect_candidates(&boxes, |i, j| {
+            if exact(i, j) {
+                swept.insert((i, j));
+            }
+        });
+        assert_eq!(swept, brute);
+        assert!(!swept.is_empty());
+        let metric = [
+            ([0., 0., 0.], [1., 1., 1.]),
+            ([1., 0., 0.], [2., 1., 1.]),
+            ([1. - 1e-9, 0., 0.], [2., 1., 1.]),
+            ([1. - 1e-6, 0., 0.], [2., 1., 1.]),
+        ];
+        let mut exact_metric = BTreeSet::new();
+        visit_rect_candidates(&metric, |i, j| {
+            if (0..3).all(|k| {
+                f64::min(metric[i].1[k], metric[j].1[k]) - f64::max(metric[i].0[k], metric[j].0[k])
+                    > 1e-8
+            }) {
+                exact_metric.insert((i, j));
+            }
+        });
+        assert!(!exact_metric.contains(&(0, 1)));
+        assert!(!exact_metric.contains(&(0, 2)));
+        assert!(exact_metric.contains(&(0, 3)));
     }
     fn large_orthogonal_layout(count: usize) -> Value {
         let mut v = request();
