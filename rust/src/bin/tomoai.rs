@@ -24,7 +24,7 @@ use tomoai_core::{
 fn read_input(limit: usize) -> std::result::Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
     io::stdin()
-        .take((limit + 1) as u64)
+        .take(limit.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| Fault::new(ErrorCode::InvalidIntent, "无法读取stdin"))?;
     if bytes.len() > limit {

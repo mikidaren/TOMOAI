@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_ASSEMBLY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_COMPONENTS: usize = 1024;
+pub const MAX_ASSEMBLY_BYTES: usize = usize::MAX;
 const BATCH_CAP: usize = 128;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -212,12 +211,7 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
         ("tomoai.arch-assembly/2", Some("integer_mm_to_binary64_m")) => 1,
         _ => return Err(bad("unsupported schema or coordinate policy")),
     };
-    if r.destination != "new_isolated_checkpoint"
-        || r.claims.is_empty()
-        || r.claims.len() > 256
-        || r.families.is_empty()
-        || r.families.len() > if quantum == 1 { 1024 } else { 256 }
-    {
+    if r.destination != "new_isolated_checkpoint" || r.claims.is_empty() || r.families.is_empty() {
         return Err(bad("unsupported assembly schema, destination or count"));
     }
     let mut claims = BTreeMap::new();
@@ -280,13 +274,6 @@ pub fn prepare_assembly(bytes: &[u8]) -> Result<Value> {
             repeats.first().map_or(1, |x| x.count),
             repeats.get(1).map_or(1, |x| x.count),
         ];
-        let n = counts[0] as usize * counts[1] as usize;
-        if components.len() + n > MAX_COMPONENTS {
-            return Err(Fault::new(
-                ErrorCode::LimitExceeded,
-                "assembly component cap exceeded",
-            ));
-        }
         for i in 0..counts[0] {
             for j in 0..counts[1] {
                 let mut o = f.origin_mm;
@@ -359,7 +346,7 @@ fn schema_for(quantum: i64) -> Value {
        "appearance_hint":{"enum":["concrete","recessed_glazing","red","blue","yellow","green","neutral"]}}),
     );
     let mut props = json!({"schema":{"const":if quantum==125 {"tomoai.arch-assembly/1"} else {"tomoai.arch-assembly/2"}},"destination":{"const":"new_isolated_checkpoint"},
-       "claims":{"type":"array","minItems":1,"maxItems":256,"items":claim},"families":{"type":"array","minItems":1,"maxItems":if quantum==1 {1024} else {256},"items":family}});
+       "claims":{"type":"array","minItems":1,"items":claim},"families":{"type":"array","minItems":1,"items":family}});
     if quantum == 1 {
         props["coordinate_policy"] = json!({"const":"integer_mm_to_binary64_m"});
     }

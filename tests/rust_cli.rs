@@ -649,16 +649,33 @@ fn assembly_fail_closed_on_unknown_evidence_shape_extent_and_authority() {
     q["families"][0]["repeats"] = json!([[0, 2, 125]]);
     reject(&q);
     let mut q = p.clone();
-    q["families"][0]["repeats"] =
-        json!([{"axis":0,"count":128,"pitch_mm":125},{"axis":1,"count":128,"pitch_mm":125}]);
-    reject(&q);
-    let mut q = p.clone();
     q["families"][1]["key"] = json!("floor");
     reject(&q);
     let wire = p
         .to_string()
         .replacen('{', "{\"schema\":\"tomoai.arch-assembly/1\",", 1);
     assert_eq!(invoke("prepare-assembly", wire.as_bytes()).0, 2);
+}
+
+#[test]
+fn assembly_plan_keeps_all_components_beyond_the_old_whole_layout_cap() {
+    let mut p = assembly_request();
+    p["families"][0]["repeats"] =
+        json!([{"axis":0,"count":128,"pitch_mm":12500},{"axis":1,"count":128,"pitch_mm":10000}]);
+    p["families"][1]["repeats"] = json!([]);
+    let (code, out) = invoke("prepare-assembly", p.to_string().as_bytes());
+    assert_eq!(code, 0);
+    let plan = &out[0];
+    assert_eq!(plan["component_count"], 16385);
+    assert_eq!(plan["components"].as_array().unwrap().len(), 16385);
+    let batches = plan["batches"].as_array().unwrap();
+    assert_eq!(batches.len(), 129);
+    assert!(batches
+        .iter()
+        .all(|b| b["commands"].as_array().unwrap().len() <= 128));
+    assert_eq!(batches.last().unwrap()["expected_revision"], 16384);
+    assert_eq!(plan["multi_batch_atomic"], false);
+    assert_eq!(plan["execution_authorized"], false);
 }
 
 #[test]
