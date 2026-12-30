@@ -765,7 +765,15 @@ fn collect_picks(
             continue;
         }
         let rect = if band {
-            &row["nominal_overlap_bounds_xy_m"]
+            if class == "wall"
+                && row["actual_wall_corner_boundary_evidence"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+            {
+                &row["nominal_wall_corner_closed_bounds_xy_m"]
+            } else {
+                &row["nominal_overlap_bounds_xy_m"]
+            }
         } else {
             &row["nominal_exact_cardinal_rectangle_xy_m"]
         };
@@ -2432,6 +2440,12 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
             "actual_instance_label",
         ] {
             entry[field] = p.candidate[field].clone();
+        }
+        if p.candidate["actual_wall_corner_boundary_evidence"].is_array() {
+            entry["actual_wall_corner_boundary_evidence"] =
+                p.candidate["actual_wall_corner_boundary_evidence"].clone();
+            entry["nominal_wall_corner_closed_bounds_xy_m"] =
+                p.candidate["nominal_wall_corner_closed_bounds_xy_m"].clone();
         }
         if p.candidate["actual_adjacent_opening_candidate_ids"].is_array() {
             entry["actual_adjacent_opening_candidate_ids"] =

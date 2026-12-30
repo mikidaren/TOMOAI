@@ -135,8 +135,135 @@ fn axis_line(e: &Edge, i: usize, tolerance: f64) -> Option<AxisLine> {
         deviation_m: (e.start[1 - axis] - e.end[1 - axis]).abs(),
     })
 }
+// The native source coordinates can be many metres from the local origin.
+// This only compensates arithmetic roundoff near an equal geometric bound,
+// not the user-visible millimetre tolerance or a change in wall thickness.
+fn band_roundoff(a: AxisLine, b: AxisLine, tolerance: f64) -> f64 {
+    let scale = [a.offset, b.offset, a.lo, a.hi, b.lo, b.hi]
+        .into_iter()
+        .map(f64::abs)
+        .fold(1., f64::max);
+    let epsilon = 64. * f64::EPSILON * scale;
+    if tolerance > 0. {
+        epsilon.min(tolerance)
+    } else {
+        epsilon
+    }
+}
+fn face_end(edges: &[Edge], face: AxisLine, low: bool) -> [f64; 3] {
+    let e = &edges[face.edge];
+    if (e.start[face.axis] < e.end[face.axis]) == low {
+        e.start
+    } else {
+        e.end
+    }
+}
+fn turn_edges(
+    edges: &[Edge],
+    adj: &BTreeMap<Key, Vec<usize>>,
+    face: AxisLine,
+    low: bool,
+    tolerance: f64,
+) -> Vec<AxisLine> {
+    adj.get(&key(face_end(edges, face, low)))
+        .into_iter()
+        .flatten()
+        .filter_map(|&i| axis_line(&edges[i], i, tolerance))
+        .filter(|r| r.axis != face.axis && r.z == face.z)
+        .collect()
+}
+fn turn_reach(
+    edges: &[Edge],
+    adj: &BTreeMap<Key, Vec<usize>>,
+    face: AxisLine,
+    tolerance: f64,
+) -> f64 {
+    [true, false]
+        .into_iter()
+        .flat_map(|low| turn_edges(edges, adj, face, low, tolerance))
+        .map(|r| (r.lo - face.offset).abs().max((r.hi - face.offset).abs()))
+        .fold(0., f64::max)
+}
+/// Two staggered, parallel physical source faces turn along their two actual
+/// perpendicular continuations. The inner corner is material junction, not
+/// a third invented face. Both continuations must carry positive common span
+/// beyond the inner face, rather than simply a closing jamb across a gap.
+fn wall_corner(
+    edges: &[Edge],
+    adj: &BTreeMap<Key, Vec<usize>>,
+    a: AxisLine,
+    b: AxisLine,
+    low: bool,
+    tolerance: f64,
+    epsilon: f64,
+) -> Option<(f64, Value)> {
+    let endpoint = |line: AxisLine| if low { line.lo } else { line.hi };
+    let (outer, inner) = if (endpoint(a) < endpoint(b)) == low {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    if (endpoint(outer) - endpoint(inner)).abs() <= epsilon {
+        return None;
+    }
+    let direction = if inner.offset > outer.offset { 1. } else { -1. };
+    let reach = |r: AxisLine| {
+        if direction > 0. {
+            r.hi - inner.offset
+        } else {
+            inner.offset - r.lo
+        }
+    };
+    let covers_outer_to_inner = |r: AxisLine| {
+        r.lo <= outer.offset.min(inner.offset) + epsilon
+            && r.hi >= outer.offset.max(inner.offset) - epsilon
+    };
+    let mut evidence = Vec::new();
+    for outer_turn in turn_edges(edges, adj, outer, low, tolerance) {
+        for inner_turn in turn_edges(edges, adj, inner, low, tolerance) {
+            if outer_turn.edge == inner_turn.edge
+                || !covers_outer_to_inner(outer_turn)
+                || reach(outer_turn).min(reach(inner_turn)) <= epsilon
+            {
+                continue;
+            }
+            let outer_end = face_end(edges, outer_turn, direction < 0.);
+            let inner_end = face_end(edges, inner_turn, direction < 0.);
+            // Require the actual finite return boundary, not two long
+            // unrelated crossing lines that merely happen to be parallel.
+            let ends = adj
+                .get(&key(outer_end))
+                .into_iter()
+                .flatten()
+                .filter(|&&i| {
+                    let e = &edges[i];
+                    (e.start == outer_end && e.end == inner_end)
+                        || (e.end == outer_end && e.start == inner_end)
+                })
+                .copied()
+                .collect::<Vec<_>>();
+            let [end_edge] = ends.as_slice() else {
+                continue;
+            };
+            evidence.push(json!({"end":if low{"lower"}else{"upper"},
+                "source_outer_face":edges[outer.edge].reference,
+                "source_inner_face":edges[inner.edge].reference,
+                "actual_outer_turn":edges[outer_turn.edge].reference,
+                "actual_inner_turn":edges[inner_turn.edge].reference,
+                "actual_turn_end_boundary":edges[*end_edge].reference,
+                "actual_outer_endpoint_m":face_end(edges,outer,low),
+                "actual_inner_endpoint_m":face_end(edges,inner,low),
+                "positive_common_turn_span_m":reach(outer_turn).min(reach(inner_turn))}));
+        }
+    }
+    let [witness] = evidence.as_slice() else {
+        return None;
+    };
+    Some((endpoint(outer), witness.clone()))
+}
 fn band_candidates(
     edges: &[Edge],
+    adj: &BTreeMap<Key, Vec<usize>>,
     rectangular_edges: &BTreeSet<usize>,
     role: &Value,
     tolerance: f64,
@@ -161,40 +288,108 @@ fn band_candidates(
     });
     let mut pairs = BTreeSet::new();
     let mut out = Vec::new();
-    for (i, a) in lines.iter().enumerate() {
-        let mut gap = None;
-        for b in &lines[i + 1..] {
-            if a.axis != b.axis || a.z != b.z {
-                break;
-            }
-            let d = b.offset - a.offset;
-            if d <= 0. {
+    let is_wall = role == &json!(["wall"]);
+    let mut existing = BTreeSet::new();
+    // Preserve every ordinary prior pair, including its existing incidence.
+    // A recovered wall may use only formerly unpaired main faces; a closer
+    // competing source edge still prevents a farther speculative match.
+    for fallback in [false, true] {
+        if fallback && !is_wall {
+            break;
+        }
+        for (i, a) in lines.iter().enumerate() {
+            if fallback && existing.contains(&a.edge) {
                 continue;
             }
-            if gap.is_some_and(|g| d > g) || d > (a.hi - a.lo) * 0.25 {
-                break;
-            }
-            let lo = a.lo.max(b.lo);
-            let hi = a.hi.min(b.hi);
-            if hi <= lo || hi - lo < 0.5 * (a.hi - a.lo).min(b.hi - b.lo) || d > (hi - lo) * 0.25 {
-                continue;
-            }
-            gap = Some(d);
-            let pair = [a.edge.min(b.edge), a.edge.max(b.edge)];
-            if !pairs.insert(pair) {
-                continue;
-            }
-            let refs = pair.map(|k| edges[k].reference.clone()).to_vec();
-            let mut bounds = [[0.; 2]; 2];
-            bounds[0][a.axis] = lo;
-            bounds[1][a.axis] = hi;
-            bounds[0][1 - a.axis] = a.offset;
-            bounds[1][1 - a.axis] = b.offset;
-            out.push(json!({"component_candidate_id":id(&refs,role),"semantic_candidates":role,
+            let mut gap: Option<f64> = None;
+            let source_turn_reach = if fallback {
+                turn_reach(edges, adj, *a, tolerance)
+            } else {
+                0.
+            };
+            for b in &lines[i + 1..] {
+                if a.axis != b.axis || a.z != b.z {
+                    break;
+                }
+                let d = b.offset - a.offset;
+                if d <= 0. {
+                    continue;
+                }
+                let epsilon = if fallback {
+                    band_roundoff(*a, *b, tolerance)
+                } else {
+                    0.
+                };
+                if gap.is_some_and(|g| d > g + epsilon)
+                    || (d > (a.hi - a.lo) * 0.25 + epsilon
+                        && (!fallback || d > source_turn_reach + epsilon))
+                {
+                    break;
+                }
+                let lo = a.lo.max(b.lo);
+                let hi = a.hi.min(b.hi);
+                let common = hi - lo;
+                let half_shorter = 0.5 * (a.hi - a.lo).min(b.hi - b.lo);
+                if hi <= lo || common + epsilon < half_shorter {
+                    continue;
+                }
+                let old_slender =
+                    d <= (a.hi - a.lo) * 0.25 && d <= common * 0.25 && common >= half_shorter;
+                let nominal_slender =
+                    d <= (a.hi - a.lo) * 0.25 + epsilon && d <= common * 0.25 + epsilon;
+                let mut corners = Vec::new();
+                let (mut closed_lo, mut closed_hi) = (lo, hi);
+                // Existing admitted ordinary bands keep their former geometry and
+                // identity. Only a newly evidenced borderline/short wall can add
+                // the actual material at a uniquely supported source turn.
+                if fallback && !old_slender {
+                    for low_end in [true, false] {
+                        if let Some((v, evidence)) =
+                            wall_corner(edges, adj, *a, *b, low_end, tolerance, epsilon)
+                        {
+                            if low_end {
+                                closed_lo = closed_lo.min(v);
+                            } else {
+                                closed_hi = closed_hi.max(v);
+                            }
+                            corners.push(evidence);
+                        }
+                    }
+                }
+                if !nominal_slender && corners.is_empty() {
+                    continue;
+                }
+                gap = Some(gap.map_or(d, |g| g.min(d)));
+                if fallback && (old_slender || existing.contains(&b.edge)) {
+                    continue;
+                }
+                let pair = [a.edge.min(b.edge), a.edge.max(b.edge)];
+                if !pairs.insert(pair) {
+                    continue;
+                }
+                let refs = pair.map(|k| edges[k].reference.clone()).to_vec();
+                let mut bounds = [[0.; 2]; 2];
+                bounds[0][a.axis] = lo;
+                bounds[1][a.axis] = hi;
+                bounds[0][1 - a.axis] = a.offset;
+                bounds[1][1 - a.axis] = b.offset;
+                let mut candidate = json!({"component_candidate_id":id(&refs,role),"semantic_candidates":role,
                 "source_segment_references":refs,"geometry_basis":"nearest_parallel_overlapping_source_edges",
                 "nominal_overlap_bounds_xy_m":bounds,"nominal_transverse_gap_m":d,"nominal_axis_deviation_m":a.deviation_m.max(b.deviation_m),"nominal_source_z_m":a.z,
                 "boundary_ends_verified":false,"opening_relationship_verified":false,
-                "candidate_only":true,"semantic_verified":false,"native_brep_generated":false}));
+                "candidate_only":true,"semantic_verified":false,"native_brep_generated":false});
+                if !corners.is_empty() {
+                    let mut closed = bounds;
+                    closed[0][a.axis] = closed_lo;
+                    closed[1][a.axis] = closed_hi;
+                    candidate["nominal_wall_corner_closed_bounds_xy_m"] = json!(closed);
+                    candidate["actual_wall_corner_boundary_evidence"] = json!(corners);
+                }
+                if !fallback {
+                    existing.extend(pair);
+                }
+                out.push(candidate);
+            }
         }
     }
     out
@@ -432,6 +627,7 @@ pub(super) fn group(records: &[Value], scope: Option<[f64; 4]>, axis_tolerance_m
         }
         bands.extend(band_candidates(
             &edges,
+            &adj,
             &rectangular_edges,
             &role,
             axis_tolerance_m,
@@ -565,6 +761,214 @@ pub(super) fn observed_width_beam_bands(
     out
 }
 
+#[cfg(test)]
+mod actual_wall_turn_tests {
+    use super::*;
+    fn edge(n: usize, a: [f64; 2], b: [f64; 2]) -> Edge {
+        Edge {
+            start: [a[0], a[1], 0.],
+            end: [b[0], b[1], 0.],
+            reference: json!({"record":n,"segment":0,"layer":"wall","occurrence_path":[]}),
+        }
+    }
+    fn adjacency(edges: &[Edge]) -> BTreeMap<Key, Vec<usize>> {
+        let mut adj = BTreeMap::<Key, Vec<usize>>::new();
+        for (i, e) in edges.iter().enumerate() {
+            for p in [e.start, e.end] {
+                adj.entry(key(p)).or_default().push(i);
+            }
+        }
+        adj
+    }
+    fn is_pair(row: &Value, a: usize, b: usize) -> bool {
+        let r = row["source_segment_references"].as_array().unwrap();
+        r.len() == 2 && r.iter().any(|v| v["record"] == a) && r.iter().any(|v| v["record"] == b)
+    }
+    #[test]
+    fn source_wall_equal_slender_bound_survives_coordinate_roundoff() {
+        // Decimal geometry at a translated source chart. Binary subtraction
+        // can put the equal quarter-ratio on either side of the threshold.
+        let edges = [
+            edge(0, [400., 10.], [400., 10.4]),
+            edge(1, [400.1, 10.], [400.1, 10.4]),
+        ];
+        assert!(band_candidates(
+            &edges,
+            &adjacency(&edges),
+            &BTreeSet::new(),
+            &json!(["wall"]),
+            0.001
+        )
+        .iter()
+        .any(|r| is_pair(r, 0, 1)));
+    }
+    #[test]
+    fn actual_short_wall_turn_closes_only_source_supported_corner() {
+        let mut edges = vec![
+            edge(0, [1., 0.], [1., 0.6]),
+            edge(1, [1.18, 0.1], [1.18, 0.6]),
+        ];
+        assert!(band_candidates(
+            &edges,
+            &adjacency(&edges),
+            &BTreeSet::new(),
+            &json!(["wall"]),
+            0.001
+        )
+        .is_empty());
+        // Genuine corresponding outer/inner return wall faces, both with
+        // positive common continuation beyond the inner face.
+        edges.extend([
+            edge(2, [1., 0.], [1.8, 0.]),
+            edge(3, [1.18, 0.1], [1.8, 0.1]),
+            edge(4, [1.8, 0.], [1.8, 0.1]),
+        ]);
+        let candidates = band_candidates(
+            &edges,
+            &adjacency(&edges),
+            &BTreeSet::new(),
+            &json!(["wall"]),
+            0.001,
+        );
+        let wall = candidates
+            .iter()
+            .find(|r| is_pair(r, 0, 1))
+            .expect("actual continuous short return wall");
+        assert_eq!(
+            wall["nominal_overlap_bounds_xy_m"],
+            json!([[1., 0.1], [1.18, 0.6]])
+        );
+        assert_eq!(
+            wall["nominal_wall_corner_closed_bounds_xy_m"],
+            json!([[1., 0.], [1.18, 0.6]])
+        );
+        assert_eq!(
+            wall["actual_wall_corner_boundary_evidence"][0]["actual_outer_turn"]["record"],
+            2
+        );
+        assert_eq!(
+            wall["actual_wall_corner_boundary_evidence"][0]["actual_inner_turn"]["record"],
+            3
+        );
+        // A perpendicular closing jamb alone has no positive turn continuation.
+        edges[2] = edge(2, [1., 0.], [1.18, 0.]);
+        assert!(!band_candidates(
+            &edges,
+            &adjacency(&edges),
+            &BTreeSet::new(),
+            &json!(["wall"]),
+            0.001
+        )
+        .iter()
+        .any(|r| is_pair(r, 0, 1)));
+    }
+    #[test]
+    #[ignore = "retained actual scope line references and selected prepared curve pages, no source parse"]
+    fn actual_retained_wall_turn_source_band() {
+        use std::{fs, path::PathBuf};
+        let scope = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_WALL_TURN_SCOPE").unwrap());
+        let pages = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_WALL_TURN_PAGES").unwrap());
+        let first = std::env::var("TOMOAI_ACTUAL_WALL_TURN_FACE_A").unwrap();
+        let second = std::env::var("TOMOAI_ACTUAL_WALL_TURN_FACE_B").unwrap();
+        let read =
+            |p: &std::path::Path| serde_json::from_slice::<Value>(&fs::read(p).unwrap()).unwrap();
+        let d = read(&scope);
+        let all = d["connected_line_candidates"].as_array().unwrap();
+        let identity = |r: &Value| json!([r["layer"], r["occurrence_path"]]).to_string();
+        let wanted = all
+            .iter()
+            .flat_map(|c| c["source_segment_references"].as_array().unwrap())
+            .find(|r| r["handle"] == first)
+            .map(identity)
+            .unwrap();
+        let index = read(&pages.join("index.json"));
+        let index = index["geometry_pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["sha256"].as_str().unwrap().to_owned(),
+                    r["relative_path"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut refs = BTreeMap::<(u64, u64), Value>::new();
+        let mut rectangle_refs = BTreeSet::new();
+        for c in all {
+            if c["semantic_candidates"] != json!(["wall"]) {
+                continue;
+            }
+            for r in c["source_segment_references"].as_array().unwrap() {
+                if identity(r) != wanted {
+                    continue;
+                }
+                let k = (
+                    r["record"].as_u64().unwrap(),
+                    r["segment"].as_u64().unwrap(),
+                );
+                refs.insert(k, r.clone());
+                if c["nominal_exact_cardinal_rectangle_xy_m"].is_array() {
+                    rectangle_refs.insert(k);
+                }
+            }
+        }
+        let mut curves = BTreeMap::<String, Value>::new();
+        let mut edges = Vec::new();
+        let mut rectangles = BTreeSet::new();
+        for (k, r) in refs {
+            let pin = r["native_curve_receipt_sha256"].as_str().unwrap();
+            let payload = curves.entry(pin.to_owned()).or_insert_with(|| {
+                let bytes = fs::read(pages.join(&index[pin])).unwrap();
+                assert_eq!(crate::agent_loop::hash(&bytes), pin);
+                serde_json::from_slice(&bytes).unwrap()
+            });
+            let row = payload["report"]["curves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["source_record"] == k.0 && v["segment"] == k.1)
+                .unwrap();
+            let c = &row["curve"];
+            if c["kind"] == "line" {
+                if rectangle_refs.contains(&k) {
+                    rectangles.insert(edges.len());
+                }
+                edges.push(Edge {
+                    start: super::super::xyz(&c["start"]).unwrap(),
+                    end: super::super::xyz(&c["end"]).unwrap(),
+                    reference: r,
+                });
+            }
+        }
+        let candidates = band_candidates(
+            &edges,
+            &adjacency(&edges),
+            &rectangles,
+            &json!(["wall"]),
+            0.0005,
+        );
+        let wall = candidates
+            .iter()
+            .find(|r| {
+                let rs = r["source_segment_references"].as_array().unwrap();
+                rs.iter().any(|v| v["handle"] == first) && rs.iter().any(|v| v["handle"] == second)
+            })
+            .expect("actual previously missing wall face pair");
+        let witnesses = wall["actual_wall_corner_boundary_evidence"]
+            .as_array()
+            .unwrap();
+        assert!(!witnesses.is_empty());
+        assert_ne!(
+            wall["nominal_overlap_bounds_xy_m"],
+            wall["nominal_wall_corner_closed_bounds_xy_m"]
+        );
+        assert!(wall["nominal_transverse_gap_m"]
+            .as_f64()
+            .is_some_and(|v| v > 0.));
+        eprintln!("actual retained wall candidate restored: {} corner witnesses, {} selected native curve pages, source pair width {:.9}m",witnesses.len(),curves.len(),wall["nominal_transverse_gap_m"].as_f64().unwrap());
+    }
+}
 #[cfg(test)]
 mod dashed_beam_tests {
     use super::*;
