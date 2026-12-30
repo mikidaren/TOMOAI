@@ -1175,6 +1175,18 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             }
         }
         for source in &selected.inventories {
+            if !selected
+                .selections
+                .iter()
+                .any(|s| s.source_id == source.source_id)
+            {
+                inventories.push(crate::dxf_sheet_registration::verified_inventory_receipt(
+                    source,
+                    &req.native,
+                    &req.native_sha256,
+                )?);
+                continue;
+            }
             let inventory = crate::dxf_sheet_registration::load_inventory(
                 source,
                 &req.native,
