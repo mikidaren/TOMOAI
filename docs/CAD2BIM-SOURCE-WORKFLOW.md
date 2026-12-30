@@ -34,8 +34,7 @@ unrecognized records. No model provider is required for these source tools.
 5. `tomoai dxf-source-level-tables` reads
    `tomoai.dxf-source-level-table-request/1` with the pinned inventory and
    native carrier. It returns actual structural/finished table roles, explicit
-   ordinal intervals and related row evidence. Owner nominal level and
-   structural material bottom/top are separate. Explicit continuous column-plan title spans can supplement structural level evidence; unresolved foundation/roof limits are not silently extended. Source-only closed planar SOLID/3DFACE outlines retain their own native record evidence (not strict-import curve receipts) and can become nominal component candidates when the class and dimension are independently supported.
+   ordinal intervals and related row evidence. Architectural finished-floor elevation (FFL) governs door/window sill and head placement, while wall material extends continuously down to the actual supporting structural slab, beam, or lower wall top and up to the upper structural soffit—never leaving artificial 50/100 mm horizontal floor gaps. Explicit continuous column-plan title spans and general-note defaults can supplement structural level and slab thickness evidence; only explicit marked openings remain void. Source-only closed planar SOLID/3DFACE outlines retain their own native record evidence (not strict-import curve receipts) and can become nominal component candidates when the class and dimension are independently supported.
 
 All TOMOAI source commands below read request JSON from standard input, write
 into a **fresh output directory**, and return a structured receipt. Paths refer
@@ -59,6 +58,15 @@ These steps are not a claim of complete unattended model generation. Each
 result retains source receipt identity and an explicit unresolved scope.
 The user or agent can accept the appropriate next stages in the same
 progressive native document.
+
+## Faithful drawing continuity and runtime efficiency
+
+CAD2BIM reconstruction reproduces the authored construction drawings faithfully rather than inventing unauthored gaps or design changes:
+
+- **Zero artificial horizontal floor gaps**: When architectural FFL and structural slab/beam top differ by a finish build-up (typically 50–100 mm), extend wall bottoms down to meet the actual supporting structural top and wall tops up to the upper structural soffit while keeping door/window elevations anchored to FFL.
+- **Zero unauthored vertical seams**: Continuous walls on the source drawings must stay continuous in the reconstructed model; do not leave vertical gaps from layer splits, chunk boundaries, or centerline-vs-face alignment offsets unless an expansion/seismic joint is explicitly authored on the drawing.
+- **General-note defaults**: Unmarked enclosed structural bays inherit general-note default slab/wall thickness and storey heights unless explicitly marked as an opening/void.
+- **Lean provenance**: Maintain verifiable source identity on the input DXF files and final output IFC/checkpoint without multiplying redundant intermediate disk directories or repeated SHA-256 re-pinning per planning step.
 
 ## Native source stages
 
