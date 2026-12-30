@@ -202,6 +202,7 @@ def _read(model, meshes, issue, observe=None, mode="prediction"):
             continue
         # Select Body explicitly. A product may also carry a plan or bounding box.
         parts = []
+        failed_entity = False
         for body in bodies:
             try:
                 shape = geom.create_shape(settings, p, body)
@@ -214,15 +215,17 @@ def _read(model, meshes, issue, observe=None, mode="prediction"):
                     issue("open_body", i, f"{p.is_a()} must have closed nonzero 3D shells", "warning" if mode == "reference" else "error")
                     if mode == "reference":
                         skipped_types[p.is_a()] += 1
-                        continue
+                        failed_entity = True
                     break
                 parts.append((vertices, faces))
             except (RuntimeError, ValueError, AttributeError, TypeError) as exc:
                 issue("geometry", i, f"Cannot tessellate Body #{body.id()}: {exc}", "warning" if mode == "reference" else "error")
                 if mode == "reference":
                     skipped_types[p.is_a()] += 1
-                    continue
+                    failed_entity = True
                 break
+        if failed_entity:
+            continue
         if parts:
             meshes[key].extend(parts)
             if observe is not None:
