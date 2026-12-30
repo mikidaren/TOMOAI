@@ -333,7 +333,9 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
         if id == "architectural" && complete_hints {
             inv_req["sheet_anchor_hints"] = hints.clone();
         }
-        let inv = match crate::dxf_semantic_inventory::run_inventory_request(&raw(&inv_req)?) {
+        let (inv, inv_pin) = match crate::dxf_semantic_inventory::run_inventory_request_published(
+            &raw(&inv_req)?,
+        ) {
             Ok(v) => v,
             Err(f) => {
                 statuses.push(json!({"source_id":id,"state":"semantic_inventory_unavailable","cache_reused":cache_reused,"fault":fault_value(f)}));
@@ -341,7 +343,6 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
             }
         };
         let inventory = inv_out.join("semantic-inventory.json");
-        let inv_pin = digest_file(&inventory, u64::MAX)?;
         let complete = inv["all_native_pages_read"] == true
             && inv["native_label_evidence"]["all_label_pages_read"] == true;
         if complete {

@@ -62,6 +62,164 @@ pub(crate) fn digest_file(p: &Path, max: u64) -> Result<String> {
     }
     Ok(sha.finalize().iter().map(|v| format!("{v:02x}")).collect())
 }
+// Only for local source/evidence artifacts, not provider/request wire,
+// command batches or native checkpoint codecs. Buffer typical files for
+// fast slice parsing; stream larger files (or allocation misses). The
+// buffer threshold is an optimization, not a source admission limit.
+const SOURCE_JSON_FAST_BUFFER: u64 = 256 * 1024 * 1024;
+struct SourceJsonReader {
+    file: File,
+    sha: Sha256,
+    bytes: u64,
+}
+impl Read for SourceJsonReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.sha.update(&buf[..n]);
+        self.bytes = self
+            .bytes
+            .checked_add(n as u64)
+            .ok_or_else(|| std::io::Error::other("source artifact byte count overflow"))?;
+        Ok(n)
+    }
+}
+pub(crate) fn read_source_json(
+    path: &Path,
+    expected: Option<&str>,
+) -> Result<(Value, String, u64)> {
+    read_source_json_impl(path, expected, false)
+}
+pub(crate) fn read_source_index_json(path: &Path, expected: &str) -> Result<Value> {
+    read_source_json_impl(path, Some(expected), true).map(|(v, _, _)| v)
+}
+fn read_source_json_impl(
+    path: &Path,
+    expected: Option<&str>,
+    strict_index: bool,
+) -> Result<(Value, String, u64)> {
+    read_source_json_with_buffer(path, expected, strict_index, SOURCE_JSON_FAST_BUFFER)
+}
+fn read_source_json_with_buffer(
+    path: &Path,
+    expected: Option<&str>,
+    strict_index: bool,
+    fast_buffer_bytes: u64,
+) -> Result<(Value, String, u64)> {
+    let mut file = File::open(path).map_err(|_| bad("local source artifact open"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| bad("local source artifact metadata"))?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(bad("local source artifact must be a nonempty regular file"));
+    }
+    // The slice parser avoids serde_json's per-byte Read adapter cost.
+    // Reserve before reading; an allocation miss leaves the same file
+    // untouched for the streaming fallback. Verify exact EOF even here.
+    if !strict_index && metadata.len() <= fast_buffer_bytes {
+        if let Ok(size) = usize::try_from(metadata.len()) {
+            let mut bytes = Vec::new();
+            if bytes.try_reserve_exact(size).is_ok() {
+                bytes.resize(size, 0);
+                file.read_exact(&mut bytes)
+                    .map_err(|_| bad("local source artifact read"))?;
+                let mut extra = [0u8; 1];
+                if file
+                    .read(&mut extra)
+                    .map_err(|_| bad("local source artifact read"))?
+                    != 0
+                {
+                    return Err(bad("local source artifact size changed"));
+                }
+                let value = serde_json::from_slice(&bytes)
+                    .map_err(|_| bad("local source artifact JSON"))?;
+                let actual = digest(&bytes);
+                return source_json_result(value, actual, metadata.len(), expected);
+            }
+        }
+    }
+    let mut input = SourceJsonReader {
+        file,
+        sha: Sha256::new(),
+        bytes: 0,
+    };
+    // BufReader must wrap the hashing reader, so parser byte reads do not
+    // produce per-byte file syscalls or hash updates.
+    let reader = std::io::BufReader::with_capacity(64 * 1024, &mut input);
+    let value = if strict_index {
+        crate::request::strict_source_index_reader(reader)
+    } else {
+        serde_json::from_reader(reader)
+    }
+    .map_err(|_| bad("local source artifact JSON"))?;
+    if input.bytes != metadata.len() {
+        return Err(bad("local source artifact size changed"));
+    }
+    let actual: String = input
+        .sha
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    source_json_result(value, actual, input.bytes, expected)
+}
+fn source_json_result(
+    value: Value,
+    actual: String,
+    bytes: u64,
+    expected: Option<&str>,
+) -> Result<(Value, String, u64)> {
+    if expected.is_some_and(|pin| pin != actual) {
+        return Err(Fault::new(
+            ErrorCode::Stale,
+            "local source artifact pin differs",
+        ));
+    }
+    Ok((value, actual, bytes))
+}
+struct SourceJsonWriter {
+    file: File,
+    sha: Option<Sha256>,
+}
+impl Write for SourceJsonWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.file.write(buf)?;
+        if let Some(sha) = self.sha.as_mut() {
+            sha.update(&buf[..n]);
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+/// Publish local source evidence once; compute the pin from the bytes
+/// actually written, only when the in-process consumer needs it.
+pub(crate) fn write_source_json(
+    path: &Path,
+    value: &Value,
+    pin_requested: bool,
+) -> Result<Option<String>> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| bad("local source artifact create"))?;
+    let mut output = SourceJsonWriter {
+        file,
+        sha: pin_requested.then(Sha256::new),
+    };
+    {
+        let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut output);
+        serde_json::to_writer(&mut writer, value)
+            .map_err(|_| bad("local source artifact write"))?;
+        writer
+            .flush()
+            .map_err(|_| bad("local source artifact flush"))?;
+    }
+    Ok(output
+        .sha
+        .map(|sha| sha.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
 fn read_bounded(p: &Path, cap: usize) -> Result<Vec<u8>> {
     let f = File::open(p).map_err(|_| bad("cannot read native artifact"))?;
     if !f
@@ -2004,4 +2162,49 @@ pub(crate) fn run_local_pdf_lines(
     }
     json_new(&dir.join("result.json"), &result)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod local_source_json_streaming_tests {
+    use super::*;
+    #[test]
+    fn streamed_source_publication_and_reader_preserve_exact_bytes_and_pin() {
+        let dir = std::env::temp_dir().join(format!(
+            "tomoai-source-stream-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("source.json");
+        let value = json!({"schema":"source","records":(0..1024).map(|i|json!({"id":i,"xy":[i as f64*0.1,-0.0000001],"layer":"native"})).collect::<Vec<_>>()});
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let expected = digest(&bytes);
+        assert_eq!(
+            write_source_json(&path, &value, true).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let (actual, pin, n) = read_source_json(&path, Some(&expected)).unwrap();
+        assert_eq!(actual, value);
+        assert_eq!(pin, expected);
+        assert_eq!(n, bytes.len() as u64);
+        let streamed = read_source_json_with_buffer(&path, Some(&expected), false, 0).unwrap();
+        assert_eq!(streamed, (actual, pin, n));
+        assert!(read_source_json_with_buffer(&path, Some("wrong"), false, 0).is_err());
+        assert_eq!(read_source_index_json(&path, &expected).unwrap(), value);
+        assert!(read_source_json(&path, Some("wrong")).is_err());
+        assert!(write_source_json(&path, &value, true).is_err());
+        // Preserve strict native page index duplicate-key handling even
+        // while allowing the index to describe arbitrarily many pages.
+        fs::write(&path, br#"{"pages":[],"pages":[]}"#).unwrap();
+        let pin = digest_file(&path, u64::MAX).unwrap();
+        assert!(read_source_index_json(&path, &pin).is_err());
+        fs::write(&path, b"{").unwrap();
+        assert!(read_source_json(&path, None).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }

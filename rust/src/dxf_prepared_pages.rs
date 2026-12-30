@@ -136,9 +136,13 @@ impl PreparedDxfPages {
         }
         let root =
             fs::canonicalize(&pin.root).map_err(|_| bad("prepared page owner root missing"))?;
-        let raw = pinned_file(&root, "index.json", &pin.index_sha256, None)?;
-        let index = crate::request::strict_json_bounded(&raw, CAP)
-            .map_err(|_| bad("prepared page index JSON"))?;
+        let index_path = fs::canonicalize(root.join("index.json"))
+            .map_err(|_| bad("prepared page index missing"))?;
+        if !index_path.starts_with(&root) {
+            return Err(bad("prepared page index outside owner root"));
+        }
+        let index =
+            crate::reference_runner::read_source_index_json(&index_path, &pin.index_sha256)?;
         if index["schema"] != "tomo.dxf-source-pages/1"
             || index["source_sha256"] != sha
             || index["source_bytes"]

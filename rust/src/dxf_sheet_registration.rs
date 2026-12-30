@@ -6,12 +6,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
@@ -51,7 +49,6 @@ struct Request {
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
-const INVENTORY_FILE_CAP: u64 = 512 * 1024 * 1024;
 // Parsed JSON is much larger than the source bytes. Estimate retained heap
 // conservatively, rather than treating the 214 MiB file as a 214 MiB cache.
 // An oversized inventory still works, just without retention.
@@ -165,7 +162,6 @@ pub(crate) fn begin_case_inventory_scope() -> CaseInventoryScope {
 // hash the same bytes once, and share the parsed DTO across independent floor
 // drafts. Outside the case or after a file stamp changes, verify normally.
 pub(crate) fn read_case_metadata(path: &Path, expected: &str) -> Result<Arc<Value>> {
-    const FILE_CAP: u64 = 128 * 1024 * 1024;
     const HEAP_CAP: usize = 32 * 1024 * 1024;
     let before = FileStamp::read(path).ok_or_else(|| bad("case source metadata unavailable"))?;
     if let Some(value) = CASE_INVENTORIES.with(|cache| {
@@ -179,27 +175,11 @@ pub(crate) fn read_case_metadata(path: &Path, expected: &str) -> Result<Arc<Valu
     }) {
         return Ok(value);
     }
-    let file = fs::File::open(path).map_err(|_| bad("case source metadata read"))?;
-    if !file
-        .metadata()
-        .map_err(|_| bad("case source metadata stat"))?
-        .is_file()
-    {
-        return Err(bad("case source metadata must be a regular file"));
-    }
-    let mut bytes = Vec::new();
-    file.take(FILE_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| bad("case source metadata read"))?;
-    if bytes.is_empty()
-        || bytes.len() as u64 > FILE_CAP
-        || crate::agent_loop::hash(&bytes) != expected
-        || FileStamp::read(path).as_ref() != Some(&before)
-    {
+    let (value, _, _) = crate::reference_runner::read_source_json(path, Some(expected))?;
+    if FileStamp::read(path).as_ref() != Some(&before) {
         return Err(bad("case source metadata pin differs"));
     }
-    let value: Arc<Value> =
-        Arc::new(serde_json::from_slice(&bytes).map_err(|_| bad("case source metadata JSON"))?);
+    let value = Arc::new(value);
     let heap = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&value));
     if heap <= HEAP_CAP {
         CASE_INVENTORIES.with(|cache| {
@@ -454,35 +434,11 @@ fn load_inventory_impl(
     if let Some(v) = cached_inventory(&key) {
         return Ok(v);
     }
-    // One bounded file read; the hash is over the bytes actually parsed.
-    let file = fs::File::open(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
-    let m = file
-        .metadata()
-        .map_err(|_| bad("source semantic inventory metadata"))?;
-    if !m.is_file() || m.len() == 0 || m.len() > INVENTORY_FILE_CAP {
-        return Err(bad("source semantic inventory size/type"));
-    }
+    // Same actual source bytes and exact pin; no fixed inventory-size
+    // ceiling and no simultaneous full raw-JSON allocation.
     let initial_inventory_stamp = FileStamp::read(&p.inventory);
-    let mut raw = Vec::with_capacity(m.len() as usize);
-    file.take(INVENTORY_FILE_CAP + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| bad("source semantic inventory read"))?;
-    if raw.len() as u64 != m.len() {
-        return Err(bad("source semantic inventory size changed"));
-    }
-    let actual: String = Sha256::digest(&raw)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if actual != p.inventory_sha256 {
-        return Err(Fault::new(
-            ErrorCode::Stale,
-            "source semantic inventory pin differs",
-        ));
-    }
-    let v: Value =
-        serde_json::from_slice(&raw).map_err(|_| bad("source semantic inventory JSON"))?;
-    drop(raw);
+    let (v, _, _) =
+        crate::reference_runner::read_source_json(&p.inventory, Some(&p.inventory_sha256))?;
     if v["schema"] != "tomoai.dxf-semantic-inventory/1"
         || v["source_id"] != p.source_id
         || v["source_sha256"] != p.source_sha256
@@ -2378,7 +2334,7 @@ mod retained_inventory_snapshot_tests {
         }
         assert!(CASE_INVENTORIES.with(|c| c.borrow().is_none()));
         assert_eq!(
-            crate::reference_runner::digest_file(&pin.inventory, INVENTORY_FILE_CAP).unwrap(),
+            crate::reference_runner::digest_file(&pin.inventory, u64::MAX).unwrap(),
             pin.inventory_sha256
         );
     }
