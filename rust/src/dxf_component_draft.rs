@@ -1020,6 +1020,70 @@ fn source_wall_base_pair(p: &Pick) -> Option<(i64, i64)> {
     Some((base, finished))
 }
 
+// A source-bound owner finished floor may deliberately have no verified
+// structural *lower* datum (for example, the first occupied floor). Its
+// actual native wall TOP can nevertheless support the following storey.
+// Reuse the already validated datum receipt and selected source scope, never
+// a guessed lower foundation height or the generated logical group name.
+fn prior_wall_source_level<'a>(
+    row: &'a Value,
+    collection: &Value,
+    datums: Option<&'a Value>,
+    current_datum_pin: Option<&str>,
+) -> Option<&'a str> {
+    if let Some(key) = row["architectural_datum_evidence"]["source_level_key"]
+        .as_str()
+        .filter(|k| k.starts_with("floor_"))
+    {
+        return Some(key);
+    }
+    if row["nominal_level_basis"] != "owner_finished_floor"
+        || row["vertical_datum_evidence"]["mode"] != "owner_bottom_to_structure_top"
+        || collection["architectural_datum_receipt"]["sha256"].as_str()? != current_datum_pin?
+    {
+        return None;
+    }
+    let scope_id = row["source_scope_id"].as_str()?;
+    let ffl = row["nominal_level_elevation_mm"].as_i64()?;
+    let upper = &row["vertical_datum_evidence"]["upper"];
+    let selected = collection["selected_actual_scopes"]
+        .as_array()?
+        .iter()
+        .filter(|r| {
+            r["source_id"] == "architectural"
+                && r["actual_scope_candidate"]["sheet_grid_candidate_id"] == scope_id
+                && r["scope"]["sheet_grid_candidate_id"] == scope_id
+                && r["scope"]["nominal_level_basis"] == "owner_finished_floor"
+                && r["scope"]["owner_nominal_level_m"]
+                    .as_f64()
+                    .and_then(mm)
+                    .map(|(v, _)| v)
+                    == Some(ffl)
+                && r["scope"]["vertical_level_binding"]["upper_level_key"] == upper["level_key"]
+        })
+        .collect::<Vec<_>>();
+    if selected.len() != 1 {
+        return None;
+    }
+    let pairs = datums?["paired_architectural_structural_datums"]
+        .as_array()?
+        .iter()
+        .filter(|r| {
+            r["state"] == "nominal_source_owner_finished_datum"
+                && r["actual_architectural_scope_id"] == scope_id
+                && r["architectural_elevation_mm"].as_i64() == Some(ffl)
+                && r["upper_structural_level_key"] == upper["level_key"]
+                && r["upper_structural_datum_mm"] == upper["nominal_elevation_mm"]
+        })
+        .collect::<Vec<_>>();
+    let [pair] = pairs.as_slice() else {
+        return None;
+    };
+    pair["level_key"]
+        .as_str()
+        .filter(|k| k.starts_with("floor_"))
+}
+
 fn prepare_source_wall_base_transitions(
     picked: &mut [Pick],
     structural_supports: &[(SolidBox, Value)],
@@ -1404,11 +1468,17 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
                             }
                         }
                         for c in prior_walls {
-                            let Some(previous_key) = c["architectural_datum_evidence"]
-                                ["source_level_key"]
-                                .as_str()
-                                .filter(|k| k.starts_with("floor_"))
-                            else {
+                            let Some(previous_key) = prior_wall_source_level(
+                                c,
+                                source_collection
+                                    .as_ref()
+                                    .expect("matched source collection"),
+                                architectural_datums.as_deref(),
+                                selected
+                                    .architectural_datum_receipt
+                                    .as_ref()
+                                    .map(|p| p.sha256.as_str()),
+                            ) else {
                                 continue;
                             };
                             let Some(top) = c["vertical_datum_evidence"]["upper"]
@@ -2968,6 +3038,27 @@ mod actual_supplement_role_tests {
 #[cfg(test)]
 mod wall_base_continuity_tests {
     use super::*;
+    #[test]
+    fn source_owner_floor_unknown_lower_can_witness_actual_upper_wall_top() {
+        let wall = json!({"nominal_level_basis":"owner_finished_floor","source_scope_id":"actual-owner-scope","nominal_level_elevation_mm":0,"vertical_datum_evidence":{"mode":"owner_bottom_to_structure_top","lower":null,"upper":{"level_key":"actual-upper","nominal_elevation_mm":3200}}});
+        let collection = json!({"architectural_datum_receipt":{"sha256":"actual-datum-pin"},"selected_actual_scopes":[{"source_id":"architectural","actual_scope_candidate":{"sheet_grid_candidate_id":"actual-owner-scope"},"scope":{"sheet_grid_candidate_id":"actual-owner-scope","nominal_level_basis":"owner_finished_floor","owner_nominal_level_m":0.0,"vertical_level_binding":{"upper_level_key":"actual-upper"}}}]});
+        let mut datums = json!({"paired_architectural_structural_datums":[{"state":"nominal_source_owner_finished_datum","actual_architectural_scope_id":"actual-owner-scope","architectural_elevation_mm":0,"structural_datum_mm":null,"upper_structural_level_key":"actual-upper","upper_structural_datum_mm":3200,"level_key":"floor_1"}]});
+        assert_eq!(
+            prior_wall_source_level(&wall, &collection, Some(&datums), Some("actual-datum-pin")),
+            Some("floor_1")
+        );
+        assert_eq!(
+            prior_wall_source_level(&wall, &collection, Some(&datums), Some("different-receipt")),
+            None
+        );
+        datums["paired_architectural_structural_datums"][0]["upper_structural_datum_mm"] =
+            json!(3300);
+        assert_eq!(
+            prior_wall_source_level(&wall, &collection, Some(&datums), Some("actual-datum-pin")),
+            None
+        );
+    }
+
     #[test]
     fn supported_wall_base_preserves_door_clearance_and_uncovered_region() {
         let wall = [[0, 0, 3100], [1600, 200, 6000]];
